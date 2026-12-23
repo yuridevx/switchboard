@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { buildsList, dueOf, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
+import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, sessionName } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -19,7 +19,7 @@ import { restartHost } from "./fleet/restart.ts";
 import { Row, saysOf, timeOf } from "./WorkRow.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
-/** Сессии машины — строками списка «Работы» без дерева. Карточки по наведению здесь нет: позывной и чья сессия стоят в строке. */
+/** Сессии машины — строками списка «Работы» без дерева. Карточки по наведению здесь нет: имя из позывного и чья сессия стоят в строке; машина — сам экран. */
 const SHOWS = { doing: true, ticket: false, model: true, when: true, call: false }, still = () => {};
 
 export function Machine() {
@@ -72,7 +72,7 @@ export function Machine() {
             <div className="here">{here.map((s) => {
               const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
               return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
-                tag={[s.callsign, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
+                tag={[sessionName(s.callsign), ownerOf(s, me)].filter(Boolean).join(" · ")} />;
             })}</div>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}

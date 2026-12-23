@@ -98,12 +98,12 @@ describe("экран машины", () => {
     await waitFor(() => expect(screen.getByText("Что на ней стояло")).toBeTruthy());
     expect(screen.queryByText("Числа Host")).toBeNull();
   });
-  // чьё: условие code-front 23 дек. — строка та же, что в списке; карточки по наведению здесь нет, поэтому позывной виден всегда
-  it("сессии машины — строками списка: значок состояния, позывной, несохранённая точка словами; ручки и тикета нет", async () => {
+  // чьё: условие code-front 23 дек. — строка та же, что в списке; карточки по наведению здесь нет, поэтому имя из позывного видно всегда
+  it("сессии машины — строками списка: значок состояния, имя из позывного, несохранённая точка словами; ручки и тикета нет", async () => {
     page(<Machine />, "/machine/server", "/machine/:name");
     const line = await waitFor(() => document.querySelector<HTMLElement>('[data-call="migrate@server"]')!);
     expect(line.querySelector(".st")!.getAttribute("data-st")).toBe("stopped");
-    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate@server", "точка не сохранилась"]);
+    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate", "точка не сохранилась"]);
     expect(document.querySelector(".here .handle, .here .tk")).toBeNull();
   });
 });
