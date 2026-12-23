@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { realClock } from "../src/core/clock.ts";
 import { claudeEngine } from "../src/core/engine/claude.ts";
 import { claudeTranslator } from "../src/core/engine/translate.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
@@ -143,7 +142,7 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(claudeTranslator().step({ type: "system", subtype: "hologram" }).unknown).toBe("system:hologram");
     expect(claudeTranslator().step({ type: "auth_status", isAuthenticating: false, output: [] })).toEqual({ records: [], live: [] });
     // стенд сообщение вне закреплённой версии SDK не шлёт: движок — на своём входе, с поддельным query()
-    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
@@ -153,7 +152,7 @@ describe("беды Claude — одна таблица на машине", () => 
   // чьё: слово пользователя 5 дек. — «много новых сообщений Claude незнакомого вида не переведено… затриажить»; факт — журнал прода: 248 строк sdk.unknown за 20 минут на трёх видах
   it("незнакомый вид — одна строка журнала на вид и процесс: 3 сообщения одного вида и 2 другого дают 2 строки", async () => {
     const said = [{ type: "hologram" }, { type: "system", subtype: "hologram" }, { type: "hologram" }, { type: "hologram" }, { type: "system", subtype: "hologram" }];
-    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const lines = [];
     for await (const step of wire.steps) lines.push(...step.lines);
@@ -171,7 +170,7 @@ describe("беды Claude — одна таблица на машине", () => 
   ])("служебное сообщение Claude %s: знакомо, в ленту и в журнал ничего не даёт", async (_name, event) => {
     expect(claudeTranslator().step(event)).toEqual({ records: [], live: [] });
     expect(troubles(event)).toEqual([]);
-    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
