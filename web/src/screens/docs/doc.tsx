@@ -8,7 +8,7 @@ import { useLog, useText } from "./book.ts";
 import { Deck } from "./deck.tsx";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
-import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs } from "./shared.tsx";
+import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs, useStill } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
 export function PageHead({ up, title, lead, children }: { up: string[]; title: string; /** стоит первым: возврат в работу */ lead?: React.ReactNode; children?: React.ReactNode }) {
@@ -89,7 +89,7 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
   const from = useLocation().state as { among?: string[]; sel?: string } | null, among = from?.among;
   const text = useText(t, row);
   const url = row.page ? t.urlOf(row.page) : undefined;
-  const frame = useRef<HTMLIFrameElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, row.hash);
   const [view, setView] = useState<View>("page");
   // часть, с которой документ открыт (из закреплённого места, списка или журнала): страница покажет её, как только расставит выноски
   const want = useRef(from?.sel);
@@ -143,7 +143,7 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
         <Views value={view} pick={setView} />
       </PageHead>
       {!url ? <div className="hole" hidden={view !== "page"} />
-        : <iframe ref={frame} key={`${url} ${row.hash}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
+        : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}
       {view === "info" && <InfoView row={row} />}
     </>
