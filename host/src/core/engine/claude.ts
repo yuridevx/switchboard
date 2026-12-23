@@ -198,6 +198,9 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     // пересказ размышления Claude отдаёт только по просьбе. Настройкой, а не опцией thinking: та перебила бы режим размышления сессии
     settings: { ...(o.options?.settings as Record<string, unknown> | undefined), showThinkingSummaries: true },
     allowDangerouslySkipPermissions: true,
+    // фоновую работу снимают по одной — действием «остановить задачу»: прерывание кончает ход, а субагентов в фоне оставляет.
+    // Процесс, запущенный без этого, до своего конца снимает их вместе с ходом
+    perTaskStopAffordance: true,
     // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках секрет сессии, а строку запуска читает любой пользователь компьютера
     mcpServersDelivery: "initialize",
     cwd: o.cwd,
@@ -434,8 +437,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
         interrupt: () => q.interrupt(),
-        // процесс с живой фоновой командой хода по закрытию ввода не выходит: ждёт её конца. Прерывание её снимает — отдельной
-        // кнопки остановки задач Host не объявляет (perTaskStopAffordance), а без неё прерывание снимает и фоновую работу
+        // процесс с живой фоновой работой по закрытию ввода не выходит: ждёт её конца. Прерывание перед закрытием — и он снимает её и выходит сам
         close: () => {
           void q.interrupt().catch(() => {});
           q.close();

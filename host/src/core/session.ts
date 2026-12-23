@@ -143,6 +143,10 @@ export class Session {
   private get tasks(): string[] {
     return this.rec.tasks ?? [];
   }
+  /** Идёт ли ход. Состояния мало: пока жив фоновый субагент, Claude «свободна» не называет, хотя ход уже кончен. */
+  private get turning(): boolean {
+    return isBusy(this.state) && (!!this.rec.turn || !this.resulted);
+  }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
    *  после конца хода идёт фон. */
   private work(ids: string[]): void {
@@ -283,6 +287,7 @@ export class Session {
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
+        halt: () => self.halt(),
         stop: (moving) => quiet(self.stop(moving)),
         start: (memory, moving) => {
           // память из точки полна до её места: вида к ней не нужно
@@ -800,7 +805,7 @@ export class Session {
     const stop = to === "stopping", was = run.phase;
     if (was === "build" && !stop) return this.raise(to);
     // ход прерывает только остановка: перезапуск, откат и перевод приходят, когда ход кончился или уже прерван запросом
-    const next = lowered(run) ? undefined : was !== "ready" ? "kill" : stop && isBusy(this.state) ? "turn" : "close";
+    const next = lowered(run) ? undefined : was !== "ready" ? "kill" : stop && this.turning ? "turn" : "close";
     // остановка отменяет запуск; «снять и поднять» — нет: кто ждал прежний запуск, получит исход нового
     if (stop && next === "kill") this.rising?.fail(new Error(`${this.callsign}: запуск отменён: сессию остановили`));
     if (was === "build") return this.unrun(), this.rest();
@@ -1494,11 +1499,10 @@ export class Session {
     return true;
   }
 
-  /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени.
-   *  Итог хода процесс шлёт раньше состояния «свободна»: между ними ход уже кончился, и концом служит само состояние. */
+  /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени. Фоновые работы идут дальше. */
   async halt(): Promise<boolean> {
     const { run, wire } = this;
-    if (!wire || !isBusy(this.state)) return true;
+    if (!wire || !this.turning) return true;
     const turn = this.turns;
     void wire.interrupt().catch(() => {});
     return this.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);

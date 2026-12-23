@@ -163,6 +163,29 @@ await check(async (t) => {
     return `прерван → следующий ход кончен на месте ${next.end.seq}`;
   });
 
+  // сценарий субагенту даёт двойник модели: настоящая модель строк сценария вложенному разговору дословно не передаёт
+  if (H.detached && t.lacks("mind")) await partInput("прерывание с фоном: ход прерван, фоновый субагент и фоновая команда идут дальше и снимаются по номеру; с живым фоном процесс по остановке выходит сам", async () => {
+    const s = await t.session({ name: "eng-fon" }), g = t.gate(machine, s.cwd), bg = t.gate(machine, s.cwd), fore = t.gate(machine, s.cwd);
+    const uuid = await s.send(script(H.detached("fon", script(H.command(g.command()), say("субагент кончил"))), H.background(bg.command()), H.command(fore.command()), say("не дойдёт")));
+    // долгая команда самого субагента — тоже работа: нужные узнаются по роду и по вызову, а не по счёту
+    const callOf = async (id) => callsOf(await s.records()).find((c) => String(c.input?.command).includes(id));
+    const mine = async () => { const w = await works(s), call = (await callOf(bg.id))?.id; return { agent: w.find((l) => l.agent), command: call && w.find((l) => l.bg && l.call === call) }; };
+    await t.wait("субагент и команда — идущие фоновые работы, ход — у долгой команды", async () => { const w = await mine(); return w.agent && w.command && (await callOf(fore.id)); });
+    await t.must("session.call", { to: s.callsign, method: "interrupt" });
+    // пока субагент жив, строка сессии — «работает» и после конца хода: конец читается записью
+    const end = await t.wait("конец прерванного хода", async () => { const all = await s.records(); return all.slice(all.findIndex((r) => r.id === uuid) + 1).find((r) => r.kind === "end"); });
+    if (end.stop !== "interrupted") throw new Failed(`конец прерванного хода: ${short(end)}`);
+    const left = await mine();
+    if (!left.agent || !left.command) throw new Failed(`после прерывания нет ${left.agent ? "фоновой команды" : "субагента"}: ${short(await works(s))}`);
+    await t.must("session.call", { to: s.callsign, method: "taskStop", args: [left.command.id] });
+    await t.wait("команды среди работ нет, субагент идёт", async () => { const w = await mine(); return !w.command && w.agent?.id === left.agent.id; });
+    await t.must("session.unwatch", { to: s.callsign });
+    await t.must("session.stop", { to: s.callsign });
+    const late = (await t.must("machine.journal", { to: `@${machine}`, session: s.callsign, level: "warn", limit: 50 })).lines.find((l) => l.msg === "stop_late");
+    if (late) throw new Failed(`остановка с живым субагентом: ${late.why}`);
+    return "прерван, две работы целы · команда снята по номеру · с живым субагентом процесс вышел сам";
+  });
+
   await partInput("Ф8 второе сообщение посреди хода: оба взяты и дошли до конца хода, записи входящих — в порядке ввода", async () => {
     const hold = await q.hold(say("первое-" + tag));
     const word = "second-" + tag;
