@@ -58,22 +58,27 @@ export const memoryUnsent = request("memory.unsent", {
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
  *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста.
+ *  code — пути кода, которые держит запись, как они стоят в её шапке; news — последнее, что в ней стало иначе: день и слова.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
   page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
+  code: z.array(z.string()).optional(), news: z.object({ at: z.number(), text: z.string() }).optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
+/** «Направление» проекта — запись memory/direction.md его папки: vision — фраза, куда он идёт; lines — что важно: имя и зачем; to — куда идёт место. */
+export const Direction = z.object({ vision: z.string(), lines: z.array(z.object({ name: z.string(), text: z.string() })), to: z.array(z.object({ place: z.string(), text: z.string() })) });
+export type Direction = z.infer<typeof Direction>;
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —
  *  прочитанное устарело. */
 const reading = { owner: "host-memory", target: "project" as const, reads: true, uses: ["memory", "fleet"] };
 
 /** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке и ссылки записей
- *  (page/имя, at/место). Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
+ *  (page/имя, at/место); direction — «Направление» проекта, записи нет — поля нет. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
 export const memoryBook = request("memory.book", {
   ...reading,
   input: z.object({ project: z.string().min(1) }),
-  output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })) }),
+  output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), direction: Direction.optional() }),
 });
 
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
