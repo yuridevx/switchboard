@@ -42,11 +42,11 @@ describe("счёт действий на странице", () => {
     expect([bar(), packs(), sent.some((f) => "hand" in f)]).toEqual([null, [], false]);
     release();
     await shown();
-    for (const to of ["/work/tajna@laptop", "/fleet/plan", "/new?name=tajna", "/workshop/tajna/book"]) act(() => void go(to));
+    for (const to of ["/work/tajna@laptop", "/fleet/plan", "/new?name=tajna", "/workshop/tajna/numbers"]) act(() => void go(to));
     await later(29_000);
     expect(packs()).toEqual([]);
     await later(1_500);
-    expect(packs()).toEqual([["screen:docs", "screen:work", "screen:fleet:plan", "open:new", "screen:workshop:book"]]);
+    expect(packs()).toEqual([["screen:docs", "screen:work", "screen:fleet:plan", "open:new", "screen:workshop:numbers"]]);
     const pack = sent.find((f) => f.type === useAdd.name)!;
     expect(pack.hand).toBe("pc");
     expect(JSON.stringify(pack)).not.toMatch(/tajna|\//);

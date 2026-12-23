@@ -9,7 +9,6 @@ import "./styles.css";
 import "./screens/screens.css";
 import "./screens/fleet/fleet.css";
 import "./screens/docs/docs.css";
-import "./screens/workshop.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -38,8 +37,8 @@ import { theme } from "./theme.ts";
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
 const Docs = lazyScreen(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
-const Workshop = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
-const WorkshopTicket = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
+const Workshop = lazyScreen(() => import("./screens/shop/Shop.tsx").then((m) => ({ default: m.Workshop })));
+const WorkshopTicket = lazyScreen(() => import("./screens/shop/Ticket.tsx").then((m) => ({ default: m.WorkshopTicket })));
 const Fleet = lazyScreen(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazyScreen(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
 const Observe = lazyScreen(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
