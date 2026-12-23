@@ -77,6 +77,13 @@ export function reorder(list: string[], moved: string, before: string | null): s
   return next;
 }
 
+/** Порядок проектов, когда id встал перед before; null — под последним из тех, кого видно. order — все проекты по порядку, seen — видимые: спрятанные
+ *  фильтром своего места не теряют. */
+export function placed(order: string[], seen: string[], id: string, before: string | null): string[] {
+  const rest = order.filter((x) => x !== id), last = seen.filter((x) => x !== id).at(-1);
+  return reorder(rest, id, before ?? rest[rest.indexOf(last ?? "") + 1] ?? null);
+}
+
 /** Куда упала строка: перед какой строкой (или в конец) и в какой группе; nest — середина строки кладёт внутрь неё (into). rects — видимые строки сверху вниз, y — координата указателя. */
 export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number, nest = false): { before: string | null; group: string; lineY: number; into?: string } | null {
   if (!groups.length) return null;
