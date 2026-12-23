@@ -9,7 +9,6 @@ import { useSame } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { handsOf } from "../lib/worklist.ts";
 import { type Shows, ticketsPath } from "./WorkRow.tsx";
-import "./work.css";
 
 /** Доски проектов, чьи сессии в картине: они есть у каждого, а проекта без сессий на «Работе» нет. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {

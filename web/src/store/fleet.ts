@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
+import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -23,16 +23,11 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
-/** До сессии не достать: её машина потеряна. Заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
-export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => { const m = p.machines[machineOfCall(c)]; return !!m && lost(m); };
+/** Что со связью машины сессии: потеряна — до сессии не достать; заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
+export type Link = "off" | "asleep" | undefined;
+export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
+export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => linkOf(p.machines, c) === "off";
 export const useOut = (c: string): boolean => useFleet((f) => outOf(f, c));
-/** Что с сессией прямо сейчас — порядок один на все экраны: ждёт сброса лимита (упёршейся в него машина тоже ставит отдых), работает — ходом или
- *  фоном, — отдыхает до своего часа. Иначе — её состояние. */
-export const phaseOf = (s: SessionRow): "limit" | "works" | "rest" | null => (s.wait ? "limit" : works(s) ? "works" : s.rest ? "rest" : null);
-/** Процесс умер, не дождавшись ответа человека: сессия стоит свободной, а ждёт его, как с живым вопросом, — и лампой, и словом. */
-export const unanswered = (s: SessionRow): boolean => !!s.ask?.gone;
-/** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя. */
-export const lampOf = (s: SessionRow): SessionState | "rest" => { if (unanswered(s)) return "waiting"; const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);

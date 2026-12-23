@@ -12,19 +12,20 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool, personOf } from "@sb/protocol";
+import { fleetTool, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
-import { Lamp, unableProps, useNow, wordOf } from "../common.tsx";
+import { unableProps, useNow } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
+import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { GoneCard } from "./Ask.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 
-import { lampOf, useFleet, useOut } from "../store/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 
 export { Md };
 
@@ -234,12 +235,11 @@ export function EnvAct({ method, id, className = "", children }: { method: "task
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
-  const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useOut(callsign);
+  const s = useFleet((f) => f.sessions[callsign]), st = useFleet((f) => s && stIn(f, s));
   const body = (
     <>
-      {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : wordOf(s)}` : " · сессии уже нет"}</span></span>
+      {st ? <StateMark st={st} /> : <span className="st" />}
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );

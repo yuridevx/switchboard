@@ -5,9 +5,10 @@ import type { SessionRow, WsRow } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocal } from "../lib/local.ts";
+import { type St, ST_WORD, stateOf, STATES } from "../lib/state.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Peek } from "./WorkPeek.tsx";
-import { Row, type RowActs, type RowProps, saysOf, type St, ST_WORD, stateOf, STATES, timeOf } from "./WorkRow.tsx";
+import { Row, type RowActs, type RowProps, saysOf, timeOf } from "./WorkRow.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -22,8 +23,8 @@ const ticket = (id: string): WsRow => ({ id, board: "work", title: `Дело ${i
 /** По образцу на каждое состояние строки: что с сессией и связь с её машиной. */
 const SAMPLE: Record<St, [Partial<SessionRow>, ("off" | "asleep")?]> = {
   ask: [{ state: "waiting", ask: ask() }], failed: [{ state: "failed", error: "второй сбой" }], done: [{ unread: [ME], result: "**Готово**: 40 из 40" }], busy: [{ state: "busy", doing: "Правит src/a.ts" }],
-  back: [{ background: true, doing: "ждёт прогон" }], pack: [{ state: "busy", compacting: true }], start: [{ state: "starting" }], other: [{ state: "waiting", ask: ask("~anya@x.y") }],
-  limit: [{ state: "busy", wait: NOW + 95 * MIN }], rest: [{ rest: { until: NOW + 190 * MIN, text: "проверю прогон" } }], stop: [{ state: "stopping" }], asleep: [{}, "asleep"], off: [{}, "off"], stopped: [{ state: "stopped" }], idle: [{}],
+  back: [{ background: true, doing: "ждёт прогон" }], pack: [{ state: "busy", compacting: true }], starting: [{ state: "starting" }], other: [{ state: "waiting", ask: ask("~anya@x.y") }],
+  limit: [{ state: "busy", wait: NOW + 95 * MIN }], rest: [{ rest: { until: NOW + 190 * MIN, text: "проверю прогон" } }], stopping: [{ state: "stopping" }], asleep: [{}, "asleep"], off: [{}, "off"], stopped: [{ state: "stopped" }], idle: [{}],
 };
 const acts = () => Object.fromEntries(["open", "fold", "grab", "go", "shift", "place", "root", "name", "drop", "folder"].map((k) => [k, vi.fn()])) as unknown as { [K in keyof RowActs]: ReturnType<typeof vi.fn> } & RowActs;
 const ALL = { doing: true, ticket: true, model: true, when: true, call: false };

@@ -3,7 +3,7 @@
   --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eaeeec; --line: #dce2df; --muted: #5e6b66;
   --st-busy: #2f6fde; --st-waiting: #c77700; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692; --tier-5x: #6b4fc4;
   --st-busy-weak: #e4edfc; --st-waiting-weak: #faeed8; --st-failed-weak: #f9e1df; --st-idle-weak: #dff1e8;
-  --rail: 48px; --list: 384px; --insp: 336px;
+  --ic: 14px; --rail: 48px; --list: 384px; --insp: 336px;
   --mantine-color-body: var(--bg);
 }
 [data-mantine-color-scheme="dark"] {
@@ -66,30 +66,23 @@ body { overflow: hidden; }
 /* рамка фокуса внутри края: строки и кнопки, прижатые к соседям */
 .row:focus-visible, .rail a:focus-visible, .cl:focus-visible, .chev:focus-visible, .ftile:focus-visible, .tnode.tfile:focus-visible, .tname:focus-visible, .tchev:focus-visible, .chan .pull:focus-visible, .uselever button:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .row .t { font-weight: 500; }
-/* высота строки одна: приходит дело, знак или ничего — соседние строки стоят */
-.row[data-call] > .t, .row[data-call] > .when { height: 21px; line-height: 21px; padding-top: 0; }
 .row .sub { color: var(--muted); font-size: 12.5px; }
-.row > .sub { display: flex; height: 19px; line-height: 19px; }
-/* дело — целиком, пока влезает; место уступает позывной; знаки стоят в конце */
-.row > .sub > .said { flex: 0 1 auto; }
 .aged { flex: none; white-space: pre; }
 .undername { display: flex; min-width: 0; font-size: 12.5px; }
-.row > .sub > .who, .undername > .who { flex: 0 1000000 auto; white-space: pre; }
+.undername > .who { flex: 0 1000000 auto; white-space: pre; }
 .undername a { color: inherit; text-decoration: none; }
 .undername a:hover { color: var(--mantine-color-text); text-decoration: underline; }
-.row .marks { flex: none; display: inline-flex; align-items: center; margin-left: auto; padding-left: 6px; }
-.row .marks > * { margin-right: 0; }
-/* вторая строка сессии — до правого края: время и знаки стоят строкой выше */
-.row > .sub { grid-column: 2 / -1; min-width: 0; }
 .row .when { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
+/* состояние сессии: у всех значков одна величина — сменился рисунок, а место и размер те же */
+.st { flex: none; display: block; width: var(--ic); height: var(--ic); overflow: visible; }
+.f-wait { fill: var(--st-waiting); } .f-fail { fill: var(--st-failed); } .f-idle { fill: var(--st-idle); } .f-busy { fill: var(--st-busy); } .f-mute { fill: var(--st-stopped); } .f-on { fill: var(--surface); }
+.s-wait { stroke: var(--st-waiting); } .s-busy { stroke: var(--st-busy); } .s-mute { stroke: var(--st-stopped); } .s-calm { stroke: color-mix(in srgb, var(--st-stopped) 55%, var(--surface)); } .s-on { stroke: var(--surface); }
 .lamp { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; background: var(--st-stopped); display: inline-block; }
 .lamp.busy, .lamp.starting { background: var(--st-busy); box-shadow: 0 0 0 3px var(--st-busy-weak); }
 .lamp.waiting { background: var(--st-waiting); box-shadow: 0 0 0 3px var(--st-waiting-weak); }
 .lamp.failed { background: var(--st-failed); box-shadow: 0 0 0 3px var(--st-failed-weak); }
 .lamp.idle { background: var(--st-idle); }
-.lamp.rest { background: conic-gradient(var(--st-busy) 0 50%, transparent 50% 100%); box-shadow: inset 0 0 0 2px var(--st-busy); }
 .lamp.off { background: transparent; border: 2px solid var(--st-stopped); }
-.unread .t { font-weight: 700; }
 
 /* разговор */
 .talk { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 1; position: relative; }
@@ -158,6 +151,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 /* телефон */
 .tabbar { display: none; }
 @media (max-width: 860px) {
+  :root { --ic: 15px; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .rail { display: none; }
   .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); }
@@ -210,8 +204,6 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .panes.solo .pane.list > .scroll > * { margin-inline: auto; }
 .panes.solo .pane.list > .pane-head { padding-inline: max(14px, calc((100% - 880px) / 2)); }
 
-/* время — в своём месте одной ширины: имя не прыгает, когда минуты стали часами */
-.row .ago { display: inline-block; min-width: 44px; text-align: right; }
 
 /* своё сообщение в очереди */
 .me.queued { background: none; border: 1px dashed var(--muted); color: var(--muted); }
@@ -251,9 +243,6 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .cards { grid-template-columns: minmax(0, 1fr) !important; }
 }
 
-/* знаки строки сессии: «?» — ждёт ответа, точка — есть новое */
-.qmark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 6px; border-radius: 50%; background: var(--st-waiting); color: var(--surface); font-size: 11px; font-weight: 700; vertical-align: -2px; }
-.newdot { flex: none; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--st-busy); vertical-align: 1px; }
 
 /* Порядок перетаскиванием: ручка и строка списка */
 .grip { flex: none; display: inline-flex; align-items: center; cursor: grab; color: var(--mantine-color-dimmed); touch-action: none; border-radius: 4px; padding: 2px; }

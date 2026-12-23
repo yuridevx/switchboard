@@ -6,15 +6,21 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { personWord, SessionLine, useCall } from "../common.tsx";
+import { ownerOf, personWord, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
+import { stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
-import { byUrgency, hostDown, keeperOn, machineOfCall, useFleet } from "../store/fleet.ts";
+import { nameOfRow } from "../lib/work.ts";
+import { byUrgency, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
+import { Row, saysOf, timeOf } from "./WorkRow.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
+
+/** Сессии машины — строками списка «Работы» без дерева. Карточки по наведению здесь нет: позывной и чья сессия стоят в строке. */
+const SHOWS = { doing: true, ticket: false, model: true, when: true, call: false }, still = () => {};
 
 export function Machine() {
   const { name = "" } = useParams();
@@ -61,9 +67,13 @@ export function Machine() {
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>
           </div>
           {m.online && !scripts && <HostNow machine={m.name} />}
-          {!scripts && <div className="card" style={{ padding: "14px 0 6px" }}>
+          {!scripts && <div className="card" style={{ gridColumn: "1 / -1", padding: "14px 0 6px" }}>
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
-            {here.map((s) => <SessionLine key={s.callsign} s={s} onPick={() => go(`/work/${s.callsign}`)} />)}
+            <div className="here">{here.map((s) => {
+              const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
+              return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
+                tag={[s.callsign, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
+            })}</div>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}
           <div className="card">
