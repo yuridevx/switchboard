@@ -111,7 +111,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     if (bound && stays && skipped.has(bound) && openTo(rungs, bound)) return { account: to, commit: () => decided(s, to, `${bound} отказал вызову: он ушёл на ${to}, место прежнее`, pick.candidates) };
     const was = seat?.account ? ladder.accounts.find((a) => a.name === seat.account) : undefined;
     const reason = wake ? "аккаунт открылся" : !seat?.account ? "новая сессия"
-      : !was?.channels[channelFor(s)] ? "прежний аккаунт выбыл"
+      : !was ? "прежний аккаунт выбыл" : !was.channels[channelFor(s)] ? "сменилась модель"
       : was.channels[channelFor(s)]?.mode === "off" ? "канал выключен"
       : !bound ? "аккаунт не подключён к проекту"
       : !stays ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : "лимит";

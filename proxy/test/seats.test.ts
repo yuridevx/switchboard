@@ -254,6 +254,18 @@ describe("рассадка", () => {
     expect([r.status, ((await r.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringContaining("у проекта site нет аккаунтов ChatGPT в его пулах")]);
   });
 
+  // чьё: проход глазами владельца 23 дек. — «История» флота звала выбывшим аккаунт, с которого сессию увела смена модели на другого провайдера
+  it("сессию перевели на модель другого провайдера — причина нового места «сменилась модель», а не «прежний аккаунт выбыл»", async () => {
+    const GPT = "chatgpt/a@fleet.test", { s, host, secret } = await model([rung(A), rung(GPT, {}, { kind: "chatgpt" })]);
+    expect(await call(s, secret)).toBe(A);
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { pair: { key: "chatgpt", model: "gpt-6.2-astra", protocol: "chatgpt" } })] });
+    const res = ask(s, secret, { body: JSON.stringify({ model: "gpt-6.2-astra", max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    await until(() => frames(host, "proxy.seat").length === 2, "второе место");
+    await reply(s, 1, 400, {}, '{"error":{"message":"хватит"}}');
+    await res;
+    expect(frames(host, "proxy.seat").map((f) => f.why)).toEqual(["новая сессия", "сменилась модель"]);
+  });
+
   // решение сессии дизайна 6 дек.: запись аккаунта переезжает на имя «вид/почта» (keys.set rename) — место сессии названо именем
   it("аккаунт переименован: место на прежнем имени не переносится — следующий вызов выбирает заново, причина — «прежний аккаунт выбыл»", async () => {
     const { s, host, secret } = await model([rung(A)]);
