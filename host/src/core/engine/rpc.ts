@@ -4,24 +4,27 @@
 import { randomUUID } from "node:crypto";
 import type { Hold } from "../holders.ts";
 import type { StartOpts, Step } from "./engine.ts";
+import type { EngineRecord } from "@sb/protocol";
 
 /** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента; who — имя программы для слов отказа.
  *  Строка вывода — кусок держателя с номером: разбор строки идёт сразу, в отводе, и шаги из её разбора несут её номер. */
 export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark">, on: {
-  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { id?: unknown; result?: any; error?: { message?: unknown } }): void;
+  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>;
+  /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (prompt — номер его запроса): путь один. late — ответ на запрос, который уже сменил другой. */
+  prompt?: string; done(result: any): void; fail(why: string): void; late?(result: any): void;
   /** Память движка на границе — полями шага; в ней есть части ответа, не ставшие записью, — undefined: это не граница. */
   edge(): Partial<Step> | undefined;
   /** идёт ли ход */
   busy(): boolean;
-  /** процесс вышел: последние шаги движка */
-  gone(): void;
+  /** процесс вышел: слова модели, ещё не ставшие записью. Ход, его конец и работы умершего процесса разбирает ядро */
+  words(): EngineRecord[];
 }) {
   /** шаги — очередью: ядро читает их по порядку */
   const queue: Step[] = [];
   /** кому сказать, что ядро разобрало всё отданное */
   const caught: Array<() => void> = [];
   let wake = () => {}, nudge = () => {};
-  let over = false, closing = false;
+  let over = false, closing = false, prompt = on.prompt;
   /** кусок вывода, который сейчас разбирается; 0 — шаг не из куска */
   let unit = 0;
   /** последний разобранный кусок и последний, названный ядру обработанным */
@@ -44,8 +47,15 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   /** Ход кончился или процесс вышел: ждать ответа человека некому. */
   const dropAsks = (): void => { for (const a of asking) a.abort(); asking.clear(); };
   // связь оборвалась, а процесс жив (lost): его ход и работы идут дальше — их конец узнает следующее подключение, как после смены Host
-  void hold.exited.then((x) => { if (!x.lost) on.gone(); dropAsks(); over = true; wake(); nudge(); });
-  /** ответ на запрос: обещанием — тому, кто ждёт вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска */
+  void hold.exited.then((x) => {
+    const records = x.lost ? [] : on.words();
+    if (records.length) emit({ records });
+    dropAsks();
+    over = true;
+    wake();
+    nudge();
+  });
+  /** ответ на запрос — тому, кто ждёт его вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска. Ответ на запрос хода здесь не ждут */
   const waits = new Map<string, { done(v: any): void; fail(e: Error): void; now?: true }>();
   // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
   // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
@@ -84,8 +94,9 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
         waits.delete(m.id);
         if (m.error) w.fail(new Error(String(m.error.message ?? `ошибка ${who}`)));
         else w.done(m.result);
-        // ответ на запрос прежнего Host: процесс пережил его подмену посреди хода
-      } else if (m.result || m.error) on.orphan(m);
+      } else if (m.id !== prompt) m.result && on.late?.(m.result);
+      else if (m.error) on.fail(String(m.error.message ?? `ошибка ${who}`));
+      else on.done(m.result);
     }
     unit = 0;
     read = seq;
@@ -96,7 +107,7 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   // процесса больше нет — ждать ответа некому. Запрос хода отказа не получает: умер процесс — оборванный ход ведёт ядро, жив, а потеряна связь —
   // ответ придёт следующему подключению
   void hold.exited.then((x) => { for (const w of waits.values()) if (!w.now) w.fail(new Error(x.lost ? `связь с процессом ${who} оборвалась` : `процесс ${who} вышел`)); waits.clear(); });
-  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
+  const ask = (method: string, params: unknown, w?: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; if (w) waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
   return {
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
      *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
@@ -109,8 +120,13 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
       }),
     /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт. Отдаёт номер запроса */
     now: (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => ask(method, params, { ...w, now: true }, input),
+    /** запрос хода: input — его сообщение */
+    turn: (method: string, params: unknown, input: string) => void (prompt = ask(method, params, undefined, input)),
+    prompt: () => prompt,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
-    emit, settle, dropAsks,
+    emit, settle,
+    /** Ход кончен: вопросы сняты, ответ на его запрос хода уже не касается, ждавшие узнают. */
+    turned: () => (dropAsks(), (prompt = undefined), nudge()),
     /** Ввод закрыт или процесс вышел: хода больше не начать. */
     ended: () => over || closing,
     close() {

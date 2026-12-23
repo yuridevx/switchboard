@@ -13,7 +13,7 @@ import { usePages } from "../lib/pages.ts";
 import { right, StackTable } from "../lib/StackTable.tsx";
 import { ago, byDay, day, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { TabsPage } from "./Fleet.tsx";
+import { TabsPage } from "../lib/TabsPage.tsx";
 
 /** Отказ словами: причина по-русски, код — мелко рядом. Строка report — ошибка, пойманная на месте. */
 const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : sayWord(r.word).toLowerCase());
