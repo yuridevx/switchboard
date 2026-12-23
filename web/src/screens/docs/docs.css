@@ -384,6 +384,7 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .tuse svg { vertical-align: -2px; margin-left: 4px; }
 .tuse .bad, .ustuck.bad { color: var(--st-failed); }
 .tuses { padding: 14px 20px 40px; }
+.uspan { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .tuses section { max-width: 980px; margin-bottom: 26px; }
 .tuses h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .tuses h3 span { color: var(--muted); font-weight: 400; }

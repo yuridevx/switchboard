@@ -32,9 +32,6 @@ export function UseLine({ id }: { id: string }) {
   );
 }
 
-/** За сколько дней счёт — в шапке обзора: в первые дни «никто» значит немногое. */
-export const UsePeriod = () => { const of = useCall(useGet, {}).data?.of; return of ? <> · за {daysWord(of)}</> : null; };
-
 const GROUPS = [["stuck", "Спотыкаются", "Спотыкаетесь"], ["none", "Никто", "Вы — ни разу"], ["ok", "Пользуются", "Пользуетесь"], ["keep", "Держим, хоть и редко", "Держим, хоть и редко"]] as const;
 /** Тег записи: человек решил беречь фичу, даже если ею не пользуются. */
 const KEEP = "держим";
@@ -52,6 +49,8 @@ export function UsePage() {
   const people = [...total.keys()].sort((a, b) => total.get(b)! - total.get(a)!);
   return (
     <div className="scroll tuses" style={{ "--people": people.length } as CSSProperties}>
+      {/* в первые дни «никто» значит немногое: за сколько счёт — раньше всего остального */}
+      <p className="uspan">за {daysWord(of)}</p>
       {GROUPS.map(([group, word, own]) => {
         const list = rows.filter((r) => r.group === group).sort((a, b) => (group === "stuck" ? b.stuck - a.stuck : b.days - a.days)), among = list.filter((r) => r.here).map((r) => r.page);
         if (!list.length) return null;
