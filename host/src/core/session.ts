@@ -1077,13 +1077,14 @@ export class Session {
    *  процесса, оно бы пропало. Отдаётся то, что ещё у ядра; «после хода» — только свободному процессу: до того оно ждёт в базе.
    *  Пока идёт откат (прерывание хода и возврат файлов), ввод не отдаётся: пришедшее сообщение начало бы ход поверх возврата.
    *  Вложение само не отдаётся: оно уходит с ближайшим сообщением — репликой, не командой харнесу и не пустым вводом, — перед его словами.
-   *  Одно оно идёт только посреди хода и только харнесу, который берёт ввод на границе шага: свободную сессию вложение не будит. */
+   *  Одно оно идёт только посреди хода и только харнесу, который берёт ввод на границе шага: свободную сессию вложение не будит. Приказ Host —
+   *  сжать, очистить — не ход: пока он идёт, вложение ждёт здесь. */
   private async *stream(run: Run): AsyncGenerator<Input> {
     while (this.run === run && steady(run)) {
       const free = run.phase === "ready" ? this.available() : [];
       // вид разговора — последним из вложений, прямо перед словами сообщения
       const quiet = free.filter(([, w]) => w.opts?.attach).sort(([, a], [, b]) => Number(a.opts!.attach === HISTORY) - Number(b.opts!.attach === HISTORY));
-      const next = free.find(([, w]) => !w.opts?.attach) ?? (this.engine.steps && isBusy(this.state) ? quiet[0] : undefined);
+      const next = free.find(([, w]) => !w.opts?.attach) ?? (this.engine.steps && isBusy(this.state) && !this.rec.ordered ? quiet[0] : undefined);
       if (!next) {
         await new Promise<void>((r) => (this.wake = r));
         continue;

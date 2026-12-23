@@ -485,7 +485,8 @@ export function codexEngine(a: CodexOpts): Engine {
       async function give(m: Input): Promise<void> {
         const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
         // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
-        if (m.attach && !busy) return void (pending.push(...words), conn.emit({ taken: [m.id] }));
+        const aside = () => (pending.push(...words), conn.emit({ taken: [m.id] }));
+        if (m.attach && !busy) return aside();
         const input = m.attach ? words : [...pending.splice(0), ...words];
         // пустой ввод — не ход
         if (!input.length) return conn.emit({ taken: [m.id] });
@@ -499,6 +500,8 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
           if (!(await conn.until(() => !busy))) return;
+          // ход успел кончиться, а вложения не взял
+          if (m.attach) return aside();
         }
         busy = true;
         head = m.id;
