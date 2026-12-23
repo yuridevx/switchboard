@@ -30,7 +30,6 @@ import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
 import * as cloud from "./cloud.mjs";
-import * as workshop from "./workshop.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const command = process.argv.slice(2);
@@ -193,7 +192,7 @@ async function up() {
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
   // в том же репозитории — определения мастерских проектов коробки, каждое в своей папке
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
-  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
+  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }) });
   // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
   await call("github.setup", { code: "box" }, admin);
   await call("repos.set", { repos: [github.REPO] }, admin);
@@ -234,12 +233,11 @@ async function up() {
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
-  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
   // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
   await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
-  for (const project of [docs.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  for (const project of [docs.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
   // первое число машины заводит сверку картины на часах флота. Свой Host шлёт его через минуту после старта, и проверка «часы флота» ждала
   // обе минуты; коробка шлёт первое сама — пропуском машины и по договору, — а минуту сверки часы отсчитывают настоящую
   await call("obs.metrics", obsMetrics.input.parse({ at: Date.now(), sessions: {}, queue: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0, retries: 0 }, crashes: 0, resumes: 0 }), fs.readFileSync(path.join(state, MACHINES[0], "machine.key"), "utf8").trim());
