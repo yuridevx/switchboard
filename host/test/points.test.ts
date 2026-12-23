@@ -116,8 +116,8 @@ describe("точки ядра: ядро сводит точки модулей",
     st = await stand({ modules: [{ name: "quiet", compose: () => ({}) }] });
     const { proc, q } = await st.open("site");
     // свой хук движка — «после сжатия»: им он берёт сводку сжатия; точек модулей за ним нет
-    expect(Object.keys(hooksOf(q))).toEqual(["PostCompact"]);
-    expect(proc.hookEvents).toEqual(["PostCompact"]);
+    expect(Object.keys(hooksOf(q))).toEqual(["PreCompact", "PostCompact"]);
+    expect(proc.hookEvents).toEqual(["PreCompact", "PostCompact"]);
     await st.stop();
     st = await stand({ modules: [{ name: "sly", compose: () => ({ hooks: { Stop: [{ hooks: [async () => ({})] }] } }) }] });
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } })).toMatchObject({ ok: false, error: "open_failed", why: "sly: опция hooks — её держит ядро" });
