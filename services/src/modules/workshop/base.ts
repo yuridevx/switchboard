@@ -41,6 +41,9 @@ const SCHEMA = [
   // поручение: asker — номер поручившей сессии; passes — сколько было передач; told — держателю сказано, что ход кончается без решения. Тикет ушёл
   // на доску или закрыт — строки нет, он обычный
   "CREATE TABLE IF NOT EXISTS errands (n INTEGER PRIMARY KEY, asker TEXT NOT NULL, passes INTEGER NOT NULL, told INTEGER NOT NULL)",
+  // кто спросил человека: asker — номер сессии, которая положила тикет на его доску. Унесли с доски или закрыли — строки нет; взяли и вернули —
+  // вопрос прежний
+  "CREATE TABLE IF NOT EXISTS questions (n INTEGER PRIMARY KEY, asker TEXT NOT NULL)",
   // что уже сказано побудкой: who — роль (новое на её досках) или позывной работника (строки его тикетов); line и ticket — номер последней
   // строки хронологии и последнего тикета, вошедших в сводку
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
@@ -152,8 +155,9 @@ export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4, passe
 export type Line = { text: string; sys: number; by?: string };
 /** Правка тикета: что меняется, строки хронологии, записи той же пачкой (also — с условием «правка прошла») и условие на другой тикет
  *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так.
+ *  asker — кто этой правкой спросил человека; тикет унесён с доски или закрыт — спросившей нет.
  *  errand — запись поручения, null — тикет стал обычным; ушёл из рук на доску или закрыт — записи нет и так. kind, text, data — её строка в истории флота; text не назван — слова её строк. */
-export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; errand?: Errand | null; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
+export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; errand?: Errand | null; asker?: string; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
 /** Записи о тикете, которого называет условие which: строка хронологии; срок — новый заменяет прежний, null — снять; поручение — так же. Одни у
  *  нового тикета и у правки прочитанного. */
 export const lineOp = (l: Line, by: string, now: number, [which, ...params]: Op): Op =>
@@ -161,6 +165,9 @@ export const lineOp = (l: Line, by: string, now: number, [which, ...params]: Op)
 export const termOp = (term: WsTerm | null, [which, ...params]: Op): Op => (term
   ? [`INSERT INTO terms (n, at, text) SELECT n, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET at = excluded.at, text = excluded.text`, term.at, term.or, ...params]
   : [`DELETE FROM terms WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
+export const askerOp = (asker: string | null, [which, ...params]: Op): Op => (asker
+  ? [`INSERT INTO questions (n, asker) SELECT n, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker`, asker, ...params]
+  : [`DELETE FROM questions WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
 export const errandOp = (e: Errand | null, [which, ...params]: Op): Op => (e
   ? [`INSERT INTO errands (n, asker, passes, told) SELECT n, ?, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker, passes = excluded.passes, told = excluded.told`, e.asker, e.passes, e.told ? 1 : 0, ...params]
   : [`DELETE FROM errands WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
@@ -174,6 +181,7 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
     ...(e.also?.(passed) ?? []),
     ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? [termOp(e.term ?? null, it)] : []),
     ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(e.errand ?? null, it)] : []),
+    ...(e.asker !== undefined || e.set?.board || e.set?.state === "closed" ? [askerOp(e.asker ?? null, it)] : []),
     ...lines.map((l) => lineOp(l, e.by, now, it)),
   ]);
   if (!done!.length) return false;
@@ -214,16 +222,19 @@ export const history = (p: Place, l: { msg: string; kind: string; who: string; t
 /** Строка о взятии тикета — условием запроса: по ней сводка отличает строки нынешней свободы тикета от прежних. */
 export const tookLine = (sys: string) => `${sys} IN (${LINE.took}, ${LINE.tookWhy})`;
 
-/** Свободный тикет доски человека, о котором спросила сессия: со сроком — вопрос (дело идёт по рекомендации, человек может возразить до часа),
- *  без срока — проверка, которую он сам попросил показать. Тикет человека и службы — его дело, взятый — дело держателя: не вопрос.
- *  Держатель взятого ушёл — тикет, который завела сессия, читается проверкой намеренно: дело не доделано, ссылающиеся его и ждут. */
-export const asking = (def: WorkshopDef, t: Pick<Stored, "board" | "state" | "by">, term: boolean): "question" | "check" | null =>
-  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" || kindOf(t.by) !== "session" ? null : term ? "question" : "check";
+/** Свободный тикет доски человека, который положила туда сессия (asker), кто бы его ни завёл: со сроком — вопрос (дело идёт по рекомендации,
+ *  человек может возразить до часа), без срока — проверка, которую он сам попросил показать. Сессия не спрашивала — это его дело, взятый — дело
+ *  держателя: не вопрос. Держатель взятого вопроса ушёл — тикет читается проверкой намеренно: дело не доделано, ссылающиеся его и ждут. */
+export const asking = (def: WorkshopDef, t: Pick<Stored, "board" | "state">, q: { asker?: string | null; term?: unknown }): "question" | "check" | null =>
+  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" || !q.asker ? null : q.term ? "question" : "check";
+/** Кто спросил человека этим тикетом и до какого часа. */
+export const questionOf = async (d: Db, n: number): Promise<{ asker?: string; term?: number }> =>
+  (await d.first<{ asker: string; term: number }>("SELECT q.asker, x.at AS term FROM questions q LEFT JOIN terms x ON x.n = q.n WHERE q.n = ?", n)) ?? {};
 /** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
  *  и проверки, которую человек просил показать. */
 export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {
-  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "by" | "links"> & { term: number }>("SELECT t.n, t.board, t.state, t.by, t.links, x.n IS NOT NULL AS term FROM tickets t LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
-  return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, !!t.term) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
+  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "links"> & { asker: string | null; term: number | null }>("SELECT t.n, t.board, t.state, t.links, q.asker, x.at AS term FROM tickets t LEFT JOIN questions q ON q.n = t.n LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
+  return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, t) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
 }
 
 /** Ожидания тикета: открытые ссылки и срок. */
