@@ -83,8 +83,7 @@ export const HARNESS = {
     read: (path) => tool("read_file", { Path: path }),
     search: (query) => tool("search_web", { query }),
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
-    // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
-    asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    asks: (path, content) => HARNESS.agy.write(path, content),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
   },

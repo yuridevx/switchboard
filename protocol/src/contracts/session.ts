@@ -105,6 +105,12 @@ export const Ask = z.object({
   seen: z.array(z.string()).optional(),
 });
 export type Ask = z.infer<typeof Ask>;
+/** Действия, которые вопрос о разрешении или плане предлагает человеку, — кнопки по ним рисует любая страница. «Разрешать всегда» стоит,
+ *  только когда его назвали варианты вопроса: иначе запоминать нечего, и следующий такой же вызов спросит снова. */
+export const askActions = (ask: Pick<Ask, "kind" | "options">): AskAction[] => {
+  const always = ACTION_WORD[ask.kind === "plan" ? "plan" : "permission"].allow_always;
+  return ASK_ACTIONS.filter((a) => a !== "allow_always" || ask.options?.some((o) => o.label === always));
+};
 
 /** Фраза сессии о своём деле: что делает и чего ждёт; at — когда записана, мс. */
 export const SessionNow = z.object({ text: z.string(), at: z.number() });

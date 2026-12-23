@@ -719,7 +719,9 @@ export function agyEngine(a: AgyOpts): Engine {
             const c = call();
             if (c.tool === NO_TIMER) return { decision: "deny", reason: NO_TIMER_WHY };
             const why = await p.before?.(c);
-            return why ? { decision: "deny", reason: why } : { decision: "allow" };
+            if (why) return { decision: "deny", reason: why };
+            // о правке файла agy в режиме «спрашивать» не спрашивает сам — спросить велит этот ответ; о командах спрашивает его режим
+            return { decision: mode === "ask" && c.kind === "edit" ? "force_ask" : "allow" };
           }
           if (name === "Stop") {
             const words = await p.end?.();

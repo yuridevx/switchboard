@@ -246,6 +246,8 @@ describe("«Идут сейчас»: время и вид", () => {
     const p = { id: "p", kind: "permission", text: "rm -rf dist", at: 0 } as never;
     expect(askedOf(p, { action: "allow_always" })[0]).toMatchObject({ chosen: ["Разрешать всегда"], options: ["Разрешить", "Разрешать всегда", "Отклонить"] });
     expect(askedOf(p, { action: "deny", message: "не трогай" })[0].chosen).toEqual(["Отклонить: не трогай"]);
+    // чего вопрос не предлагал, того и на карточке нет
+    expect(askedOf(p, { action: "allow" })[0].options).toEqual(["Разрешить", "Отклонить"]);
   });
 });
 });

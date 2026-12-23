@@ -5,6 +5,7 @@ import { Button, Group, Loader, SegmentedControl, Stack, Table, Text } from "@ma
 import { useState } from "react";
 import { Failed, personWord, useCall, useWide } from "../common.tsx";
 import { useModelWord } from "../lib/ModelPicker.tsx";
+import { Unsent } from "../lib/Unsent.tsx";
 import { day, kilo, num, usd } from "../lib/time.ts";
 import { right, StackTable } from "../lib/StackTable.tsx";
 
@@ -60,6 +61,7 @@ export function Spend() {
           </div>
         ) : daily.error ? <Failed error={daily.error} retry={daily.refetch} /> : !daily.data ? <Loader size="sm" /> : (
           <Stack gap="lg">
+            <Unsent />
             <Group gap="xl">
               {priced && <div><Text size="xl" fw={700}>{usd(total.cost)}</Text><Text size="sm" className="muted">расход</Text></div>}
               <div><Text size="xl" fw={700}>{num(total.calls)}</Text><Text size="sm" className="muted">вызовов модели</Text></div>

@@ -3,7 +3,7 @@ import {
   type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -106,6 +106,7 @@ export function createMock(o: MockOptions = {}) {
   /* ===== Сессии ===== */
   const M = "claude-fable-5-2";
   // вопрос адресован тому, кто дал задачу; видели его те, кто смотрел сессию
+  const buttons = (kind: "permission" | "plan") => Object.values(ACTION_WORD[kind]).map((label) => ({ label }));
   const ask = (a: Omit<Ask, "id" | "at">, minAgo: number): Ask => ({ id: uid("q"), at: T - minAgo * MIN, to: ME, seen: [MY_ADDR, "phone" + ME], ...a });
   // context — доля занятого контекста: в строку идёт числом токенов по последнему ответу модели; кэш у строки по умолчанию холодный
   /** окно модели сессии по каталогу её провайдера: встаёт, когда каталоги мока собраны */
@@ -150,7 +151,7 @@ export function createMock(o: MockOptions = {}) {
     ] } }, 5) }));
   // «активно всё»: идёт ход с тремя субагентами и фоновой командой, и тут же ждёт разрешения
   add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71,
-    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Команда: grep -rn *", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Команда: grep -rn *", blocked: "/etc/services.d", notes: "Папка вне проекта", options: buttons("permission") }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "grok-4.5", result: "Сверил: 260 адресов, расхождение одно — поправил." });
   // сломанный провайдер — полоса отказа наверху; показу большого проекта она мешает
@@ -158,9 +159,9 @@ export function createMock(o: MockOptions = {}) {
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
   add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN,
-    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Команда: rm -rf dist *", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 3) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Команда: rm -rf dist *", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: buttons("permission") }, 3) }));
   add(row("api@server", "waiting", "infra", { title: "Предел запросов на входе", mode: "plan", last: T - 22 * MIN,
-    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 22) }));
+    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: buttons("plan") }, 22) }));
   add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
   add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
   add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));

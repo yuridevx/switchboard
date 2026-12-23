@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
+import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, modelName, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -498,7 +498,10 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const sid = s.rec.sessionId;
     gistEnds(await asksGist(GEMINI), "СУТЬ");
     await until(() => st!.journal().some((l) => l.msg === "undone") && s.state === "idle", "возврат на прежнюю модель");
-    expect(String(st!.journal().find((l) => l.msg === "undone")!.why)).toMatch(why);
+    // строку человек видит в ленте: чего не вышло и на чём сессия осталась — первыми словами, причина — за ними
+    const said = String(st!.journal().find((l) => l.msg === "undone")!.why);
+    expect(said).toMatch(why);
+    expect(said).toContain(`Смена модели на ${GEMINI.model} не вышла, сессия осталась на ${modelName(CLAUDE.model)}. Причина: `);
     expect([s.rec.sessionId, st!.holders.agys.has(CS)]).toEqual([sid, false]);
     expect(s.rec.spec).toMatchObject(CLAUDE);
     expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: sid });

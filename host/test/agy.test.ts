@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort, type TalkRecord, transcript as viewOf } from "@sb/protocol";
+import { ANTIGRAVITY, openPort, type Mode, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -238,7 +238,7 @@ describe("движок agy", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", title: "Команда", text: "cd x\nrm -rf x" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "Команда", text: "cd x\nrm -rf x", options: [{ label: "Разрешить" }, { label: "Отклонить" }] });
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };
@@ -938,10 +938,11 @@ describe("запись результата инструмента: движок
 
 /** Флот с модулем-пробой точек и открытая сессия на ключе gemini; hook — событие agy тем путём, каким его шлёт настоящая хук-команда:
  *  POST в дверь событий движка agy, разговор — номер, который выдал agy. */
-async function pointed(says: Says, ...more: Module[]) {
+const pointed = (says: Says, ...more: Module[]) => hooked(says, {}, ...more);
+async function hooked(says: Says, spec: { mode?: Mode }, ...more: Module[]) {
   const p = probe("probe", says);
   await fleet(p.module, ...more);
-  const { s } = await st!.open("site", GEMINI);
+  const { s } = await st!.open("site", { ...GEMINI, ...spec });
   const agy = st!.agy(CS);
   await agy.settle();
   await until(() => s.rec.sessionId === agy.sid, "номер разговора agy у сессии");
@@ -1257,6 +1258,23 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
     await hook({ hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls -la" } } });
     expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
+  });
+
+  // чьё: дизайн «Паритет харнесов», «Одно действие — три харнеса»: вопрос человеку о правке; факт — проба 23 дек., agy 1.6.1: сам он в режиме default
+  // спрашивает только о командах, а по ответу хука force_ask шлёт о правке тот же session/request_permission
+  it("режим «спрашивать»: о правке файла agy велят спросить, о команде — нет, её спрашивает он сам; запрет модуля сильнее; «правки» на ходу — вопросов о правке нет, назад — снова есть", async () => {
+    let why: string | undefined = "нельзя";
+    const { hook } = await hooked({ before: () => why }, { mode: "ask" });
+    const edit = (name = "write_file") => hook({ hookEventName: "PreToolUse", toolCall: { ...writeCall, name } });
+    const mode = async (to: string) => expect(await st!.request("session.update", { to: CS, patch: { mode: to } }, PULT)).toMatchObject({ ok: true, result: { now: ["mode"], later: [] } });
+    expect(await edit()).toEqual({ decision: "deny", reason: "нельзя" });
+    why = undefined;
+    expect([await edit(), await edit("edit_file")]).toEqual([{ decision: "force_ask" }, { decision: "force_ask" }]);
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } })).toEqual({ decision: "allow" });
+    await mode("edits");
+    expect(await edit()).toEqual({ decision: "allow" });
+    await mode("ask");
+    expect(await edit()).toEqual({ decision: "force_ask" });
   });
 
   // чьё: факт прода 21 дек. — фоновая команда agy держит ход ACP до своего конца, сообщения ждут; проба 21 дек. (agy 1.6.1) — новый
