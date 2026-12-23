@@ -1,16 +1,14 @@
 /* «Работа»: дерево сессий. Один шаг уровня — 18; ветвь идёт по оси шеврона верхней и уголком входит в строку под ней: видно, чья она */
 .proj > .grp { position: sticky; top: 0; z-index: 5; background: var(--surface); }
 .pane.list .dragbox .grp .n { margin-left: 5px; }
-.row > .t { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.row > .t > .n { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-2); font-size: 11px; line-height: 16px; font-weight: 500; text-align: center; font-variant-numeric: tabular-nums; }
-.row.sel > .t > .n, .row:hover > .t > .n { background: var(--surface); }
-.over > .row > .t { font-weight: 600; }
-.row > .t > .n { margin-top: -1px; }
+.row.folder > .t { display: flex; align-items: center; gap: 6px; }
+.row .n { flex: none; color: var(--muted); min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-2); font-size: 11px; line-height: 16px; font-weight: 500; text-align: center; font-variant-numeric: tabular-nums; }
+.row.sel :is(.n, .tag), .row:hover :is(.n, .tag) { background: var(--surface); }
 .rowwrap { scroll-margin-top: 40px; }
 .branch { position: relative; }
 .kids > .branch::before { content: ""; position: absolute; z-index: 1; left: var(--x); top: 0; bottom: 0; border-left: 1px solid var(--line); pointer-events: none; }
-.kids > .branch:last-child::before { bottom: auto; height: 17px; width: 7px; border-bottom: 1px solid var(--line); border-bottom-left-radius: 6px; }
-.kids > .branch:not(:last-child)::after { content: ""; position: absolute; z-index: 1; left: var(--x); top: 16px; width: 7px; border-top: 1px solid var(--line); pointer-events: none; }
+.kids > .branch:last-child::before { bottom: auto; height: 16px; width: 7px; border-bottom: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.kids > .branch:not(:last-child)::after { content: ""; position: absolute; z-index: 1; left: var(--x); top: 15px; width: 7px; border-top: 1px solid var(--line); pointer-events: none; }
 /* навели на верхнюю — видна вся её ветка */
 .branch:has(> .over:hover) > .kids .branch::before, .branch:has(> .over:hover) > .kids .branch::after { border-color: var(--st-busy); }
 .branch:has(> .over:hover) > .kids { background: color-mix(in srgb, var(--st-busy) 4%, transparent); }

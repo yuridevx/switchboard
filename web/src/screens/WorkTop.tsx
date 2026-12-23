@@ -25,7 +25,7 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
 export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
 
 /** Что показывает список: части строки и шапки проекта. Помнит устройство; о новой части записи нет — она встаёт по умолчанию. */
-const VIEW = { ...ROW_PARTS, ticket: true, asks: true, count: false, map: false };
+const VIEW = { ...ROW_PARTS, call: false, ticket: true, asks: true, count: false, map: false };
 export function useView(): [typeof VIEW, (v: typeof VIEW) => void] {
   const [kept, save] = useLocal<Partial<typeof VIEW>>("work.row", VIEW);
   return [useMemo(() => ({ ...VIEW, ...kept }), [kept]), save];

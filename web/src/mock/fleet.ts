@@ -1219,6 +1219,15 @@ export function createMock(o: MockOptions = {}) {
     },
   };
 
+  // настоящий список для снимка у себя: данные кладёт сценарий, в коде их нет
+  const real = (globalThis as unknown as { __sbReal?: { projects: Project[]; sessions: Array<{ callsign: string; state: SessionRow["state"]; project?: string; title?: string; model?: string; key?: string; last: number; now?: { text: string; at: number }; over?: string }> } }).__sbReal;
+  if (real) {
+    for (const c of Object.keys(sessions)) delete sessions[c];
+    projects.splice(0, projects.length, ...real.projects);
+    for (const { over: _over, model, key, ...r } of real.sessions) { const s = add(row(r.callsign, r.state, r.project, { ...r, model } as Partial<SessionRow>)); if (key) s.spec.key = key; }
+    for (const { callsign, over } of real.sessions) if (over && sessions[over]) sessions[callsign]!.spec.under = sessions[over]!.serial;
+  }
+
   return {
     transport,
     /** байты по ссылке загрузки: содержимое встаёт в хранилище мока */

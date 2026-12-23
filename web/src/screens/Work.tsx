@@ -3,21 +3,21 @@ import { asks, found, isUp, machineOf, peopleList, projectRemove, projectSet, se
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
-import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconFolder, IconFolderOpen, IconFolderPlus, IconMessagePlus, IconGripVertical, IconPencil, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconChevronRight, IconCornerDownRight, IconDots, IconFilter, IconFolder, IconFolderOpen, IconFolderPlus, IconMessagePlus, IconGripVertical, IconPencil, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
 import { memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
-import { confirmDanger, heldMark, Mark, personWord, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, heldMark, Mark, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
-import { atBefore, atOf, BUILTIN, type Filter, groupsOf, isShut, matches, type Node, NO_PROJECT, rowsOf, seenOf, STATE_GROUPS, toggled, treeOf, whyMine } from "../lib/work.ts";
-import { Conversation, nameOfRow, Place, putAt } from "../session/index.ts";
-import { isMine, useFleet } from "../store/fleet.ts";
+import { atBefore, atOf, BUILTIN, type Filter, groupsOf, isShut, labelsOf, matches, nameOfRow, type Node, NO_PROJECT, rowsOf, seenOf, STATE_GROUPS, toggled, treeOf, whyMine } from "../lib/work.ts";
+import { Conversation, Place, putAt } from "../session/index.ts";
+import { useFleet } from "../store/fleet.ts";
 import { Asks, deedOf, Held, humanOf, Sum, useBoards, useView } from "./WorkTop.tsx";
 
 /** Проект списка со своим деревом. */
@@ -72,8 +72,10 @@ export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], 
 }
 
 /** Ширина списка «Работы»: ни список, ни разговор не схлопываются. */
-export const LIST_W = 280, LIST_MIN = 220, TALK_MIN = 420;
+export const LIST_W = 340, LIST_MIN = 220, TALK_MIN = 420;
 
+/** Фраза «сейчас» старше последней работы на час — рядом встаёт её возраст: она могла устареть. */
+const STALE = 3_600_000;
 /** Кто под свёрнутым — проектом или сессией: сколько упало, ждёт ответа и работает. */
 function Tally({ of }: { of: SessionRow[] }) {
   const n = { failed: 0, waiting: 0, busy: 0 };
@@ -85,7 +87,8 @@ function Tally({ of }: { of: SessionRow[] }) {
 type On = { open: (c: string) => void; /** место: выше, ниже, под кем */ shift: (c: string, d: -1 | 1) => void; place: (c: string) => void; root: (c: string) => void; name: (c: string) => void; drop: (c: string) => void; fold: (id: string, self?: boolean) => void; grab: (c: string, e: PointerEvent) => void; go: (to: string) => void; order: () => void; rename: (id: string, name: string) => void; /** новая папка — под сессией или в корне проекта */ folder: (project: string, top?: string) => void };
 type LineProps = {
   s: SessionRow; group: string; depth: number; on: On; parts: RowParts; selected: boolean; dragging: boolean; /** на неё кладут */ target: boolean; /** строку можно взять и перенести */ free: boolean;
-  /** слова строки: дело и его возраст, как давно, почему в «Моих», чья */ deed?: string; aged?: string; when: string; why: string; owner?: string;
+  /** имя в строке; тёзок различает имя сессии */ label: string; tag?: string;
+  /** слова строки: дело и его возраст, как давно, почему в «Моих», чья */ deed?: string; aged?: string; when: string; why: string;
   /** все, кто под ней */ all?: SessionRow[]; shut: boolean; /** тикеты в руках: они стоят */ stuck?: WsRow[]; /** остальные */ holds?: WsRow[]; me: string;
   /** мышь: ручка и меню строки по наведению; на телефоне место — в меню разговора */ acts: boolean;
 };
@@ -125,7 +128,7 @@ const Grp = memo(function Grp({ id, word, rows, me, shut, on, asks, menu }: { id
   );
 }, alike);
 /** Строка списка. Кадр об одной сессии рисует заново одну её: у остальных слова те же. Под сессией стоят другие — у строки шеврон и их счёт. */
-const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, target, free, deed, aged, when, why, owner, all, shut, stuck, holds, me, acts }: LineProps) {
+const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, target, free, label, tag, deed, aged, when, why, all, shut, stuck, holds, me, acts }: LineProps) {
   const c = s.callsign, off = all && !isUp(s.state) && s.state !== "failed", F = shut ? IconFolder : IconFolderOpen;
   return (
     <div className={`rowwrap${all ? " over" : ""}${dragging ? " dragging" : ""}${target ? " target" : ""}`} data-drag-id={c} data-drag-group={group} data-depth={d} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
@@ -134,26 +137,26 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
           {shut ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
         </button>
       )}
-      <SessionLine s={s} depth={d} deed={deed} aged={aged} when={when} count={all?.length} glyph={off ? <F size={14} className="fold" role="img" aria-label="папка" /> : undefined} parts={parts} why={why} selected={selected} onPick={() => on.open(c)}
+      <SessionLine s={s} label={label} tag={tag} depth={d} deed={deed} aged={aged} when={when} count={all?.length} glyph={off ? <F size={14} className="fold" role="img" aria-label="папка" /> : undefined} parts={parts} why={why} selected={selected} onPick={() => on.open(c)}
         lamps={<>{shut && all && <><Tally of={all} /><Mark mark={heldMark(all, me)} /></>}<Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>}
         pin={acts && <span className="rowacts">
-          <span className="rowgrip" title="Перетащите: на строку — под неё, между строк — рядом"><IconGripVertical size={14} /></span>
-          <Menu withinPortal position="bottom-end">
-            <Menu.Target><ActionIcon size="xs" variant="subtle" aria-label={`Место и действия: ${s.title ?? c}`} onClick={(e) => e.stopPropagation()}><IconDots size={14} /></ActionIcon></Menu.Target>
+          {/* одна кнопка вместо модели и времени: потянуть — перенести, нажать — меню */}
+          <Menu withinPortal position="bottom-end" offset={4} width={232}>
+            <Menu.Target><button type="button" className="handle" data-grab title={"Потянуть — перенести\nНажать — меню"} aria-label={`Место и действия: ${s.title ?? c}`} onClick={(e) => e.stopPropagation()}><IconGripVertical size={16} stroke={2} /></button></Menu.Target>
             <Menu.Dropdown onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-              <Menu.Item leftSection={<IconMessagePlus size={14} />} onClick={() => on.go(newPath({ project: s.spec.project, under: c }))}>Новая сессия под ней</Menu.Item>
-              <Menu.Item leftSection={<IconFolderPlus size={14} />} onClick={() => on.folder(s.spec.project ?? "", c)}>Новая папка под ней…</Menu.Item>
+              <Menu.Item leftSection={<IconCornerDownRight size={15} />} onClick={() => on.place(c)}>Поставить под…</Menu.Item>
+              <Menu.Item leftSection={<IconArrowUp size={15} />} onClick={() => on.shift(c, -1)}>Выше</Menu.Item>
+              <Menu.Item leftSection={<IconArrowDown size={15} />} onClick={() => on.shift(c, 1)}>Ниже</Menu.Item>
+              {s.spec.under && <Menu.Item leftSection={<IconArrowBarToLeft size={15} />} onClick={() => on.root(c)}>В корень проекта</Menu.Item>}
               <Menu.Divider />
-              <Menu.Item onClick={() => on.place(c)}>Поставить под…</Menu.Item>
-              <Menu.Item onClick={() => on.shift(c, -1)}>Выше</Menu.Item>
-              <Menu.Item onClick={() => on.shift(c, 1)}>Ниже</Menu.Item>
-              {s.spec.under && <Menu.Item onClick={() => on.root(c)}>В корень проекта</Menu.Item>}
+              <Menu.Item leftSection={<IconMessagePlus size={15} />} onClick={() => on.go(newPath({ project: s.spec.project, under: c }))}>Новая сессия под ней</Menu.Item>
+              <Menu.Item leftSection={<IconFolderPlus size={15} />} onClick={() => on.folder(s.spec.project ?? "", c)}>Новая папка под ней…</Menu.Item>
               <Menu.Divider />
-              <Menu.Item onClick={() => on.name(c)}>Переименовать…</Menu.Item>
-              {off && <Menu.Item color="red" onClick={() => on.drop(c)}>Убрать папку</Menu.Item>}
+              <Menu.Item leftSection={<IconPencil size={15} />} onClick={() => on.name(c)}>Переименовать…</Menu.Item>
+              {off && <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={() => on.drop(c)}>Убрать папку</Menu.Item>}
             </Menu.Dropdown>
           </Menu>
-        </span>} sub={owner && <> <span className="chip">{owner}</span></>} />
+        </span>} />
     </div>
   );
 }, alike);
@@ -229,6 +232,7 @@ export function Work() {
   // найденное идёт одним списком: без проектов и отступов
   const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, nodes: rows.map((s) => ({ s, kids: [], all: [], shut: false })) }]
     : groups.map((g) => { const shut = isShut(closed, g.project); return { id: g.project, name: g.name, rows: g.rows, shut, nodes: shut ? [] : treeOf(g.rows, closed) }; })), [groups, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const labels = useMemo(() => { const up = new Map(all.map((s) => [s.serial, s])); return new Map(groupsOf(all, [], {}).flatMap((g) => [...labelsOf(g.rows, (s) => (s.spec.under ? up.get(s.spec.under) : undefined))])); }, [all]);
   const flat = blocks.flatMap((b) => seenOf(b.nodes, callsign)).map((s) => s.callsign);
   const held = callsign && flat.includes(callsign) ? callsign : undefined;
   const open = (c: string) => void go(`/work/${c}`);
@@ -327,8 +331,8 @@ export function Work() {
 
   const line = (group: string, s: SessionRow, depth: number, n?: Node) => {
     const c = s.callsign, mine = view.ticket ? hands.get(c) : undefined, deed = deedOf(s, me);
-    return <Line s={s} group={group} depth={depth} on={on} parts={view} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked} me={me} all={n?.all.length ? n.all : undefined} shut={!!n?.shut}
-      deed={deed.text} aged={deed.at ? ago(deed.at) : undefined} when={ago(s.last ?? s.since)} why={whyMine(picture, s)} owner={isMine(picture, s) ? undefined : personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}
+    return <Line s={s} group={group} depth={depth} on={on} parts={view} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked} me={me} label={labels.get(c)?.label ?? nameOfRow(s)} tag={labels.get(c)?.tag} all={n?.all.length ? n.all : undefined} shut={!!n?.shut}
+      deed={deed.text} aged={deed.at && (s.last ?? s.since) - deed.at > STALE ? ago(deed.at) : undefined} when={ago(s.last ?? s.since)} why={whyMine(picture, s)}
       stuck={mine?.stuck} holds={mine?.holds} acts={wide && !asked} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутым — только открытая сейчас сессия. */

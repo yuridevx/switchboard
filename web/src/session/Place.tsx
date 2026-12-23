@@ -4,7 +4,7 @@ import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { act } from "../api.ts";
-import { aboveOf } from "../lib/work.ts";
+import { aboveOf, nameOfRow } from "../lib/work.ts";
 import { Page } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 
@@ -18,7 +18,6 @@ export async function putAt(s: SessionRow, spot: Spot, words: string): Promise<v
     <Group justify="space-between" wrap="nowrap" gap="sm"><span className="clamp2" style={{ minWidth: 0 }}>{words}</span><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={() => { notifications.hide(id); void act(sessionUpdate, { to: s.callsign, patch: was }); }}>Отменить</Button></Group>
   ) });
 }
-export const nameOfRow = (s?: SessionRow): string => (s ? s.title ?? s.spec.name : "корень проекта");
 
 /** «Под кем»: выбор верхней из сессий того же проекта; своих подчинённых в нём нет. */
 export function Place({ s, onClose }: { s?: SessionRow; onClose: () => void }) {

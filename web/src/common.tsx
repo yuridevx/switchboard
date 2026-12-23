@@ -67,26 +67,26 @@ export const Mark = ({ mark }: { mark: "ask" | "new" | null }) => (mark === "ask
 /** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, aged, when, count, glyph, parts = ROW_PARTS, pin }: { /** закрепление: своё место в конце первой строки */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** сколько сессий под ней */ count?: number; /** вместо лампы: сессия без процесса, под которой стоят, — папка */ glyph?: ReactNode; /** возраст этих слов: виден, даже когда они обрезаны */ aged?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, depth = 0, lamps, why, call, deed, aged, when, count, glyph, label, tag, parts = ROW_PARTS, pin }: { /** имя в строке, если короче полного */ label?: string; /** тёзка: чем её имя отличается */ tag?: string; /** действие строки: по наведению встаёт на место модели и времени */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** сколько сессий под ней */ count?: number; /** вместо лампы: сессия без процесса, под которой стоят, — папка */ glyph?: ReactNode; /** возраст этих слов: виден, даже когда они обрезаны */ aged?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useOut(s.callsign);
-  // папка — одной строкой: ни модели, ни времени, ни дела у неё нет
-  const mark = rowMark(s, me), two = !glyph && (parts.call || parts.doing);
-  // знаки приходят и уходят с занятостью: они стоят в конце второй строки, и имя от них не сдвигается
-  const marks = <span className="marks">{lamps}<Mark mark={mark} /></span>;
+  const mark = rowMark(s, me), name = label ?? s.title ?? s.spec.name, colon = name.indexOf(": "), role = colon > 0 && colon < 48 ? colon + 1 : 0;
   const said = offline ? "нет связи" : parts.doing ? (deed ?? s.doing ?? (s.state === "failed" ? s.error ?? "сбой" : "")) : "";
   return (
-    <div className={`row${glyph ? " folder" : ""}${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 5) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
+    <div className={`row${glyph ? " folder" : ""}${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={[s.title, s.callsign, why].filter(Boolean).join("\n")} style={depth ? { paddingLeft: 18 + Math.min(depth, 5) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
       {glyph ?? <Lamp state={lampOf(s)} offline={offline} />}
-      <div className="t">{<span className="trunc">{s.title ?? s.spec.name}</span>}{count !== undefined && <span className="n">{count}</span>}</div>
-      <span className="when">{!two && marks}{!glyph && <ModelIcon model={s.spec.model} />}{(pin || parts.when) && <span className="tail">{parts.when && !glyph && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}{pin}</span>}</span>
-      {two && (
+      {/* имя — до двух строк: у настоящих сессий оно длинное, и отличие стоит в конце. Роль — до двоеточия — ярче предмета */}
+      <div className="t"><span className="name">{role ? <><b>{name.slice(0, role)}</b>{name.slice(role)}</> : name}</span>{glyph && count !== undefined && <span className="n">{count}</span>}</div>
+      <span className="slot">{glyph ? lamps : <Mark mark={mark} />}{pin}</span>
+      {!glyph && (
         <div className="sub">
+          {count !== undefined && <span className="n">{count}</span>}
+          {(parts.call || tag) && <span className="mono tag">{parts.call ? call ?? s.callsign : tag}</span>}
           {said && <span className="trunc said">{said}</span>}
-          {said && aged && !offline && <span className="aged"> · {aged}</span>}
-          {(parts.call || sub) && <span className="trunc who">{said && " · "}{parts.call && <><span className="mono">{call ?? s.callsign}</span>{ownerWord(s, me)}</>}{sub}</span>}
-          {s.archiveError && !offline ? <span className="trunc who"> · точка не сохранилась</span> : null}
-          {marks}
+          {said && aged && !offline && <span className="aged">{aged}</span>}
+          {ownerWord(s, me) && <span className="trunc who">{ownerWord(s, me).replace(" · ", "")}</span>}
+          {s.archiveError && !offline ? <span className="trunc who">точка не сохранилась</span> : null}
+          <span className="marks">{lamps}<ModelIcon model={s.spec.model} />{parts.when && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}</span>
         </div>
       )}
     </div>

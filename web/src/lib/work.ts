@@ -1,5 +1,5 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
-import { type Ask, type SessionRow, works } from "@sb/protocol";
+import { type Ask, modelFits, type SessionRow, works } from "@sb/protocol";
 import { type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
 import { limitWait, restWord } from "./time.ts";
 
@@ -17,6 +17,34 @@ export function matches(p: Picture, s: SessionRow, f: Filter): boolean {
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
   return true;
+}
+
+const AREA = " · ";
+export const nameOfRow = (s?: SessionRow): string => (s ? s.title ?? s.spec.name : "корень проекта");
+const areaOf = (s: SessionRow): string | undefined => { const parts = nameOfRow(s).split(AREA); return parts.length > 1 ? parts[0].toLowerCase() : undefined; };
+/** Имена строк проекта — без того, что и так видно рядом: область («slots · …»), которая уже есть в имени верхней или у половины проекта, и модель в
+ *  конце — её показывает значок. У тёзок рядом стоит tag — то, чем различаются имена их сессий. */
+export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRow | undefined): Map<string, { label: string; tag?: string }> {
+  const n = new Map<string, number>();
+  for (const s of rows) { const a = areaOf(s); if (a) n.set(a, (n.get(a) ?? 0) + 1); }
+  const out = new Map<string, { label: string; tag?: string }>(), same = new Map<string, SessionRow[]>();
+  for (const s of rows) {
+    const parts = nameOfRow(s).split(AREA), area = areaOf(s), top = above(s);
+    if (parts.length > 1 && s.spec.model && modelFits(parts.at(-1)!, s.spec.model)) parts.pop();
+    if (parts.length > 1 && area && (n.get(area)! * 2 >= rows.length || (top && areaOf(top) === area))) parts.shift();
+    const label = parts.join(AREA);
+    out.set(s.callsign, { label });
+    same.set(label, [...(same.get(label) ?? []), s]);
+  }
+  for (const [label, twins] of same) if (twins.length > 1) {
+    const words = twins.map((s) => s.spec.name.split("-"));
+    let k = 0;
+    while (words.every((w) => k < w.length && w[k] === words[0][k])) k++;
+    // голый номер — со знаком: рядом стоит счёт тех, кто под ней
+    const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: numbered ? `#${rest[i] || 1}` : rest[i] || words[i].at(-1)! }));
+  }
+  return out;
 }
 
 /** Место сессии среди соседей: из её документа, не названо — час открытия. */
