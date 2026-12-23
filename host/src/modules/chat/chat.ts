@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isBusy, isHuman, isReady, isUp, machineOf, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -43,6 +43,13 @@ export type ChatApi = {
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
   `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
+/** Весть самой сессии о том, что с ней случилось, пока её процесса не было, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и
+ *  есть что продолжать (goes) — начинает ход сама. */
+export function wakes(s: SessionApi, name: string, words: string, goes: boolean): void {
+  const from = `@${machineOf(s.callsign)}`;
+  if (goes && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+  else s.input(words, { attach: name, uuid: randomUUID() });
+}
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -132,6 +139,20 @@ export function make(): Module {
     host.clock.clearTimeout(b.timer);
     const to = [...(viewers.get(cs) ?? [])];
     if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
+  }
+
+  /** Новый процесс узнаёт, что оборвал прежний. Не дошедшее названо, а не
+   *  отдано второй раз: видела ли его модель, неизвестно, а повтор команды хуже потери. */
+  function revived(s: SessionApi, { why, turn, works, human, lost = [] }: NonNullable<SessionApi["info"]["broken"]>): void {
+    const words = [
+      `Твой прежний процесс умер${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
+      ...(human === "stopped" ? ["Этот ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Ход ждал ответа человека, вопрос пропал вместе с процессом: сама ход не продолжай, а ответ ещё нужен — спроси снова."]
+        : turn ? ["Продолжи с места, где ход оборвался."] : []),
+      ...(turn ? ["Последняя команда могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять."] : []),
+      ...(works ? [`Его фоновые работы (${works}) остановлены, итога не будет: ещё нужны — проверь, что они успели, и запусти снова.`] : []),
+      ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
+    ].join("\n");
+    wakes(s, "revived", words, !human);
   }
 
   /** Сессия закончила — позвать человека, давшего задачу: звать ли на самом деле, решает служба. О сбое сессии зовёт она же, по картине флота. */
@@ -384,6 +405,8 @@ export function make(): Module {
           if (part(s).ended !== undefined) merge(s, { ended: undefined });
         }
         if (state === "idle" && isBusy(was)) turnEnd(s);
+        const { broken, launch } = s.info;
+        if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
       },
       removed(cs) {
         viewers.delete(cs);

@@ -10,9 +10,8 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { randomUUID } from "node:crypto";
 import { isBusy, isUp, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
-import { envelope } from "../chat/contract.ts";
+import { wakes } from "../chat/contract.ts";
 import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
@@ -326,8 +325,7 @@ export function make(): Module {
   function landed(s: SessionApi, got: Got, rows: Rows, by: string): void {
     markOf(s).set({ point: got.point.point, saved: known(got) });
     s.mark({ what: "open", way: "memory", by });
-    const from = `@${host.machine}`, broken = !!rows.session.turn && !s.info.queue;
-    s.input(broken ? envelope(from, "news", MOVED) : MOVED, broken ? { uuid: randomUUID(), from, words: MOVED, tag: { kind: "news" } } : { attach: "moved", uuid: randomUUID() });
+    wakes(s, "moved", MOVED, !!rows.session.turn);
     host.log.info("raise", { callsign: s.callsign, sid: got.session.sid, point: got.point.point, why: "сессия с другого компьютера" });
   }
 

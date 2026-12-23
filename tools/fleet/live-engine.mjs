@@ -260,6 +260,33 @@ await check(async (t) => {
     return `вопросы ${yes.ask.kind}, адресат ${yes.ask.to}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
+  /** Сколько процессов поднимала машина этой сессии. */
+  const launches = async (s) => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.filter((x) => x.msg === "launch").length;
+  /** Процесс сессии убит, как его убила бы ОС. */
+  const kill = async (s) => {
+    const { serial } = await s.row();
+    // записи процессов — в папке флота на машине; её называет SB_HOME, а нет — место по умолчанию
+    const r = await t.must("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `
+      import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+      const dir = path.join(process.env.SB_HOME ?? path.join(os.homedir(), ".switchboard2", ${JSON.stringify(t.fleet)}), "procs");
+      const r = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"))).find((x) => x.owner === "host" && x.id === ${JSON.stringify(serial)});
+      process.kill(r.pid, "SIGKILL"), console.log("убит", r.pid);` });
+    if (r.code) throw new Failed(`процесс не убит: ${short(r.out, 200)}`);
+    return r.out.trim();
+  };
+  await partAsk("процесс убит, пока ход ждал ответа человека: новый один, ход сам не продолжается; действие не выполнено", async () => {
+    const h = await t.session({ name: "eng-held", mode: "ask" }), file = `held-${tag}.txt`;
+    await h.send(script(H.asks(`${h.cwd}/${file}`, "ок " + tag), say("сделано")));
+    await t.wait("вопрос в строке сессии", async () => (await h.row())?.ask);
+    const was = await launches(h), killed = await kill(h);
+    await t.wait("новый процесс готов", async () => (await launches(h)) === was + 1 && (await h.row())?.state === "idle");
+    const { end } = await h.turn(script(say("жива")));
+    const news = (await h.records()).filter((r) => r.kind === "in" && r.tag?.kind === "news").length;
+    if (end.stop !== "done" || news) throw new Failed(`следующий ход: ${short(end)}; ходов, начатых вестью: ${news}`);
+    if ((await h.file(file)) !== "") throw new Failed("действие без ответа человека выполнено");
+    return `${killed} · ходов без человека 0`;
+  });
+
   await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
     const free = await t.session({ name: "eng-all" });
     await free.turn(script(H.asks(`${free.cwd}/all-${tag}.txt`, "ок " + tag), say("сделано")));
@@ -625,6 +652,19 @@ await check(async (t) => {
     if (reply.end.stop !== "done") throw new Failed(`ход открытого разговора: ${short(reply.end)}`);
     if (t.lacks("mind") && !said(reply.scripted, tag)) throw new Failed(`слово не названо: ${short(reply.scripted)}`);
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ход кончен на месте ${reply.end.seq}`;
+  });
+
+  await partLife("процесс убит посреди хода: новый один, узнаёт об этом одним вводом и доводит ход; разговор цел", async () => {
+    const hold = await l.hold(), was = await launches(l), killed = await kill(l);
+    let all = [];
+    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("умер посреди хода")));
+    const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
+    if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
+    if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);
+    const born = (await launches(l)) - was;
+    if (born !== 1) throw new Failed(`новых процессов: ${born}`);
+    await l.idle();
+    return `${killed} · весть на месте ${news.seq}, конец хода ${end.seq}`;
   });
 
   await partLife("Ф24 остановка посреди хода: ход прерван записью конца хода, процесс вышел", async () => {
