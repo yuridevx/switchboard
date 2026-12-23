@@ -1,5 +1,6 @@
 // Тикет словами: чего он ждёт и почему стоит — одни слова доске, странице тикета, «Обзору» и строке сессии на «Работе».
 import { linkOf, type WsBoard, type WsRow } from "@sb/protocol";
+import type { St } from "./state.tsx";
 import type { Hands } from "./worklist.ts";
 import { resetWord } from "./time.ts";
 
@@ -22,15 +23,18 @@ export const waitHuman = (w: string, checks: Record<string, { title?: string }> 
   const [, check = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [], title = checks[check]?.title;
   return (title ? `меру «${title}»` : "проверку проекта") + (said ? ` — ${said}` : "");
 };
-/** Почему тикет стоит: чего ждёт; не названо — так и сказано. human — он на доске человека, и ответ за ним. */
-export const whyStands = (t: WsRow, titles: Titles, checks?: Parameters<typeof waitHuman>[1], human = false): string =>
-  waitWord(t, titles, (w) => waitHuman(w, checks)) || (human ? "ждёт ответа человека" : t.state === "taken" ? "дела по нему нет, а чего ждёт, держатель не сказал" : "никто не взял");
+/** Держатель, который дела сам не продолжит, — причина стоянки. */
+const DOWN: Partial<Record<St, string>> = { stopped: "держит остановленная сессия", failed: "держит упавшая сессия", off: "держит сессия без связи" };
+/** Почему тикет стоит: чего ждёт; ожиданий нет — что с держателем (seat); не названо ничего — так и сказано. human — он на доске человека, и ответ
+ *  за ним. */
+export const whyStands = (t: WsRow, titles: Titles, o: { checks?: Parameters<typeof waitHuman>[1]; human?: boolean; seat?: St } = {}): string =>
+  waitWord(t, titles, (w) => waitHuman(w, o.checks)) || (o.human ? "ждёт ответа человека" : t.state !== "taken" ? "никто не взял" : ((o.seat && DOWN[o.seat]) ?? "дела по нему нет, а чего ждёт, держатель не сказал"));
 
 /** Что с тикетом в руках у сессии. Стоит ли он сейчас, уже решил тот, кто раскладывал (handsOf): держатель взялся — не стоит, хотя доска ещё помнит. */
-const heldWord = (t: WsRow, stuck: boolean, titles: Titles): string => (stuck ? `стоит${t.stands ? ` с ${resetWord(t.stands)}` : ""}: ${whyStands(t, titles)}` : waitWord(t, titles, (w) => waitHuman(w)));
+const heldWord = (t: WsRow, stuck: boolean, titles: Titles, seat?: St): string => (stuck ? `стоит${t.stands ? ` с ${resetWord(t.stands)}` : ""}: ${whyStands(t, titles, { seat })}` : waitWord(t, titles, (w) => waitHuman(w)));
 const each = <T,>({ stuck, holds }: Hands, say: (t: WsRow, stuck: boolean) => T): T[] => [...stuck.map((t) => say(t, true)), ...holds.map((t) => say(t, false))];
-/** Подсказка знака у сессии: строка на тикет, стоящие первыми. */
-export const ticketsSay = (hands: Hands, titles: Titles): string => each(hands, (t, stuck) => `«${t.title}» — ${heldWord(t, stuck, titles) || "в работе"}`).join("\n");
+/** Подсказка знака у сессии: строка на тикет, стоящие первыми. seat — что с самой сессией. */
+export const ticketsSay = (hands: Hands, titles: Titles, seat?: St): string => each(hands, (t, stuck) => `«${t.title}» — ${heldWord(t, stuck, titles, seat) || "в работе"}`).join("\n");
 /** Строки карточки сессии: заголовок и, если есть что сказать, что с тикетом. */
-export const ticketLines = (hands: Hands, titles: Titles): Array<{ id: string; stuck: boolean; text: string }> =>
-  each(hands, (t, stuck) => ({ id: t.id, stuck, text: [t.title, heldWord(t, stuck, titles)].filter(Boolean).join(" — ") }));
+export const ticketLines = (hands: Hands, titles: Titles, seat?: St): Array<{ id: string; stuck: boolean; text: string }> =>
+  each(hands, (t, stuck) => ({ id: t.id, stuck, text: [t.title, heldWord(t, stuck, titles, seat)].filter(Boolean).join(" — ") }));

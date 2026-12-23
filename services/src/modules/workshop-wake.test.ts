@@ -3,11 +3,12 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type SessionRow, type WsBoard } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
+import { exact } from "./workshop/wake.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { alike, FILE, movedAt, outside, storedDef, storedKnock } from "../../test/workshop.ts";
+import { alike, FILE, movedAt, outside, serviceLine, storedDef, storedKnock } from "../../test/workshop.ts";
 
 describe("мастерская: работники ролей", () => {
   it("применение открывает работников роли по её документу; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
@@ -40,6 +41,45 @@ describe("мастерская: работники ролей", () => {
     expect(await freed(kept)).toEqual(["taken", "coder@laptop"]);
     // стук роли, которой больше нет, — отказ словом
     expect(await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
+  });
+
+  // чьё: дизайн «Короткие имена сессий», секция «Роль назвали заново — новое имя у всех её работников»: у 24 работников из 132 стояло прежнее имя роли
+  it("роль назвали иначе — по одной правке имени каждому её работнику; звался отдельно — прежнее имя в ответе; то же определение ещё раз — правок нет", async () => {
+    const titled = (titles: Record<string, string>) => WORKERS.map((r) => ({ ...r, spec: { ...r.spec, title: titles[r.callsign]! } }));
+    const { s, repo } = await shop(DEF, titled({ "coder@laptop": "Кодер", "coder-2@laptop": "Кодер", "move-owner@laptop": "Хозяин движения" }));
+    // машина ставит имя в документ сессии, как настоящая
+    const answer = s.state.answer;
+    s.state.answer = (f) => {
+      const { to, patch } = f as { to?: string; patch?: { title?: string } };
+      if (f.type === "session.update") s.state.sessions = s.state.sessions.map((r) => (r.callsign === to ? { ...r, spec: { ...r.spec, title: patch!.title! } } : r));
+      return answer(f);
+    };
+    const updates = () => { const got = sent(s, "session.update").map((f) => [f.to, f.from, (f as unknown as { patch: unknown }).patch]); s.seen.delivered.length = 0; return got; };
+    const notes = (r: Reply) => (r.ok ? (r.result as { notes?: unknown }).notes : r);
+    const named = (title: string) => (repo.files[FILE] = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, title } } }));
+    const first = await apply(s);
+    expect([updates(), notes(first)]).toEqual([[], undefined]);
+    // второго работника назвали отдельно; имя роли — 24 знака: замечания о длине нет
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder-2@laptop" ? { ...r, spec: { ...r.spec, title: "моё дело" } } : r));
+    named("кодер: лучи и удары босс");
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [], notes: [{ sign: "имя", text: expect.stringContaining("coder-2 — «моё дело»") }] } });
+    expect(updates()).toEqual(["coder@laptop", "coder-2@laptop"].map((to) => [to, ".workshop", { title: "кодер: лучи и удары босс" }]));
+    const again = await apply(s);
+    expect([updates(), notes(again)]).toEqual([[], undefined]);
+    // имя, данное отдельно, стоит, пока роль не назовут заново
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, spec: { ...r.spec, title: "разбор замера" } } : r));
+    await apply(s);
+    expect(updates()).toEqual([]);
+  });
+  it("имя роли в 25 знаков — замечание, определение принято; машина отказала в правке имени — работник и причина в failed", async () => {
+    const { s, repo } = await shop();
+    await apply(s);
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "session.update" && f.to === "coder-2@laptop" ? fail(f.id!, "offline", "машина не на связи") : answer(f));
+    repo.files[FILE] = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, title: "кодер: лучи и удары босса" } } });
+    const r = await apply(s);
+    expect(r).toMatchObject({ ok: true, result: { failed: [{ worker: "coder-2@laptop", why: expect.stringContaining("машина не на связи") }], notes: [{ sign: "длинно", text: expect.stringContaining("coder — 25") }] } });
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { def: typeof DEF }).def.roles.coder.title).toBe("кодер: лучи и удары босса");
   });
 
   it("роль без машины или ключа аккаунтов — отказ bad_workshop с путём; машины нет во флоте — тоже; действует прежнее", async () => {
@@ -198,19 +238,24 @@ describe("мастерская: будильники роли", () => {
     await act(s, "coder@laptop", { do: "take", ticket: mine });
     wakes(s);
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
-    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+    await post(s, "move-owner@laptop", "Дверь заперта");
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    const told = wakes(s);
+    expect(told.find((x) => x.to === "coder@laptop")!.lines).toEqual([expect.stringContaining("повторилось у ворот")]);
+    expect(told.find((x) => x.to === "coder-2@laptop")!.lines).toEqual([expect.stringContaining("Дверь заперта")]);
     // оба работника с человеком: заняты все — событие без тикета ждёт, как ждёт конца хода: машине ничего не ушло
     withHuman("coder-2@laptop", HUMAN);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть ещё работа" })).ok).toBe(true);
-    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
     // человек сказал «дальше сама», отметка снята: событие приходит сводкой ближайшей побудки роли — одно, одному работнику
     withHuman("coder-2@laptop", undefined);
-    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 4 * 30 * MIN + 1);
     const after = wakes(s);
     expect(after.map((x) => x.to)).toEqual(["coder-2@laptop"]);
     expect(after[0]!.lines.join("\n")).toContain("есть ещё работа");
-    await fire(s.env, s.fleet, outside(s), Date.now() + 4 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 5 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
   });
 
@@ -575,6 +620,63 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
+  // чьё: переезд проекта 23 дек. — первая побудка на новой машине пересказала сессиям все прежние строки их тикетов, а стук себе ушёл другой
+  describe("сессия переехала: позывной новый, номер прежний", () => {
+    const MOVED = { ...WORKERS[0]!, callsign: "coder@server" }, HEIR = { ...WORKERS[0]!, serial: "s-00000000-0000-4000-8000-000000000009" };
+    const said = (s: Stand, to: string) => wakes(s).filter((w) => w.to === to).flatMap((w) => w.lines).join("\n");
+    /** Кодер держит тикет и уже слышал строку «первая»; add — ещё строка в него словом человека: строка соседа ждала бы такта, а эта будит сразу. */
+    async function heard() {
+      const { s } = await shop();
+      expect((await apply(s)).ok).toBe(true);
+      const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены"), add = async (line: string) => expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, line })).ok).toBe(true);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id })).ok).toBe(true);
+      wakes(s);
+      await add("первая");
+      expect(said(s, "coder@laptop")).toContain("первая");
+      return { s, id, add, seat: (row: SessionRow) => void (s.state.sessions = [row, ...WORKERS.slice(1)]) };
+    }
+
+    it("сказанное на прежней машине не пересказывается", async () => {
+      const { s, add, seat } = await heard();
+      seat(MOVED);
+      await add("вторая");
+      const got = said(s, MOVED.callsign);
+      expect(got).toContain("вторая");
+      expect(got).not.toContain("первая");
+    });
+
+    it("новый работник под прежним именем продолжает с места прежнего", async () => {
+      const { s, id, add, seat } = await heard();
+      seat(HEIR);
+      expect((await act(s, HEIR.callsign, { do: "take", ticket: id })).ok).toBe(true);
+      wakes(s);
+      await add("вторая");
+      const got = said(s, HEIR.callsign);
+      expect(got).toContain("вторая");
+      expect(got).not.toContain("первая");
+    });
+
+    it("новая машина отказала — отметка вернулась на место: следующая побудка говорит несказанное, и только его", async () => {
+      const { s, add, seat } = await heard(), answer = s.state.answer;
+      seat(MOVED);
+      s.state.answer = (f) => (f.type === "role.wake" ? fail(f.id!, "open_failed", "не поднялась") : answer(f));
+      await add("вторая");
+      s.state.answer = answer;
+      wakes(s);
+      await add("третья");
+      const got = said(s, MOVED.callsign);
+      expect(["первая", "вторая", "третья"].filter((x) => got.includes(x))).toEqual(["вторая", "третья"]);
+    });
+
+    it("отложенный стук себе приходит ей, а не соседу по роли", async () => {
+      const { s, seat } = await heard();
+      expect((await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь выкладку" })).ok).toBe(true);
+      seat(MOVED);
+      await fire(s.env, s.fleet, outside(s), Date.now() + 21 * MIN);
+      expect(wakes(s).filter((w) => w.lines.some((l) => l.includes("проверь выкладку"))).map((w) => [w.to, w.lines.filter((l) => l.includes("проверь"))])).toEqual([[MOVED.callsign, ["— ты просила разбудить: проверь выкладку"]]]);
+    });
+  });
+
   // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии», секция «Дизайн — дело с пунктами») — эталон 5
   it("эталон 5 · дело с пятью кусками: чтение дела отвечает счётом — 2 сделано, 1 ждёт, 1 в работе, 1 можно брать с отметкой круга; «да» меры дело при открытых кусках не закрывает", async () => {
     const check = (name: string) => ({ title: name, at: "@laptop", run: `node tools/${name}.mjs {id}`, for: "60s", every: "10m" });
@@ -786,7 +888,7 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: находка 11 дек. (ретро фермы) — слово владельца во взятом тикете пролежало 5,5 часа: держатель узнавал о строке только с чужим событием
-  it("чужая строка во взятый тикет будит держателя; своя строка держателя его не будит", async () => {
+  it("слово человека во взятый тикет будит держателя сразу; своя строка держателя его не будит", async () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол");
@@ -796,6 +898,79 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
     expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, line: "сводить не надо: ветку сняли" })).ok).toBe(true);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringMatching(new RegExp(`твой ${id} «Свести ветку в ствол»: .* — сводить не надо: ветку сняли`))] }]);
+  });
+
+  // чьё: замер 22–23 дек. — из 280 ходов, начатых строкой соседа, 190 сессия кончила, ничего не сделав
+  it("слова соседа во взятом тикете хода не начинают: две строки приходят одним ближайшим тактом, следующий тих; срок от человека будит сразу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    for (const line of ["посмотри и журнал", "журнал лежит в архиве"]) expect((await act(s, "move-owner@laptop", { do: "add", ticket: id, line })).ok).toBe(true);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("посмотри и журнал"), expect.stringContaining("журнал лежит в архиве")] }]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    // срок человека меняет дело сейчас — такта он не ждёт
+    expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, in: "2h", or: "сводим как есть" })).ok).toBe(true);
+    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+  });
+  // чьё: просьба хозяина уборки 23 дек. — «правка не добавляет пустых побудок»
+  it("такт тих, если в тикете держателя новы только строка службы, его собственная или слова, написанные до того, как он взял тикет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "move-owner@laptop", "Свести ветку в ствол");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "ветка свежая" });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await act(s, "coder@laptop", { do: "add", ticket: id, line: "свожу" });
+    await serviceLine(s, id, "проверки запроса прошли");
+    // тикет двигался недавно: проход о стоящих о нём не говорит
+    await movedAt(s, id, Date.now() + 40 * MIN);
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s).filter((x) => x.to === "coder@laptop")).toEqual([]);
+  });
+  // чьё: просьба хозяина уборки 23 дек. — «таким — сразу, как сейчас, и тест на это»
+  it("такта у роли нет или держатель вне ролей — слова соседа будят его сразу: ждать им нечего", async () => {
+    const { s, repo } = await shop(DEF, [...WORKERS, session("helper@laptop", 4)]);
+    const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, { wake?: { every?: string } }> };
+    delete def.roles.coder!.wake!.every;
+    repo.files[FILE] = JSON.stringify(def);
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "посмотри и журнал" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("посмотри и журнал")] }]);
+    const side = await post(s, "coder@laptop", "Разобрать замер");
+    await act(s, "helper@laptop", { do: "take", ticket: side });
+    wakes(s);
+    await act(s, "coder@laptop", { do: "add", ticket: side, line: "замер лежит в архиве" });
+    expect(wakes(s)).toEqual([{ to: "helper@laptop", lines: [expect.stringContaining("замер лежит в архиве")] }]);
+  });
+  // чьё: просьба хозяина уборки 23 дек. — «тоже не должны ждать полчаса»
+  it("слов этой сессии держатель ждёт — будят сразу: она дала ему поручение или держит тикет из его ссылок; тикет отдала — ждут такта", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const errand = await post(s, "move-owner@laptop", "Проверь правку двери", { ready: "дверь открыта", to: "coder@laptop" });
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: errand, line: "и Валы тоже" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("и Валы тоже")] }]);
+    const piece = await post(s, "coder@laptop", "Снять замер"), id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder-2@laptop", { do: "take", ticket: piece });
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [piece] });
+    wakes(s);
+    await act(s, "coder-2@laptop", { do: "add", ticket: id, line: "замер будет к вечеру" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("замер будет к вечеру")] }]);
+    await act(s, "coder-2@laptop", { do: "give", ticket: piece, line: "не успеваю" });
+    wakes(s);
+    await act(s, "coder-2@laptop", { do: "add", ticket: id, line: "журнал лежит в архиве" });
+    expect(wakes(s)).toEqual([]);
   });
 
   // чьё: закреплённое «Роль будят будильники и её условия» — «десять срабатываний — одна побудка»; находка 11 дек.: повтор по ключу будил каждый раз
@@ -1058,6 +1233,26 @@ describe("мастерская: держатель ушёл", () => {
     const closed = `тикет ${q} «Сервер арены падает ночью» закрыт: сделано — подтвердил человек ~yuri@example.com`;
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: ${HUMAN} — ${closed}`] }]);
     expect((await ticket(s, id)).lines.filter((l) => l.sys && l.text.startsWith("тикет ")).map((l) => [l.by, l.text])).toEqual([["move-owner@laptop", merged], [HUMAN, closed]]);
+  });
+
+  // чьё: замер 22–23 дек. — из 38 ходов по вести «кусок сделан», когда тикет ждал и других, 28 пустых, а тикет не закрыт ни разу
+  it("сделан кусок, а тикет ждёт и другого — хода нет, строка в тикете есть; последний кусок будит и приносит обе; снятый кусок будит сразу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const [one, two, off] = [await post(s, "move-owner@laptop", "Дверь арены"), await post(s, "move-owner@laptop", "Засов арены"), await post(s, "move-owner@laptop", "Звонок арены")];
+    const id = await post(s, "coder@laptop", "Вход на арену");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [one, two, off] });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    const mine = () => wakes(s).filter((x) => x.to === "coder@laptop").flatMap((x) => x.lines);
+    // снят, а не сделан: дело меняется — держатель слышит сразу
+    await s.ask("board.do", { do: "close", ticket: off, outcome: "dropped", line: "звонок не нужен" });
+    expect(mine()).toEqual([expect.stringContaining(`тикет ${off}`)]);
+    await s.ask("board.do", { do: "close", ticket: one, outcome: "done" });
+    expect(mine()).toEqual([]);
+    expect((await ticket(s, id)).lines.map((l) => l.text)).toContainEqual(expect.stringContaining(`тикет ${one} «Дверь арены» закрыт: сделано`));
+    await s.ask("board.do", { do: "close", ticket: two, outcome: "done" });
+    expect(mine()).toEqual([expect.stringContaining(`тикет ${one}`), expect.stringContaining(`тикет ${two}`)]);
   });
 
   // чьё: находка 11 дек. (прод, сборка 95): кодер сам закрыл тикет, на который ссылался его же другой, — его разбудили строкой о своём действии
@@ -1385,6 +1580,73 @@ describe("мастерская: роль называет семейство м�
     expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
     expect(models(s, "role.wake")).toEqual([[expect.stringMatching(/^coder/), "claude-opus-5-6"]]);
     expect(asked(s)).toBe(2);
+  });
+
+  // чьё: просьба ведущей проекта 23 дек. — новый Claude Code пускает Opus 5.6 на среднем усилии, уровень должна называть роль, а не рука
+  describe("усилие — полем роли", () => {
+    const LEVELS = ["low", "medium", "high"];
+    /** Роли на семействе opus, у кодера — уровень effort; каталог называет уровни моделей ids. */
+    async function leveled(effort: string | undefined, ids: string[]) {
+      const got = await family("opus", { ids: [] }), { s, repo } = got, net = s.state.net;
+      const can = Object.fromEntries(LEVELS.map((l) => [l, { supported: true }]));
+      s.state.net = (url, init) => (url.startsWith(CATALOG) ? Response.json({ data: ids.map((id) => ({ id, capabilities: { effort: { supported: true, ...can, max: { supported: false } } } })) }) : net(url, init));
+      const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, object> };
+      repo.files[FILE] = JSON.stringify({ ...def, roles: { ...def.roles, coder: { ...def.roles.coder, ...(effort ? { effort } : {}) } } });
+      return got;
+    }
+    const worker = (o: object) => WORKERS.map((r) => ({ ...r, spec: { ...r.spec, key: "claude", model: "claude-opus-5-5", ...o } }));
+    const updates = (s: Stand) => sent(s, "session.update").map((f) => [f.to, (f as unknown as { patch: unknown }).patch]);
+
+    it("новый работник открыт с уровнем роли; роль без уровня — без него; уровня у модели нет — определение не принято, отказ называет её уровни", async () => {
+      const { s, repo } = await leveled("high", ["claude-opus-5-5"]);
+      expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+      expect(sent(s, "session.open").map((f) => [f.spec?.name, f.spec?.effort])).toEqual([["coder", "high"], ["coder-2", "high"], ["move-owner", undefined]]);
+      repo.files[FILE] = repo.files[FILE]!.replace('"high"', '"max"');
+      const r = await apply(s);
+      expect(r).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.effort: у claude-opus-5-5 уровни: low, medium, high — max нет") });
+    });
+
+    it("живому уровень ставится перед побудкой, вторая побудка правки не несёт; роль без уровня вписанное рукой не трогает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5"]);
+      await apply(s);
+      s.state.sessions = worker({ effort: "low" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      const [to] = updates(s).map((x) => x[0]);
+      expect(updates(s)).toEqual([[to, { effort: "high" }]]);
+      expect(s.seen.delivered.filter((f) => f.type === "session.update" || f.type === "role.wake").map((f) => f.type)).toEqual(["session.update", "role.wake"]);
+      s.state.sessions = worker({ effort: "high" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" });
+      expect([updates(s), sent(s, "role.wake").length]).toEqual([[], 1]);
+      s.state.sessions = worker({ effort: "low" });
+      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" });
+      expect(updates(s)).toEqual([]);
+    });
+
+    it("работник ещё на прежней модели — эта побудка меняет модель, уровень встаёт следующей; отказ машины побудке не мешает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5", "claude-opus-5-6"]);
+      await apply(s);
+      s.state.sessions = worker({});
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      expect([updates(s), models(s, "role.wake").map((m) => m[1])]).toEqual([[], ["claude-opus-5-6"]]);
+      s.state.sessions = worker({ model: "claude-opus-5-6" });
+      const answer = s.state.answer;
+      s.state.answer = (f) => (f.type === "session.update" ? fail(f.id!, "bad_effort", "уровня нет") : answer(f));
+      s.seen.delivered.length = 0;
+      expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" })).toMatchObject({ ok: true });
+      expect([updates(s).length, sent(s, "role.wake").length]).toEqual([1, 1]);
+    });
+
+    it("у линии Antigravity уровень — модель линии: параметра в документе нет; уровня у линии нет — отказ", async () => {
+      const list = ["high", "low"].map((level) => ({ id: `gemini-4-neon-${level}`, line: { name: "Neon", level } }));
+      const role = (r: object) => exact({ models: new Map([["gemini", Promise.resolve(list)]]) } as never, { key: "gemini", model: "neon", ...r });
+      expect(await role({ effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "max" })).toMatchObject({ bad: "effort", why: expect.stringContaining("high, low — max нет") });
+      expect(await role({ effort: "max" })).toMatchObject({ bad: "model", why: expect.stringContaining("с уровнем max") });
+    });
   });
 
   it("6 · каталог не ответил: определение принято, работники роли-семейства не открыты с причиной, живого побудка будит без документа; роль с точным именем версии каталога не ждёт", async () => {

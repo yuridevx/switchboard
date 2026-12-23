@@ -61,7 +61,7 @@ describe("кто что может с поручением", () => {
   it("поручение на доске человека — дело держателя, а не вопрос: договор и доска говорят одно", () => {
     const def = { boards: { human: { title: "", about: "", owner: MAN }, work: { title: "", about: "", owner: "lead" } } } as unknown as WorkshopDef;
     // взятый на доске человека вопросом не считается; свободный, который положила сессия, — считается
-    expect([asking(def, { board: "human", state: "taken", by: "lead@m" }, false), asking(def, { board: "human", state: "free", by: "lead@m" }, true)]).toEqual([null, "question"]);
+    expect([asking(def, { board: "human", state: "taken" }, { asker: "s-1" }), asking(def, { board: "human", state: "free" }, { asker: "s-1", term: 5 })]).toEqual([null, "question"]);
     expect([forHuman({ owner: MAN }, { holder: "lead@m" }), forHuman({ owner: MAN }, { holder: "~a@b.c" }), forHuman({ owner: MAN }, {}), forHuman({ owner: "lead" }, {})]).toEqual([false, true, true, false]);
   });
 });

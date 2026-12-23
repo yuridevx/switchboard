@@ -1,9 +1,10 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
+import { countUse, daysOf, type Deed, since } from "./use.ts";
 
 const NAME = "analytics";
 /** Записи модуля: цены моделей флота одной записью. История — в ClickHouse, ей эти записи не нужны. */
@@ -98,9 +99,10 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 }
 
 /** Слово человека в разговоре сессии по номеру его сообщения или вопроса, на который он ответил: кто и что сказал — из самой записи истории, её
- *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. */
+ *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному
+ *  позывному читал бы историю всего флота; и слово, сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
 export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
   const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
   if (!row) return null;
   const word = wordOf(JSON.parse(row.data) as TalkRecord);
@@ -118,7 +120,8 @@ export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string },
   return said;
 }
 
-/** Беды сессии за время отрезка: строки журнала машины о ней уровня warn и error. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
+/** Беды сессии за время отрезка: строки её Host уровня warn и error — те же, что он шлёт в живую ленту. Посредник и службы пишут о том же отказе
+ *  своими строками: их место — журнал. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
  *  Отрезок с конца разговора берёт беды до нынешнего часа; отрезок из середины — до первой записи после него. */
 async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean): Promise<TroubleAt[]> {
   const first = seg.records[0], last = seg.records.at(-1);
@@ -130,7 +133,7 @@ async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment
     if (Number(next[0]?.n ?? 0) > 0) (upto = " AND at < fromUnixTimestamp64Milli({to:Int64})"), (params.to = String(next[0]!.ms));
   }
   const rows = await rowsOf(env, f, LOG, `SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
-    WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
+    WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND part = 'host' AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
     ORDER BY at LIMIT {limit:UInt32}`, params);
   return rows.map((r) => {
     const at = Number(r.ms);
@@ -281,6 +284,24 @@ export const analytics: Module = {
         return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}) };
       });
       return { on: true, ok: true, ms, machines };
+    }),
+
+    /** Действия без запроса — такими же строками журнала служб, какие вход пишет о запросах человека. */
+    handle(useAdd, async (i, ctx) => {
+      if (!ctx.hand) throw new Refusal("bad_input", "use.add шлёт страница, за которой сидит человек: метки hand нет");
+      await journal(ctx.env, ctx.fetch, i.rows.map((x) => ({ t: x.at, level: "info" as const, part: "services", msg: "действие", fleet: ctx.fleet, from: ctx.who.addr, ok: true, use: x.action, hand: ctx.hand })));
+      return {};
+    }),
+
+    /** Строки служб лежат в истории под пустой машиной, файлом «services» и местом-временем: отбор идёт по ключу таблицы, а не по всему журналу. */
+    handle(useGet, async (i, ctx) => {
+      const now = Date.now(), from = since(i.days ?? 30, now), word = (k: string) => `JSONExtractString(data, '${k}')`;
+      const rows = await rowsOf(ctx.env, ctx.fetch, LOG, `SELECT toUnixTimestamp64Milli(at) AS t, ${word("use")} AS u, ${word("from")} AS f, ${word("hand")} AS h, ${word("word")} AS w, ${word("to")} AS o,
+          JSONExtractBool(data, 'ok') AS k, JSONExtractUInt(data, 'ms') AS m
+        FROM ${LOG} FINAL WHERE fleet = {fleet:String} AND machine = '' AND file = 'services' AND pos >= {from:UInt64} AND u != ''`, { fleet: ctx.fleet, from: String(from) });
+      const deeds = rows.map((x): Deed => ({ at: Number(x.t), person: personOf(String(x.f))!, use: x.u as UseKey, phone: x.h === "phone", ok: !!Number(x.k), word: String(x.w), ms: Number(x.m), to: String(x.o) }));
+      // «за сколько дней есть записи» — о флоте, а не о спросившем; имена и числа чужих людей видит только админ
+      return { of: daysOf(deeds, now), rows: countUse(ctx.who.admin ? deeds : deeds.filter((d) => d.person === ctx.who.person), now) };
     }),
 
     /** Пачка строк журнала машины — в ClickHouse внутри запроса: ответ после записи. Не принял — отказ словом, машина пришлёт пачку снова с того же места. */

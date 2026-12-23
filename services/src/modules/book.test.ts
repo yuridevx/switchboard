@@ -327,6 +327,24 @@ describe("книга метрик", () => {
     expect(JSON.parse(lines[0]!.data)).toEqual({ project: "site", number: "deaths", goal: "≤ 7.7 в час", commit: "c1", value: 8.6, out: true, ticket: "site-w1" });
   });
 
+  // чьё: разбор ошибок рабочего флота 23 дек. — 2 052 строки «мера молчит» о выключенной машине за неделю
+  it("мера молчит — одна строка истории на смену, а не на каждый проход; заговорила — строка снимка, замолчала снова — новая строка", async () => {
+    const { s, base } = await shop();
+    const CH = "https://ch.fleet:8443/", said = () => s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"file":"book"')).map((n) => { const l = JSON.parse(String(n.init!.body)); return `${l.level} ${l.kind}`; });
+    s.env.CH_URL = CH;
+    await apply(s);
+    let t = Date.now() + 1000;
+    const pass = async (answer: () => Response, times = 1) => { base.answer = answer; for (let k = 0; k < times; k++) await fire(s.env, s.fleet, outside(s), (t += STEP)); };
+    const mute = () => new Response("Code: 159. Timeout exceeded", { status: 500 });
+    await pass(mute, 3);
+    expect(said()).toEqual(["warn silent"]);
+    await pass(() => rows([null, 0, 0]), 2);
+    expect(said()).toEqual(["warn silent", "info early"]);
+    await pass(() => rows([5, 1, 1]));
+    await pass(mute, 2);
+    expect(said()).toEqual(["warn silent", "info early", "info snapshot", "warn silent"]);
+  });
+
   // чьё: устав — кодовых миграций нет; замечание приёмки 10 дек.: срок числа на определении прежней формы не падает сбоем модуля
   it("сохранённое определение прежней формы: чтение книги отвечает словом с workshop_apply, проход числа тихий; после применения проход идёт", async () => {
     const { s, base } = await shop();
@@ -518,10 +536,33 @@ describe("книга метрик: числа — условия побудки 
     const said = /measure — готовая мера(.*?); либо check /.exec(bookGet.tool!)![1]!;
     const named = [...said.matchAll(/([a-z][a-z-]*) \{([a-z, ]+)\}/g)].map(([, name, params]) => [name!, params!.split(", ").sort()] as const);
     // остальное книга даёт мере сама
-    const own = ["fleet", "project", "workers"];
+    const own = ["fleet", "project", "workers", "root"];
     const real = Object.entries(MEASURES).map(([name, sql]) => [name, [...new Set([...sql.matchAll(/\{(\w+):/g)].map((m) => m[1]!))].filter((x) => !own.includes(x)).sort()] as const);
     expect(Object.fromEntries(named)).toEqual(Object.fromEntries(real));
     expect(named).toHaveLength(real.length);
+  });
+
+  // чьё: договор page/d-project-root — мера «стоят без дела» корневую не считает, позывной ей даёт служба
+  it("«стоят без дела»: книга называет мере нынешний позывной корневой; корневой нет — пусто; другим мерам — ничего", async () => {
+    const idle = { title: "Стоят без дела", owner: "fight", measure: "idle-sessions", params: { hours: "24", human: "no" }, goal: "= 0", every: "15m" };
+    const { s } = await shop({ ...DEF, numbers: { idle, moved: { ...idle, measure: "fact-done", params: { hours: "24" } } } }, {});
+    s.env.CH_URL = BASE;
+    const asked: Record<string, string | null>[] = [], net = s.state.net;
+    s.state.net = (url, init) => {
+      if (!url.startsWith(BASE)) return net(url, init);
+      const body = String(init?.body ?? ""), name = Object.keys(MEASURES).find((m) => MEASURES[m] === body);
+      if (name) asked.push({ name, root: new URL(url).searchParams.get("param_root") });
+      return Response.json({ meta: [{ name: "value" }], data: [[0]], rows: 1 });
+    };
+    expect(await apply(s)).toMatchObject({ ok: true });
+    const t0 = Date.now() + STEP + 1000, site = s.state.projects.find((p) => p.id === "site")!;
+    await fire(s.env, s.fleet, outside(s), t0);
+    // номер у проекта прежний, а сессия переехала: мере — нынешний позывной
+    s.state.sessions = [{ ...worker, callsign: "lead@laptop", state: "stopped" }, { ...worker, callsign: "lead@server" }];
+    site.root = worker.serial!;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(asked.filter((x) => x.name === "idle-sessions").map((x) => x.root)).toEqual(["", "lead@server"]);
+    expect(asked.filter((x) => x.name === "fact-done").map((x) => x.root)).toEqual([null, null]);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
