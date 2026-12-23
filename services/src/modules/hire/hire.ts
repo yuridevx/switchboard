@@ -331,8 +331,8 @@ on(NAME, async (env, fleet, _input, w) => {
       if (list) await quiet(c, o, m, !!own?.alive, now);
     })());
   }
-  // кого-то ждут, а компьютер ещё встаёт — следующий такт раньше минуты
-  if (orders.some((o) => o.state === "up" && waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
+  // кого-то ждут, а компьютер ещё встаёт или поднят этим тактом — следующий раньше минуты
+  if (orders.some((o) => waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
   // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
   for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
   if (!defs.size) await drop(env, fleet, { id: NAME });
