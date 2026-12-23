@@ -1,6 +1,7 @@
 // Новая сессия: форма одного уровня, папка.
 import { keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
@@ -41,6 +42,20 @@ describe("форма", () => {
     await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
     fireEvent.keyDown(task, { key: "Enter" });
     expect(waits).toHaveLength(2);
+  });
+
+  // чьё: код — «вернулись с сессии, которая не открылась, — в форме всё, что было набрано»; номер к имени из набранного выпадал
+  it("вернулись к форме — «Номер к имени» стоит, как стоял", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => ((def as unknown) === sessionOpen ? { callsign: "site-1@laptop" } : real(def, input))) as never);
+    const Opened = () => { const go = useNavigate(), { state } = useLocation(); return <button onClick={() => void go("/new", { state })}>Вернуться</button>; };
+    page(<Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<Opened />} /></Routes>, "/new?project=site");
+    fireEvent.click(await screen.findByLabelText("Номер к имени"));
+    const go = screen.getByRole<HTMLButtonElement>("button", { name: /открыть/i });
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.click(go);
+    fireEvent.click(await screen.findByText("Вернуться"));
+    expect((await screen.findByLabelText<HTMLInputElement>("Номер к имени")).checked).toBe(true);
   });
 
   // чьё: слово code-front 23 дек. (w816) — сессия без аккаунтов встаёт и отказывает на первом ходу; форма говорит это заранее, правилом grantOf
