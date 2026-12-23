@@ -1,6 +1,6 @@
 // Вопрос сессии человеку — карточками в ленте разговора: варианты кнопками, разрешение, план, форма, ссылка.
 // Несколько вопросов — карточка на каждый, все видны сразу и прокручиваются вместе с лентой. Ответ уходит через несколько секунд: до этого его можно отменить.
-import { ACTION_WORD, answer, type Ask, type AskAction, formAnswer, formFields, formReady } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, type AskAction, askActions, formAnswer, formFields, formReady } from "@sb/protocol";
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { notifications } from "@mantine/notifications";
@@ -74,7 +74,7 @@ function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: stri
   );
 }
 
-/** Разрешение и план: три действия; отказ — с причиной, которую увидит модель. */
+/** Разрешение и план: действия, которые назвал вопрос; отказ — с причиной, которую увидит модель. */
 function Actions({ ask, send }: { ask: Ask; send: Send }) {
   const words = ACTION_WORD[ask.kind === "plan" ? "plan" : "permission"];
   const [deny, setDeny] = useTyped(ask.id + ":deny", () => false);
@@ -92,7 +92,7 @@ function Actions({ ask, send }: { ask: Ask; send: Send }) {
   return (
     <Group gap={6}>
       <Button size="xs" onClick={() => go("allow")}>{words.allow}</Button>
-      <Button size="xs" variant="default" onClick={() => go("allow_always")}>{words.allow_always}</Button>
+      {askActions(ask).includes("allow_always") && <Button size="xs" variant="default" onClick={() => go("allow_always")}>{words.allow_always}</Button>}
       <Button size="xs" variant="default" onClick={() => setDeny(true)}>{words.deny}</Button>
     </Group>
   );

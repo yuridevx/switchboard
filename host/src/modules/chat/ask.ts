@@ -131,10 +131,12 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     const plan = opts.tool === "ExitPlanMode", words = ACTION_WORD[plan ? "plan" : "permission"];
     // действие — словами ленты: имени инструмента у харнеса человек не знает, а решает он о самой команде, а не о её пересказе
     const look = toolLook({ name: opts.tool, ...opts.act });
+    // запоминать разрешение умеет не всякий харнес и не о всяком вызове: нечего запомнить — и действия такого нет
+    const actions = ASK_ACTIONS.filter((a) => a !== "allow_always" || plan || opts.suggestions?.length);
     const ask: Ask = {
       id: opts.toolUseID, kind: plan ? "plan" : "permission", title: look.word,
       text: plan ? String(input.plan ?? "") : (wholeOf(opts) || opts.description || opts.title || look.word),
-      options: ASK_ACTIONS.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
+      options: actions.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
       ...(!plan && opts.rule ? { rule: opts.rule } : {}),
       ...(opts.blockedPath ? { blocked: opts.blockedPath } : {}),

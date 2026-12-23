@@ -151,7 +151,7 @@ describe("план v2: вопросы и разрешения", () => {
     let n = 0;
     for (const [kind, labels] of Object.entries(buttons)) for (const [i, label] of labels.entries()) {
       const name = `s${++n}`, tool = kind === "plan" ? "ExitPlanMode" : "Bash";
-      const { asked } = await ask(name, tool, kind === "plan" ? { plan: "1. Меню" } : { command: "npm test" }, `p-${n}`, {}, kind === "plan" ? "plan" : "ask");
+      const { asked } = await ask(name, tool, kind === "plan" ? { plan: "1. Меню" } : { command: "npm test" }, `p-${n}`, kind === "plan" ? {} : { suggestions: RULE }, kind === "plan" ? "plan" : "ask");
       expect((await called(`${name}@laptop`)).options).toEqual(labels);
       expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label, via: "push" }, PULT)).ok).toBe(true);
       expect(await asked).toMatchObject({ behavior: i === 2 ? "deny" : "allow" });
@@ -164,6 +164,16 @@ describe("план v2: вопросы и разрешения", () => {
       expect(f).toMatchObject({ title, kind: "ask" });
       expect(f).not.toHaveProperty("options");
     }
+  });
+
+  // чьё: тикет pmx6r0757-w822 — кнопка обещала запомнить, а запоминать было нечего: следующий такой же вызов спрашивал снова
+  it("предложений запомнить нет — «Разрешать всегда» нет ни в вопросе, ни в кнопках зова; пришло всё же — это «разрешить»", async () => {
+    st = await stand({ modules: [chat()] });
+    const { asked } = await ask("site", "Bash", { command: "npm test" }, "p-1", { suggestions: [] });
+    expect(row(CS).ask!.options).toEqual([{ label: "Разрешить" }, { label: "Отклонить" }]);
+    expect((await until(() => st!.services.of("reach.send")[0], "зов человека")).options).toEqual(["Разрешить", "Отклонить"]);
+    await st.request("answer", { to: CS, ask: "p-1", answer: "Разрешать всегда" }, PULT);
+    expect(await asked).toEqual({ behavior: "allow", updatedInput: { command: "npm test" } });
   });
 
   // чьё: код — одобрить план и дальше не спрашивать о правках

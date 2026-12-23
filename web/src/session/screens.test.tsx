@@ -1,5 +1,5 @@
 // Разговор с сессией на моке флота: вопрос, ввод, лента и шапка — как их видит человек.
-import { type Ask, CallError, type SessionRow } from "@sb/protocol";
+import { ACTION_WORD, type Ask, CallError, type SessionRow } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
@@ -27,6 +27,7 @@ beforeEach(async () => (typed.clear(), void (mock = await fleetUp("sample"))));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const ask = (a: Partial<Ask>): Ask => ({ id: "q1", kind: "question", text: "Какую ветку?", at: T, ...a });
+const labels = (kind: "permission" | "plan") => Object.values(ACTION_WORD[kind]).map((label) => ({ label }));
 const pending = () => Object.values(usePending.getState().items);
 
 describe("вопрос сессии", () => {
@@ -82,7 +83,7 @@ describe("вопрос сессии", () => {
     await waitFor(() => expect(field().value).toBe(""));
   });
   it("разрешение: слова для человека; отказ — с причиной; «Весь ввод» раскрывает ввод инструмента", () => {
-    page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist", timeout: 5 }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] })} />);
+    page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist", timeout: 5 }, options: labels("permission") })} />);
     expect(screen.getByRole("button", { name: "Разрешить" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Разрешать всегда" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Весь ввод" }));
@@ -92,8 +93,13 @@ describe("вопрос сессии", () => {
     fireEvent.click(screen.getByRole("button", { name: "Отклонить" }));
     expect(pending()).toEqual(["deploy@server: отвечено «Отклонить: не трогай dist»"]);
   });
+  // чьё: тикет pmx6r0757-w822 — Gemini и GPT разрешения не запоминают, а кнопка обещала
+  it("запоминать нечего — «Разрешать всегда» в вопросе нет, остальные действия на месте", () => {
+    page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", options: labels("permission").filter((o) => o.label !== ACTION_WORD.permission.allow_always) })} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Разрешить", "Отклонить"]);
+  });
   it("план: «Одобрить и разрешать правки»", () => {
-    page(<AskCard callsign="api@server" ask={ask({ kind: "plan", text: "## План\n\n1. Шаг", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] })} />);
+    page(<AskCard callsign="api@server" ask={ask({ kind: "plan", text: "## План\n\n1. Шаг", options: labels("plan") })} />);
     fireEvent.click(screen.getByRole("button", { name: "Одобрить и разрешать правки" }));
     expect(pending()).toEqual(["api@server: отвечено «Одобрить и разрешать правки»"]);
   });
