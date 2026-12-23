@@ -1,4 +1,5 @@
 // «Выпуски»: ход раскатки, закрепление пачкой, вид.
+import type { MachineRow } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rollState, type Keeper } from "../../lib/roll.ts";
@@ -6,7 +7,7 @@ import { useFleet } from "../../store/fleet.ts";
 import * as apiModule from "../../api.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Machine } from "../Machine.tsx";
-import { Machines } from "./Machines.tsx";
+import { hostWord, Machines } from "./Machines.tsx";
 import { bulkPlan, Releases } from "./Releases.tsx";
 
 vi.hoisted(() => {
@@ -16,7 +17,7 @@ vi.hoisted(() => {
 
 describe("ход раскатки", () => {
   /** Ответ службы машины: части host и proxy — сборки build, свой файл — от 409-й. more — что у частей иначе. */
-  type Part = NonNullable<Keeper["parts"]>[number];
+  type Part = Keeper["parts"][number];
   const keeper = (build: number, more: Partial<Record<Part["name"], Partial<Part>>> = {}) => ({
     build: 409, os: "linux", host: { build, state: "running" as const },
     parts: ([["keeper", 409], ["host", build], ["proxy", build]] as const).map(([name, b]): Part => ({ name, state: "ready", build: b, print: name[0] + b, since: 0, ...more[name] })),
@@ -55,6 +56,15 @@ describe("ход раскатки", () => {
     expect(rollState(mac, 412, alone("k408", "файл Keeper не скачался"), files)).toMatchObject({ lamp: "failed", done: false, word: expect.stringContaining("файл Keeper не скачался") });
     expect(rollState({ ...mac, online: false }, 412, undefined, files)).toMatchObject({ lamp: "off", done: false });
   });
+});
+
+// чьё: договор состояний части (keeper.state) и слова, которыми страница называла Host до него
+it("слова Host на экранах «Флота»: каждое состояние части — своим словом; части нет или служба молчит — сборка из картины", () => {
+  const m = { name: "hub", online: true, build: 411 } as MachineRow;
+  const word = (state: string, why?: string) => hostWord(m, { build: 409, os: "linux", parts: [{ name: "host", state, build: 412, since: 0, ...(why ? { why } : {}) }] } as unknown as Keeper);
+  expect(["none", "installing", "started", "ready", "stopping", "failed"].map((s) => word(s))).toEqual(["остановлен", "обновляется", "обновляется", "работает", "обновляется", "сбой"].map((w) => `сборка 412 · ${w}`));
+  expect(word("failed", "порт занят")).toBe("сборка 412 · сбой: порт занят");
+  expect([hostWord(m), hostWord(m, { build: 409, os: "linux", parts: [] } as unknown as Keeper)]).toEqual(["сборка 411", "сборка 411"]);
 });
 
 describe("закрепление пачкой", () => {
@@ -96,7 +106,7 @@ describe("Host упал, служба машины на связи", () => {
       asked.push([def.name, input]);
       if (def.name === "part.restart") return {};
       const r: any = await real(def as never, input as never);
-      return def.name === "keeper.state" && input.to === ".keeper@hub" ? { ...r, host: { ...r.host, state: "failed", why: WHY, pid: undefined }, parts: r.parts.map((p: any) => (p.name === "host" ? { ...p, state: "failed", why: WHY } : p)) } : r;
+      return def.name === "keeper.state" && input.to === ".keeper@hub" ? { ...r, parts: r.parts.map((p: any) => (p.name === "host" ? { ...p, state: "failed", why: WHY } : p)) } : r;
     }) as never);
     const { machines } = useFleet.getState();
     useFleet.setState({ machines: { ...machines, hub: { ...machines.hub, online: false, keeper: up } } });

@@ -133,8 +133,8 @@ function reply(res, body, account) {
   if (!body.stream) return void res.writeHead(200, { ...head, "content-type": "application/json" }).end(JSON.stringify(message));
   res.writeHead(200, { ...head, "content-type": "text/event-stream", "cache-control": "no-cache" });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  // счёт размышления называет только итог вызова: в начале ответа он ноль
-  ev("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens_details: { thinking_tokens: 0 } } } });
+  // выход и размышление называет только итог вызова: в начале ответа выход — единица, размышление — ноль
+  ev("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 1, output_tokens_details: { thinking_tokens: 0 } } } });
   if (a.content[0].type === "text" && tears(a.content[0].text)) {
     ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
     return void res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: half(a.content[0].text) } })}\n\n`, () => setTimeout(() => res.destroy(), 1000));

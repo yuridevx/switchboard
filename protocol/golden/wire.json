@@ -113,17 +113,6 @@
   ],
   "KeeperState": [
    {
-    "build": 103,
-    "host": {
-     "build": 103,
-     "state": "running",
-     "since": 1796300000000,
-     "pid": 4101
-    },
-    "os": "linux",
-    "pid": 900
-   },
-   {
     "build": 104,
     "host": {
      "build": 104,
@@ -159,7 +148,6 @@
      "pid": 4101
     },
     "os": "linux",
-    "pid": 900,
     "parts": [
      {
       "name": "keeper",

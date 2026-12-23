@@ -39,6 +39,7 @@ describe("память проекта на экране", () => {
       docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
       parts: [part("a", "moved"), { ...part("b", "rules"), shared: true }, part("c", "rules"), { ...part("d", "common"), shared: true }],
       refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }],
+      agreed: 0,
     });
     expect(got.rows.map((r) => [r.id, r.shared ?? false])).toEqual([["moved", false], ["rules", false], ["common", true]]);
     expect(got.said.map((s) => s.id)).toEqual(["a", "c", "d"]);

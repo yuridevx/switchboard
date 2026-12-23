@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, type Note, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, undoes, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, Held, isReady, isUp, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
@@ -180,7 +180,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** Окружение команды git с токеном репозитория владелец/имя: заголовок входа — настройкой из окружения, не аргументом. */
   async function auth(repo: string): Promise<Record<string, string>> {
     let t = tokens.get(repo);
-    if (!t || host.clock.now() >= t.expires - CALL_MS) tokens.set(repo, (t = await host.call(githubToken, { repo })));
+    if (!t || host.clock.now() >= t.expires - CALL_MS) tokens.set(repo, (t = await within(host.call(githubToken, { repo }), READ_MS, `служба не дала вход в ${repo} в предел`, host.clock)));
     return {
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
@@ -226,6 +226,9 @@ export function make(o: { /** адрес репозитория для git; те
     return at;
   }
 
+  /** Проекту — о правке, которая в ветку не ушла. Ответа очередь клона не ждёт. */
+  const tellUnsent = (o: InputOf<typeof memoryUnsent>) => void host.call(memoryUnsent, o).catch((e: unknown) => host.log.warn("memory", { callsign: o.by, word: (e as Refusal).word ?? "error", why: `о неотправленной правке памяти проект не узнал — ${(e as Error).message}` }));
+
   /** Убрать копию с диска. Правка, которая в ветку не ушла, остаётся: копия отложена рядом, путь — в журнале и событием проекту: автора, который
    *  её отправил бы, уже нет. Клона нет — убирается папка.
    *  fresh — копию завёл этот же вклад в запуск и не довёл. */
@@ -234,7 +237,7 @@ export function make(o: { /** адрес репозитория для git; те
     const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir: c.dir }, host.signal, { fresh }) : await rm(c.dir, { recursive: true, force: true });
     if (aside) {
       host.log.error("memory", { callsign: by, word: "unsent", why: `копия памяти не убрана: в ней правка, которая в ветку не ушла, — ${aside.files.join(", ")}`, dir: aside.dir });
-      void host.call(memoryUnsent, { project: c.project, by, ...aside }).catch((e: unknown) => host.log.warn("memory", { callsign: by, word: (e as Refusal).word ?? "error", why: `о неотправленной правке памяти проект не узнал — ${(e as Error).message}` }));
+      tellUnsent({ project: c.project, by, ...aside });
     } else host.log.info("memory", { why: "copy_removed", dir: c.dir });
   });
 
@@ -419,7 +422,9 @@ export function make(o: { /** адрес репозитория для git; те
   /** Свежие правки других авторов, которые запись отменила целиком или убрала вместе с файлом, — замечаниями: чужая правка встаёт в копию под
    *  сессией, и файл, записанный из прежнего текста, стёр бы её молча. Отказа нет: чаще отмена — решение. */
   async function undone(c: Copy, w: Writing): Promise<Note[]> {
-    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === e.text ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
+    // тот же текст под новым именем — переименование: правка цела
+    const moved = (f: Writing["folders"][number], e: Entry) => f.now.some((x) => x.text === e.text && !f.was.some((y) => y.path === x.path));
+    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === e.text || (now === undefined && moved(f, e)) ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
     if (!files.size) return [];
     const edits = (await history(c, [...files.keys()], { since: host.clock.now() - FRESH_MS }, host.signal)).filter((x) => x.name !== c.author.name)
       .flatMap((x) => x.files.map(({ path }) => ({ path, by: x.name, commit: x.commit })));
@@ -456,9 +461,14 @@ export function make(o: { /** адрес репозитория для git; те
   /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. last — записью конца хода:
    *  следующей эта правка своим ходом не дождётся. */
   function wrote(s: SessionApi, last = false): void {
-    const g = s.store<Given>().get(), turn = s.info.turn?.since;
-    if (g) void inLine(g.repo, () => sent(s, turn, last), { key: `${s.callsign}/${turn}` });
+    const g = s.store<Given>().get(), turn = s.info.turn?.since, key = `${s.callsign}/${turn}`;
+    if (!g) return;
+    // запись конца хода сливается с той, что ещё ждёт очереди: последней становится она
+    if (last) ending.add(key);
+    void inLine(g.repo, () => sent(s, turn, ending.delete(key)), { key });
   }
+  /** Ходы, чей конец уже попросил записи, а она ещё не началась. */
+  const ending = new Set<string>();
   /** Запись, чей сбой — не отказ: сеть, GitHub, git. Правка цела и ждёт в копии; о последней записи хода автор узнаёт — один раз, пока ни одна
    *  не прошла: его ответ сам станет ходом, который отправит её снова. Остановка Host — не сбой: новый Host отправит правку, как встанет на связь. */
   async function sent(s: SessionApi, turn: number | undefined, last: boolean): Promise<void> {
@@ -488,8 +498,8 @@ export function make(o: { /** адрес репозитория для git; те
       await sent(s, undefined, false);
       const files = existsSync(dirOf(s)) ? await waiting({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal) : [];
       if (!files.length || isUp(s.state) || host.session(s.callsign)?.serial !== s.serial) return;
-      await host.call(memoryUnsent, { project: s.spec.project!, by: s.callsign, dir: dirOf(s), files, stands: true });
-    }).catch(warn(s, "о неотправленной правке остановленной сессии проект не узнал"));
+      tellUnsent({ project: s.spec.project!, by: s.callsign, dir: dirOf(s), files, stands: true });
+    }).catch(warn(s, "неотправленная правка остановленной сессии не найдена"));
   }
   async function save(s: SessionApi, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();

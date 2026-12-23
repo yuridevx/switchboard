@@ -84,8 +84,6 @@ test("машина не встала — причина словами: служ
   assert.match(behind(state({ rev: 6 }), online, want), /ревизия 7 не исполнена \(названа 6\)/);
   // ревизия одна на флот: пока ждали, закрепили другую машину — эта назвала более позднюю, и она встала
   assert.equal(behind(state({ rev: 8 }), online, want), "");
-  // Keeper прежнего вида ревизий и частей не называет: машина ещё на переходе
-  assert.match(behind({ build: 39, host: { build: 39, state: "running" } }, online, want), /Keeper машины не читает части \(сборка Keeper 39\)/);
   assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }, state().parts[1]] }), online, want), /Keeper не тот/);
   assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h1", build: 40, state: "ready" }] }), online, want), /Host — не та/);
   assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h2", build: 41, state: "started" }] }), online, want), /Host started/);

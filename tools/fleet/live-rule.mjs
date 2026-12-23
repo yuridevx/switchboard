@@ -14,7 +14,7 @@ await check(async (t) => {
     // правило посредник читает по кадру «изменилось» — отдельным событием: ход, который его опередил, повторяется
     let reply;
     await t.wait("в ответе модели замена, метки нет", async () => ((reply = await s.turn(ask)).has(now) && !reply.has(was)), () => reply?.quote);
-    const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "call" && l.rules > 0));
+    const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.journal({ session: s.callsign })).find((l) => l.msg === "call" && l.rules > 0));
     return `${was} → ${now} · срабатываний в строке вызова ${line.rules}`;
   });
 });

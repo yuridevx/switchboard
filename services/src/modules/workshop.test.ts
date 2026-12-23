@@ -325,6 +325,27 @@ describe("мастерская: доски и тикет", () => {
     expect(await tried("move-owner@laptop", all.slice(0, 3))).toEqual(["ok", "ok", "ok"]);
   });
 
+  // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — «читает и дополняет любой; взятый правят держатель, хозяйка доски, человек»
+  it("снять ссылку с чужого взятого тикета — отказ с именем держателя, ссылка и ожидание на месте; дописать строку, часть для машин и ссылку может любой", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const links = [await post(s, "Первое"), await post(s, "Второе"), await post(s, "Третье")], id = await post(s, "Ждёт троих", { links });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const was = await ticket(s, id);
+    expect(await act(s, "coder-2@laptop", { do: "add", ticket: id, unlink: [links[0]], line: "не ждём" })).toMatchObject({ ok: false, error: "not_yours", why: expect.stringContaining("coder@laptop") });
+    expect(await ticket(s, id)).toEqual(was);
+    const more = await post(s, "Четвёртое");
+    expect(refused(await act(s, "coder-2@laptop", { do: "add", ticket: id, line: "первое, похоже, не нужно", machine: "журнал", links: [more] }))).toBe("ok");
+    expect((await ticket(s, id)).links).toEqual([...links, more]);
+    // ссылки, которой нет, снимать нечего — и отказывать не в чем
+    expect(refused(await act(s, "coder-2@laptop", { do: "add", ticket: id, unlink: ["site-w99"], line: "ещё строка" }))).toBe("ok");
+    for (const [n, who] of ["coder@laptop", "move-owner@laptop", null].entries()) expect(refused(await act(s, who, { do: "add", ticket: id, unlink: [links[n]] })), String(who)).toBe("ok");
+    expect((await ticket(s, id)).links).toEqual([more]);
+    // свободный — любому
+    await act(s, "coder@laptop", { do: "give", ticket: id, line: "не моё" });
+    expect(refused(await act(s, "coder-2@laptop", { do: "add", ticket: id, unlink: [more] }))).toBe("ok");
+  });
+
   // чьё: слово владельца — закреплённые «три стопки»: ждущий тикет не в «можно брать»; мера «старший свободный» читает стопку из события
   it("событие тикета несёт стопку: waits — число открытых ожиданий после события; ожидание кончилось — следующее событие идёт без поля", async () => {
     const { s } = await shop();

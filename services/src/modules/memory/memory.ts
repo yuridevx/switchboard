@@ -55,12 +55,10 @@ on(QUEUE, async (env, fleet, input, w) => {
   const trace = newId("t"), fields = { module: NAME, fleet, project };
   try {
     const to = await machineFor(w, fleet, project);
-    const { parts, agreed: done } = (await relay(w, fleet, trace, FROM, { type: memoryBook.name, to, project })) as { parts: MemoryPart[]; agreed?: number };
+    const { parts, agreed: done } = (await relay(w, fleet, trace, FROM, { type: memoryBook.name, to, project })) as { parts: MemoryPart[]; agreed: number };
     // секции общей папки флота ждут слова не у этого проекта; секция без времени ждёт «с этой минуты» и старшей не бывает
     const waits = parts.filter((p) => p.state === "ask" && !p.shared).sort((a, b) => (a.src?.at ?? w.now) - (b.src?.at ?? w.now));
     if (!waits.length || w.now - (waits[0]!.src?.at ?? w.now) <= DAY) return;
-    // Host прежней сборки числа не называет: предел неизвестен — замечания нет, срок придёт завтра
-    if (done === undefined) return w.log.info("очередь на слово не сверена: Host машины не назвал, сколько человек закрепил", { ...fields, to });
     const max = queueMax(done);
     if (waits.length <= max) return;
     const age = (p: MemoryPart) => `${Math.floor((w.now - (p.src?.at ?? w.now)) / 3_600_000)} ч`;
