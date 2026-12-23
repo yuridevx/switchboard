@@ -127,11 +127,9 @@ class Fleet {
   }
 }
 const logged = (st: Stand, msg = "memory_drop") => (st.journal() as any[]).filter((l) => l.msg === msg);
-/** Проход удаления: такт отправки журнала — и пока не случится what. */
-const pass = async (st: Stand, what: () => boolean, name: string) => {
-  st.clock.advance(SHIP_MS);
-  await until(() => (what() ? true : (st.clock.advance(SHIP_MS), false)), name);
-};
+/** Проходы удаления — такт за тактом отправки журнала, — пока не случится what. Пока проход идёт, часы стоят: иначе под нагрузкой они пробегают
+ *  его пределы раньше, чем ответит архив. */
+const pass = (st: Stand, what: () => boolean, name: string) => until(() => what() || ((st.kernel as any).cleaning || st.clock.advance(SHIP_MS), false), name);
 const gone = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.level === "info" && l.why.includes(id)), `память ${id} убрана`);
 const stayed = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)), `причина, почему память ${id} осталась`);
 const remove = async (f: Fleet, st: Stand, cs = CS) => {
@@ -241,7 +239,10 @@ describe.each(ALL)("память убранной сессии и архив · 
     M.add(file, "последние слова");
     f.answer = "молчит";
     await remove(f, st);
-    await pass(st, () => (st.clock.advance(600_000), logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id))), "причина в журнале");
+    st.clock.advance(SHIP_MS);
+    await st.clock.due(600_000);
+    await stayed(st, id);
+    expect(logged(st).at(-1).why).toContain("архив не принял последнюю точку за 10 мин");
     expect(existsSync(file)).toBe(true);
     f.free();
   });
