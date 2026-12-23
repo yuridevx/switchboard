@@ -30,9 +30,9 @@ import { Removed } from "./removed.ts";
 import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
-/** Предел вызова модуля на старте и при сборке опций. */
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
 const LINK_WHY: Record<string, string> = { ping: "на ping нет ответа: молчала сеть или стоял главный поток Host", open: "соединение не открылось за два такта" };
+/** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
 const SHUTDOWN_MS = 30_000;
 /** Сон компьютера: дослать историю и снимки. Меньше, чем ждёт ответа служба: отказ должен дойти. */
