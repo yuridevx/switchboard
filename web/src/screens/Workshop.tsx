@@ -13,6 +13,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
+import { type Titles, titlesOf, waitHuman, waitWord, whyStands } from "../lib/tickets.ts";
 import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
 import { ticketPath } from "../session/index.ts";
 import { Deeds } from "./WorkshopDeeds.tsx";
@@ -42,16 +43,6 @@ const Passes = ({ t }: { t: WsRow }) => ((t.passes ?? 0) > 2 ? <span className="
  *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
 type Pile = WsPile;
 const PILES: Array<[Pile, string]> = [["ready", "можно брать"], ["work", "в работе"], ["wait", "ждёт"]];
-/** Заголовки открытых тикетов по номеру: ожидание называют заголовком. */
-type Titles = Map<string, string>;
-const titlesOf = (boards: WsBoard[]): Titles => new Map(boards.flatMap((b) => b.tickets.map((t) => [t.id, t.title])));
-/** Чего ждёт тикет — словами: корень цепочки, на котором она кончается, иначе первое ожидание, и счёт остальных; ждёт только срока — до какого
- *  часа и что будет сделано. say — слова ссылки, которая не тикет. */
-const waitWord = ({ waits = [], term, root }: Pick<WsRow, "waits" | "term" | "root">, titles?: Titles, say?: (w: string) => string) => {
-  if (!waits.length) return term ? `ждёт до ${resetWord(term.at)}: ${term.or}` : "";
-  const on = root ?? waits[0], title = titles?.get(on);
-  return `ждёт${title || !say ? `: ${title ?? on}` : ` ${say(on)}`}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}`;
-};
 
 /** Плашка тикета на доске — ссылка на его страницу: «можно брать» — пунктиром, «в работе» — залитая, «ждёт» — с тем, чего ждёт,
  *  и сколько; держатель — у взятого, в какой бы стопке он ни лежал. */
@@ -122,15 +113,6 @@ function Panel({ workers, def }: { workers: PanelRow[]; def?: WorkshopDef }) {
   );
 }
 
-/** Ожидание словами человека: мера — её имя из определения и ответ, остальное — ссылкой. */
-const waitHuman = (w: string, def?: WorkshopDef) => {
-  const { kind, name } = linkOf(w);
-  if (kind === "check") {
-    const [, check = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [];
-    return `меру «${def?.checks[check]?.title ?? check}»${said ? ` — ${said}` : ""}`;
-  }
-  return w;
-};
 /** Чего ждёт тикет стопки «ждёт» — одним словом. */
 const waitKind = (t: WsRow) => {
   const kind = t.waits?.length ? linkOf(t.waits[0]).kind : undefined;
@@ -163,7 +145,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const kinds = new Map<string, number>();
   for (const t of work) if (pileOf(t) === "wait") kinds.set(waitKind(t), (kinds.get(waitKind(t)) ?? 0) + 1);
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
-  const waiting = (t: WsRow) => waitWord(t, titles, (w) => waitHuman(w, def));
+  const waiting = (t: WsRow) => waitWord(t, titles, (w) => waitHuman(w, def?.checks));
   const says = (t: WsRow) => {
     const said = t.holder ? saying.get(t.holder) : undefined;
     return <span className="fnote" data-says>{t.holder ? <><span className="mono">{hands(t)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</> : "никто не взял"}</span>;
@@ -381,7 +363,7 @@ export function WorkshopTicket() {
   const { project = "", id = "" } = useParams();
   const got = useCall(boardGet, { project, ticket: id });
   const { read, def } = useDef(project), known = !read.isPending;
-  const t = got.data?.ticket;
+  const t = got.data?.ticket, near = useCall(boardGet, t?.waits?.length ? { project } : null);
   const home = path(project);
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
   if (!t) return <RoutePage title={id} home={home}>{null}</RoutePage>;
@@ -398,7 +380,8 @@ export function WorkshopTicket() {
           {known && <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>}
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-          <Marks t={t} />
+          {/* чего ждёт и кто хозяин доски, знают доски и определение: пока их нет — только «стоит с», а не догадка */}
+          <Marks t={t} why={def && (near.data || !t.waits?.length) ? whyStands(t, titlesOf(near.data?.boards ?? []), def.checks, forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) : undefined} />
           {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}

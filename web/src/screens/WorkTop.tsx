@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { api } from "../api.ts";
 import { useSame } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
+import { titlesOf } from "../lib/tickets.ts";
 import { handsOf } from "../lib/worklist.ts";
 import { type Shows, ticketsPath } from "./WorkRow.tsx";
 import "./work.css";
@@ -18,7 +19,8 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
   const read = useSame(got.map((x) => x.data));
   const boards = useMemo(() => new Map(shops.map((p, i) => [p, read[i]?.boards ?? []])), [shops, read]);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
-  return { boards, hands };
+  const titles = useMemo(() => titlesOf([...boards.values()].flat()), [boards]);
+  return { boards, hands, titles };
 }
 export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
 
