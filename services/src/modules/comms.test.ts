@@ -215,7 +215,7 @@ describe("ответ инструмента — только нужное мод
     expect(got.lines.length).toBeGreaterThan(40);
     expect(told({ lines: rows(2, 60_000), cut: false }, logQuery).lines.map((l: { at: number }) => l.at)).toEqual([2]);
     expect(told({ stable: 9, pins: {}, builds: rows(100, 1_000), programs: [] }, buildsList)).toMatchObject({ stable: 9, cut: true, programs: [] });
-    // харнес назвал свой предел в байтах: ответ, вложенный строкой JSON, в него входит (замер в коробке 23 дек.: agy — 48 КиБ, Codex — 40 000 байт)
+    // харнес назвал свой предел в байтах: ответ, вложенный строкой JSON, в него входит (замер 23 дек.: agy — 10 240 байт, Codex — 40 000)
     const cyr = { lines: rows(300, 1_000).map((r) => ({ ...r, msg: "\"я\" ".repeat(250) })), cut: false }, [part] = toolContent(cyr, logQuery, { type: "log.query" }, 39_000);
     const bytes = new TextEncoder().encode(JSON.stringify((part as { text: string }).text)).length;
     expect([bytes <= 39_000, bytes > 35_000]).toEqual([true, true]);
