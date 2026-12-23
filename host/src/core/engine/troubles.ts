@@ -28,6 +28,12 @@ const said = (m: Msg): string => first(m.errors?.[0] ?? m.result);
 /** Причина конца хода со сбоем: слова итога; итог без слов называет подтип ошибки. */
 export const failure = (m: Msg): string => said(m) || (m.subtype !== "success" && m.subtype ? String(m.subtype) : "ошибка хода");
 
+/** Чем Claude Code отказывает сжатию, когда дело в самом разговоре: он не помещается в окно целиком, и повтор ничего не даст. Обрыв связи,
+ *  прерывание и лимит аккаунта сюда не входят. */
+const TOO_BIG = new Set(["too_few_groups", "exhausted"]);
+/** Сжать не вышло из-за размера разговора: слово отказа. */
+export const unfit = (m: Msg): string | undefined => (kindOf(m) === "system:status" && m.compact_result === "failed" && TOO_BIG.has(m.compact_error) ? (m.compact_error as string) : undefined);
+
 const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {

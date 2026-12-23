@@ -135,6 +135,21 @@ it("запись копии A после получения видна в коп
 });
 
 // видимое · чьё: слово code-chief 23 дек. — неотправленная правка не пропадает вместе с копией
+// видимое · чьё: журнал прода 23 дек. — git add: «unable to stat …/d-mirror.md.tmp.3569569.bdf8ba19663c», запись ушла только со следующей
+it("временный файл программы модели рядом с записью: запись ушла без него, неушедшего нет, копию он убрать не мешает — и в клоне прежней сборки", async () => {
+  rmSync(join(a.clone, ".git/info"), { recursive: true, force: true });
+  expect(await clone(a)).toBe(false);
+  const temp = "memory/code/stand.md.tmp.3569569.bdf8ba19663c";
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  put(a, temp, "недописан");
+  expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
+  expect(sh(remote, "ls-tree", "-r", "--name-only", "main").split("\n")).toContain("memory/code/stand.md");
+  expect(sh(remote, "ls-tree", "-r", "--name-only", "main")).not.toContain(".tmp.");
+  expect(get(a, temp)).toBe("недописан");
+  expect(await waiting(a)).toEqual([]);
+  expect(await removeCopy(a)).toBeUndefined();
+});
+
 it("копия с неотправленной правкой не сносится: отложена рядом, названы её папка и файлы", async () => {
   put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
   const aside = await removeCopy(a);

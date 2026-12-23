@@ -303,8 +303,8 @@ it("архив одной машины молчит: запись по номе�
   s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const got = s.ask("points.delete", { sid: "one" });
-  // остальные машины ответили: стоят только предел молчащей и предел всего запроса
-  await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 2]));
+  // остальные машины ответили: стоят только пределы молчащей — вопроса и самих записей — и предел всего запроса
+  await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 3]));
   await vi.advanceTimersByTimeAsync(10_000);
   expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("архив машины server не ответил за 10 с") });
   vi.useRealTimers();

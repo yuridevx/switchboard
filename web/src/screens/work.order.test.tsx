@@ -1,6 +1,6 @@
 // Порядок проектов в списке: заголовок тянут настоящим жестом (lib/drag.ts), раскладка — столбиком. Чьё: слово владельца 23 дек. — «нужна фича реордерить проекты».
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { prefsGet, prefsSet, sessionUpdate } from "@sb/protocol";
+import { peopleList, prefsGet, prefsSet, sessionUpdate } from "@sb/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -148,6 +148,21 @@ describe("порядок без мыши и с другого устройств
     void apiModule.api.call(prefsSet, { name: "projects", value: ["sb"] });
     await waitFor(() => expect(projects()[0]).toBe("Switchboard"));
     expect(box.scrollTop).toBe(170);
+  });
+  // чьё: сверка снимков 23 дек. — настройки пришли раньше имён, проекты встали по именам, а список остался прокрученным к прежнему месту
+  it("имена проектов пришли последними — список встал заново и показан с начала", async () => {
+    cleanup();
+    reads.clear();
+    let named = () => {};
+    const wait = new Promise<void>((r) => (named = r)), real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => { if (def === peopleList) await wait; return real(def, input, o); }) as never);
+    page(<Work />, "/work/docs@laptop", "/work/:callsign?");
+    await waitFor(() => { expect(projects()[0]).toBe("bot"); expect(reads.getQueryData(["prefs.get", {}])).toBeTruthy(); });
+    const box = pane().querySelector(".dragbox")!;
+    box.scrollTop = 170;
+    named();
+    await waitFor(() => expect(projects()[0]).toBe("Бот"));
+    expect(box.scrollTop).toBe(0);
   });
   it("проект исчез, пока ложился, — страница цела", async () => {
     await lift("Бот");

@@ -18,9 +18,10 @@ const CS = "site@laptop", PULT = "pult~yuri@example.com", BOSS = "boss@desk", ME
 const session = () => st!.kernel.sessions.get(CS)!;
 const logged = (msg: string) => st!.journal().filter((l) => l.msg === msg);
 const running = { type: "system", subtype: "session_state_changed", state: "running" };
-/** Ход человека идёт. */
-async function busy(): Promise<FakeProc> {
+/** Ход человека идёт. before — что сделать со стендом до открытия сессии. */
+async function busy(before?: (x: Stand) => void): Promise<FakeProc> {
   st = await stand({ modules: [chat()] });
+  before?.(st);
   const { proc } = await st.open("site", {}, PULT);
   await st.request("message", { to: CS, text: "задача" }, PULT);
   await until(() => proc.inputs.length === 1, "задача у процесса");
@@ -84,6 +85,28 @@ describe("прерванный ход", () => {
     expect(await said()).toEqual(both({ why: "died", by: ME, text: KILLED }));
     expect(logged("session_exited")).toMatchObject([{ level: "info", exit: "код null, сигнал SIGKILL: хвост" }]);
     expect(st!.journal().filter((l) => l.callsign === CS && (l.level === "warn" || l.level === "error"))).toEqual([]);
+  });
+
+  // чьё: приёмка code-triage 23 дек. (w1009) — SIGKILL шлёт и сам Host, и тогда слова о памяти — неправда: ни человеку, ни сессии
+  it("поток сообщений процесса сломался, и снял его Host: так и сказано, о памяти — ни слова", async () => {
+    let tear = (_: Error) => {};
+    const broken = new Promise<never>((_, no) => (tear = no));
+    broken.catch(() => {});
+    const was = await busy((x) => {
+      const engine = (x.kernel as any).engines.claude, start = engine.start.bind(engine);
+      engine.start = (o: object) => {
+        const wire = start(o), steps = wire.steps[Symbol.asyncIterator]();
+        engine.start = start;
+        return Object.assign(Object.create(wire), { steps: { [Symbol.asyncIterator]: () => ({ next: () => Promise.race([broken, steps.next()]) }) } });
+      };
+    });
+    tear(new Error("строка не разобрана"));
+    const text = "снят машиной: поток его сообщений сломался: строка не разобрана";
+    expect(await said()).toEqual(both({ why: "died", by: ME, text }));
+    expect(logged("session_exited")).toMatchObject([{ exit: expect.stringContaining("SIGKILL") }]);
+    await until(() => st!.proc(CS) !== was && st!.proc(CS)?.inputs.length === 1, "весть у нового процесса");
+    const news = JSON.stringify(st!.proc(CS).inputs[0]);
+    expect([news.includes(text), news.includes("память")]).toEqual([true, false]);
   });
 
   // чьё: приёмка code-triage 23 дек. — такую запись конца договор не принимал, и история её теряла; совместимость — только о живом процессе (page/d-nonstop-fleet)

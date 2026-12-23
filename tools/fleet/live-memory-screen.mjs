@@ -29,7 +29,7 @@ await check(async (t) => {
     if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
     return got;
   });
-  const inBook = async () => (await t.must("memory.project.book", { project: PROJECT })).parts.find((p) => p.id === part);
+  const inBook = async () => (await t.must("memory.book", { project: PROJECT })).parts.find((p) => p.id === part);
 
   await t.step("сессия на памяти проекта кладёт в запись секцию, которая ждёт слова, — реестр памяти у службы называет её", async () => {
     writer = await t.session({ name: "memory-screen", project: PROJECT, tags: [TAG], ...WRITER });
@@ -68,7 +68,7 @@ await check(async (t) => {
     const people = (await t.must("people.list", {})).people;
     await frame().locator(`.sb-st[data-for="${section}"]`).click();
     await frame().locator('.sb-pop button[data-word="yes"]').click();
-    const said = await t.wait(`строка «закрепил» секции ${part} в журнале записи`, async () => (await t.must("memory.project.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "yes" && e.part === part));
+    const said = await t.wait(`строка «закрепил» секции ${part} в журнале записи`, async () => (await t.must("memory.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "yes" && e.part === part));
     if (!people.some((p) => p.person === said.who)) throw new Failed(`слово в журнале записи — от ${said.who}, а не от человека флота`);
     await t.wait("секция на странице закреплена без ручного обновления", () => frame().locator(`section[data-part="${section}"][data-part-state="ok"]`).isVisible());
     await shot("2-fixed");
@@ -80,7 +80,7 @@ await check(async (t) => {
     const people = (await t.must("people.list", {})).people;
     await frame().locator(`.sb-st[data-for="${section}"]`).click();
     await frame().locator('.sb-pop button[data-word="drop"]').click();
-    const said = await t.wait(`строка «снял» секции ${part} в журнале записи`, async () => (await t.must("memory.project.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "drop" && e.part === part));
+    const said = await t.wait(`строка «снял» секции ${part} в журнале записи`, async () => (await t.must("memory.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "drop" && e.part === part));
     if (!people.some((p) => p.person === said.who)) throw new Failed(`слово в журнале записи — от ${said.who}, а не от человека флота`);
     await t.wait("секции со знаком на странице больше нет", async () => !(await frame().locator(`section[data-part="${section}"]`).count()));
     await shot("3-dropped");
