@@ -985,6 +985,7 @@ export class Session {
     if (!isBusy(state)) this.rec.service = this.rec.ordered = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
+    if (state === "failed") this.k.roots.fell(this);
     // подключение к пережившему процессу ход не обрывает
     if (down || (state === "starting" && this.launched !== "attach")) this.endless();
     if (down && !waits && !this.moving) this.rec.broken = undefined;

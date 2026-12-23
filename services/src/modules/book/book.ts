@@ -13,7 +13,7 @@ import { BOOK, bookGet, changedWhat, CHECK_EARLY, checkRun, errFields, inGoal, c
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { projectFor } from "../../project.ts";
+import { projectFor, rootOf } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
@@ -69,8 +69,10 @@ async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: N
   if (!conn && !own) return { failed: true, why: "история флота не подключена: готовой мере без подключения читать нечего" };
   let text: string;
   try {
+    // корневую называет платформа, и нужна она одной мере
+    const root: Record<string, string> = x.measure && sql.includes("{root:") ? { root: (await rootOf(w, fleet, def.project)) ?? "" } : {};
     text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) } : own!, sql, {
-      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project, ...(x.measure ? { workers: WORKERS(def) } : {}) }, ms: (QUERY_SEC + 5) * 1000,
+      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project, ...(x.measure ? { workers: WORKERS(def) } : {}), ...root }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
     return { failed: true, why: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) };
