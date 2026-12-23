@@ -7,8 +7,6 @@ import type { Records, Spent } from "./records.ts";
 /** Вход платформы по её договору. */
 export type Platform = PlatformApi;
 
-/** Записка очереди аналитики: «точка сохранена». */
-
 /** Записка очереди сроков: «срок правила пришёл» — чей флот, какое правило, ввод хозяину вида, момент срабатывания и опоздание срока. */
 export type Tick = { fleet: string; id: string; kind: string; input?: unknown; now: number; late: number };
 
