@@ -612,7 +612,7 @@ export class Kernel {
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
-      this.log.warn("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
+      this.log.info("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");

@@ -241,6 +241,18 @@ describe("квота Antigravity", () => {
     expect(frames(host, "proxy.probe")).toHaveLength(0);
   });
 
+  // чьё: разбор журнала 23 дек. — выбранное окно писалось строкой на каждый обход
+  it("окно выбрано: строка журнала — на перемену, а не на каждый обход; открылось и закрылось снова — ещё одна", async () => {
+    const { s } = await stale();
+    await round(s);
+    for (const [i, used] of [1, 1, 0.1, 1].entries()) {
+      if (i) s.clock.advance(ROUND_MS);
+      await reply(s, i, 200, {}, quotaOf(used));
+      await until(() => asked(s, "keys.limits").length === i + 1, "окна квоты сообщены");
+      expect(lines(s, "account.closed").map((l) => l.level)).toEqual(["info", "info"].slice(0, i < 3 ? 1 : 2));
+    }
+  });
+
   // чьё: код — отказ входа (401) на запрос квоты: аккаунт выбыл, происшествие — строкой журнала, как у отказа вызову
   it("запрос квоты, вход не принят (401): службе — «вход умер», в журнале строка account.token", async () => {
     const { s } = await stale();
@@ -262,7 +274,7 @@ describe("квота Antigravity", () => {
     expect([q.req.url, by(q)]).toEqual([QUOTA, G]);
     await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
     expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 1, resets, at: T0 }], ok: true });
-    expect(lines(s, "account.closed")).toMatchObject([{ level: "warn", account: G, kind: "gemini-weekly" }]);
+    expect(lines(s, "account.closed")).toMatchObject([{ level: "info", account: G, kind: "gemini-weekly" }]);
     // другого аккаунта нет: вызову отказ в форме Google, без повторов agy
     expect((await res).status).toBe(403);
   });
