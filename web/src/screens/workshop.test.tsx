@@ -285,7 +285,7 @@ describe("«Мастерская»", () => {
     await waitFor(() => expect(text("arena-w60", "data-waits")).toBe("ждёт меру «смертей в час после правки» — рано: 12 минут из 30"));
     expect([...row("arena-w60")!.querySelectorAll("[data-round]")].map((x) => x.textContent)).toEqual(["круг 2"]);
     expect(text("arena-w60", "data-says")).toMatch(/^crowd-owner: сверяю стаи/);
-    expect([text("arena-w52", "data-round"), text("arena-w52", "data-waits"), text("arena-w52", "data-says")]).toEqual(["круг 4", "ждёт example/arena#612", expect.stringMatching(/^move-owner/)]);
+    expect([text("arena-w52", "data-round"), text("arena-w52", "data-waits"), text("arena-w52", "data-says")]).toEqual(["круг 4", "ждёт запрос на слияние #612", expect.stringMatching(/^move-owner/)]);
     expect([text("arena-w62", "data-round"), text("arena-w62", "data-waits"), text("arena-w62", "data-says")]).toEqual([undefined, undefined, "никто не взял"]);
   });
   it("«Ждёт вас»: первым — вопрос, за которым ждут больше, потом старшие; остаток — ссылкой на доски", async () => {
