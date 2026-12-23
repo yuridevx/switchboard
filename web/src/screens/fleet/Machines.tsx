@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, type OutputOf, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, partIn, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { type ReactNode, useState } from "react";
@@ -10,11 +10,15 @@ import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions, usd } from "../../lib/time.ts";
 import { hostDown, isPlace, keeperOn, machineOfCall, powerOf, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
+import type { Keeper } from "../../lib/roll.ts";
 
-const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
+const HOST_WORD: Record<Keeper["parts"][number]["state"], string> = { ready: "работает", none: "остановлен", failed: "сбой", installing: "обновляется", started: "обновляется", stopping: "обновляется" };
 /** Host и Keeper машины словами: от её службы — read; служба не на связи — последнее известное. */
-export const hostWord = (m: MachineRow, k?: OutputOf<typeof keeperState>) => (k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`);
-export const keeperWord = (m: MachineRow, read: { data?: OutputOf<typeof keeperState>; error: unknown }) => (!keeperOn(m) ? (m.keeper === false ? "не на связи" : "—") : read.data ? `сборка ${read.data.build}` : read.error ? "не отвечает" : "…");
+export const hostWord = (m: MachineRow, k?: Keeper) => {
+  const host = partIn(k, "host");
+  return host ? `сборка ${host.build} · ${HOST_WORD[host.state]}${host.why ? `: ${host.why}` : ""}` : `сборка ${m.build ?? "—"}`;
+};
+export const keeperWord = (m: MachineRow, read: { data?: Keeper; error: unknown }) => (!keeperOn(m) ? (m.keeper === false ? "не на связи" : "—") : read.data ? `сборка ${read.data.build}` : read.error ? "не отвечает" : "…");
 
 export type MachineOs = "windows" | "linux" | "darwin";
 const OS_WORD: Record<MachineOs, string> = { windows: "Windows", linux: "Linux", darwin: "macOS" };

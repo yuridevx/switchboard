@@ -53,9 +53,27 @@ describe("знак ∞", () => {
     expect(screen.getByRole("button", { name: "Непрерывно" }).textContent).toBe(`до ${till(persist)}`);
     // отдых поставила машина: причины у него нет — и разделителя перед ней тоже
     expect(bar()!.querySelector(".trunc")!.textContent).toBe(`отдыхает до ${till(row(PLAIN).rest!.until)}`);
-    await pick(/^Выключить · стоит до /);
+    await pick(/^Выключить$/);
     await waitFor(() => expect(bar()).toBeNull());
     expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
+  });
+  // чьё: слово владельца 23 дек. (w964) — «нельзя проапдейтить срок»
+  it("срок сменили — подпись и заголовок меню говорят новый; в узком ряду остаётся главное: сегодня — час, дальше — день", async () => {
+    open(PLAIN);
+    await screen.findByRole("button", { name: "Непрерывно" });
+    const mark = () => screen.getByRole("button", { name: "Непрерывно" });
+    const brief = () => { const x = mark().querySelector(".w")!.cloneNode(true) as Element; x.querySelectorAll(".more").forEach((m) => m.remove()); return x.textContent; };
+    await pick(/^неделя$/);
+    const date = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+    await waitFor(() => expect(brief()).toBe(date(row(PLAIN).spec.persist!)));
+    expect(mark().textContent).toBe(`до ${till(row(PLAIN).spec.persist!)}`);
+    await pick(/^сутки$/);
+    await waitFor(() => expect(brief()).toBe(new Date(row(PLAIN).spec.persist!).toLocaleDateString("ru-RU", { weekday: "short" })));
+    fireEvent.click(mark());
+    expect(await screen.findByText(`Непрерывно · до ${till(row(PLAIN).spec.persist!)}`)).toBeTruthy();
+    const today = Date.now();
+    set(PLAIN, { spec: { ...row(PLAIN).spec, persist: today } });
+    expect(brief()).toBe(till(today));
   });
   it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
@@ -79,19 +97,19 @@ describe("строка над вводом", () => {
     expect(switching()).toBeNull();
     set(RESTS, { background: true, next: { key: "chatgpt", model: "gpt-6.3-astra" } });
     await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фона/i));
-    expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${hour}`);
+    expect(bar()!.textContent).toContain(`ход кончен, фон идёт · отдых до ${hour}`);
     set(RESTS, { background: undefined, next: undefined });
     await waitFor(() => expect(switching()).toBeNull());
     expect(bar()!.textContent).toContain(`до ${hour}`);
     expect(bar()!.textContent).not.toContain("фоновая");
   });
-  it("отдыхает — до какого часа и зачем проснётся; сколько ушло токенов; лампа и шапка говорят «отдыхает»", async () => {
+  it("отдыхает — до какого часа и зачем проснётся; сколько ушло токенов; значок и шапка говорят «отдыхает»", async () => {
     open(RESTS);
     await waitFor(() => expect(bar()).toBeTruthy());
     const until = till(row(RESTS).rest!.until);
     expect(bar()!.textContent).toBe(`отдыхает до ${until} · держится ли правка4,1 млн`);
     const head = document.querySelector<HTMLElement>(".conv-head")!;
-    expect(within(head).getByRole("img", { name: "отдыхает" })).toBeTruthy();
+    expect(within(head).getByRole("img", { name: "отдыхает до часа" })).toBeTruthy();
     expect(head.textContent).toContain(`отдыхает до ${until}`);
   });
   it("работает — её фраза «сейчас»; прервана человеком — так и сказано, а не «работает»", async () => {
@@ -120,20 +138,20 @@ describe("строка над вводом", () => {
     // шапка и лампа говорят то же
     const head = document.querySelector<HTMLElement>(".conv-head")!;
     expect(head.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
-    expect(within(head).queryByRole("img", { name: "отдыхает" })).toBeNull();
+    expect(within(head).getByRole("img", { name: "ждёт сброса лимита" })).toBeTruthy();
     limited({ rest: undefined });
     expect(bar()!.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
   });
   // чьё: слово хозяйки доски 22 дек. — порядок один на все места: сброс лимита, работа, отдых
-  it("ход кончен, а фон идёт — «работает» везде: лампа, шапка, строка; час отдыха стоит в строке рядом", async () => {
+  it("ход кончен, а фон идёт — одно слово везде: значок, шапка, строка; час отдыха стоит в строке рядом", async () => {
     open(RESTS);
     await waitFor(() => expect(bar()!.textContent).toContain("отдыхает до"));
     set(RESTS, { background: true });
-    expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${till(row(RESTS).rest!.until)}`);
+    expect(bar()!.textContent).toContain(`ход кончен, фон идёт · отдых до ${till(row(RESTS).rest!.until)}`);
     const head = document.querySelector<HTMLElement>(".conv-head")!;
-    expect(head.textContent).toContain("идёт фоновая работа");
+    expect(head.textContent).toContain("ход кончен, фон идёт");
     expect(head.textContent).not.toContain("отдыха");
-    expect(within(head).getByRole("img", { name: "работает" })).toBeTruthy();
+    expect(within(head).getByRole("img", { name: "ход кончен, фон идёт" })).toBeTruthy();
   });
   it("ждёт ответа человека — строка говорит о вопросе; фраза «сейчас» стоит со своим возрастом", async () => {
     open(WORKS);
@@ -185,6 +203,8 @@ it("шапка разговора: фраза «сейчас» с возраст
   const calm = { state: "idle", doing: undefined, ask: undefined, error: undefined, wait: undefined, rest: undefined, compacting: undefined, background: undefined };
   const says = (o: object) => (set(PLAIN, { ...calm, ...o }), under().textContent);
   expect(says({ now: undefined })).toBe(`${PLAIN} · свободна`);
+  // разговор открыт — он прочитан: конец хода не мелькает в шапке словом «не прочитано»
+  expect(says({ unread: [useFleet.getState().you!.person] })).toBe(`${PLAIN} · свободна`);
   expect(says({ now: { text: "жду весов", at: Date.now() - 7 * 60_000 } })).toBe(`${PLAIN} · свободна · жду весов · 7 мин`);
   expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин`);
   expect(says({ background: true })).toBe(`${PLAIN} · жду весов · 7 мин`);

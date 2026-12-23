@@ -32,12 +32,16 @@ export function plural(n: number, one: string, few: string, many: string) {
   if (units === 1 && tens !== 11) return one;
   return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
 }
-/** Когда наступит — сброс лимита, конец отдыха или срока: сегодня — час, в ближайшую неделю — день недели и час, дальше — дата. */
-export function resetWord(t: number, now = Date.now()) {
-  const d = new Date(t);
-  if (d.toDateString() === new Date(now).toDateString()) return hhmm(d);
-  return t - now < 7 * 86_400_000 ? d.toLocaleDateString("ru-RU", { weekday: "short" }) + " " + hhmm(d) : day(t);
+/** Сколько календарных дней от одного часа до другого: вчера — минус один. */
+const daysTo = (t: number, now: number) => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+/** День, когда наступит: сегодня — пусто, ближайшие шесть дней — день недели, дальше — дата. Считаются дни, а не часы: через неделю день недели
+ *  тот же, что сегодня, и «ср» в среду читалось бы как сегодняшнее. */
+export function dueDay(t: number, now = Date.now()) {
+  const days = daysTo(t, now);
+  return days === 0 ? "" : days > 0 && days < 7 ? new Date(t).toLocaleDateString("ru-RU", { weekday: "short" }) : day(t);
 }
+/** Когда наступит — сброс лимита, конец отдыха или срока: день и час, сегодня — только час. */
+export const resetWord = (t: number, now = Date.now()) => `${dueDay(t, now)} ${hhmm(t)}`.trim();
 /** Остаток до t коротко: «2д 5ч», «5ч 12м», «12м». */
 export function leftWord(t: number, now = Date.now()) {
   const min = Math.max(0, Math.round((t - now) / 60_000));
@@ -58,9 +62,8 @@ export const nSessions = (n: number) => count(n, "сессия", "сессии",
 
 /** День словами для заголовка группы: «Сегодня», «Вчера», иначе «4 нояб.». */
 export function dayWord(t: number, now = Date.now()) {
-  const d0 = (x: number) => new Date(new Date(x).getFullYear(), new Date(x).getMonth(), new Date(x).getDate()).getTime();
-  const days = Math.round((d0(now) - d0(t)) / 86_400_000);
-  return days === 0 ? "Сегодня" : days === 1 ? "Вчера" : day(t);
+  const days = daysTo(t, now);
+  return days === 0 ? "Сегодня" : days === -1 ? "Вчера" : day(t);
 }
 /** Разложить по дням, свежие выше: [[день словами, строки], …]. Порядок строк внутри дня сохраняется. */
 export function byDay<T>(list: T[], at: (x: T) => number, now = Date.now()): Array<[string, T[]]> {

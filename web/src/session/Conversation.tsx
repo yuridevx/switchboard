@@ -10,10 +10,11 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, useUi, useWide, wordOf } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, unableProps, useCall, useNow, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
-import { isFolder, nameOfRow, ownWord } from "../lib/work.ts";
-import { lampOf, isPlace, machineOfCall, phaseOf, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
+import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
+import { isFolder, nameOfRow } from "../lib/work.ts";
+import { isPlace, machineOfCall, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -31,14 +32,14 @@ import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
-function Chip({ label, word, value, options, later, onPick, face, item, loud }: { label: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
+function Chip({ label, head, word, value, options, later, onPick, face, item, loud }: { label: string; /** заголовок меню, когда нынешнего значения среди вариантов нет */ head?: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
   return (
     <Menu position="top-start" withinPortal>
       <Menu.Target>
         <button type="button" className={`docval${loud ? " loud" : ""}`} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Label>{label}</Menu.Label>
+        <Menu.Label>{head ?? label}</Menu.Label>
         {options.map(([v, w]) => <Menu.Item key={v} onClick={() => onPick(v)} fw={v === value ? 700 : undefined}>{item?.(v) ?? w}</Menu.Item>)}
       </Menu.Dropdown>
     </Menu>
@@ -222,11 +223,6 @@ function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   return <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} offline={offline} /></div>;
 }
 
-const nowWord = (x: SessionRow, offline: boolean): string => {
-  const now = wordOf(x);
-  return offline ? `нет связи · было: ${now}` : now;
-};
-
 /** Имя сессии для людей: нажатие на заголовок превращает его в поле на том же месте; Enter записывает, Esc отменяет, пустое имя снимает его — заголовок снова даёт разговор. Имя — заголовок в документе сессии. */
 function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   /** набранное; null — поле закрыто */
@@ -249,16 +245,19 @@ function usePower(callsign: string): { power?: Power; at: number; driver?: strin
   return { power: away ? powerOf(order, false, true) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
 }
 
+/** Эти состояния говорят сами: собственной фразы сессии «сейчас» рядом с ними нет. */
+const SELF = new Set<St>(["ask", "other", "failed", "limit", "rest", "pack", "off"]);
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   // путь верхних: шапка рисуется заново, когда сменилась одна из них, а не на каждый кадр картины
-  const offline = useOut(s.callsign), above = useFleet(useShallow((f) => aboveOf(Object.values(f.sessions), s)));
+  // открытый разговор прочитан: «не прочитано» мелькало бы в шапке с концом каждого хода
+  const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", above = useFleet(useShallow((f) => aboveOf(Object.values(f.sessions), s)));
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
-  const own = offline || s.compacting ? undefined : ownWord(s), words = own && phaseOf(s) === "works" ? own.text : [nowWord(s, offline), own?.text].filter(Boolean).join(" · ");
+  const own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
-      <Lamp state={lampOf(s)} offline={offline} />
+      <StateMark st={st} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
         <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>

@@ -4,13 +4,13 @@ import { sessionRest, sessionSheet, termMs, type InputOf, type SessionRow } from
 import { IconInfinity } from "@tabler/icons-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api.ts";
-import { Failed, wordOf } from "../common.tsx";
+import { Failed } from "../common.tsx";
 import type { Tool } from "../chat/fold.ts";
 import { answer } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
-import { ago, duration, kilo, resetWord } from "../lib/time.ts";
+import { ago, dueDay, duration, hhmm, kilo, resetWord } from "../lib/time.ts";
+import { stateOf, wordOf } from "../lib/state.tsx";
 import { askWord } from "../lib/work.ts";
-import { phaseOf } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 import { Md } from "./Md.tsx";
 
@@ -18,13 +18,20 @@ import { Md } from "./Md.tsx";
 export const TERMS = [["8h", "8 часов"], ["24h", "сутки"], ["3d", "трое суток"], ["7d", "неделя"]] as const;
 export const termEnd = (term: string): number => Date.now() + termMs(term);
 
+/** Срок у знака: «до чт 18:14»; в узком ряду остаётся главное — «чт», «30 дек.», сегодня — час. */
+function Until({ at }: { at: number }) {
+  const due = dueDay(at);
+  return <span className="w"><span className="more">до </span>{due || hhmm(at)}{due && <span className="more"> {hhmm(at)}</span>}</span>;
+}
+
 /** Знак ∞ в ряду значений документа: чем рисуется и что делает выбор срока. */
 export function persistChip(s: SessionRow) {
   const at = s.spec.persist;
   return {
-    label: "Непрерывно", word: at ? `до ${resetWord(at)}` : "выключено", options: at ? [...TERMS, ["off", `Выключить · стоит до ${resetWord(at)}`] as const] : TERMS,
+    label: "Непрерывно", word: at ? `до ${resetWord(at)}` : "выключено", options: at ? [...TERMS, ["off", "Выключить"] as const] : TERMS,
+    head: at ? `Непрерывно · до ${resetWord(at)}` : undefined,
     onPick: (v: string) => void patchDoc(s, { persist: v === "off" ? null : termEnd(v) }),
-    face: <span className={`persist-mark${at ? " on" : ""}`}><IconInfinity size={16} />{at && <span className="w">до {resetWord(at)}</span>}</span>,
+    face: <span className={`persist-mark${at ? " on" : ""}`}><IconInfinity size={16} />{at && <Until at={at} />}</span>,
   };
 }
 
@@ -32,11 +39,12 @@ export function persistChip(s: SessionRow) {
  *  могла устареть. Фон идёт — она работает, а час отдыха стоит рядом. */
 function saying(s: SessionRow) {
   if (s.ask) return askWord(s.ask, "ждёт ответа: ");
-  const phase = phaseOf(s);
+  // читал ли человек её итог, здесь неважно: состояние — ничьими глазами
+  const st = stateOf(s, "");
   // свободна и не отдыхает — её прервали: сама она не продолжит
-  if (!phase && s.state === "idle" && !s.compacting) return "прервана · ждёт сообщения";
-  if (phase !== "works" || s.compacting) return wordOf(s);
-  return `${s.now ? `${s.now.text} · ${ago(s.now.at)}` : wordOf(s)}${s.rest ? ` · отдых до ${resetWord(s.rest.until)}` : ""}`;
+  if (st === "idle") return "прервана · ждёт сообщения";
+  if (st !== "busy" && st !== "back") return wordOf(s, st);
+  return `${s.now ? `${s.now.text} · ${ago(s.now.at)}` : wordOf(s, st)}${s.rest ? ` · отдых до ${resetWord(s.rest.until)}` : ""}`;
 }
 
 /** Строка над вводом: что сессия делает либо до какого часа отдыхает и сколько ушло. Нажатие раскрывает сводку — ту же, с которой работает сама сессия. */

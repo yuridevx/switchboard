@@ -87,12 +87,12 @@ async function taker({ sh, sessions, me }: Call, to: string, asker?: string): Pr
 }
 /** Не дошло до держателя — вызвавшему отказ с причиной; тикет уже там, где был. */
 const missed = (to: string, why: string | undefined): void => { if (why) throw new Refusal("not_given", `${to} поручение не получила: ${why}`); };
-/** Чужой взятый тикет возвращают на доску, правят, переносят, делают срочным и закрывают («снято», «ложная тревога») человек и роль-хозяин доски;
- *  поручение — и поручившая. */
+/** Чужой взятый тикет возвращают на доску, правят, переносят, снимают с него ссылки, делают срочным и закрывают («снято», «ложная тревога»)
+ *  человек и роль-хозяин доски; поручение — и поручившая. */
 function ours({ sh, sessions, me, id, was, mine, errand }: Case): void {
   const owner = ownerOf(sh, was.board);
   if (was.state === "taken" && !mine && !me.human && me.role !== owner && !(errand && me.holder === errand.asker))
-    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, править, перенести, сделать срочным и закрыть чужой тикет может ${errand ? "поручившая, " : ""}человек и роль-хозяин доски (${owner})`);
+    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, править, перенести, снять с него ссылку, сделать срочным и закрыть чужой тикет может ${errand ? "поручившая, " : ""}человек и роль-хозяин доски (${owner}). Остальные дописывают строку (line): держатель её увидит`);
 }
 /** Закрыть, слить и переписать поручение — строже: держателю нельзя и своё. */
 const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
@@ -261,9 +261,11 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
 };
 
 /** Часть для машин и ссылки — любому действию, кроме слияния: там они ложатся в основной тикет. Снятая ссылка больше не держит и не служит
- *  основанием: её факт уходит с ней. */
-async function carried({ i, ctx, sh, now, was }: Case): Promise<Turn> {
-  const had = linksOf(was), gone = (i.unlink ?? []).filter((l) => had.includes(l)), facts = await vetted(ctx, sh, was.n, (i.links ?? []).filter((l) => !had.includes(l)));
+ *  основанием — её факт уходит с ней, — поэтому у чужого взятого тикета её снимает тот, кому можно его править. */
+async function carried(c: Case): Promise<Turn> {
+  const { i, ctx, sh, now, was } = c, had = linksOf(was), gone = (i.unlink ?? []).filter((l) => had.includes(l));
+  if (gone.length) ours(c);
+  const facts = await vetted(ctx, sh, was.n, (i.links ?? []).filter((l) => !had.includes(l)));
   return {
     set: {
       ...(i.machine ? { machine: [was.machine, i.machine].filter(Boolean).join("\n") } : {}),

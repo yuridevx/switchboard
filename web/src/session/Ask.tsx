@@ -2,12 +2,14 @@
 // Несколько вопросов — карточка на каждый, все видны сразу и прокручиваются вместе с лентой. Ответ уходит через несколько секунд: до этого его можно отменить.
 import { ACTION_WORD, answer, type Ask, type AskAction, askActions, formAnswer, formFields, formReady } from "@sb/protocol";
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
+import { IconCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import { notifications } from "@mantine/notifications";
 import { act, sayError } from "../api.ts";
 import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
+import type { Row } from "../chat/fold.ts";
 import { Md } from "./Md.tsx";
 
 const KIND: Record<Ask["kind"], string> = { question: "Вопрос", permission: "Разрешение", plan: "План", form: "Форма", url: "Ссылка" };
@@ -118,20 +120,25 @@ function Form({ ask, send }: { ask: Ask; send: Send }) {
 /** Заголовок карточки: вид вопроса и имя, которое дала сессия. У плана заголовок — имя инструмента, а не слово человеку. */
 const headOf = (ask: Ask) => (ask.title && ask.kind !== "plan" && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind]);
 
-/** Вопрос, которого не дождался умерший процесс: о чём спросили и из чего выбирать — текстом, нажимать здесь нечего.
- *  open — сессия нового хода ещё не начала: ответ сообщением придёт ей вместе с этим вопросом. */
-export function GoneCard({ ask, at, open }: { ask: Ask; at: string; open: boolean }) {
+/** Вопрос, на который кнопкой уже не ответить. Ответили — варианты, выбранный выделен, и кто ответил;
+ *  процесс умер, не дождавшись, — о чём спросили и из чего выбирать, целиком. open — нового хода ещё не было: ответ сообщением придёт сессии вместе с этим вопросом. */
+export function AskedCard({ ask, got, at, open }: Pick<Extract<Row, { k: "asked" }>, "ask" | "got" | "at"> & { open: boolean }) {
   return (
-    <div className={`askcard${open ? "" : " answered"}`} data-ask={ask.id} data-open={open ? "" : undefined} role="group" aria-label={headOf(ask)}>
+    <div className={`askcard${open ? "" : " answered"}`} data-ask={ask.id} data-open={open ? "" : undefined} role="group" aria-label={got ? "Отвеченный вопрос" : headOf(ask)}>
       <Text size="xs" fw={600}>{headOf(ask)}</Text>
-      {ask.kind === "permission" ? <div className="ask-in"><Permission ask={ask} /></div> : ask.kind !== "question" ? <Md text={ask.text} /> : questionsOf(ask).map((q, i) => (
+      {got ? got.qs.map((q, i) => (
+        <div key={i} className="ask-q">
+          <div className="asked-q"><Md text={q.question} /></div>
+          <div className="asked-opts">{q.options.map((o) => <span key={o} className="asked-opt" aria-current={q.chosen.includes(o) ? "true" : undefined}>{q.chosen.includes(o) && <IconCheck size={13} />}{o}</span>)}</div>
+        </div>
+      )) : ask.kind === "permission" ? <div className="ask-in"><Permission ask={ask} /></div> : ask.kind !== "question" ? <Md text={ask.text} /> : questionsOf(ask).map((q, i) => (
         <div key={i} className="ask-q">
           <Md text={q.question} />
           {q.options.length > 0 && <ul className="gone-opts">{q.options.map((o) => <li key={o.label}><b>{o.label}</b>{o.about && ` — ${o.about}`}</li>)}</ul>}
         </div>
       ))}
-      <Text size="sm">Процесс сессии перезапустился{open && " — ответьте сообщением"}</Text>
-      {at && <div className="ask-seen">{at}</div>}
+      {!got && <Text size="sm">Процесс сессии перезапустился{open && " — ответьте сообщением"}</Text>}
+      <div className="ask-seen">{[got && `ответил ${got.who}`, at].filter(Boolean).join(" · ")}</div>
     </div>
   );
 }

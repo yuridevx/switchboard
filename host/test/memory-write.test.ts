@@ -504,18 +504,32 @@ describe("гонка правок и остановка", () => {
     await written(b, "sent", 2);
     await desk.settle(b.cs);
     expect(b.letters()).toHaveLength(0);
-    // удаление записи со свежей чужой правкой
-    const MORE = "site/memory/more.md";
+  });
+
+  // отдельно от прежнего: вместе они не укладывались в предел на Windows (CI 23 дек.) — каждая запись идёт настоящим git
+  it("запись со свежей чужой правкой: переименована — без замечания, удалена — автору сказано, чьи правки ушли вместе с ней", async () => {
+    const laptop = await machine("laptop"), desk = await machine("desk"), MORE = "site/memory/more.md";
+    const a = await open(laptop, "a"), b = await open(desk, "b");
+    await b.turn("запиши");
     for (const n of [1, 2]) {
       b.edit(MORE, record("more", ["ui"], `Правка ${n}.`));
-      await written(b, "sent", 2 + n);
+      await written(b, "sent", n);
     }
     await until(() => existsSync(join(a.dir, MORE)) && readFileSync(join(a.dir, MORE), "utf8").includes("Правка 2."), "запись в копии a");
+    // переименование со свежей чужой правкой внутри — не удаление: текст цел
+    await a.turn("переименуй");
+    renameSync(join(a.dir, MORE), join(a.dir, "site/memory/other.md"));
+    a.edit("site/notes.txt", "файл вне раскладки");
+    await until(() => a.letters().length === 1, "замечание о раскладке");
+    expect(a.letters()[0]).not.toContain("отмена");
+    renameSync(join(a.dir, "site/memory/other.md"), join(a.dir, MORE));
+    a.edit("site/notes.txt", "ещё раз");
+    await until(() => a.letters().length === 2, "запись вернулась под своё имя");
     await a.turn("прибери");
     rmSync(join(a.dir, MORE));
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
-    await until(() => a.letters().length === 2, "замечание об удалении");
-    expect(a.letters()[1]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
+    await until(() => a.letters().length === 3, "замечание об удалении");
+    expect(a.letters()[2]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
   });
 
   // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
@@ -674,9 +688,31 @@ describe("гонка правок и остановка", () => {
     on();
   });
 
+  // чьё: совет о выкладке 23 дек. (Neon) — запись конца хода, слившаяся с ждущей, теряла слова о сбое
+  it("запись после инструмента ещё ждёт очереди, ход кончился, запись сорвалась: автор узнаёт, хотя запись одна на двоих", async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    // очередь клона держит запись соседки: её судья ждёт словарь проекта
+    let go!: () => void, held = false;
+    const gate = new Promise<void>((r) => (go = r)), dictionary = st.services.handlers["work.dictionary"]!;
+    st.services.handlers["work.dictionary"] = async (f) => ((held = true), await gate, dictionary(f));
+    await b.turn("запиши");
+    b.edit("site/memory/other.md", record("other", ["ui"], "соседка"));
+    await until(() => held, "запись соседки у судьи");
+    await a.turn("запиши");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await a.end();
+    renameSync(remote, `${remote}.off`);
+    go();
+    await until(() => a.letters().length === 1, "письмо о сбое");
+    expect(a.letters()[0]).toMatch(/сбой связи, а не отказ.*site\/memory\/stand\.md/s);
+    renameSync(`${remote}.off`, remote);
+  });
+
   // чьё: то же слово и слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
   it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("остановили сессию, чья правка не ушла (%s): узнаёт проект, копия на месте; с ушедшей правкой остановка молчит", async (_why, down) => {
     const st = await machine(), a = await open(st, "a"), b = await open(st, "b"), unsent = () => st.services.of("memory.unsent");
+    // служба молчит: очередь клона её ответа не ждёт — запись после запуска уходит (чьё: чтение совета 23 дек., pmx6r0757-w952)
+    st.services.handlers["memory.unsent"] = () => new Promise(() => {});
     await a.turn("запиши");
     if (down) renameSync(remote, `${remote}.off`);
     a.edit("site/memory/stand.md", down ? record("stand", ["ui"], "Стенд на машине s1.") : "без шапки");

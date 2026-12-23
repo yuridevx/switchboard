@@ -52,6 +52,35 @@ async function steady(p, quiet) {
   }
 }
 
+/** Непрерывный режим: поставить срок у знака ∞ и дождаться, что знак его назвал. */
+const term = (word) => async (p) => {
+  const mark = p.getByRole("button", { name: "Непрерывно" });
+  await mark.click();
+  await p.getByRole("menuitem", { name: word, exact: true }).click();
+  await mark.locator(".persist-mark.on").waitFor();
+};
+/** Ряд значений в худшем случае: длинное имя модели, правка ждёт нового процесса, усилие, срок датой, контекст и теги — всё в одной строке и друг друга не режет. */
+async function tight(p, quiet) {
+  await p.evaluate(() => {
+    const m = window.__mock, c = "docs@laptop", s = m.state.sessions[c], T = Date.now();
+    m.setRow(c, { state: "busy", answers: undefined, later: ["model", "effort"], cache: { ...s.cache, size: 190_000 }, spec: { ...s.spec, key: "gemini", model: "gemini-4-hydrogen-high", mode: "ask", persist: T + 7 * 86_400_000, project: "bot", tags: ["бой"] } });
+  });
+  await quiet();
+  const bad = await p.evaluate(() => {
+    const row = document.querySelector(".docvals"), all = [...row.children].map((x) => ({ x, r: x.getBoundingClientRect(), name: x.getAttribute("aria-label") })), edge = row.parentElement.getBoundingClientRect().right;
+    if (all.length < 7) return `значений ${all.length}: мерить нечего`;
+    return all.flatMap(({ x, r, name }, i) => [
+      Math.abs(r.top + r.height / 2 - (all[0].r.top + all[0].r.height / 2)) > 2 && `${name}: на второй строке`,
+      i && r.left < all[i - 1].r.right - 0.5 && `${name}: на соседе`,
+      r.right > edge + 0.5 && `${name}: за краем на ${Math.round(r.right - edge)}`,
+      x.scrollWidth > x.clientWidth + 1 && `${name}: обрезано, ${x.scrollWidth} в ${x.clientWidth}`,
+      x.querySelector(".mp-word")?.scrollWidth > x.querySelector(".mp-word")?.clientWidth && `${name}: имя модели обрезано, ${x.querySelector(".mp-word").scrollWidth} в ${x.querySelector(".mp-word").clientWidth}`,
+    ].filter(Boolean)).join("; ");
+  });
+  if (bad) throw new Error(bad);
+}
+const TERM = "path:/?still&persist#/work/docs@laptop";
+
 /** имя, путь, действия после загрузки, только широкий (wide) или только узкий (narrow). Действие получает страницу и quiet — дождаться, пока
  *  экран затихнет (take.mjs): времени здесь не ждут; ответ «hover» — указатель остаётся, где стоит. Не вышло — ошибка: она встанет в замечания снимка. */
 export const SCREENS = [
@@ -70,6 +99,11 @@ export const SCREENS = [
   // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
   ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
   ...both("work-steady", steady),
+  ["session-term-today", TERM, term("8 часов")],
+  ["session-term-tomorrow", TERM, term("сутки")],
+  ["session-term-week", TERM, term("неделя")],
+  ["session-term-menu", TERM, async (p) => { await term("неделя")(p); await p.getByRole("button", { name: "Непрерывно" }).click(); await p.getByText(/^Непрерывно · до /).waitFor(); }],
+  ["session-term-tight", TERM, tight],
   ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-question", "/work/site-tests@laptop"],
   ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard").getByText("release/2.4", { exact: true }).first().click())],
@@ -134,6 +168,8 @@ export const SCREENS = [
   ["spend", "/spend"],
   ["spend-down", "/spend", async (p) => { await p.evaluate(() => window.__mock.setAnalyticsDown(true)); await p.getByText("30 дней").click(); }],
   ["fleet-machines", "/fleet/machines"],
+  // заказанные компьютеры: спит, не встал, место — у каждого своя лампа
+  ["fleet-machines-hired", "path:/?still&hired#/fleet/machines", async (p) => void (await p.locator('[data-order="night"]').scrollIntoViewIfNeeded())],
   ["fleet-add-machine", "/fleet/machines", click("Добавить машину"), "wide"],
   ["fleet-accounts", "/fleet/accounts"],
   ["fleet-accounts-all", "/fleet/accounts", async (p) => void (await p.getByRole("radio", { name: "Все ресурсы" }).click())],

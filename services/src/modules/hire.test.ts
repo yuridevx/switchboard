@@ -72,7 +72,7 @@ async function world(def: object = {}, limit: number | null = 100, s = stand(und
   s.state.answer = (f) => {
     const m = w.machine(String(f.to).split("@")[1]!);
     if (!m?.online) return fail(f.id!, "offline", "не на связи");
-    if (f.type === "keeper.state") return ok(f.id!, { build: 1, host: { build: 1, state: "running" }, os: "linux", ...(w.running ? { runs: w.running } : {}) });
+    if (f.type === "keeper.state") return ok(f.id!, { build: 1, host: { build: 1, state: "running" }, os: "linux", parts: [], ...(w.running ? { runs: w.running } : {}) });
     if (f.type === "machine.sleep") {
       if ((w.sleep as { saved?: true }).saved) w.leave(m.name);
       return ok(f.id!, w.sleep);

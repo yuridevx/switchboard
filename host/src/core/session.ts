@@ -191,6 +191,8 @@ export class Session {
   }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
+  /** обрывов связи подряд: после прошлого подключения процесс ещё ничего не сказал */
+  private cutoffs = 0;
   /** Запись до правки, с которой поднимается процесс (смена харнеса, откат): не встал — она возвращается. Живёт до готовности, остановки
    *  или следующей такой правки. */
   private undo: Memo | null = null;
@@ -633,13 +635,15 @@ export class Session {
       const run = this.run!;
       this.loose = ev.x.lost && "выхода прежнего процесса не видно, а нужен новый";
       // связь оборвалась, а держатель с процессом, возможно, живы: к нему подключаются, как после смены Host, — ход, работы и вопросы целы.
-      // Держателя нет — подключение кончится выходом, и дальше обычная ветка «процесс умер»
-      if (ev.x.lost && !ev.x.word && run.phase === "ready" && this.want === "run" && !this.k.shutting) {
+      // Держателя нет — подключение кончится выходом, и дальше обычная ветка «процесс умер». Туда же ведёт второй обрыв подряд: связь рвётся сразу,
+      // процесса через неё не вести
+      if (ev.x.lost && !ev.x.word && run.phase === "ready" && this.want === "run" && !this.k.shutting && ++this.cutoffs < 2) {
         this.k.log.warn("holder_lost", { callsign: this.callsign, why: `${ev.x.stderr} — подключаюсь снова` });
         this.cause = { why: "attach" };
         return this.raise("attach");
       }
-      const works = this.tasks.length;
+      // работа кончилась, а модель её итога ещё не взяла: итог ушёл вместе с процессом
+      const works = this.tasks.length + (this.events.armed("told") ? 1 : 0);
       this.left(run);
       if (this.k.shutting) return;
       // держатель снял группу умершего целиком; назвал оставшихся — они живут рядом с новым процессом, и это видно
@@ -964,7 +968,7 @@ export class Session {
     const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.rec.stopped && this.rec.remove === undefined;
     if (down && this.moving) this.regain();
     else if (down && !waits) this.lose(this.messages(), state === "failed" ? "сессия остановилась со сбоем" : "сессию остановили");
-    if (!isBusy(state)) this.rec.service = undefined;
+    if (!isBusy(state)) this.rec.service = this.rec.ordered = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     // подключение к пережившему процессу ход не обрывает
@@ -1048,6 +1052,7 @@ export class Session {
   }
 
   private forEngine(id: string, w: Waiting): Input {
+    if (w.opts?.order) (this.rec.ordered = true), this.save();
     // кто прервал ход, решается в миг отдачи: пока сообщение ждало, его мог остановить и человек
     return { ...w.opts, id, content: w.cut && w.cut.turn !== this.stopped ? w.cut.content : w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
   }
@@ -1272,6 +1277,7 @@ export class Session {
   }
 
   private apply(run: Run, step: Step): void {
+    if (step.records.length || step.live.length || step.state) this.cutoffs = 0;
     if (step.conversation && step.conversation !== this.rec.sessionId) {
       this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка; прошлого новому разговору не нужно
@@ -1322,6 +1328,11 @@ export class Session {
         this.save();
       }
     }
+    // модель отвечает, а сообщения у хода нет: его начал сам процесс — итогом фоновой работы
+    if (step.answered && !step.ended && !this.rec.turn && !this.rec.service) {
+      this.rec.turn = { since: (this.rec.seq ?? 0) + 1 };
+      this.save();
+    }
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
@@ -1340,7 +1351,9 @@ export class Session {
   /** Первый запуск открытой сессии: способ и собранные части называет открывающий. */
   begin(kind: Launch, cause: Cause, parts?: Parts): Promise<void> {
     if (cause.why === "boot") {
-      // сбоем подряд считается смерть при этом Host, а не загрузка: о прежней скажут снова
+      // продолжение уже было, а ход снова не кончен: ход, который роняет компьютер, шёл бы по кругу — дальше решает человек
+      if (this.rec.broken?.told && this.rec.turn) return this.fail(`ход оборвался второй раз подряд: ${this.rec.broken.why} · процесс не пережил перезапуск компьютера или Host`), Promise.resolve();
+      // весть сказана, а ход по ней не начат: сбоя не было, она говорится снова
       if (this.rec.broken) this.rec.broken = { ...this.rec.broken, told: undefined };
       this.breaks("процесс не пережил перезапуск компьютера или Host");
       this.endless();
