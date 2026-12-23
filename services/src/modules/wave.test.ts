@@ -341,6 +341,26 @@ describe("ключи флота: свойства и сессии", () => {
     expect(asked()).toEqual(["Bearer sk-ant-oat01-b"]);
   });
 
+  // чьё: факт — дев-флот, 22 дек.: каталог начинал с аккаунта, чей вход отмечен непринятым, — 5 922 отказа за сутки
+  it("каталог не спрашивается аккаунтом, чей вход отмечен непринятым, пока есть другой; отмечены все — спрашиваются; вход сменили — отметка о нём не говорит", async () => {
+    const s = stand(), set = (name: string, value: string) => s.ask("keys.set", { name, protocol: "claude", value }), dead = (name: string, tail: string) => s.ask("keys.limits", { name, limits: [], dead: { tail, why: "revoked" } }, "klaptop");
+    await set("claude/a@example.com", "sk-ant-oat01-aaaa");
+    await set("claude/b@example.com", "sk-ant-oat01-bbbb");
+    s.state.net = () => Response.json({ data: [{ id: "claude-haiku-5-5", max_input_tokens: 200_000 }] });
+    const asked = async () => {
+      s.seen.net.length = 0;
+      expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).ok).toBe(true);
+      return s.seen.net.filter((n) => n.url.includes("/v1/models")).map((n) => (n.init!.headers as Record<string, string>).authorization);
+    };
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-aaaa"]);
+    expect((await dead("claude/a@example.com", "aaaa")).ok).toBe(true);
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-bbbb"]);
+    expect((await dead("claude/b@example.com", "bbbb")).ok).toBe(true);
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-aaaa"]);
+    await set("claude/b@example.com", "sk-ant-oat01-cccc");
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-cccc"]);
+  });
+
   /** История флота стенда: вставки в ClickHouse перехвачены; down — история отвечает ошибкой. */
   const history = () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
