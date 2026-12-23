@@ -103,77 +103,36 @@ export function toolWord(name: string, kind: Action = "other"): string {
 const SKILL_FILE = /(?:^|[\\/])skills[\\/]+([\p{L}\d._-]+)[\\/]+SKILL\.md$/u;
 /** Обёртка оболочки, в какой команду записывает Codex: bash -lc '…', powershell.exe -Command "…". Стоит в начале строки. */
 const IN_SHELL = /^\s*(?:"[^"]*(?:sh|powershell)(?:\.exe)?"|\S*(?:sh|powershell)(?:\.exe)?)\s+(?:-\w+\s+)*-(?:\w*c|command)\s+/i;
-/** Чем файл читают и через что его после этого листают: труба в другую команду — уже поиск, счёт или запись. */
-const READS = /^(?:cat|type|gc|get-content|sed|head|tail)$/i, PAGES = /^(?:cat|sed|head|tail|cut|less|more)$/i;
-/** С этих слов команда не начинается: она за ними. */
-const BEFORE = /^(?:\{|then|do|else|export|\w+=[^]*)$/;
-const END = "\0;", PIPE = "\0|", WRITE = "\0>";
+/** Знак после обратной черты и строка в кавычках. Кавычка без пары тянется до конца: искать пару заново с каждой — квадрат длины. */
+const QUOTED = /\\[\s\\'"]|'([^']*)'?|"((?:[^"\\]|\\[^])*)"?/g;
+/** Чем файл читают; запись и труба не в листание — уже не чтение. */
+const READS = /^\s*(?:(?:\{|then|do|else|\w+=\S*)\s+)*(?:cat|type|gc|get-content|head|tail|sed(?!.*\s-(?:\w*i|-in)))\s/i;
+const SPOILS = />(?!\s*(?:&|\/dev\/null|\$null))|\|\s*(?!(?:cat|sed|head|tail|cut|less|more)\b)\S/i;
+/** Последний список в скобках — a/{b,c}/d — с тем, что стоит вплотную до и после него. */
+const LISTED = /(?<![^\s{},])([^\s{},]*)\{([^\s{}]*)\}(?![^\s{},]*\{)([^\s{},]*)/g;
 
-/** Слова команды, как их видит оболочка: кавычки сняты; между командами END, у трубы PIPE, запись в файл — WRITE. Команды бывают в сотни килобайт —
- *  разбор идёт по знакам, за один проход. Текст, который команде дают через <<, — не команды: он пропущен. one — только первое слово. */
-function wordsOf(text: string, one = false): string[] {
-  const out: string[] = [], line = text + "\n", given = /<<-?[ \t]*["'\\]?(\w+)["']?/y, to = /[>&|]*[ \t]*([^\s;|&<>()]*)/y;
-  let word = "", open = false, quote = "", till = "";
-  const put = (op?: string) => { if (open) out.push(word); if (op) out.push(op); word = "", open = false; };
-  for (let i = 0; i < line.length && !(one && out.length); i++) {
-    const c = line[i]!, next = line[i + 1] ?? "";
-    if (c === quote) quote = "";
-    // в пути Windows обратная черта — не экранирование: снимается она только перед тем, что оболочка иначе прочла бы сама
-    else if (c === "\\" && quote !== "'" && next && (quote ? '"\\$`' : " \n'\"\\$`;&|<>(){}*?#").includes(next)) word += next === "\n" ? "" : next, open = true, i++;
-    else if (quote) word += c;
-    else if (c === "'" || c === '"') quote = c, open = true;
-    else if (c === "<" && next === "<") {
-      given.lastIndex = i;
-      const m = given.exec(line);
-      if (!m) break;
-      till = `\n${m[1]}\n`, i += m[0].length - 1;
-    } else if (c === "\n" && till) {
-      put(END);
-      const last = line.indexOf(till, i);
-      if (last < 0) break;
-      i = last + till.length - 1, till = "";
-    } else if (c === ">") {
-      to.lastIndex = i;
-      const [whole, file] = to.exec(line)!;
-      put(/^(?:\d|-|"?(?:\/dev\/null|\$null)"?)$/i.test(file!) ? undefined : WRITE);
-      i += whole.length - 1;
-    } else if (c === "|" && next !== "|" && line[i - 1] !== "|") put(PIPE);
-    else if (";\n()&|".includes(c)) put(END);
-    else if (/\s/.test(c)) put();
-    else word += c, open = true;
-  }
-  put(END);
-  return out;
-}
-
-/** Пути со списком в скобках — {a,b}/SKILL.md — по одному. Списков в пути берётся не больше трёх: дальше их число растёт само собой. */
-function spread(path: string, left = 3): string[] {
-  const [, before = "", list = "", after = ""] = (left && /^([^{}]*)\{([^{}]*,[^{}]*)\}([^]*)$/.exec(path)) || [];
-  return list ? list.split(",").flatMap((x) => spread(before + x + after, left - 1)) : [path];
-}
-
-/** Скилы, чьи файлы команда читает, — именами. Файл скила в поиске, записи и git — не чтение. */
+/** Скилы, чьи файлы команда читает, — именами. Файл скила в поиске, записи и git — не чтение. Команды бывают в сотни килобайт. */
 function skillsIn(command: string): string[] {
   if (!command.includes("SKILL.md")) return [];
-  const names = new Set<string>(), shell = IN_SHELL.exec(command);
-  // step — слова нынешней команды; at — папка, куда перешли; pages — трубой и записью чтение не испорчено
-  let step: string[] = [], at = "", pages = true, piped = false;
-  for (const w of wordsOf(shell ? wordsOf(command.slice(shell[0].length), true)[0] ?? "" : command)) {
-    if (w === PIPE) piped = true;
-    else if (w === WRITE) pages = false;
-    else if (w === END) {
-      const [name = "", ...rest] = step;
-      if (name === "cd") at = rest[0]?.slice(-800) ?? "";
-      if (pages && READS.test(name) && !(name === "sed" && rest.some((x) => /^-(?:\w*i|-in-place)/.test(x))))
-        for (const x of rest.filter((f) => f.endsWith("SKILL.md")).flatMap((f) => spread(f.slice(-800)))) {
-          const skill = (SKILL_FILE.exec(x) ?? SKILL_FILE.exec(`${at}/${x}`))?.[1];
-          if (skill) names.add(skill);
-        }
-      step = [], pages = true, piped = false;
-    } else if (piped) pages &&= PAGES.test(w), piped = false;
-    else if (step.length || !BEFORE.test(w)) step.push(w);
+  const names = new Set<string>(), shell = IN_SHELL.exec(command)?.[0].length;
+  const bare = shell ? command.slice(shell).replace(QUOTED, (q, a?: string, b?: string) => a ?? b?.replace(/\\(["\\$`])/g, "$1") ?? q.slice(1)) : command;
+  let till = "", at = "";
+  // текст, который команде дают через <<, — не команды; знаки в кавычках команду не режут
+  const text = bare.split("\n").filter((l) => {
+    const given = !!till;
+    if (!given) till = /(?<!<)<<-?\s*["'\\]?(\w+)/.exec(l)?.[1] ?? "";
+    else if (l.trim() === till) till = "";
+    return !given;
+  }).join("\n").replace(QUOTED, (q, a?: string, b?: string) => (a ?? b)?.replace(/[\s;|&()<>{},]/g, "_") ?? q.replace("\n", " "));
+  for (const step of text.split(/[\n;()]|\|\||(?<!>)&(?!>)/)) {
+    at = /^\s*cd\s+(\S+)/.exec(step)?.[1]!.slice(-800) ?? at;
+    if (!READS.test(step) || SPOILS.test(step)) continue;
+    for (let path of step.split(/[\s|<>]+/).filter((x) => x.includes("SKILL.md")).map((x) => x.slice(-800))) {
+      for (let i = 0; i < 4; i++) path = path.replace(LISTED, (_, a, list, b) => list.split(",").map((x: string) => a + x + b).join());
+      for (const x of path.split(",")) names.add((SKILL_FILE.exec(x) ?? SKILL_FILE.exec(`${at}/${x}`))?.[1] ?? "");
+    }
   }
-  return [...names];
+  return [...names].filter(Boolean);
 }
 
 /** Скил открывают чтением его файла — инструментом чтения или командой: такой вызов — «Скил» с именем, у любого харнеса. Остальные — как есть.
