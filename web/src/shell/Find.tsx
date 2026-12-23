@@ -6,8 +6,7 @@ import { IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { api } from "../api.ts";
-import { personWord, useCall } from "../common.tsx";
+import { personWord, readOf, useCall } from "../common.tsx";
 import { stIn, wordOf } from "../lib/state.tsx";
 import { OUTCOME } from "../lib/tickets.ts";
 import { ticketPath } from "../session/index.ts";
@@ -29,7 +28,7 @@ export function findIn<T extends { label: string; about?: string; words: string[
  *  печатать; wait — ответ на эти слова ещё идёт. */
 function useTickets(projects: Project[] = [], q: string): { tickets: Array<Omit<Found, "run"> & { to: string }>; wait: boolean } {
   const [term] = useDebouncedValue(q.trim(), 250), on = term.length > 1;
-  const reads = useQueries({ queries: projects.map(({ id }) => ({ queryKey: [boardGet.name, { project: id, find: term }], queryFn: () => api.call(boardGet, { project: id, find: term }), enabled: on, retry: false })) });
+  const reads = useQueries({ queries: projects.map(({ id }) => ({ ...readOf(boardGet, { project: id, find: term }), enabled: on })) });
   const found = on ? projects.flatMap((p, i) => (reads[i].data?.boards ?? []).flatMap((b) => b.tickets.map((t) => ({ p, b, t })))) : [];
   found.sort((x, y) => Number(x.t.state === "closed") - Number(y.t.state === "closed") || y.t.moved - x.t.moved);
   return {
