@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hhmm } from "../lib/time.ts";
 import { done, type Ev, got, peer, type Rec, reply, say, seated, text, use } from "../mock/convo.ts";
 import { Rows } from "../session/Feed.tsx";
+import { runningOf } from "../session/Dock.tsx";
 import { focused } from "./focus.ts";
 import { fold, type Local, type Row } from "./fold.ts";
 import { startedInBackground, toolLook, toolState } from "./tools.ts";
@@ -288,6 +289,30 @@ describe("живые куски", () => {
     const agent = feed(say("Найди", T), reply([use("a1", "Agent", "agent", { description: "поиск" })], T), bg("t1", { call: "a1", title: "поиск", agent: true }), bg("t1", { end: "done", text: "нашёл три файла" }));
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
     expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
+  });
+  // чьё: находка на w864, 23 дек. — процесс умер посреди команды, и она стояла идущей часами
+  it("вызов без итога идёт, только пока идёт его ход: конец хода и сессия без хода его кончают; фон и поздний итог — главнее", () => {
+    const call = reply([use("c1", "Bash", "command", { command: "npm test" })], T), at = (v: ReturnType<typeof fold>, id = "c1") => toolState(v.tools[id], v.tasks[v.tools[id].task ?? ""], false);
+    const still = (...e: Ev[]) => fold(seated(e, "site@laptop"), false);
+    expect(at(feed(say("Прогони", T), call))).toBe("running");
+    expect(at(feed(say("Прогони", T), call, say("И линтер", T)))).toBe("running");
+    expect(at(still(say("Прогони", T), call))).toBe("stopped");
+    const cut: Ev = { kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: T };
+    expect(feed(call, cut).rows.at(-1)).toMatchObject({ k: "sys", text: `прервано · ${hhmm(T)}` });
+    expect(at(feed(say("Прогони", T), call, cut, say("Дальше", T), reply([use("c2", "Bash", "command", {})], T)))).toBe("stopped");
+    expect(at(feed(say("Прогони", T), call, cut, say("Дальше", T), reply([use("c2", "Bash", "command", {})], T)), "c2")).toBe("running");
+    // ушедшее в фон ход переживает; о нём говорит живой кусок, а он приходит и после записей
+    const bg: Ev = { t: "task", id: "t1", call: "c1", title: "npm test", bg: true, at: T };
+    for (const v of [feed(call, bg, cut), feed(call, cut, bg), still(call, cut, bg)]) expect(at(v)).toBe("bg");
+    // итог пришёл позже конца хода — верен он
+    expect(at(still(call, cut, got("c1", "ok", T)))).toBe("ok");
+  });
+  it("субагент: его шаг идёт, пока жив он сам — и в фоне после хода; мёртвый субагент не стоит в «Идут сейчас»", () => {
+    const agent = reply([use("a1", "Agent", "agent", { description: "поиск" })], T), step = reply([use("s1", "Read", "read", { path: "a.ts" })], T, "a1");
+    const live: Ev = { t: "task", id: "t1", call: "a1", title: "поиск", agent: true, bg: true, at: T };
+    const state = (v: ReturnType<typeof fold>) => toolState(v.tools.s1, undefined, false), still = (...e: Ev[]) => fold(seated(e, "site@laptop"), false);
+    expect([state(feed(agent, step)), state(still(agent, step, live)), state(still(agent, step)), state(still(agent, step, live, { ...live, end: "done" } as Ev))]).toEqual(["running", "running", "stopped", "stopped"]);
+    expect([runningOf(feed(agent)).length, runningOf(still(agent, live)).length, runningOf(still(agent)).length]).toEqual([1, 1, 0]);
   });
   // чьё: слово code-4 23 дек. — умирая, харнес иногда сперва снимает вопрос: порядок «cancelled», затем «gone», верна последняя
   it("процесс умер, не дождавшись ответа: одна карточка вопроса, строки «вопрос снят» нет, вызов больше не идёт; в фокусе вопрос на виду", () => {

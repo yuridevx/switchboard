@@ -179,8 +179,8 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const [tab, setTab] = useState("talk");
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: RaiseKind; point?: string } | { kind: "calls"; point?: string } | { kind: "delete" } | null>(null);
-  // записи разговора → строки: свёртка у страницы одна, та же, что у живой сессии
-  const view = useMemo(() => fold(events), [events]);
+  // записи разговора → строки: свёртка у страницы одна, та же, что у живой сессии; хода здесь не бывает
+  const view = useMemo(() => fold(events, false), [events]);
   // лента только читается: кто смотрит и имена людям — как у живой сессии, действий с сессией нет
   const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);

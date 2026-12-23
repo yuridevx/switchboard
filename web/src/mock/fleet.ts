@@ -1215,7 +1215,7 @@ export function createMock(o: MockOptions = {}) {
     /** процесс сессии умер, пока ждал ответа человека: вопрос остаётся в строке и в ленте */
     die(c: string) {
       const q = sessions[c].ask!;
-      emit(c, [{ kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
+      emit(c, [{ kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
       setRow(c, { state: "idle", ask: { ...q, gone: true }, doing: undefined });
     },
     /** память проекта в git не отвечает: нет машины на связи */
