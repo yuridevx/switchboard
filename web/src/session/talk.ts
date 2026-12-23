@@ -169,7 +169,8 @@ export function useTalk(callsign: string): Talk {
       let top = last ?? (asking && online ? Infinity : 0);
       for (const e of list.current) if (!isLocal(e) && isRecord(e)) (at = e.seq === at + 1 ? e.seq : at), (top = Math.max(top, e.seq));
       owed = at < top ? at : undefined;
-      if (owed === undefined) setError(null);
+      // подписки на ленту нет — слова о ней: прошлое прочитано, а новых записей не будет
+      if (owed === undefined && !deaf) setError(null);
       return at;
     };
     /** История после места after: 0 — первый отрезок, с конца разговора; иначе — до конца разговора. Ответ — место, до которого лента идёт подряд.
@@ -208,7 +209,7 @@ export function useTalk(callsign: string): Talk {
         // без подписки лента молчала бы при живой картине: об этом — слова на месте ленты. Ответа не было — запрос ушёл в мёртвое соединение
         // браузера, просим снова, пока стоит соединение зрителя; оборвалось и оно — попросит его возвращение
         (deaf = true), setError(e);
-        if (!(e instanceof Refusal) || NO_REPLY.has(e.word)) setTimeout(() => alive && up && deaf && void sync(() => watch()), AGAIN_MS);
+        if (!(e instanceof Refusal) || NO_REPLY.has(e.word)) setTimeout(() => alive && up && deaf && void rejoin(), AGAIN_MS);
       });
       if (!r || !alive) return;
       deaf = false;
@@ -241,7 +242,7 @@ export function useTalk(callsign: string): Talk {
       else if (at !== undefined && online) await sync(() => ((last = at), watch()));
       asking = false;
     };
-    missing.current = () => void (deaf ? sync(() => watch()) : reread());
+    missing.current = () => void (deaf ? rejoin() : reread());
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места: записи после него отдаст
      *  машина, а чего у неё нет — история. Пришла запись, а прошлое прочитано не всё — страница просит его снова. */
     const take = (f: Frame): void => {
@@ -261,6 +262,8 @@ export function useTalk(callsign: string): Talk {
         while (alive && !busy && waiting.length) take(waiting.shift()!);
       }));
     };
+    /** Подписка заново; удалась — за ней и недостающее прошлое: иначе слова об отказе стояли бы над живой лентой. */
+    const rejoin = (): Promise<void> => sync(() => watch()).then(() => (deaf ? undefined : reread()));
     const onFrame = (f: Frame) => {
       if (!alive || f.type !== "session.events" || f.callsign !== callsign) return;
       if (busy) waiting.push(f);

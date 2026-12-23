@@ -209,6 +209,53 @@ describe("лента страницы по местам записей", () => {
     expect(result.current.error).toBeNull();
   });
 
+  // чьё: перебор ленты, code-front-coder 23 дек. (w797) — слова снимала прочитанная история, а лента оставалась глухой до следующего обрыва
+  it("прошлое прочитано, а в подписке отказано словом — слова стоят; «Повторить» просит подписку, и лента живая", async () => {
+    await grow(20);
+    let back: () => void = () => {}, down = true, no = false;
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && (back = () => o.onState?.("open")), open(role, o)));
+    stub = async (name, _input, real) => {
+      if (name === "session.history" && down) throw new Error("нет истории");
+      if (name === "session.watch" && no) throw new CallError("forbidden", "нельзя", "t1", []);
+      return real();
+    };
+    const { result } = renderHook(() => useTalk(C));
+    // подписка удалась и назвала место машины, история — нет; связь моргнула, и теперь наоборот
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await waitFor(() => expect(calls.every((c) => c.done)).toBe(true));
+    expect(String(result.current.error)).toContain("нет истории");
+    down = false;
+    no = true;
+    act(back);
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(String(result.current.error)).toContain("нельзя");
+    no = false;
+    act(() => result.current.reread());
+    await waitFor(() => expect(result.current.error).toBeNull());
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+  });
+
+  // чьё: тот же перебор — удачная просьба по таймеру прошлое не дочитывала, и слова стояли над живой лентой до нажатия или новой записи
+  it("подписка удалась со второй просьбы, а прошлое ещё не прочитано — дочитано следом, слов нет, нажимать не нужно", async () => {
+    await grow(20);
+    let down = true, lost = true;
+    stub = async (name, _input, real) => {
+      if (name === "session.history" && down) throw new Error("нет истории");
+      if (name === "session.watch" && lost) throw ((lost = false), new CallError("offline", "Failed to fetch"));
+      return real();
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(lost).toBe(false));
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    expect(result.current.error).toBeNull();
+  });
+
   // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями
   it("эталон 28 · беда из истории стоит в ленте страницы между записями 41 и 42", async () => {
     await grow(41);
