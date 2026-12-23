@@ -44,14 +44,18 @@ const field = () => screen.getByLabelText<HTMLTextAreaElement>("Сообщени
 const state = (s: LinkState, why?: string) => act(async () => page.onState(s, why));
 
 beforeEach(() => (localStorage.clear(), useFleet.setState({ ...emptyPicture, stale: false, link: "connecting" })));
-afterEach(() => (cleanup(), vi.restoreAllMocks(), reads.clear(), apiModule.mock?.stop()));
+afterEach(() => (cleanup(), vi.useRealTimers(), vi.restoreAllMocks(), reads.clear(), apiModule.mock?.stop()));
 
 describe("вышла новая версия", () => {
   it("пока версия та же, строки нет — ни на связи, ни без неё", async () => {
     await open();
     expect(screen.queryByText("Вышла новая версия")).toBeNull();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     await state("closed");
     expect(screen.queryByText("Вышла новая версия")).toBeNull();
+    // связь моргнула — экран не сдвинут; не вернулась — полоса говорит о ней
+    expect(screen.queryByText(/Нет связи с флотом/)).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
     expect(screen.getByText(/Нет связи с флотом/)).toBeTruthy();
   });
 

@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -375,10 +375,12 @@ export const analytics: Module = {
       const query = `SELECT toUnixTimestamp64Milli(at) AS ms, machine, part, level, msg, session, account, status, kind, text, data FROM ${LOG} FINAL
         WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT {limit:UInt32}`;
       const data = await rowsOf(ctx.env, ctx.fetch, LOG, query, params);
-      const lines: LogRow[] = data.slice(0, limit).map((r) => ({
-        at: Number(r.ms), machine: String(r.machine), part: String(r.part), level: String(r.level), msg: String(r.msg),
-        ...(r.session ? { session: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),
-        ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { text: String(r.text) } : {}), ...(r.data ? { data: JSON.parse(String(r.data)) as unknown } : {}),
+      // колонки складываются обратно в строку журнала: имена у неё те же, какими её записала машина
+      const lines = data.slice(0, limit).map((r) => ({
+        ...(r.data ? (JSON.parse(String(r.data)) as Record<string, unknown>) : {}),
+        t: Number(r.ms), machine: String(r.machine), part: String(r.part), level: String(r.level) as FleetLine["level"], msg: String(r.msg),
+        ...(r.session ? { callsign: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),
+        ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { why: String(r.text) } : {}),
       }));
       return { lines, cut: data.length > limit };
     }),

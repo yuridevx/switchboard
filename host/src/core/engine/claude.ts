@@ -64,6 +64,7 @@ const ABLE: Able = {
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
   turnEnd: true,
+  serverWords: true,
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора.

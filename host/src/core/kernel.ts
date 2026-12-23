@@ -379,7 +379,7 @@ export class Kernel {
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers, append: fleetPrompt(s.callsign), proxy: door, secrets,
+      env: this.env(env), servers, append: fleetPrompt(s.callsign, this.engine(s.rec.spec).able.serverWords === true), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -1085,7 +1085,6 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
-      keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
       files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,

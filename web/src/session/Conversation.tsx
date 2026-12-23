@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, usePress, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";
@@ -126,10 +126,11 @@ function CtxRing({ s }: { s: SessionRow }) {
   const pct = window && size !== undefined ? Math.min(100, Math.round((size / window) * 100)) : 0;
   // каталог ещё не ответил или окна в нём нет — занятое называется числом токенов
   const said = size === undefined ? "" : window ? `${pct}%` : kilo(size);
+  const press = usePress(() => act(sessionCall, { to: s.callsign, method: "compact" }), !!s.compacting);
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said ? `${said} ` : ""}· сжать`;
   return (
     <Tooltip label={word}>
-      <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
+      <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} {...press} {...able("compact")}>
         <Ring arc={pct / 100} dash={s.compacting ? "2.5 3" : undefined} />
         {(s.compacting || said) && <span>{s.compacting ? "сжимаю" : said}</span>}
       </button>
@@ -211,14 +212,13 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
  *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет. Знак у кнопки — тот же, что у полей: просьба ждёт либо новому процессу есть
  *  что принести — новую сборку, версию движка, правки. Сразу — остановить и запустить. */
 function SessionActs({ s }: { s: SessionRow }) {
-  const able = useAble(s)(), live = isUp(s.state);
+  const able = useAble(s)(), live = isUp(s.state), to = s.callsign;
   const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
+  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }, "Перезапуск попросили"), !live);
   return (
     <>
-      {live
-        ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" {...able} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
-        : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" {...able} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={!live} {...able} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
+      <Tooltip label={live ? "Остановить сессию" : "Запустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label={live ? "Остановить сессию" : "Запустить сессию"} {...power} {...able}>{live ? <IconPower size={16} /> : <IconPlayerPlay size={16} />}</ActionIcon></Tooltip>
+      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" {...again} {...able}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={!live} {...able} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );
@@ -255,7 +255,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
   // открытый разговор прочитан: «не прочитано» мелькало бы в шапке с концом каждого хода
   const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", link = useLink(s.callsign), roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
-  const own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
+  const start = usePress(() => act(sessionStart, { to: s.callsign })), own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
@@ -264,7 +264,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
         <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
-      {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
+      {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} {...start}>Запустить</Button>}
       {more}
     </div>
   );
@@ -272,13 +272,14 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
 
 /** Карточки состояния: почему сессия стоит или чего ждёт. */
 function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
+  const start = usePress(() => act(sessionStart, { to: s.callsign }));
   return (
     <>
       {s.state === "failed" && (
         <div className="statecard bad">
           <Text fw={600} size="sm">Сессия не запустилась</Text>
           {s.error && <Text size="sm">{s.error}</Text>}
-          <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
+          <Group gap="xs"><Button size="compact-xs" variant="default" {...start}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
       {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
@@ -400,7 +401,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             )}
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
-              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && !talk.more && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
+              {talk.loading ? <Loader size="sm" className="late" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && !talk.more && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
               {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
