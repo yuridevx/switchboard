@@ -293,8 +293,10 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   const [files, setFiles] = useState(false);
   // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы». Пока показ не
   // пришёл, вернутся ли файлы, неизвестно: выбранные заранее, они получили бы отказ вместе с разговором
-  // начался или кончился ход — ответ другой: счёт ходов изменился, а Gemini место находит только между ходами
-  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true }, { while: inTurn(s.state) });
+  // начался или кончился ход — ответ другой: счёт ходов изменился, а Gemini место находит только между ходами.
+  // Откат нажат — показ стоит, каким был: сессия поднимается заново, и спрошенное у неё сейчас получило бы отказ
+  const [going, setGoing] = useState<{ turn: boolean } | null>(null), turn = going ? going.turn : inTurn(s.state);
+  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true }, { while: turn });
   const d = dry.data;
   return (
     <Stack gap="sm">
@@ -303,7 +305,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
           <Text size="sm">Из разговора уйдёт ходов: <b>{d.gone}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>
-          {inTurn(s.state) && <Text size="sm" c="orange" role="note">Текущий ход прервётся</Text>}
+          {turn && <Text size="sm" c="orange" role="note">Текущий ход прервётся</Text>}
           {d.nofiles && <Text size="sm" role="note">Файлы к этому сообщению не вернуть: {d.nofiles}</Text>}
           {files && (
             <div className="card" style={{ gap: 2 }}>
@@ -315,7 +317,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
         </>
       )}
       <Group gap="sm">
-        <Button color="red" disabled={!d} onClick={async () => { const r = await act(sessionRewind, { to: s.callsign, upto, files }); if (r) onDone(r.text); }}>Откатить</Button>
+        <Button color="red" disabled={!d} loading={!!going} onClick={async () => { setGoing({ turn }); const r = await act(sessionRewind, { to: s.callsign, upto, files }); if (r) onDone(r.text); else setGoing(null); }}>Откатить</Button>
         <Button variant="default" onClick={() => onDone()}>Отмена</Button>
       </Group>
     </Stack>
