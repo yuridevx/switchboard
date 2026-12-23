@@ -163,6 +163,18 @@ describe("клиент держателя: ключ, приветствие, в�
     expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
   });
 
+  // чьё: факт — опыт w818, 23 дек.: Host стоял 6 с сразу после подключения и снимал живой процесс, 10 из 10 — часы срабатывали раньше чтения сокета
+  it("Host стоял дольше срока, а приветствие уже лежит в сокете: процесс не снимается", async () => {
+    const w = await wire();
+    const clock = new FakeClock();
+    const { h } = client(w.file, { clock });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    // как у вставшего Host: срок сработал в том же обороте, где приветствие пришло, а сокет ещё не прочитан
+    setImmediate(() => (w.greet(), clock.advance(HOLD.greetMs)));
+    expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
+    expect(w.said()).toHaveLength(1);
+  });
+
   it("приветствие называет другой процесс или другой старт, чем запись, — отказ, ввод не уходит", async () => {
     const w = await wire();
     const { h } = client(w.file);
