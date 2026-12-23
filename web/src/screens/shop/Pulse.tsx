@@ -47,7 +47,7 @@ export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: 
       {names.length ? <div className="ps-team">{names.slice(0, 6).map(({ s: r, st }) => <Link key={r.callsign} to={`/work/${r.callsign}`} data-session={r.callsign}><StateMark st={st} /><span className="trunc">{nameOf(r.callsign)}</span></Link>)}</div>
         : now.length ? <div className="ps-lines">{now.map(({ x, crew }) => <Link key={x.t.id} to={ticketPath(x.t.id)} data-ticket={x.t.id}><span className="ps-marks">{crew.slice(0, 4).map((h) => <StateMark key={h.s.callsign} st={h.st} />)}</span><span className="trunc">{nameParts(x.t.title)[0]}</span></Link>)}</div>
         : <div className="ps-crew">{[...hands].sort((a, b) => STATES.indexOf(a.st) - STATES.indexOf(b.st)).map(({ s: r, st }) => <Link key={r.callsign} to={`/work/${r.callsign}`} data-session={r.callsign} aria-label={`${r.callsign}: ${ST_WORD[st]}`}><StateMark st={st} /></Link>)}</div>}
-      <p>{owner !== undefined ? names.length > 6 && `и ещё ${names.length - 6} · ` : now.length > 0 && more > 0 && <><Link to={`${home}/people`}>{plural(more, "остальная", "остальные", "остальные")} {more} — над другим</Link>{rest && " · "}</>}{rest}</p>
+      <p>{owner !== undefined ? [names.length > 6 && `и ещё ${names.length - 6}`, rest].filter(Boolean).join(" · ") : <>{now.length > 0 && more > 0 && <><Link to={`${home}/people`}>{plural(more, "остальная", "остальные", "остальные")} {more} — над другим</Link>{rest && " · "}</>}{rest}</>}</p>
     </section>
   );
 }
