@@ -28,7 +28,8 @@ const SHORT_MS = 300_000;
 export const wireModel = (model: string): string => (model.endsWith(WIDE) ? model.slice(0, -WIDE.length) : model);
 
 /** Окно модели при запуске — всегда, когда каталог его назвал: с названным Claude Code сжимает разговор заранее. Имя, которого он не знает (модель
- *  вышла позже него), без этого окна растёт до отказа провайдера, а узкому имени он даёт миллион (проба 23 дек. 2026, 2.1.353). Codex и Antigravity
+ *  вышла позже него), без этого окна растёт до отказа провайдера, а узкому имени он даёт миллион; знакомому окно назначает сервер Anthropic, без его
+ *  настроек — 400 тысяч (пробы 23 дек. 2026: 2.1.353 и 2.1.357, w1003). Не снимать и с выпуском, который все нынешние модели знает. Codex и Antigravity
  *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. */
 export const capOf = (p: Pick<Pair, "key" | "window">): number | undefined => (harnessOf(p.key) !== CLAUDE || p.window === undefined ? undefined : Math.min(p.window, COMPACT_WINDOW));
 
