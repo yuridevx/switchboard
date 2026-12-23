@@ -103,10 +103,11 @@ async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
   return valueOf(out.split("\n")[0]!.trim().split(/\s+/)[0], out);
 }
 
-/** Как менялись числа проекта: за HISTORY_DAYS — последний снимок каждого отрезка, отрезков HISTORY_POINTS. */
+/** Как менялись числа проекта: за HISTORY_DAYS — последний снимок каждого отрезка, отрезков HISTORY_POINTS. Строки служб лежат без имени
+ *  машины: названо оно — база читает по ключу только их. */
 const HISTORY_DAYS = 4, HISTORY_POINTS = 60;
 const HISTORY = `SELECT JSONExtractString(data, 'number') AS number, toUnixTimestamp64Milli(max(at)) AS t, argMax(JSONExtractFloat(data, 'value'), at) AS value FROM sb2_log
-  WHERE fleet = {fleet:String} AND file = '${NAME}' AND msg = 'number' AND kind = 'snapshot' AND JSONExtractString(data, 'project') = {project:String} AND at > now() - INTERVAL ${HISTORY_DAYS} DAY
+  WHERE fleet = {fleet:String} AND machine = '' AND file = '${NAME}' AND msg = 'number' AND kind = 'snapshot' AND JSONExtractString(data, 'project') = {project:String} AND at > now() - INTERVAL ${HISTORY_DAYS} DAY
   GROUP BY number, intDiv(toUnixTimestamp(at), ${(HISTORY_DAYS * 86_400) / HISTORY_POINTS}) ORDER BY number, t DESC LIMIT ${HISTORY_POINTS} BY number`;
 
 /** Значение словами: до шести значащих цифр. */

@@ -80,8 +80,9 @@ export type RoleDef = z.infer<typeof RoleDef>;
 export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
   name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.effort ? { effort: r.effort } : {}), ...(r.tags ? { tags: r.tags } : {}), title: r.title,
 });
-/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
-export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
+/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. place — место проекта,
+ *  на которое ложатся её тикеты, когда в самом тикете места не видно. */
+export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name, place: z.string().min(1).optional() });
 export type BoardDef = z.infer<typeof BoardDef>;
 /** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению from
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
@@ -120,6 +121,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
+  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места; не названо — карты у проекта нет */
+  map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
@@ -188,11 +191,6 @@ export const WsPieces = z.object({
   all: z.array(z.string()).optional(),
 });
 export type WsPieces = z.infer<typeof WsPieces>;
-/** Дорога дела: left — сколько незакрытых тикетов идёт подряд по самой длинной цепочке ожиданий от его кусков, и через чужие дела; pace — за сколько мс
- *  на доске дела тикет проходил от «взял» до «сделано», медиана суток; за сутки не сделано ничего — поля нет. on — номер тикета цепочки, который ждёт того,
- *  что от темпа не зависит: слова человека, события, проверки или своего срока — дню конца взяться неоткуда. */
-export const WsRoad = z.object({ left: z.number(), pace: z.number().optional(), on: z.string().optional() });
-export type WsRoad = z.infer<typeof WsRoad>;
 /** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
  *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие.
  *  waits — чего открытый тикет ждёт: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она отвечает «рано»; считается
@@ -201,12 +199,12 @@ export type WsRoad = z.infer<typeof WsRoad>;
  *  поля нет; stands — с какого часа (мс) стоит тот, кто цепочку держит.
  *  asker — у поручения: позывной сессии, которая дала тикет держателю и сама его примет; passes — сколько было передач. В полном ответе asker есть и у вопроса человеку — кто его спросил: слово
  *  человека такой тикет закрывает; у тикета на его доске asker нет — это дело, его закрывают «сделано». Обычный тикет — полей нет.
- *  pieces — счёт кусков: есть у тикета со ссылками на тикеты; road — у дела: у тикета с двумя кусками и больше, который сам не кусок другого дела.
+ *  pieces — счёт кусков: есть у тикета со ссылками на тикеты.
  *  round — круг тикета в чтении досок: сколько раз его проверка ответила «нет» после «рано» (правка не удержала число); кругов не было — поля нет. */
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
-  asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
+  asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(),
   /** в полном ответе: раньше этого часа не кончится — самый поздний из его срока и часов всех, кого он ждёт; у кого-то одного часа нет — нет и у него */
   due: z.number().optional(),
   /** ждёт человека — о чём и кто завёл: ответить можно, не открывая тикет */
@@ -215,6 +213,9 @@ export const WsRow = z.object({
   said: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
+  /** в полном ответе: что названо в его части для машин — файлы кода, путём или одним именем, и записи (page/имя). Куда это ложится на карте,
+   *  решает страница */
+  refs: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —

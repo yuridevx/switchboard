@@ -18,8 +18,8 @@ const shown = (is: Waits, page?: boolean) => ({ ...(is.waits.length ? { waits: p
 /** На чём держится тикет — в том же чтении: за ним никого — поля нет. */
 const chained = (project: string, is: Stand) => ({ ...(is.root === undefined ? {} : { root: idOf(project, is.root) }), ...(is.behind.length ? { behind: is.behind.length } : {}), ...(is.stands === undefined ? {} : { stands: is.stands }) });
 
-/** Куски и дорога дела — в том же чтении; номера кусков — странице. */
-const parted = (project: string, is?: Deed, page?: boolean) => (is ? { pieces: { ...is.pieces, ...(page && is.all ? { all: is.all.map((n) => idOf(project, n)) } : {}) }, ...(is.road ? { road: { ...is.road, ...(is.road.on === undefined ? {} : { on: idOf(project, is.road.on) }) } } : {}) } : {});
+/** Куски дела — в том же чтении; их номера — странице. */
+const parted = (project: string, is?: Deed, page?: boolean) => (is ? { pieces: { ...is.pieces, ...(page && is.all ? { all: is.all.map((n) => idOf(project, n)) } : {}) } } : {});
 
 /** Круг тикета: сколько раз его проверки с расписанием ответили «нет» после «рано» — правка не удержала число. Счёт лежит у ответов
  *  проверок; кругов нет — тикета в ответе нет. */
@@ -32,19 +32,26 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 const ENDED_MS = 2 * 86_400_000, FOUND_MAX = 60;
 type Linked = Row & { links: string };
 
+/** Имя в части для машин: запись (page/имя) либо файл кода — путём или одним именем. Адрес сайта и путь на диске — не имена проекта. */
+const NAME = /(?<![\w/.:~@-])(?:page\/[\w-]+|(?:[\w.-]+\/)*[\w.-]*\w\.(?:[cm]?[jt]sx?|css|html|go|rs|py|sql))(?![\w/-])/g;
+/** Что названо в тикете: каждое имя один раз, по порядку. К какому месту проекта это ложится, служба не знает — карту складывает страница. */
+const namesIn = (machine: string): string[] => [...new Set(machine.match(NAME))];
+
 /** Что странице нужно сверх строки: у того, что ждёт человека, — о чём, кто завёл, кто спросил и что сказано последним после постановки; у закрытого — когда слит запрос из его ссылок. */
 async function pageOf(d: Db, def: WorkshopDef, rows: Linked[], sessions: SessionRow[]): Promise<(s: Linked) => Partial<WsRow>> {
   const prs = (s: Linked) => (JSON.parse(s.links) as string[]).flatMap((l) => prOf(l) ?? []), mine = rows.filter((s) => s.state !== "closed" && forHuman({ owner: def.boards[s.board]?.owner ?? "" }, s));
   const ns = JSON.stringify(mine.map((s) => s.n));
-  const [asks, facts, words] = await d.batch([
+  const [asks, facts, words, machines] = await d.batch([
     ["SELECT t.n, t.by, q.asker FROM tickets t LEFT JOIN questions q ON q.n = t.n WHERE t.n IN (SELECT value FROM json_each(?))", ns],
     ["SELECT link, min(at) AS at FROM facts WHERE word = 'merged' AND link IN (SELECT value FROM json_each(?)) GROUP BY link", JSON.stringify(rows.filter((s) => s.state === "closed").flatMap(prs))],
     [`SELECT n, at, by, text FROM lines WHERE rowid IN (SELECT max(l.rowid) FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by NOT LIKE '.%' AND l.at > t.since GROUP BY l.n)`, ns],
-  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[]];
+    ["SELECT n, machine FROM tickets WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(rows.map((s) => s.n))],
+  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[]];
+  const refsOf = new Map(machines.map((m) => [m.n, namesIn(m.machine)]));
   const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, said]));
   return (s) => {
-    const a = askOf.get(s.n), at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
-    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}) };
+    const a = askOf.get(s.n), refs = refsOf.get(s.n) ?? [], at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
+    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.length ? { refs } : {}) };
   };
 }
 
@@ -70,7 +77,7 @@ export const readHandlers: Bound[] = [
       // закрытый без кусков открывается, не читая определения
       const errands = await errandsOf(d), alone = s.state === "closed" && !(JSON.parse(s.links) as string[]).some((l) => ownOf(project, l) !== undefined), def = alone ? undefined : (await applied(ctx.env, ctx.fleet, project)).def;
       const all = def && await standings(p, def, sessions, errands), rounds = await roundsOf(d, [s.n, ...(all?.open ?? []).map((t) => t.n)]);
-      const deeds = all && await deedsOf(p, def, [s], all, rounds), more = i.full ? await pageOf(d, def ?? (await applied(ctx.env, ctx.fleet, project)).def, [s], sessions) : undefined;
+      const deeds = all && await deedsOf(p, [s], all, rounds), more = i.full ? await pageOf(d, def ?? (await applied(ctx.env, ctx.fleet, project)).def, [s], sessions) : undefined;
       const ticket: WsTicket = {
         ...lineOf(project, sessions, errands, all, rounds, deeds, more)(s), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
         lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
@@ -86,9 +93,9 @@ export const readHandlers: Bound[] = [
     // поиск: слова сверяет правило договора, а не база — кириллицу без регистра она не сравнит; номер — и коротким, и полным
     const q = i.find?.replaceAll(`${project}-`, ""), found = q === undefined ? undefined : (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets ORDER BY moved DESC`)).filter((s) => here(s) && hasWords(`${s.title} ${s.gist} w${s.n}`, q)).slice(0, FOUND_MAX);
     // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было
-    const kin = i.full && !found ? [...(await deedsOf(p, def, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
+    const kin = i.full && !found ? [...(await deedsOf(p, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
     const ended = i.full && !found ? (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE state = 'closed' AND (moved > ? OR n IN (SELECT value FROM json_each(?))) ORDER BY moved DESC`, Date.now() - ENDED_MS, JSON.stringify(kin))).filter(here) : [];
-    const rows = found ?? live, deeds = await deedsOf(p, def, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(d, def, [...rows, ...ended], sessions) : undefined;
+    const rows = found ?? live, deeds = await deedsOf(p, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(d, def, [...rows, ...ended], sessions) : undefined;
     const line = lineOf(project, sessions, errands, all, rounds, deeds, more);
     const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
       name, title: b.title, about: b.about, owner: b.owner,

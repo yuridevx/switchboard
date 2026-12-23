@@ -57,7 +57,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
-  workshop: ["workshop.pause"],
+  workshop: ["workshop.pause", "board.do"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
 /** Скилы памяти: столько же, сколько у живой сессии проекта, — меню длиннее окна списка. */
@@ -1255,7 +1255,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project)) : undefined);
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
     return r;
   };

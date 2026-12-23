@@ -215,7 +215,7 @@ export function make(): Module {
           const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
           const at = await commitOf(root);
           alive(within, "запись сайта");
-          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(title ? { title } : {}), ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
           return { found, files, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
