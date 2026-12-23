@@ -19,7 +19,7 @@ describe("«Доски»", () => {
   it("доска человека — первой, на ней первым то, что его ждёт; на доске ролей: свободное и вставшее, в работе, ждущее; у доски — сколько открыто и чья", async () => {
     open("/workshop/arena/boards");
     await line("w41");
-    expect(text(".bd h3")).toEqual(["Вопросы владельцу2", "Проблемы8Хозяин движения", "Перформанс3Хозяин боя с толпой"]);
+    expect(text(".bd h3")).toEqual(["Вопросы владельцу1", "Проблемы8Хозяин движения", "Перформанс3Хозяин боя с толпой"]);
     expect(["Вопросы владельцу", "Проблемы", "Перформанс"].map((x) => ids(`section[aria-label="${x}"]`))).toEqual([["w41", "w67"], ["w58", "w62", "w57", "w65", "w63", "w52", "w64", "w59"], ["w66", "w61", "w60"]]);
   });
   // чьё: дизайн ожиданий, принят 22 дек.: у ждущего назван корень цепочки, у корня — сколько за ним; вопрос говорит, что сделают без ответа
@@ -59,16 +59,16 @@ describe("«Доски»", () => {
     // срочные — на виду
     expect(ids('section[aria-label="Проблемы"]')).toEqual(["w700", "w58", "w62", "w57", "w65"]);
     fireEvent.click(all(".quiet")[0]);
-    await waitFor(() => expect(ids()).toHaveLength(7 + 1));
+    await waitFor(() => expect(ids()).toHaveLength(7));
   });
 });
 
 describe("отбор и поиск", () => {
-  it("отбор показывает столько, сколько обещал; «никто не взял» — и вставшие ничьи", async () => {
+  it("отбор показывает столько, сколько обещал, и каждый открытый тикет — под одним словом", async () => {
     open("/workshop/arena/boards");
     await line("w41");
-    expect(picks()).toEqual(["Все13", "ждёт вас1", "стоит1", "в работе4", "никто не взял3", "ждёт5", "сделано за сутки2", "снято3"]);
-    for (const [name, want] of [[/никто не взял/, ["w58", "w62", "w61"]], [/стоит/, ["w62"]], [/сделано/, ["w49", "w48"]]] as const) { pick(name); expect(ids()).toEqual(want); }
+    expect(picks()).toEqual(["Все13", "ждёт вас1", "стоит1", "в работе4", "никто не взял2", "ждёт5", "сделано за сутки2", "снято3"]);
+    for (const [name, want] of [[/никто не взял/, ["w58", "w61"]], [/стоит/, ["w62"]], [/сделано/, ["w49", "w48"]]] as const) { pick(name); expect(ids()).toEqual(want); }
     pick(/Все/);
     expect(ids()).toHaveLength(13);
   });
@@ -81,6 +81,37 @@ describe("отбор и поиск", () => {
     pick(/в работе/);
     await waitFor(() => expect(ids()).toEqual(["w67", "w57", "w65", "w66"]));
     expect(screen.getByLabelText<HTMLInputElement>("Найти или завести").value).toBe("");
+  });
+  // чьё: свежий взгляд 23 дек. — «Назад» из тикета терял и поиск, и место в списке
+  it("поиск и отбор — в адресе: «Назад» из тикета возвращает к тому же списку и месту; другой раздел открывается сверху", async () => {
+    open("/workshop/arena/boards?p=work");
+    fireEvent.scroll(Object.assign(await seen(".scroll"), { scrollTop: 300 }));
+    fireEvent.click(await line("w57"));
+    await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w57"));
+    fireEvent.click(screen.getByText("назад"));
+    await line("w57");
+    expect([ids(), document.querySelector(".scroll")!.scrollTop]).toEqual([["w67", "w57", "w65", "w66"], 300]);
+    fireEvent.click(screen.getByRole("tab", { name: "Сессии" }));
+    await seen(".men");
+    expect(document.querySelector(".scroll")!.scrollTop).toBe(0);
+    fireEvent.click(screen.getByText("назад"));
+    await line("w57");
+    find("кувырок");
+    await line("w49");
+    expect(screen.getByRole("radio", { name: /^Все/ }).getAttribute("aria-checked")).toBe("true");
+  });
+  it("Enter из поля — к первому найденному, а нет его — к «Завести»", async () => {
+    open("/workshop/arena/boards");
+    await line("w41");
+    const field = screen.getByLabelText("Найти или завести");
+    find("кувырок");
+    await waitFor(() => expect(ids()).toEqual(["w49"]));
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect((document.activeElement as HTMLElement).dataset.ticket).toBe("arena-w49");
+    find("такого нет нигде");
+    await screen.findByText("Такого нет");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(document.activeElement!.textContent).toBe("Проблемы");
   });
   it("не нашлось — так и сказано; служба отказала — причина и «Повторить»", async () => {
     let down = false;

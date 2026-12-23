@@ -51,18 +51,18 @@ export function WorkshopTicket() {
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
   const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
-  const because = closed ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, human, seat }) : "";
+  const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, seat }) : "";
   return (
     <RoutePage home={home} whole wide title={t.title}>
       <Peek s={s}>
         <div className="shop tp">
           <div className="tp-state">
-            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
+            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
-            {!closed && (human || !asker) && (asker ?? t.by) && !(asker ?? t.by).startsWith(".") && t.by !== t.holder && <span>{human && asker ? "спрашивает" : "завела"} {nameOf(asker ?? t.by)}</span>}
+            {!closed && (human || !asker) && (asker ?? t.by) && !(asker ?? t.by).startsWith(".") && t.by !== t.holder && <span>{human && asker ? "спрашивает" : "завела"} {(asker ?? t.by).startsWith("~") ? nameOf(t.by) : <Link to={`/work/${asker ?? t.by}`} data-session={asker ?? t.by}>{nameOf(asker ?? t.by)}</Link>}</span>}
             {!human && t.asker && <span>{t.asker === t.holder ? "принимает" : "поручил"} {nameOf(t.asker)}</span>}
             {!!t.round && <span className="hot">круг {t.round}: правка не удержала число</span>}
             {!human && <Link to={`${home}/boards?b=${t.board}`}>{board?.title ?? t.board}</Link>}

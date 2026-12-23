@@ -2,7 +2,7 @@
 import type { SessionRow } from "@sb/protocol";
 import { act as flush, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
-import { Route, Routes, useLocation } from "react-router";
+import { Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
@@ -21,7 +21,7 @@ export function shopTests() {
   afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 }
 
-const At = () => <output data-testid="at">{useLocation().pathname}</output>;
+const At = () => { const back = useNavigate(); return <><output data-testid="at">{useLocation().pathname}</output><button type="button" onClick={() => void back(-1)}>назад</button></>; };
 export const path = () => screen.getByTestId("at").textContent;
 export const open = (at: string, shown = () => {}) => page(<><FailedBar /><At /><Routes><Route path="/workshop/:project?/:tab?" element={<Profiler id="shop" onRender={shown}><Workshop /></Profiler>} /><Route path="*" element={null} /></Routes></>, at);
 export const all = (css: string) => [...document.querySelectorAll<HTMLElement>(css)], text = (css: string) => all(css).map((x) => x.textContent);

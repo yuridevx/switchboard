@@ -33,6 +33,19 @@ describe("каркас", () => {
     open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
   });
+  // чьё: свежий взгляд 23 дек. — число без слова у проекта не прочёл никто
+  it("меню проектов говорит о каждом: идёт, стоит, сколько ждёт вас; о нынешнем — то же, что шапка", async () => {
+    seat("coder-2", { state: "busy" });
+    open("/workshop/arena");
+    await waitFor(() => expect(text(".sh-word")).toEqual(["идёт"]));
+    fireEvent.click(screen.getByRole("button", { name: "Проект" }));
+    const arena = await screen.findByRole("menuitem", { name: /^Арена/ });
+    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт1"));
+    seat("coder-2");
+    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}1`));
+    // проект без тикетов — одним именем
+    expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
+  });
   // чьё: слово владельца 15 дек. — пауза мастерской
   it("«Пауза» ставит и снимает паузу; шапка говорит о ней после ответа службы", async () => {
     open("/workshop/arena/setup");
@@ -140,6 +153,13 @@ describe("«Числа»", () => {
     open("/workshop/arena/numbers");
     await card("crowd-deaths");
     expect(all(".nm-list.dumb a").map((x) => x.querySelector("small")!.textContent).sort()).toEqual(["было 70 %, 3 ч назад", "было 71 %, 1 ч назад", "снимка ещё нет"]);
+  });
+  it("меняется к лучшему или к худшему — словом; последний снимок спорит с отрезком — слова нет", async () => {
+    const T = Date.now(), rise = Array.from({ length: 12 }, (_, i): [number, number] => [T - (12 - i) * 3_600_000, 10 + i]), points = { "crowd-deaths": rise, "door-stuck": [...rise.slice(0, -1), [T, 3]], milestones: rise };
+    served((def, r) => (def === "book.history" ? { points } : r));
+    open("/workshop/arena/numbers");
+    await card("crowd-deaths");
+    await waitFor(() => expect(["crowd-deaths", "door-stuck", "milestones"].map((n) => document.querySelector(`[data-number="${n}"] em`)?.textContent)).toEqual(["хуже", undefined, "лучше"]));
   });
   it("нажали на число — оно целиком: чьё, чем и как часто мерят, кого будит", async () => {
     open("/workshop/arena/numbers?n=crowd-deaths");

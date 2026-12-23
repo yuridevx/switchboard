@@ -83,7 +83,7 @@ describe("что видно", () => {
   it("вопрос со сроком называет час и что сделают без ответа", async () => {
     open(41);
     expect((await read(".ch .hour")).textContent).toBe("завтра 14:00 добор оставлен: акт длиннее, но бой живее");
-    expect([text(".tp-fate"), text(".ch h3")]).toEqual(["ждёт вас", "без ответа"]);
+    expect([text(".tp-fate"), text(".ch h3")]).toEqual(["ждёт вас 1 ч", "без ответа"]);
   });
 
   // чьё: дизайн поручения, слово владельца 22 дек.
@@ -197,13 +197,13 @@ describe("действия человека", () => {
     // час вопроса — завтра в 14:00, от полудня это 26 часов: сутки прибавляются к нему, а не к нынешней минуте
     await waitFor(() => expect(sent).toEqual([{ ticket: "arena-w41", do: "add", in: `${(26 + 24) * 60}m`, or: "добор оставлен: акт длиннее, но бой живее" }]));
     await waitFor(() => expect(text(".ch .hour")).toContain("сб 14:00"));
-    expect(text(".tp-fate")).toBe("ждёт вас");
+    expect(text(".tp-fate")).toBe("ждёт вас 1 ч");
   });
   it("у вопроса без срока «Ещё сутки» нет: просят ответа, а не возражения", async () => {
     served(asked({ term: undefined }));
     open(41);
     await read();
-    expect([screen.queryByRole("button", { name: "Ещё сутки" }), field().placeholder]).toEqual([null, "Ответить"]);
+    expect([screen.queryByRole("button", { name: "Ещё сутки" }), field().placeholder]).toEqual([null, "Ответ — он закроет вопрос"]);
   });
 
   // чьё: факт — службы, services/src/modules/workshop/action.ts, answered: слово закрывает только вопрос сессии. На рабочем флоте от служб было 10 из 50

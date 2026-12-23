@@ -97,6 +97,18 @@ describe("«Ждёт вас»", () => {
     // чем кончится молчание: сколько работы стоит; у вопроса со сроком — что сделают и когда
     expect(text(".you-foot small").slice(0, 2)).toEqual(["без ответа стоят 7 тикетов", "без ответа — добор оставлен: акт длиннее, но бой живее, завтра 14:00"]);
   });
+  // чьё: свежий взгляд 23 дек. — 16 вопросов из 50 уже решены строкой ниже, а карточка об этом молчала
+  it("после вопроса сказано ещё — карточка говорит это: кто и что; встречный вопрос — разговор с автором, а не ответ", async () => {
+    boarded(() => ({}), { human: [q(904, { behind: 7, gist: "Какой вариант?", by: "move-owner@server", said: { at: Date.now() - 20 * 60_000, by: "move-owner@server", text: "решили сами: второй" } })] });
+    open("/workshop/arena");
+    await seen(".qs");
+    expect(text(".you-foot small")[0]).toBe("move-owner: решили сами: второй");
+    fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
+    expect(text(".you-said")).toEqual(["move-owner, 20 мин: решили сами: второй"]);
+    expect(screen.getByRole("link", { name: "спросить move-owner" }).getAttribute("href")).toBe("/work/move-owner@server");
+    expect(screen.getByLabelText("Слово к тикету").getAttribute("placeholder")).toBe("Ответ — он закроет вопрос");
+    expect(screen.getByRole("button", { name: "Уже не нужно" })).toBeTruthy();
+  });
   // чьё: стык дизайнов 22 дек. — тикет доски человека, который держит сессия, человека не ждёт
   it("взяла сессия — человека не ждёт: полосы нет, тикет в работе у держателя", async () => {
     boarded((t) => (t.id === "arena-w41" ? { state: "taken", holder: "coder@server", term: undefined } : {}));
@@ -146,10 +158,11 @@ describe("пульс", () => {
     for (const x of ["coder-2", "crowd-owner"]) seat(x);
     expect(text(".sh-word")).toEqual(["стоит 2 ч"]);
   });
-  it("за сутки: сделано, было вчера, пришло; больше пришло, чем сделано, — стрелкой", async () => {
+  it("за сутки: сделано, было вчера, пришло — без доски человека; больше пришло, чем сделано, — стрелкой; число ведёт в свой список", async () => {
     open("/workshop/arena");
     const speed = await tile("Скорость");
-    expect([speed.querySelector("h2")!.textContent, speed.querySelector("p")!.textContent, speed.querySelector("svg")!.getAttribute("aria-label")]).toEqual(["2 сделано за сутки", "было 0 · пришло 17 ↑", "За сутки сделано 2, пришло 17"]);
+    expect(speed.querySelector("h2 a")!.getAttribute("href")).toBe("/workshop/arena/boards?p=done");
+    expect([speed.querySelector("h2")!.textContent, speed.querySelector("p")!.textContent, speed.querySelector("svg")!.getAttribute("aria-label")]).toEqual(["2 сделано за сутки", "было 0 · пришло 15 ↑", "За сутки сделано 2, пришло 15"]);
   });
   it("главное число — только у проекта, где его назвали: значение, знак, цель; не назвали — дела счётом. Сколько чисел вне цели, сказано в обоих", async () => {
     const named = open("/workshop/arena"), main = await tile("Главное число");
@@ -166,8 +179,34 @@ describe("пульс", () => {
   it("что держит работу: сколько ждёт, чего, кто сдвинет; дальше — следующая причина", async () => {
     open("/workshop/arena");
     const holds = await tile("Стоит"), lines = () => [...holds.querySelectorAll(".ps-hold")].map((x) => [x.textContent, x.getAttribute("href")]);
-    expect([holds.querySelector("h2")!.textContent, holds.querySelector("h2")!.className]).toEqual(["2 ждут одного тикета", "hot"]);
-    expect(lines()).toEqual([["Таблицы опасностей собраны на прошлой версии игры17 чникто не берёт 17 ч", "/workshop/arena/t/arena-w62"], ["ещё 3ждут «Смертей в час»12:18", "/workshop/arena/t/arena-w60"]]);
+    expect([holds.querySelector("h2")!.textContent, holds.querySelector("h2")!.className]).toEqual(["2 ждут «Таблицы опасностей собраны на прошлой версии игры»", "hot"]);
+    expect(lines()).toEqual([["никто не берёт 17 ч", "/workshop/arena/t/arena-w62"], ["ещё 3ждут «Смертей в час»12:18", "/workshop/arena/t/arena-w60"]]);
+  });
+  it("никто не берёт — сказано, кто мог бы: работники этих досок, свободные первыми; без связи и остановленных нет", async () => {
+    seat("move-owner", { state: "busy" }); seat("coder"); seat("coder-2", { state: "stopped" });
+    boarded((t) => (t.board === "problems" ? { root: undefined, behind: undefined, waits: undefined, ...(t.holder ? {} : { stands: Date.now() - 30 * H }) } : { stands: undefined, waits: undefined }));
+    open("/workshop/arena");
+    const holds = await tile("Стоит");
+    await waitFor(() => expect(holds.querySelector("h2")!.textContent).toMatch(/^3 тикета никто не берёт/));
+    expect(holds.querySelector(".ps-hold.top")!.textContent).toBe("взять могут coder, move-owner");
+  });
+  // чьё: свежий взгляд 23 дек. — «50 вне цели» и «46» стояли на соседних экранах: молчащие меры считались по-разному
+  it("мера главного числа молчит — значение прошлое: серым, со днём снимка, без знака; вне цели молчащие не считаются", async () => {
+    served((def, r) => (def === "book.get" ? { ...r, numbers: r.numbers.map((n: any) => (n.main || n.name === "door-stuck" ? { ...n, at: new Date(2026, 11, 8, 9).getTime() } : n)) } : r));
+    open("/workshop/arena");
+    const main = await tile("Главное число");
+    expect([main.querySelector("h2")!.textContent, main.querySelector("h2 b")!.className, main.querySelector(".ps-off")!.textContent]).toEqual(["9 % снято 8 дек.", "past", "4 числа вне цели"]);
+  });
+  // чьё: пример автора дизайна 23 дек. — пауза с часом обещает, что будет; час вышел, а пауза стоит — видно, что обещанного не случилось
+  it("у паузы есть час — до какого и что тогда; вышел — так и сказано", async () => {
+    for (const [till, words] of [[new Date(2026, 11, 10, 14).getTime(), "кто поставил — move-owner · до 14:00: снять и проверить"], [new Date(2026, 11, 10, 11).getTime(), "кто поставил — move-owner · срок вышел в 11:00: снять и проверить"]] as const) {
+      reads.clear();
+      served((def, r) => (def === "workshop.get" ? { ...r, paused: { at: Date.now() - 2.5 * H, by: "move-owner@server", till, or: "снять и проверить" } } : r));
+      const p = open("/workshop/arena"), holds = await tile("Стоит");
+      expect(holds.querySelector(".ps-hold.top")!.textContent).toBe(words);
+      p.unmount();
+      vi.restoreAllMocks();
+    }
   });
   it("проект на паузе: шапка и причина говорят это, кто и когда поставил", async () => {
     seat("coder-2", { state: "stopped" });

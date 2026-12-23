@@ -25,10 +25,9 @@ export const waitHuman = (w: string, checks: Record<string, { title?: string }> 
 };
 /** Держатель, который дела сам не продолжит, — причина стоянки: фразой и, где имя уже стоит рядом, одним словом. */
 export const DOWN: Partial<Record<St, { why: string; brief: string }>> = { stopped: { why: "держит остановленная сессия", brief: "остановлена" }, failed: { why: "держит упавшая сессия", brief: "упала" }, off: { why: "держит сессия без связи", brief: "нет связи" } };
-/** Почему тикет стоит: чего ждёт; ожиданий нет — что с держателем (seat); не названо ничего — так и сказано. human — он на доске человека, и ответ
- *  за ним. */
-export const whyStands = (t: WsRow, titles: Titles, o: { checks?: Parameters<typeof waitHuman>[1]; human?: boolean; seat?: St } = {}): string =>
-  waitWord(t, titles, (w) => waitHuman(w, o.checks)) || (o.human ? "ждёт ответа человека" : t.state !== "taken" ? "никто не взял" : ((o.seat && DOWN[o.seat]?.why) ?? "дела по нему нет, а чего ждёт, держатель не сказал"));
+/** Почему тикет стоит: чего ждёт; ожиданий нет — что с держателем (seat); не названо ничего — так и сказано. */
+export const whyStands = (t: WsRow, titles: Titles, o: { checks?: Parameters<typeof waitHuman>[1]; seat?: St } = {}): string =>
+  waitWord(t, titles, (w) => waitHuman(w, o.checks)) || (t.state !== "taken" ? "никто не взял" : ((o.seat && DOWN[o.seat]?.why) ?? "дела по нему нет, а чего ждёт, держатель не сказал"));
 
 /** Что с тикетом в руках у сессии. Стоит ли он сейчас, уже решил тот, кто раскладывал (handsOf): держатель взялся — не стоит, хотя доска ещё помнит. */
 const heldWord = (t: WsRow, stuck: boolean, titles: Titles, seat?: St): string => (stuck ? `стоит${t.stands ? ` с ${resetWord(t.stands)}` : ""}: ${whyStands(t, titles, { seat })}` : waitWord(t, titles, (w) => waitHuman(w)));

@@ -1,22 +1,24 @@
 // «Мастерская»: проект одной картиной — шапка с проектом, вкладками и паузой; под ней раздел. Чтения на весь экран одни (useShop).
-import { bookHistory, peopleList, type Project, shopPath, works, workshopPause } from "@sb/protocol";
+import { bookHistory, peopleList, type Project, shopPath, workshopPause, type WsBoard } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
-import { useEffect } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../../api.ts";
-import { Failed, useCall } from "../../common.tsx";
+import { Failed, NONE, useCall } from "../../common.tsx";
 import { humanOf, useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
+import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
 import { Look } from "./Look.tsx";
+import { seatsIn, shopOf } from "./model.ts";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
-import { Crew, Holds, Main, Speed, verdict } from "./Pulse.tsx";
+import { Crew, Holds, Main, Speed, type Verdict, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
 import { useShop } from "./useShop.ts";
@@ -34,14 +36,34 @@ export function Workshop() {
   return <Screen key={project} project={project} tab={tab ?? ""} projects={projects} />;
 }
 
-/** Меню проектов — они же одним взглядом: где работают и где ждут вас. Доски читает та же общая копия, что у списка «Работы». */
-function Projects({ projects, project, tab }: { projects: Project[]; project: string; tab: string }) {
-  const go = useNavigate(), boards = useProjectBoards(projects), busy = useFleet(useShallow((f) => projects.map((p) => Object.values(f.sessions).filter((s) => s.spec.project === p.id && works(s)).length)));
-  return <>{projects.map((p, i) => { const n = busy[i], asks = humanOf(boards.get(p.id)).length; return <Menu.Item key={p.id} onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={p.id === project || undefined}><span>{p.name}</span>{n > 0 && <span className="go" title="работают">{n}</span>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>; })}</>;
+/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. Доски читает та же общая копия, что у списка «Работы». */
+function Projects({ projects, project, tab, word }: { projects: Project[]; project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict }) {
+  const boards = useProjectBoards(projects);
+  return <>{projects.map((p) => (p.id === project ? <Pick key={p.id} p={p} tab={tab} on boards={boards.get(p.id)} word={word} /> : <Other key={p.id} p={p} tab={tab} boards={boards.get(p.id)} />))}</>;
+}
+function Pick({ p, tab, on, boards, word }: { p: Project; tab: string; on?: boolean; boards?: WsBoard[]; word?: Verdict }) {
+  const go = useNavigate(), asks = humanOf(boards).length;
+  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
+}
+/** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
+function Other({ p, tab, boards = NONE }: { p: Project; tab: string; boards?: WsBoard[] }) {
+  const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
+  const word = useMemo(() => { const s = shopOf(boards, f, Date.now()); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c])))) : undefined; }, [boards, f, own]);
+  return <Pick p={p} tab={tab} boards={boards} word={word} />;
+}
+
+/** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
+const places = new Map<string, number>();
+function usePlace(at: string) {
+  const ref = useRef<HTMLDivElement>(null), { key } = useLocation(), back = useNavigationType() === "POP";
+  // только на смене раздела: набор поиска и отбор меняют адрес, а место — нет
+  useLayoutEffect(() => { ref.current!.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ref, onScroll: () => void places.set(key, ref.current!.scrollTop) };
 }
 
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
-  const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, paused = applied?.paused, word = s && verdict(s, hands, paused);
+  const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, paused = applied?.paused, word = s && verdict(s, hands.some((h) => h.live), paused);
+  const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""}`), pause = () => void act(workshopPause, { project, on: !paused });
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
     if (!s || !def || !boards) return <div className="sh-wait" />;
@@ -52,24 +74,24 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
       <>
         <You list={s.you} now={s.now} home={home} />
         <Look project={project} now={s.now} />
-        <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
+        <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
         <Road s={s} home={home} />
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
   };
   return (
-    <div className="scroll">
+    <div className="scroll" {...place}>
       <Peek s={s}>
         <div className="page shop">
           <header className={`sh-head${paused ? " paused" : ""}`}>
-            <Menu position="bottom-start" offset={4} width={230}>
+            <Menu position="bottom-start" offset={4} width={300}>
               <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
-              <Menu.Dropdown><Projects projects={projects} project={project} tab={tab} /></Menu.Dropdown>
+              <Menu.Dropdown><Projects projects={projects} project={project} tab={tab} word={word} />{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Menu.Dropdown>
             </Menu>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
-            {applied && <button type="button" className="sh-pause" aria-label={paused ? "Снять паузу" : "Пауза"} onClick={() => void act(workshopPause, { project, on: !paused })}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} /><span>Пауза</span></>}</button>}
+            {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
           </header>
           {body()}
         </div>

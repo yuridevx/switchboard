@@ -10,14 +10,14 @@ export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} classN
 
 const RANK: Fate[] = ["you", "stuck", "held", "work", "free", "wait", "done", "cut"];
 /** Тикеты одной клетки: помещаются — штуками, нет — пачками по состоянию с числом. Пачек больше, чем влезает, — последние сложены в одну: янтарная впереди всегда. */
-export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; to: string; packs?: number }) {
+export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; /** куда ведёт пачка: туда, где видны именно её тикеты */ to: string | ((f: Fate) => string); packs?: number }) {
   if (list.length <= cap) return <>{[...list].sort((a, b) => RANK.indexOf(a.fate) - RANK.indexOf(b.fate)).map((x) => <Mark key={x.t.id} x={x} />)}</>;
   const by = RANK.map((f) => ({ f, l: list.filter((x) => x.fate === f) })).filter((x) => x.l.length), tail = by.length > packs ? by.splice(packs - 1) : [];
   if (tail.length) by.push({ f: tail.some((x) => x.f === "wait") ? "wait" : tail[0].f, l: tail.flatMap((x) => x.l) });
-  return <>{by.map(({ f, l }) => (l.length === 1 ? <Mark key={f} x={l[0]} /> : <Link key={f} to={to} className={`tmk pack ${f}`} title={(tail.length && l === by.at(-1)!.l ? tail : [{ f, l }]).map((x) => `${FATE_WORD[x.f]} ${x.l.length}`).join(", ")}>{l.length}</Link>))}</>;
+  return <>{by.map(({ f, l }) => (l.length === 1 ? <Mark key={f} x={l[0]} /> : <Link key={f} to={typeof to === "string" ? to : to(f)} className={`tmk pack ${f}`} title={(tail.length && l === by.at(-1)!.l ? tail : [{ f, l }]).map((x) => `${FATE_WORD[x.f]} ${x.l.length}`).join(", ")}>{l.length}</Link>))}</>;
 }
 /** Дни справа от «сейчас»: каждый тикет — в своём. */
-export const Days = ({ list, now, near, to }: { list: Item[]; now: number; near: number; to: string }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={near === WIDE && (i < 2 || i > near) ? 3 : 2} to={to} /></span>)}</>;
+export const Days = ({ list, now, near, to }: { list: Item[]; now: number; near: number; to: string | ((f: Fate) => string) }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={near === WIDE && (i < 2 || i > near) ? 3 : 2} to={to} /></span>)}</>;
 
 /** Сколько дней столбцами на этом экране. */
 export const useNear = () => (useMediaQuery("(max-width: 860px)", undefined, { getInitialValueInEffect: false }) ? NARROW : WIDE);

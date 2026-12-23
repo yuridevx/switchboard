@@ -1,9 +1,11 @@
 // Число книги: значение и цель словами, знак «в цели или нет» и как оно менялось.
-import { type BookNumber, goalOf } from "@sb/protocol";
+import { type BookNumber, goalOf, termMs } from "@sb/protocol";
 
 export const valueWord = (n: BookNumber, v = n.value!) => [v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), goalOf(n.goal).unit].filter(Boolean).join(" ");
 /** В цели число или нет — знаком, а не одним цветом. */
 export const Sign = ({ n }: { n: BookNumber }) => (n.value === undefined ? null : <i className="sign">{n.out ? "✕" : "✓"}</i>);
+/** Мера молчит: не ответила или снимок старше двух сроков. Такое число ни в цели, ни вне её — оно прошлое. */
+export const quiet = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined && now - n.at > 2 * termMs(n.every));
 /** Цель рядом со значением: единица у них одна, она стоит у значения. */
 export const goalWord = (n: BookNumber) => { const { sign, at } = goalOf(n.goal); return `${sign} ${at.toLocaleString("ru-RU")}`; };
 export type Points = Record<string, Array<[number, number]>>;
