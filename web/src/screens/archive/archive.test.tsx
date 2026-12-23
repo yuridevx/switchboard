@@ -119,7 +119,6 @@ describe("архив: найденная запись и сводка", () => {
 
 describe("подъём из архива", () => {
   afterEach(cleanup);
-  const T = 1_800_000_000_000;
   const row = (callsign: string, spec: Partial<SessionRow["spec"]> = {}, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...spec }, by: "~a@b.c", since: 0, ...o });
   it("машины, где уже идут сессии проекта, стоят первыми и названы ближними", () => {
     const sessions = [row("a@server", { project: "site" }), row("b@laptop", { project: "infra" }), row("c@wsl", { project: "site" })];

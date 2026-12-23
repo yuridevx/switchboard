@@ -159,9 +159,9 @@ describe("карточка строки", () => {
     const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true }), { hands: { stuck: [], holds: [ticket("w2")] } });
     expect([text(card, ".pk-st"), text(card, ".pk-tk"), card.querySelectorAll("a, button").length]).toEqual([["папка"], ["Дело w2"], 0]);
   });
-  it("чужая сессия подписана владельцем, несохранённая точка названа; у своей и целой — ни того ни другого", () => {
+  it("чужая сессия подписана владельцем, несохранённость в архив названа; у своей и целой — ни того ни другого", () => {
     const other = peek(one({ archiveError: "нет места" }), { owner: "Аня" });
-    expect([text(other, ".pk-foot > span")[0], other.textContent.includes("точка не сохранилась")]).toEqual(["Opus 5.5 · Аня", true]);
+    expect([text(other, ".pk-foot > span")[0], other.textContent.includes("не сохранилась в архив")]).toEqual(["Opus 5.5 · Аня", true]);
     const mine = peek(one());
     expect([text(mine, ".pk-foot > span")[0], mine.textContent.includes("точка")]).toEqual(["Opus 5.5", false]);
   });

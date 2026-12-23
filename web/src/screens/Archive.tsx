@@ -146,7 +146,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
     <>
       <div className="pane-head">
         <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>
-        <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="trunc" style={{ fontWeight: 600 }}>{found?.title ?? callsign}</div>
           <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{callsign}</span>{s?.model ? ` · ${modelWord(s.model)}` : ""}</div>
         </div>

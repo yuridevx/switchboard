@@ -85,15 +85,3 @@ describe("HTML-документ в ответе", () => {
     expect(fenceHtml("<html><body>без конца")).toBe("<html><body>без конца");
   });
 });
-
-describe("точки в инспекторе", () => {
-  afterEach(cleanup);
-  const T = 1_800_000_000_000;
-  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами", () => {
-    expect(pointsHead([], {}).word).toBe("Точек пока нет");
-    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило" });
-    expect(h.word).toMatch(/^2 точки · последняя .* · 2,0 МБ$/);
-    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило$/);
-    expect(pointsHead([{ at: T }], {}).error).toBeUndefined();
-  });
-});

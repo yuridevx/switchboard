@@ -280,7 +280,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
         </div>
       )}
       {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
-      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
+      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Сессия не сохранилась в архив</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );
 }
