@@ -1,40 +1,44 @@
-// «Ждёт вас»: вопросы проекта человеку. Прочёл — ответил тут же: слово ложится строкой в тикет, сессия его слышит, вопрос уходит.
-import { boardDo } from "@sb/protocol";
-import { IconArrowUp } from "@tabler/icons-react";
+// «Ждёт вас»: вопросы проекта человеку. Открыл — прочёл суть, ответил тут же: слово ложится строкой в тикет, сессия его слышит, вопрос уходит.
+import { boardGet } from "@sb/protocol";
+import { IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { act } from "../../api.ts";
+import { useCall } from "../../common.tsx";
 import { ticketPath } from "../../session/index.ts";
+import { Quick, Say } from "./Act.tsx";
 import type { Item } from "./model.ts";
-import { dueWord, long } from "./words.ts";
+import { Words } from "./Words.tsx";
+import { useNear } from "./Road.tsx";
+import { dueWord, long, nameOf, WIDE } from "./words.ts";
 
-/** Слово человека к тикету: одна строка ввода — у вопроса и на странице тикета. */
-export function Say({ id, hint, auto }: { id: string; hint: string; auto?: boolean }) {
-  const [text, set] = useState(""), [busy, wait] = useState(false), on = text.trim();
-  const send = async () => { if (!on || busy) return; wait(true); if (await act(boardDo, { do: "add", ticket: id, line: on })) set(""); wait(false); };
+/** Чем кончится молчание: что сделают сами и когда, либо кто из-за него стоит. */
+const cost = (x: Item, now: number) => (x.t.term ? `идём так: ${x.t.term.or}, до ${dueWord(x.t.term.at, now)}` : `${x.t.behind ? `без ответа стоит ${x.t.behind}` : "никого не держит"} · ${long(x.t.since, now)}`);
+
+/** Открытый вопрос: суть, кто спросил, быстрые ответы и своё слово. */
+function Ask({ x, now, project, close }: { x: Item; now: number; project: string; close: () => void }) {
+  const t = useCall(boardGet, { project, ticket: x.t.id }).data?.ticket;
   return (
-    <form className="say" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={hint} aria-label={hint} autoFocus={auto} enterKeyHint="send" />
-      <button type="submit" aria-label="Отправить" disabled={!on || busy}><IconArrowUp size={16} stroke={2.2} /></button>
-    </form>
+    <div className="you-card open">
+      <header><Link to={ticketPath(x.t.id)}>{x.t.title}</Link><small>{[t && nameOf(t.by), cost(x, now)].filter(Boolean).join(" · ")}</small><button type="button" aria-label="Свернуть" onClick={close}><IconX size={16} /></button></header>
+      {t && <p><Words text={t.gist || t.ready} /></p>}
+      {t && <footer><Quick t={t} /><Say id={x.t.id} hint={x.t.term ? "Возразить" : "Ответить"} auto /></footer>}
+    </div>
   );
 }
 
-export function You({ list, now, home }: { list: Item[]; now: number; home: string }) {
-  const [open, set] = useState<string>();
+export function You({ list, now, home, project }: { list: Item[]; now: number; home: string; project: string }) {
+  const [open, set] = useState<string>(), at = list.find((x) => x.t.id === open), phone = useNear() < WIDE;
   return (
     <section className="asks" aria-label="Ждёт вас">
       <h2>Ждёт вас<b>{list.length}</b></h2>
       <div className="you-row">
-        {list.slice(0, 3).map((x) => (
-          <div key={x.t.id} className={`you-card${open === x.t.id ? " open" : ""}`}>
+        {at ? <Ask key={at.t.id} x={at} now={now} project={project} close={() => set(undefined)} /> : list.slice(0, phone ? 12 : 3).map((x) => (
+          <div key={x.t.id} className="you-card">
             <Link to={ticketPath(x.t.id)} className="clamp2" title={x.t.title}>{x.t.title}</Link>
-            {open === x.t.id ? <Say id={x.t.id} hint={x.t.term ? "Возразить" : "Ответить"} auto /> : (
-              <span className="you-foot"><small>{x.t.term ? `идём так: ${x.t.term.or}, до ${dueWord(x.t.term.at, now)}` : `${x.t.behind ? `без ответа стоит ${x.t.behind}` : "никого не держит"} · ${long(x.t.since, now)}`}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : "Ответить"}</button></span>
-            )}
+            <span className="you-foot"><small>{cost(x, now)}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : "Ответить"}</button></span>
           </div>
         ))}
-        {list.length > 3 && <Link to={`${home}/boards?b=human`} className="you-more">ещё {list.length - 3}</Link>}
+        {!at && list.length > (phone ? 12 : 3) && <Link to={`${home}/boards?b=human`} className="you-more">ещё {list.length - (phone ? 12 : 3)}</Link>}
       </div>
     </section>
   );

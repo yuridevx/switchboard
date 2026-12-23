@@ -6,6 +6,7 @@ import { count, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Cause, Shop } from "./model.ts";
+import { sumOf } from "./Road.tsx";
 import { DAY, dueWord, long, midnight, nameOf, nameParts, whyOf } from "./words.ts";
 
 const HOUR = 3_600_000, LIVE = new Set<St>(["busy", "back", "pack", "starting"]);
@@ -20,10 +21,11 @@ const GROUP: Partial<Record<St, string>> = { done: "свободны", idle: "с
 export const groupWord = (st: St) => GROUP[st] ?? ST_WORD[st];
 
 /** На какой доске руки: чей тикет в работе, иначе доска роли; вне ролей и досок — своим делом. */
-const lineOf = (h: Hand, s: Shop, def: WorkshopDef): string => {
-  const own = h.w.tickets.map((t) => s.items.get(t.id)).find((x) => x?.fate === "work") ?? s.items.get(h.w.tickets[0]?.id ?? ""), board = own?.t.board ?? (h.w.role ? def.roles[h.w.role]?.boards[0] : undefined);
-  return (board && def.boards[board]?.title) || "вне досок";
+export const boardOf = (h: Hand, s: Shop, def: WorkshopDef): string | undefined => {
+  const own = h.w.tickets.map((t) => s.items.get(t.id)).find((x) => x?.fate === "work") ?? s.items.get(h.w.tickets[0]?.id ?? ""), board = own?.t.board ?? (h.w.role ? def.roles[h.w.role]?.boards.find((b) => def.boards[b]?.owner === h.w.role) ?? def.roles[h.w.role]?.boards[0] : undefined);
+  return board && def.boards[board] ? board : undefined;
 };
+const lineOf = (h: Hand, s: Shop, def: WorkshopDef) => { const b = boardOf(h, s, def); return b ? def.boards[b]!.title : "вне досок"; };
 const Marks = ({ list, cap = 99 }: { list: Hand[]; cap?: number }) => <>{list.length > cap && <small>+{list.length - cap}</small>}{list.slice(0, cap).map(({ s, st }) => <Link key={s.callsign} to={`/work/${s.callsign}`} data-session={s.callsign} aria-label={`${s.callsign}: ${ST_WORD[st]}`}><StateMark st={st} /></Link>)}</>;
 
 /** Кто в деле — по доскам: где сейчас руки. Никто не в деле — все работники одной россыпью: видно, свободны они, стоят или без связи. */
@@ -37,6 +39,17 @@ export function Crew({ hands, to, s, def }: { hands: Hand[]; to: string; s: Shop
       <h2><Link to={to}><b>{busy.length}</b> {plural(busy.length, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
       {busy.length ? <div className="ps-lines">{top.map(([l, list]) => <div key={l}><span className="ps-marks"><Marks list={list} cap={6} /></span><span className="clamp1" title={l}>{l}</span></div>)}</div> : <div className={`ps-crew${hands.length > 34 ? " many" : ""}`}><Marks list={hands} /></div>}
       <p>{[...rest].map(([g, n]) => `${g} ${n}`).join(" · ")}</p>
+    </section>
+  );
+}
+
+/** Кто на этой доске: поимённо, хозяйка — первой. */
+export function Team({ hands, owner, home }: { hands: Hand[]; owner: string; home: string }) {
+  const busy = hands.filter((h) => h.live && h.st !== "back").length, list = [...hands].sort((a, b) => Number(b.w.role === owner) - Number(a.w.role === owner));
+  return (
+    <section className="ps" aria-label="Сессии">
+      <h2><Link to={`${home}/people`}><b>{busy}</b> {plural(busy, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
+      <div className="ps-team">{list.slice(0, 6).map(({ s, st }) => <Link key={s.callsign} to={`/work/${s.callsign}`} data-session={s.callsign}><StateMark st={st} /><span className="clamp1">{nameOf(s.callsign)}</span></Link>)}{list.length > 6 && <small>ещё {list.length - 6}</small>}</div>
     </section>
   );
 }
@@ -71,6 +84,8 @@ export function Speed({ s }: { s: Shop }) {
 }
 
 export const valueWord = (n: BookNumber, v = n.value!) => [v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), goalUnit(n.goal)].filter(Boolean).join(" ");
+/** В цели число или нет — знаком, а не одним цветом. */
+export const Sign = ({ n }: { n: BookNumber }) => (n.value === undefined ? null : <i className="sign">{n.out ? "✕" : "✓"}</i>);
 export const goalWord = (n: BookNumber) => n.goal.replace(">=", "≥").replace("<=", "≤");
 /** Как число менялось; пунктир — цель. */
 export function Spark({ n, w = 288, h = 46 }: { n: BookNumber; w?: number; h?: number }) {
@@ -85,31 +100,46 @@ export function Spark({ n, w = 288, h = 46 }: { n: BookNumber; w?: number; h?: n
   );
 }
 
-/** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
-export function Main({ n, s }: { n?: BookNumber; s: Shop }) {
-  const done = s.deeds.reduce((a, d) => a + d.done.length, 0), left = s.deeds.reduce((a, d) => a + d.open.length, 0), last = Math.max(0, ...s.deeds.map((d) => d.at ?? 0)), none = s.deeds.filter((d) => d.at === undefined && d.open.length).length;
-  if (n) return (
-    <section className="ps" aria-label="Главное число">
-      <h2><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}</b> <span>цель {goalWord(n)}</span></h2>
-      <Spark n={n} />
-      <p className="clamp1" title={n.title}>{n.title}</p>
+/** Числа доски: те, что держит её хозяйка, — плохие первыми. */
+export function Goals({ list, home }: { list: BookNumber[]; home: string }) {
+  const top = [...list].filter((n) => n.value !== undefined).sort((a, b) => Number(!!b.out) - Number(!!a.out) || (b.points?.length ?? 0) - (a.points?.length ?? 0)).slice(0, 3), bad = list.filter((n) => n.out).length;
+  if (!top.length) return null;
+  return (
+    <section className="ps" aria-label="Числа">
+      <h2><Link to={`${home}/numbers`}>{bad ? <><b className="off">{bad}</b> вне цели <span>из {list.length}</span></> : <><b className="ok">{list.length}</b> {plural(list.length, "число", "числа", "чисел")} в цели</>}</Link></h2>
+      <div className="ps-goals">{top.map((n) => <span key={n.name} title={n.title}><span className="clamp1">{n.title}</span><Spark n={n} w={50} h={16} /><b className={n.out ? "off" : undefined}>{valueWord(n)}</b></span>)}</div>
     </section>
   );
-  if (!done && !left) return null;
+}
+
+/** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
+export function Main({ n, s, list, home }: { n?: BookNumber; s: Shop; list: BookNumber[]; home: string }) {
+  const bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>;
+  const { done, left, last, none } = sumOf(s);
+  if (n) return (
+    <section className="ps" aria-label="Главное число">
+      <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
+      <Spark n={n} />
+      <p className="clamp1" title={n.title}>{n.title}</p>
+      {off}
+    </section>
+  );
+  if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
       <h2><b>{left}</b> {plural(left, "часть", "части", "частей")} осталось <span>из {done + left}</span></h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>{[count(s.deeds.length, "дело", "дела", "дел"), last && `до ${dueWord(last, s.now)}`, none && `без срока ${none}`].filter(Boolean).join(" · ")}</p>
+      {off}
     </section>
   );
 }
 
 /** Одна причина: сколько за ней тикетов, что это, кто её снимет и когда; у первой — ещё и чего она ждёт. */
 function Why({ c, s, most, to, first }: { c: Cause; s: Shop; most: number; to: string; first: boolean }) {
-  const x = c.to ? s.items.get(c.to) : undefined, when = c.since !== undefined ? long(c.since, s.now) : c.at !== undefined ? dueWord(c.at, s.now) : "";
+  const x = c.x, when = c.since !== undefined ? long(c.since, s.now) : c.at !== undefined ? dueWord(c.at, s.now) : "";
   return (
-    <Link to={c.to ? ticketPath(c.to) : to} className={`why${c.hot ? " hot" : ""}`} data-ticket={c.to}>
+    <Link to={x ? ticketPath(x.t.id) : to} className={`why${c.hot ? " hot" : ""}`} data-ticket={x?.t.id}>
       <span className="why-n"><i style={{ width: `${Math.max(16, (c.n / most) * 100)}%` }}>{c.n}</i></span>
       <span className="clamp1">{x ? nameParts(c.title)[0] : c.title}</span>
       <span className="why-when">{when || nameOf(c.who)}</span>
@@ -122,7 +152,7 @@ export function Holds({ s, home, live }: { s: Shop; home: string; /** кто-т�
   return (
     <section className="ps" aria-label="Стоит">
       <h2><Link to={`${home}/boards?p=${n ? "stuck" : "wait"}`}>
-        {n ? <><b className="hot">{n}</b> стоит</> : live || !wait ? <><b className="ok">Ничего</b> не стоит</> : <><b>{wait}</b> {plural(wait, "ждёт", "ждут", "ждут")} своего часа</>} <span>{top.some((c) => !c.hot) && (n || live) ? "· очередь держат" : ""}</span>
+        {n ? <><b className="hot">{n}</b> стоит</> : live || !wait ? <><b className="ok">Ничего</b> не стоит</> : <><b>{wait}</b> {plural(wait, "ждёт", "ждут", "ждут")} часа или друг друга</>} <span>{top.some((c) => !c.hot) && (n || live) ? "· очередь держат" : ""}</span>
       </Link></h2>
       <div className="ps-why">{top.map((c, i) => <Why key={c.key} c={c} s={s} most={most} first={i === 0} to={c.key === "you" ? `${home}/boards?p=you` : `${home}/boards?p=stuck`} />)}</div>
     </section>

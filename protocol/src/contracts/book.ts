@@ -20,11 +20,11 @@ export const goalUnit = (goal: string): string => goal.replace(GOAL, "").trim();
 /** Ссылка тикета на число книги — она же ключ тикета об уходе числа от цели. Тикет с такой ссылкой закрывает книга, когда число в цели. */
 export const numberLink = (name: string): string => `number:${name}`;
 
-/** Число книги глазами читателя. main — главное число проекта: в ответе стоит первым. value и at — последний снимок: значение и когда снято; out — снимок вне цели. silent — мера после
+/** Число книги глазами читателя. main — главное число проекта: в ответе стоит первым. live — возраст кода в проде, часов: сделанное раньше уже там. value и at — последний снимок: значение и когда снято; out — снимок вне цели. silent — мера после
  *  снимка не ответила или сказала «рано»: когда спрашивали и почему — значение рядом прежнее, со своим временем. ticket — открытый
  *  тикет о числе, holder — кто его держит. */
 export const BookNumber = z.object({
-  name: z.string(), title: z.string(), owner: z.string(), goal: z.string(), every: z.string(), board: z.string().optional(), main: z.boolean().optional(),
+  name: z.string(), title: z.string(), owner: z.string(), goal: z.string(), every: z.string(), board: z.string().optional(), main: z.boolean().optional(), live: z.boolean().optional(),
   value: z.number().optional(), at: z.number().optional(), out: z.boolean().optional(),
   silent: z.object({ at: z.number(), why: z.string() }).optional(), ticket: z.string().optional(), holder: z.string().optional(),
   /** как число менялось: [когда, значение], старые первыми */

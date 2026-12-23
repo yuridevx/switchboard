@@ -31,13 +31,14 @@ export function Setup({ a, s, hands, connections, now }: { a?: OutputOf<typeof w
           <div key={name} className="su-row" data-role={name}>
             <Wakes def={def} w={r.wake} />
             <span className="su-role"><b><span className="su-crew">{crew.length ? crew.map((h) => <Link key={h.s.callsign} to={`/work/${h.s.callsign}`} data-session={h.s.callsign}><StateMark st={h.st} /></Link>) : <small>сессии нет</small>}</span>{r.title}<ModelIcon model={crew[0]?.s.spec.model ?? r.model} /></b><span className="clamp2" title={r.duties}>{r.duties}</span></span>
-            <span className="su-boards">{owns.map((b) => <Link key={b} to={`../boards?b=${b}`} relative="path" className="own">{def.boards[b]!.title}<b>{open(b) || ""}</b></Link>)}{more.map((b) => <Link key={b} to={`../boards?b=${b}`} relative="path">{def.boards[b]?.title ?? b}</Link>)}</span>
+            <span className="su-boards">{owns.map((b) => <Link key={b} to={`../boards?b=${b}`} relative="path" className="own">{def.boards[b]!.title}<b>{open(b) || ""}</b></Link>)}{more.map((b) => <Link key={b} to={`../boards?b=${b}`} relative="path">{def.boards[b]?.title ?? b}</Link>)}{!!r.tags?.length && <small>{r.tags.map((t) => `#${t}`).join(" ")}</small>}</span>
           </div>
         );
       })}
       <footer className="su-foot">
-        <span>Поменять — словом любой сессии проекта. Действует с {day(a.at)} {hhmm(a.at)}</span>
-        {connections?.map((c) => <Fragment key={c.name}><span className={c.silent ? "hot" : ""}><IconDatabase size={15} stroke={1.8} />{c.name} — {c.silent ? `не отвечает ${ago(c.silent.at, now)}` : c.at ? "отвечает" : "мер ещё не было"}</span></Fragment>)}
+        <span>Поменять — словом любой сессии проекта. Действует с {day(a.at)} {hhmm(a.at)}: <span className="mono">{a.repo.split("/").at(-1)} {a.commit.slice(0, 7)}</span></span>
+        <span>Непрерывный режим — {def.persist ? "свой текст" : "текст флота"}</span>
+        {connections?.map((c) => <Fragment key={c.name}><span className={c.silent ? "hot" : ""}><IconDatabase size={15} stroke={1.8} />{c.name} — {c.silent ? `не отвечает ${ago(c.silent.at, now)}` : c.at ? `ответила ${ago(c.at, now)}` : "мер ещё не было"}, чисел {Object.values(def.numbers).filter((n) => n.from === c.name).length}, вход {c.user}</span></Fragment>)}
       </footer>
     </div>
   );

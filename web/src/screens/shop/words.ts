@@ -4,8 +4,9 @@ import { ago, hhmm } from "../../lib/time.ts";
 import type { Item } from "./model.ts";
 
 export const DAY = 86_400_000;
+export const shopPath = (project: string, tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 /** Сколько дней стоит своими столбцами: на широком — неделя, на телефоне — сегодня и завтра; дальше — одним столбцом. */
-export const WIDE = 7, NARROW = 2;
+export const WIDE = 5, NARROW = 2;
 export const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 /** Столбец срока: сегодня — 0, завтра — 1 … near и дальше — near; срока нет — последний. */
 export const colOf = (at: number | undefined, now: number, near = WIDE) => (at === undefined ? near + 1 : Math.min(near, Math.max(0, Math.round((midnight(at) - midnight(now)) / DAY))));
@@ -16,7 +17,7 @@ export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "
 export const long = (t: number, now: number) => { const h = (now - t) / 3_600_000; return h < 1 ? ago(t, now) : h < 48 ? `${Math.floor(h)} ч` : `${Math.floor(h / 24)} дн`; };
 
 /** Что сказала мера — без служебного имени и повтора «рано». */
-export const checkWord = (w = "") => w.replace(/^check:\S+(?: — )?/, "").replace(/^(?:рано:? ?)+/, "");
+export const checkWord = (w = "") => { const pr = /#(\d+)$/.exec(w); return pr ? `запрос ${pr[1]} ещё не слит` : w.replace(/^check:\S+(?: — )?/, "").replace(/^(?:рано:? ?)+/, ""); };
 /** Почему ещё не кончено — одной фразой: кто должен двинуть и чего ждёт. */
 export function whyOf(x: Item, now: number): string {
   const who = nameOf(x.t.holder);

@@ -1,5 +1,5 @@
 // «Мастерская»: проект одной картиной. Слева — сделано, посередине — сейчас, справа — впереди; та же сетка у дел, досок и сессий.
-import { actingDef, boardGet, bookGet, CallError, panelGet, peopleList, type Project, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, boardGet, type BookNumber, bookGet, CallError, panelGet, peopleList, type Project, workshopGet, workshopPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { useEffect, useMemo } from "react";
@@ -9,6 +9,7 @@ import { Failed, useCall, useShown } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Boards } from "./Boards.tsx";
+import { Look } from "./Look.tsx";
 import { shopOf } from "./model.ts";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
@@ -17,11 +18,13 @@ import { Crew, Holds, Main, Speed, useHands, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
 import { You } from "./You.tsx";
+import { shopPath } from "./words.ts";
 import "./shop.css";
 
 const TABS = [["", "Роадмап"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]] as const;
+/** С какого часа сделанное уже в проде: число книги, помеченное live, — возраст кода в проде, часов. */
+export const liveAt = (numbers?: BookNumber[]) => { const n = numbers?.find((x) => x.live && x.value !== undefined); return n ? n.at! - n.value! * 3_600_000 : undefined; };
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
-export const shopPath = (project: string, tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 
 export function Workshop() {
   const { project, tab } = useParams(), go = useNavigate(), [last, setLast] = useLocal("workshop.project", ""), people = useCall(peopleList, {});
@@ -52,20 +55,21 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
   const onBoards = useCall(boardGet, { project }), onPanel = useCall(panelGet, { project }, { refetch: 15_000 }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project }), none = bare(onDef.error);
   useShown(none);
   const def = useMemo(() => (onDef.data || none ? actingDef(project, onDef.data?.def) : undefined), [onDef.data, none, project]), sessions = useFleet((f) => f.sessions), boards = onBoards.data?.boards, workers = onPanel.data?.workers;
-  const s = useMemo(() => boards && shopOf(boards, sessions, Date.now()), [boards, sessions]), hands = useHands(workers ?? []), error = onBoards.error ?? onPanel.error, home = shopPath(project);
+  const live = liveAt(onBook.data?.numbers), s = useMemo(() => boards && shopOf(boards, sessions, Date.now(), live), [boards, sessions, live]), hands = useHands(workers ?? []), error = onBoards.error ?? onPanel.error, home = shopPath(project);
   return (
     <div className="scroll">
       <Peek s={s}>
         <div className="page shop">
           <Head project={project} tab={tab} projects={projects} paused={onDef.data ? !!onDef.data.paused : undefined} word={s && workers ? verdict(s, hands, !!onDef.data?.paused) : undefined} />
-          {error ? <Failed error={error} retry={() => void onBoards.refetch()} /> : s && workers && def && boards && (tab === "boards" ? <Boards s={s} boards={boards} def={def} />
-            : tab === "people" ? <People s={s} hands={hands} def={def} />
+          {error ? <Failed error={error} retry={() => void onBoards.refetch()} /> : s && workers && def && boards && (tab === "boards" ? <Boards s={s} boards={boards} def={def} hands={hands} numbers={onBook.data?.numbers ?? []} home={home} project={project} />
+            : tab === "people" ? <People s={s} hands={hands} def={def} project={project} />
             : tab === "numbers" ? onBook.data && <Numbers numbers={onBook.data.numbers} now={onBook.data.now} s={s} def={def} />
             : tab === "setup" ? <Setup a={onDef.data} s={s} hands={hands} connections={onBook.data?.connections} now={onBook.data?.now} /> : (
             <>
-              {s.you.length > 0 && <You list={s.you} now={s.now} home={home} />}
-              <div className="pulse"><Crew hands={hands} to={`${home}/people`} s={s} def={def} /><Speed s={s} /><Main n={onBook.data?.numbers.find((x) => x.main)} s={s} /><Holds s={s} home={home} live={hands.some((h) => h.live)} /></div>
-              <Road s={s} home={home} />
+              {s.you.length > 0 && <You list={s.you} now={s.now} home={home} project={project} />}
+              <Look project={project} now={s.now} />
+              <div className="pulse"><Crew hands={hands} to={`${home}/people`} s={s} def={def} /><Speed s={s} /><Main n={onBook.data?.numbers.find((x) => x.main)} list={onBook.data?.numbers ?? []} home={home} s={s} /><Holds s={s} home={home} live={hands.some((h) => h.live)} /></div>
+              <Road s={s} home={home} say={onBook.data?.numbers.some((x) => x.main)} />
             </>
           ))}
         </div>

@@ -190,6 +190,8 @@ export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
   asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
+  /** закрытый — чем кончилось: факт «сделано» или почему снят */
+  fact: z.string().optional(),
   /** номера кусков дела: тикеты из его ссылок. Сами куски — строками рядом: открытые — на досках, закрытые — в done */
   parts: z.array(z.string()).optional(),
 });
@@ -245,8 +247,9 @@ export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
   tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
-  input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
-  output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
+  /** find — слова: тикеты за всё время, открытые и закрытые, свежие первыми */
+  input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional() }),
+  output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional(), found: z.array(WsRow).optional() }),
 });
 
 export const boardDo = request("board.do", {
