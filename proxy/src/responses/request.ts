@@ -68,20 +68,6 @@ function toolResultOutput(block: Json): string | Json[] {
   return parts;
 }
 
-/** Текст сниппета, который прежний поиск посредника клал в блок результата; у поиска самого Anthropic он зашифрован — пусто. */
-function snippetOf(result: Json): string {
-  try {
-    return JSON.parse(Buffer.from(result.encrypted_content ?? "", "base64url").toString("utf8")).s ?? "";
-  } catch {
-    return "";
-  }
-}
-/** Текст для модели из блока web_search_tool_result, вернувшегося в истории. */
-const resultsText = (found: Json[]): string => found.filter((r) => r.type === "web_search_result").map((r, i) => {
-  const s = snippetOf(r);
-  return `[${i + 1}] ${r.title ?? r.url}\nURL: ${r.url}${r.page_age ? `\nDate: ${r.page_age}` : ""}${s ? `\n${s}` : ""}`;
-}).join("\n\n");
-
 type State = { messageEffort: string | null; droppedTools: string[]; author: string };
 
 function convertMessages(messages: Json[] | undefined, state: State): Json[] {
@@ -98,7 +84,7 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
       const parts: Json[] = [];
       for (const b of blocks) {
         if (b.type === "tool_result") input.push({ type: "function_call_output", call_id: b.tool_use_id, output: toolResultOutput(b) });
-        else if (b.type !== "web_search_tool_result") parts.push(...userPart(b));
+        else parts.push(...userPart(b));
       }
       if (parts.length) input.push({ type: "message", role: "user", content: parts });
       continue;
@@ -117,13 +103,6 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
           break;
         case "tool_use":
           input.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) });
-          break;
-        // прошлые поиски — заметкой: такого элемента у Responses нет
-        case "server_tool_use":
-          if (b.name === "web_search" && b.input?.query) input.push({ type: "message", role: "assistant", content: `(searched the web for: ${b.input.query})` });
-          break;
-        case "web_search_tool_result":
-          if (Array.isArray(b.content) && b.content.length) input.push({ type: "message", role: "assistant", content: `(web search results:\n${resultsText(b.content)})` });
           break;
         default:
           input.push({ type: "message", role: "assistant", content: JSON.stringify(b) });
