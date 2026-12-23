@@ -73,7 +73,7 @@ describe("эталон: кусок вывода — ровно один раз",
   it("длинный ход с субагентом: память движка пишется на сообщениях, которые её меняют, а не на каждом куске; в ней — последний ответ каждого потока", async () => {
     const { st, proc } = await opened();
     const s = st.kernel.sessions.get(CS)!;
-    const store = (s as unknown as { keep: { set(v: Kept | undefined): void } }).keep;
+    const store = (s as unknown as { boundary: { keep: { set(v: Kept | undefined): void } } }).boundary.keep;
     const sizes: number[] = [];
     const set = store.set.bind(store);
     store.set = (v) => (sizes.push(v ? JSON.stringify(v.keep).length : 0), set(v));
