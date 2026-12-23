@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, fleetList, HALT_WORD, harnessOf, hiddenBy, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, fleetList, HALT_WORD, harnessOf, hiddenBy, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -162,6 +162,10 @@ export class Kernel {
   private snapping: Promise<void> | null = null;
   private snapNext: Promise<void> | null = null;
   private abort = new AbortController();
+  /** Host останавливается: старт и ожидания запуска кончаются */
+  private readonly stopped = new Promise<null>((r) => this.abort.signal.addEventListener("abort", () => r(null), { once: true }));
+  /** сколько раз рвался канал с посредником */
+  private drops = 0;
   private inflight = new Set<Promise<unknown>>();
   private link: Link | null = null;
   /** объект машины принял соединение (hello.ok): до него кадры не идут */
@@ -301,7 +305,7 @@ export class Kernel {
 
   /** Вклады модулей в query(): у ключа один хозяин, второй — конфликт. */
   /** doc — документ, для которого собрать запуск вместо документа записи: проверка правки до того, как она легла в запись. */
-  async parts(s: Session): Promise<Parts> {
+  async parts(s: Session, ms?: number): Promise<Parts> {
     const conflicts: string[] = [];
     const env: Record<string, string> = {};
     let servers: Record<string, unknown> = {};
@@ -368,18 +372,13 @@ export class Kernel {
     }
     // секреты запуска подписывает посредник: секрет сессии — по её постоянному номеру, остальные называет движок харнеса. Host их не хранит.
     // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
-    const door = this.via?.door() ?? "";
+    let door = "";
     const secrets: Record<string, string> = {};
     if (!conflicts.length) {
-      try {
-        if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
-        const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
-        const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
-        ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
-        servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}`, ...(this.engine(s.rec.spec).able.turnEnd === true ? {} : { [TOOLS_LACK]: toolName(turnEnd.name) }) } } };
-      } catch (e) {
-        conflicts.push(`секрет сессии: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
-      }
+      const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
+      const got = await this.onProxy(() => ((door = this.via!.door()!), Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })))), ms);
+      ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
+      servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}`, ...(this.engine(s.rec.spec).able.turnEnd === true ? {} : { [TOOLS_LACK]: toolName(turnEnd.name) }) } } };
     }
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
@@ -390,6 +389,25 @@ export class Kernel {
       points: this.points(s, subs),
     };
     return { launch, options: { ...other, ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
+  }
+
+  /** Дело с посредником ради запуска сессии: канала нет или он оборвался под делом — дело ждёт следующего и идёт заново. ms — предел ожидания
+   *  канала, когда спросивший ждёт ответа. Сессия, которая уже есть, предела не имеет: канал восстанавливает посредник, а сбой по часам снял бы
+   *  её принятые сообщения и на холодном старте машины уронил бы все разом. Ожидание кончают остановка сессии и Host. */
+  async onProxy<T>(work: () => Promise<T>, ms?: number): Promise<T> {
+    for (;;) {
+      if (!this.via!.door()) {
+        const open = Promise.race([this.via!.open(), this.stopped]);
+        await (ms ? within(open, ms, () => new Refusal("no_proxy", `посредник машины не на связи за ${ms / 1000} с — сессию не запустить`), this.clock) : open);
+      }
+      if (this.shutting) throw new Refusal("shutting_down");
+      const was = this.drops;
+      try {
+        return await work();
+      } catch (e) {
+        if (was === this.drops) throw e;
+      }
+    }
   }
 
   /** Точки хода сессии — одна пара из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
@@ -494,7 +512,7 @@ export class Kernel {
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
-    const stopped = new Promise<null>((r) => (this.abort.signal.aborted ? r(null) : this.abort.signal.addEventListener("abort", () => r(null), { once: true })));
+    const { stopped } = this;
     for (const m of this.mods) {
       if (this.shutting) return;
       m.window?.(() => this.meter.take());
@@ -510,14 +528,12 @@ export class Kernel {
       if (why) this.refuseStart([`${e.harness}: ${why}`]);
     }
     // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
-    /** сколько раз канал рвался: подъём сессии, под которым он оборвался, повторяется на новом канале */
-    let drops = 0;
     const via = (this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
       opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${say(e)}` })),
       closed: () => {
-        drops++;
+        this.drops++;
         for (const s of this.sessions.values()) s.torn();
       },
       frame: (f) => this.proxyFrame(f),
@@ -533,42 +549,27 @@ export class Kernel {
       seated.set(true);
     }
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped && s.state !== "failed");
+    // подъём начат раньше связи: просьба, пришедшая первой, застаёт запуск и решает его исход, а не гонится с ним. Канала с посредником ещё нет
+    // (Host стартует раньше него на каждом холодном старте машины) — запуск ждёт его сам
+    const work = live.map(async (s) => {
+      const held = files.find((f) => f.id === s.rec.serial);
+      const why = held ? undefined : foreign.get(s.rec.serial);
+      if (why) return s.fail(`${why}: процесс её держателя не тронут, новый рядом не запущен — машину переводит агент`);
+      // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
+      // он снимается, новый харнес начинает свой разговор
+      const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
+      if (alien) s.loose = "процесс прежнего харнеса: разговор переведён на другой";
+      const live = held && !alien;
+      quiet(s.begin(live ? "attach" : "resume", { why: live ? "attach" : "boot" }));
+      await s.settled();
+      // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
+      if (live && !isUp(s.state)) await this.clear(held.id, "сессия не поднялась");
+    });
     this.connect();
-    // посредника ещё нет (Host стартует раньше него на каждом холодном старте машины): сессии поднимаются, когда канал открылся в первый
-    // раз; до этого процессы, пережившие подмену Host, не трогаются — их вызовы посредник везёт и без Host
-    await Promise.race([via.open(), stopped]);
-    if (this.shutting) return;
-    const work = [
-      ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map(async (f) => {
-        // процесс убираемой сессии не вышел: удаление стоит — память под живым процессом не убирается, следующий старт доведёт
-        if (!(await this.killOrphan(f))) for (const rec of leaving.filter((r) => r.serial === f.id)) leaving.splice(leaving.indexOf(rec), 1);
-      }),
-      ...live.map(async (s) => {
-        const held = files.find((f) => f.id === s.rec.serial);
-        const why = held ? undefined : foreign.get(s.rec.serial);
-        if (why) return s.fail(`${why}: процесс её держателя не тронут, новый рядом не запущен — машину переводит агент`);
-        // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
-        // он снимается, новый харнес начинает свой разговор
-        const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
-        if (alien) s.loose = "процесс прежнего харнеса: разговор переведён на другой";
-        const live = held && !alien;
-        // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —
-        // секрета сессии не взять. Это не сбой сессии: части собираются заново на канале к новому посреднику, процесс под ней не тронут
-        let parts: Parts, was: number;
-        // способ подъёма назван до сбора частей запуска: модуль видит его в своём вкладе
-        s.launched = live ? "attach" : "resume";
-        do {
-          await Promise.race([via.open(), stopped]);
-          if (this.shutting) return;
-          was = drops;
-          parts = await this.parts(s);
-        } while (was !== drops);
-        quiet(s.begin(live ? "attach" : "resume", { why: live ? "attach" : "boot" }, parts));
-        await s.settled();
-        // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
-        if (live && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
-      }),
-    ];
+    // процесс убираемой сессии не вышел: удаление стоит — память под живым процессом не убирается, следующий старт доведёт
+    work.push(...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map(async (f) => {
+      if (!(await this.killOrphan(f))) for (const rec of leaving.filter((r) => r.serial === f.id)) leaving.splice(leaving.indexOf(rec), 1);
+    }));
     await Promise.race([Promise.all(work), stopped]);
     if (this.shutting) return;
     for (const rec of leaving) this.erase(rec, "удаление, начатое прежним Host, доведено");
@@ -896,20 +897,11 @@ export class Kernel {
 
   private async opened(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
-    // канал с посредником подключается (холодный старт машины: Host на связи с флотом раньше посредника; обрыв и подмена посредника):
-    // открытие ждёт канал по его сигналу, с пределом, а не отказывает. Ждёт до проверок имени: между ними и записью сессии ожиданий нет
-    if (this.via && !this.via.door()) {
-      const stopped = new Promise<void>((r) => this.abort.signal.addEventListener("abort", () => r(), { once: true }));
-      await waitOr<void>(this.clock, Promise.race([this.via.open(), stopped]), READ_MS, () => {});
-      if (this.shutting) throw new Refusal("shutting_down");
-    }
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
     let spec = this.document(given);
     if (o.number) for (let n = 1; taken(spec.name); n++) spec = { ...spec, name: `${given.name}-${n}` };
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
-    // без посредника процессу сессии некуда слать вызовы и нечем себя назвать: отказ до записи сессии
-    if (!this.via?.door()) throw new Refusal("no_proxy", `${callsign}: посредник машины не на связи за ${READ_MS / 1000} с — сессию не запустить`);
     if (o.mkdir) {
       const dir = clientPath(spec.cwd, homedir());
       if (dir) mkdirSync(dir, { recursive: true });
@@ -950,7 +942,7 @@ export class Kernel {
       }
       await this.checkSpec(spec, null);
       // остановленной части запуска не нужны: их соберёт её первый запуск
-      if (!o.stopped) parts = await this.parts(s);
+      if (!o.stopped) parts = await this.parts(s, READ_MS);
       if (parts?.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
       this.disk.dropSession(rec.serial);
