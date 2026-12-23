@@ -62,6 +62,19 @@ await check(async (t) => {
   };
   /** Поручение вернулось поручившей со словами line. Настоящая модель вправе принять ответ сразу, не дожидаясь просьбы проверки. */
   const returned = (id, s, line) => ticket(id, `вернулось со словами «${line}»`, (x) => (x.holder === s.callsign || x.state === "closed") && said(x, line));
+  /** Поручившая отдаёт вернувшееся поручение просьбой проверки. Настоящая модель вправе принять ответ сама — раньше просьбы или тем же временем:
+   *  отдавать тогда нечего, ответ — «не проверено» с фактом приёмки, а случай держит коробка. Закрыт чем-то другим — красный. */
+  const handOver = async (s, id, fields) => {
+    const took = async () => {
+      const { state, fact } = await ticketOf(id);
+      return !t.lacks("mind") && state === "closed" && String(fact).startsWith(`принял поручивший ${s.callsign}`) && `не проверено: поручившая приняла ответ сама — «${fact.slice(0, 80)}»`;
+    };
+    await s.idle();
+    const before = await took();
+    if (before) return before;
+    const { records } = await s.turn(script(do_({ do: "give", ticket: id, ...fields }), say("отдала")));
+    try { answers(records, "board_do"); } catch (e) { const meanwhile = await took(); if (meanwhile) return meanwhile; throw e; }
+  };
   /** Поручившая принимает поручения — те, что ещё не приняла сама. */
   const close = async (s, ...all) => {
     const open = await Promise.all(all.map(async (id) => ((await ticketOf(id)).state === "closed" ? [] : [id]))), ids = open.flat();
@@ -78,25 +91,21 @@ await check(async (t) => {
     parent = await lead("er-lead");
     ({ kid, id } = await daughter(parent, "er-kid", script(back(`answer-${tag}`, { machine: `notes-${tag}` }), say("вернула"))));
     await came(kid, id, "task");
-    await ticket(id, "вернулось поручившей", (x) => x.holder === parent.callsign && x.passes >= 2 && said(x, `answer-${tag}`));
+    await returned(id, parent, `answer-${tag}`);
     await came(parent, id, "result");
     return `${id}: ${kid.callsign} → ${parent.callsign}`;
   });
 
   await child("не готово — назад той же дочери; она вернула снова, поручившая закрыла", async () => {
-    // настоящая модель вправе принять ответ сама, как только он пришёл: возвращать тогда нечего — случай держит коробка
-    await parent.idle();
-    const now = await ticketOf(id);
-    if (!t.lacks("mind") && now.state === "closed") return `не проверено: поручившая приняла ответ сама — «${String(now.fact).slice(0, 80)}»`;
     // тикет приходит целиком: просьба в нём та же, и дочь исполняет её снова
-    const { records } = await parent.turn(script(do_({ do: "give", ticket: id, to: kid.callsign, line: `redo-${tag}` }), say("вернула на доработку")));
-    answers(records, "board_do");
+    const taken = await handOver(parent, id, { to: kid.callsign, line: `redo-${tag}` });
+    if (taken) return taken;
     await came(kid, id, "task", 2);
-    await ticket(id, "вернулось второй раз", (x) => x.holder === parent.callsign && x.passes >= 4 && said(x, `redo-${tag}`));
+    await ticket(id, "вернулось второй раз", (x) => ((x.holder === parent.callsign && x.passes >= 4) || (!t.lacks("mind") && x.state === "closed")) && said(x, `redo-${tag}`));
     await came(parent, id, "result", 2);
     await close(parent, id);
     const { fact = "факта нет", lines } = await ticketOf(id);
-    if (!fact.includes(`принял поручивший ${parent.callsign}`) || !fact.includes(`accepted-${tag}`)) throw new Failed(`закрыт не словом поручившей: ${fact}`);
+    if (!fact.includes(`принял поручивший ${parent.callsign}`) || (t.lacks("mind") && !fact.includes(`accepted-${tag}`))) throw new Failed(`закрыт не словом поручившей: ${fact}`);
     return `строк ${lines.length} · ${fact}`;
   });
 
@@ -131,9 +140,9 @@ await check(async (t) => {
 
   await child("дочь отказалась — слова у поручившей; та отдала на доску — обычный свободный тикет", async () => {
     const next = await daughter(parent, "er-no", script(back(`refused-${tag}`), say("отказалась")));
-    await ticket(next.id, "вернулось с отказом", (x) => x.holder === parent.callsign && said(x, `refused-${tag}`));
-    const { records } = await parent.turn(script(do_({ do: "give", ticket: next.id, line: `board-${tag}`, ...ASKED }), say("отдала")));
-    answers(records, "board_do");
+    await returned(next.id, parent, `refused-${tag}`);
+    const taken = await handOver(parent, next.id, { line: `board-${tag}`, ...ASKED });
+    if (taken) return taken;
     const x = await ticket(next.id, "свободен", (x) => x.state === "free");
     if (x.asker) throw new Failed(`на доске тикет ещё поручение: ${x.asker}`);
     await t.must("board.do", { do: "close", ticket: next.id, outcome: "dropped", line: "проба кончена" });
@@ -196,14 +205,14 @@ await check(async (t) => {
   await bare("у проекта определения нет: дочь ответила поручением, поручившая закрыла; отданное на доску лежит на доске проекта", async () => {
     parent = await lead("er-bare", LIVE_PROJECT);
     const next = await daughter(parent, "er-plain", script(back(`answer-${tag}`), say("вернула")));
-    await ticket(next.id, "вернулось поручившей", (x) => x.holder === parent.callsign && said(x, `answer-${tag}`));
+    await returned(next.id, parent, `answer-${tag}`);
     await came(parent, next.id, "result");
     await parent.idle();
     await close(parent, next.id);
     const other = await daughter(parent, "er-left", script(back(`refused-${tag}`), say("отказалась")));
-    await ticket(other.id, "вернулось с отказом", (x) => x.holder === parent.callsign && said(x, `refused-${tag}`));
-    const { records } = await parent.turn(script(do_({ do: "give", ticket: other.id, line: `board-${tag}`, ...ASKED }), say("отдала")));
-    answers(records, "board_do");
+    await returned(other.id, parent, `refused-${tag}`);
+    const taken = await handOver(parent, other.id, { line: `board-${tag}`, ...ASKED });
+    if (taken) return `${next.id} закрыт · ${taken}`;
     await ticket(other.id, "свободен", (x) => x.state === "free" && !x.asker);
     const board = (await t.must("board.get", { project: LIVE_PROJECT })).boards.find((b) => b.tickets.some((x) => x.id === other.id));
     if (!board) throw new Failed(`на досках проекта ${LIVE_PROJECT} тикета ${other.id} нет`);
