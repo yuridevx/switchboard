@@ -31,6 +31,6 @@ export function usedWord(f: Feat): string {
   const often = days > 24 ? "каждый день" : `${count(days, "день", "дня", "дней")} из 30`, trip = [u.refused && count(u.refused, "отказ", "отказа", "отказов"), u.again && `${count(u.again, "раз", "раза", "раз")} нажали снова`, u.slow && `${count(u.slow, "долгое ожидание", "долгих ожидания", "долгих ожиданий")}`].filter(Boolean).join(", ");
   return `${often}${p.length > 1 ? `, ${count(p.length, "человек", "человека", "человек")}` : ""}${trip ? ` · ${trip}` : ""}`;
 }
-/** Спотыкаются: с запинкой каждый пятый раз или чаще, и таких раз хотя бы два. */
-export const trips = (f: Feat) => !!f.use && f.use.stuck > 1 && f.use.stuck * 5 >= uses(f);
+/** Спотыкаются — называет служба (sign), страница не пересчитывает. */
+export const trips = (f: Feat) => f.use?.sign === "stuck";
 export const levelOf = (f: Feat) => { const n = uses(f); return n === 0 ? 0 : n < 10 ? 1 : n < 60 ? 2 : n < 400 ? 3 : 4; };
