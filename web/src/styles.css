@@ -167,6 +167,8 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .dock { padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
   .page { padding: 12px 14px 32px; }
   .app.in-talk .tabbar { display: none; }
+  /* уведомление — под шапкой: внизу оно на свои пять секунд закрывало бы поле ввода и ряд под ним */
+  .mantine-Notifications-root[data-position="bottom-right"] { inset: calc(env(safe-area-inset-top, 0px) + 62px) 8px auto; width: auto; max-width: none; }
 
   .wide-only { display: none !important; }
 }
