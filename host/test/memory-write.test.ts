@@ -345,6 +345,8 @@ describe("судья записи: кто вправе писать и слов�
     await a.turn("поправь порт");
     a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
     await written(a, "refused");
+    // чьё: закреплённое «Память пишут семейства из списка мастерской» — «в журнале — строка с моделью»
+    expect(a.told("write", { state: "refused" })).toMatchObject([{ word: "no_writer", model: WEAK.model }]);
     await until(() => a.letters().length === 1, "отказ у автора");
     expect(a.letters()[0]).toContain("Запись памяти не принята и в ветку не ушла: папка site: писать в память проекта на твоей модели нельзя");
     expect(a.letters()[0]).toContain("«Для памяти: …»");
