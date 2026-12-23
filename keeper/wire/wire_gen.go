@@ -155,7 +155,6 @@ type WireKeeperState struct {
 	Build int64                   `json:"build"`
 	Host  WireKeeperStateHost     `json:"host"`
 	Os    string                  `json:"os"`
-	Plan  int64                   `json:"plan,omitempty"`
 	Pid   int64                   `json:"pid,omitempty"`
 	Parts []WireMachinePartStatus `json:"parts,omitzero"`
 	Rev   int64                   `json:"rev,omitempty"`

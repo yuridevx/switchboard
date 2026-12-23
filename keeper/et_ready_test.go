@@ -24,7 +24,7 @@ func TestBadCheckKeepsOldHost(t *testing.T) {
 	now, _ := heldOf(s.home, "host")
 	v := stateOf(k)
 	p := hostPart(k)
-	if now.Pid != old.Pid || !alive(old.Pid) || p.State != "ready" || p.Build != 1 || p.Pid != old.Pid || v.Host.State != "running" || v.Plan != 2 ||
+	if now.Pid != old.Pid || !alive(old.Pid) || p.State != "ready" || p.Build != 1 || p.Pid != old.Pid || v.Host.State != "running" ||
 		!strings.Contains(p.Why, "Host 2") || hostEnv(s.home)["SB_BUILD"] != "1" {
 		t.Fatalf("после негодной сборки: был pid %d, стал %d; состояние %+v", old.Pid, now.Pid, v)
 	}
