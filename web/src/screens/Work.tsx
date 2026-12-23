@@ -35,7 +35,7 @@ type Block = { id: string; name: string; root?: SessionRow; rows: SessionRow[]; 
 const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [] });
 
 /** Свои фильтры: создать, править, порядок, удалить. Лежат в настройках человека и видны на всех его устройствах. */
-function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: Filter[]) => void; onClose: () => void }) {
+function Filters({ filters, save, onClose }: { filters: Filter[]; save: (change: (was?: Filter[]) => Filter[]) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
   const projects = useCall(peopleList, {});
   const [edit, setEdit] = useState<Filter | null>(null);
@@ -51,7 +51,7 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
         <MultiSelect label="Проекты" searchable data={(projects.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={edit.projects ?? []} onChange={(v) => set({ projects: v })} clearable />
         <MultiSelect label="Машины" searchable data={Object.keys(machines)} value={edit.machines ?? []} onChange={(v) => set({ machines: v })} clearable />
         <Group>
-          <Button disabled={!edit.name.trim()} onClick={() => { save(filters.some((f) => f.id === edit.id) ? filters.map((f) => (f.id === edit.id ? edit : f)) : [...filters, edit]); setEdit(null); }}>Сохранить</Button>
+          <Button disabled={!edit.name.trim()} onClick={() => { save((was = []) => (was.some((f) => f.id === edit.id) ? was.map((f) => (f.id === edit.id ? edit : f)) : [...was, edit])); setEdit(null); }}>Сохранить</Button>
           <Button variant="default" onClick={() => setEdit(null)}>Назад</Button>
         </Group>
       </Stack>
@@ -59,13 +59,13 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
   }
   return (
     <Stack gap="xs">
-      <Sortable ids={filters.map((f) => f.id)} label={(id) => filters.find((f) => f.id === id)?.name ?? id} onOrder={(ids) => save(ids.map((id) => filters.find((f) => f.id === id)!))} row={(id) => {
+      <Sortable ids={filters.map((f) => f.id)} label={(id) => filters.find((f) => f.id === id)?.name ?? id} onOrder={(ids) => save((was = []) => [...was].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)))} row={(id) => {
         const f = filters.find((x) => x.id === id)!;
         return (
           <div className="line" style={{ borderTop: 0 }}>
             <span className="grow trunc">{f.name}</span>
             <ActionIcon variant="subtle" size="sm" aria-label={`Изменить: ${f.name}`} onClick={() => setEdit(f)}><IconPencil size={14} /></ActionIcon>
-            <ActionIcon variant="subtle" size="sm" color="red" aria-label={`Удалить: ${f.name}`} onClick={() => save(filters.filter((x) => x.id !== f.id))}><IconTrash size={14} /></ActionIcon>
+            <ActionIcon variant="subtle" size="sm" color="red" aria-label={`Удалить: ${f.name}`} onClick={() => save((was = []) => was.filter((x) => x.id !== f.id))}><IconTrash size={14} /></ActionIcon>
           </div>
         );
       }} />
@@ -248,7 +248,7 @@ export function Work() {
   const taken = drag.dragging ? sessions[drag.dragging] : undefined, along = taken ? belowOf(seats, taken).length : 0;
   // проекты: порядок ведут все, кого человек знает, — и те, кого сейчас спрятал фильтр
   const order = useMemo(() => [...new Set([...projectOrder, ...groupsOf(all, projectOrder, names).map((g) => g.project)])].filter((id) => id !== NO_PROJECT && (!names || id in names)), [all, projectOrder, names]);
-  const lift = useProjectOrder({ box, ghost, order, saved: projectOrder, seen: groups.map((g) => g.project).filter((id) => id !== NO_PROJECT), nameOf: (id) => names?.[id] ?? id, save: (next) => void prefs.save("projects", next) });
+  const lift = useProjectOrder({ box, ghost, order, saved: projectOrder, seen: groups.map((g) => g.project).filter((id) => id !== NO_PROJECT), nameOf: (id) => names?.[id] ?? id, save: (next) => void prefs.save("projects", () => next) });
   const goes = across ? sessions[across.c] : undefined, goesWith = goes ? belowOf(seats, goes).length : 0;
 
   const [placing, setPlacing] = useState<string>(), [menu, setMenu] = useState<string>();
