@@ -206,8 +206,9 @@ export const SCREENS = [
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
-  // «Мастерская»: роадмап, доски, одна доска, поиск по закрытым, сессии, числа, устройство
+  // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
   ["workshop", "/workshop/arena"],
+  ["workshop-deeds", "/workshop/arena/deeds"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],
   ["workshop-board", "/workshop/arena/boards?b=problems"],

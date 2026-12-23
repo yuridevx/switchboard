@@ -118,6 +118,7 @@ export const memoryUnsent = request("memory.unsent", {
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
   state: EntityState, page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
+  /** пути кода, которые держит запись: файл, папка или шаблон */ code: z.array(z.string()).optional(), /** что стало иначе и когда */ news: z.object({ at: z.number(), text: z.string() }).optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
 /** Секция записи со знаком: id — «запись#секция» (у записи, закреплённой целиком, — имя записи и whole),
@@ -141,7 +142,9 @@ const reading = { owner: "host-memory", target: "project" as const, reads: true,
 export const memoryBook = request("memory.book", {
   ...reading,
   input: z.object({ project: z.string().min(1) }),
-  output: z.object({ docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), agreed: z.number().int() }),
+  output: z.object({ docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), agreed: z.number().int(),
+    /** «Направление»: видение и куда идёт каждое место */
+    direction: z.object({ vision: z.string(), to: z.array(z.object({ place: z.string(), text: z.string() })) }).optional() }),
 });
 
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).

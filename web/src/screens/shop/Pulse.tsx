@@ -51,7 +51,7 @@ export function verdict(s: Shop, busy: boolean, paused?: WsPause): Verdict {
   return s.now - last < HOUR ? { word: "передышка", tone: "ok" } : { word: last ? `стоит ${lasts(last, s.now)}` : "стоит", tone: "stop" };
 }
 /** За чем стоит весь проект — словом у его имени. */
-const HOLD_WORD: Partial<Record<Cause["hold"], string>> = { you: "ждёт вас", off: "нет связи", stopped: "сессии остановлены" };
+const HOLD_WORD: Partial<Record<Cause["hold"], string>> = { off: "нет связи", stopped: "сессии остановлены" };
 
 /** Скорость: сколько закрыто (вверх) и сколько пришло (вниз) по часам двух суток. */
 export function Speed({ s, to, deeds }: { s: Shop; /** список сделанного */ to: string; /** главное число названо, и дела счётом стоят здесь */ deeds?: boolean }) {
@@ -93,7 +93,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
   if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
-      <h2><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")}</h2>
+      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}</span></Link></h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && <span className="again-n"> · {again} на новом круге</span>}</p>
       <First s={s} />
@@ -108,7 +108,7 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 function sayHold(c: Cause): ReactNode {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
   const down = `${stand}: ${downWord(c)}`;
-  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{plural(c.n, "ждёт", "ждут", "ждут")} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
+  return { pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{plural(c.n, "ждёт", "ждут", "ждут")} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {
@@ -121,7 +121,6 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
     // кто мог бы взять: работники этих досок, свободные — первыми
     case "free": { const at = new Set(c.list.map((y) => y.t.board)), may = hands.filter((h) => h.role && def.roles[h.role]?.boards.some((b) => at.has(b)) && !["off", "stopped", "failed"].includes(h.st)).sort((a, b) => Number(a.live) - Number(b.live)).slice(0, 3).map((h) => nameOf(h.s.callsign)); return [at.size > 1 && `доски: ${top2(c.list.map((y) => `«${def.boards[y.t.board]?.title ?? y.t.board}»`), (n) => `ещё ${n}`)}`, may.length > 0 && `взять могут ${may.join(", ")}`].filter(Boolean).join(" · "); }
     case "silent": return `у кого: ${top2(c.list.flatMap((y) => nameOf(y.t.holder) || []), (n) => `ещё у ${n}`)}`;
-    case "you": { const q = s.you[0]; return q ? `больше всего — ${q.t.behind ?? 1} — за «${nameParts(q.t.title)[0]}»` : ""; }
     case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `ждёт до ${dueWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
   }
 }
@@ -129,7 +128,7 @@ const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, no
 /** Что держит работу: главное — предложением, с тем, кто сдвинет; следующие — строкой. */
 export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; hands: Hand[]; def: WorkshopDef; paused?: WsPause }) {
   const [c, ...more] = s.causes.slice(0, 3), whose = useFleet((f) => { const by = c?.machine ? f.machines[c.machine]?.owner : undefined; return !by || by === f.you?.person ? "ваша" : nameOf(by); });
-  const to = (y: Cause) => (y.x ? ticketPath(y.x.t.id) : y.hold === "you" ? `${home}/boards?b=human` : y.hold === "off" ? `/machine/${y.machine}` : `${home}/boards?p=${y.hot && !y.list[0].down ? "stuck" : "wait"}`);
+  const to = (y: Cause) => (y.x ? ticketPath(y.x.t.id) : y.hold === "off" ? `/machine/${y.machine}` : `${home}/boards?p=${y.hot && !y.list[0].down ? "stuck" : "wait"}`);
   const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : HOLD_LINE[y.hold] ?? downWord(y));
   return (
     <section className="ps hold" aria-label="Стоит">
@@ -141,4 +140,4 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
     </section>
   );
 }
-const HOLD_LINE: Partial<Record<Cause["hold"], string>> = { you: "за вашим ответом", free: "никто не берёт", silent: "взяли и молчат" };
+const HOLD_LINE: Partial<Record<Cause["hold"], string>> = { free: "никто не берёт", silent: "взяли и молчат" };

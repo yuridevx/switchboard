@@ -7,12 +7,14 @@ import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearch
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../../api.ts";
 import { Failed, NONE, useCall, useMyPrefs } from "../../common.tsx";
-import { humanOf, useProjectBoards } from "../../lib/boards.ts";
+import { useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { byHand } from "../../lib/work.ts";
 import { count } from "../../lib/time.ts";
+import { docsPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
+import { Areas } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
 import { Look } from "./Look.tsx";
@@ -23,10 +25,11 @@ import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed, type Verdict, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
+import { useMap } from "./useMap.ts";
 import { useShop } from "./useShop.ts";
 import "./shop.css";
 
-const TABS = [["", "Роадмап"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]] as const;
+const TABS = [["", "Карта"], ["deeds", "Дела"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]] as const;
 
 export function Workshop() {
   const { project, tab } = useParams(), go = useNavigate(), [last, setLast] = useLocal("workshop.project", ""), people = useCall(peopleList, {});
@@ -55,8 +58,8 @@ function Projects({ projects, project, tab, word, children }: { projects: Projec
 }
 type At = { p: Project; tab: string; boards?: WsBoard[]; /** тикетов на досках нет */ bare: boolean };
 function Pick({ p, tab, on, boards, bare, word }: At & { on?: boolean; word?: Verdict }) {
-  const go = useNavigate(), asks = humanOf(boards).length;
-  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
+  const go = useNavigate();
+  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}</Menu.Item>;
 }
 /** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
 function Other({ boards = NONE, ...at }: At) {
@@ -76,18 +79,22 @@ function usePlace(at: string) {
 
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
   const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused, word = s && verdict(s, hands.some((h) => h.live), paused);
+  // карту включает определение; у остальных первым стоят «Дела»
+  const has = def?.map !== undefined, map = useMap(project, s, def), tabs = has ? TABS : TABS.flatMap(([id, w]) => (id === "deeds" ? [] : [[id, id ? w : "Дела"] as const]));
   const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`), pause = () => void act(workshopPause, { project, on: !paused });
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
-    if (!s || !def || !boards) return <div className="sh-wait" />;
+    if (!s || !def || !boards || (!tab && map.wait)) return <div className="sh-wait" />;
     if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />;
     if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
     if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />
-        <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        <Road s={s} home={home} />
+        {!tab && map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}
+        {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
+        {/* над картой — только сами числа: подробности на своих разделах */}
+        <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
+        {!tab && has ? map.atlas ? <Areas s={s} map={map.atlas} home={home} project={project} /> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
@@ -99,7 +106,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
           <header className={`sh-head${paused ? " paused" : ""}`}>
             <Projects projects={projects} project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
-            <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
+            <nav role="tablist" aria-label="Разделы мастерской">{tabs.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
             {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
             {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")}</Link>}
             {/* без досок ролей завести задачу некуда */}

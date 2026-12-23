@@ -8,7 +8,7 @@ import { colOf, DAY, NARROW, WIDE } from "./words.ts";
 
 export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} className={`tmk ${x.fate}${x.t.round ? " again" : ""}`} aria-label={`${x.t.title} — ${FATE_WORD[x.fate]}${x.t.round ? `, круг ${x.t.round}` : ""}`} data-ticket={x.t.id} data-root={x.t.root} />;
 
-const RANK: Fate[] = ["you", "stuck", "held", "work", "free", "wait", "done", "cut"];
+const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Тикеты одной клетки: помещаются — штуками, нет — пачками по состоянию с числом. Пачек больше, чем влезает, — последние сложены в одну: янтарная впереди всегда. */
 export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; /** куда ведёт пачка: туда, где видны именно её тикеты */ to: string | ((f: Fate) => string); packs?: number }) {
   if (list.length <= cap) return <>{[...list].sort((a, b) => RANK.indexOf(a.fate) - RANK.indexOf(b.fate)).map((x) => <Mark key={x.t.id} x={x} />)}</>;

@@ -26,6 +26,17 @@ export const rulesRow = (site: string, place: string, title: string, at: number,
   const id = rulesId(place), name = place ? `Правила: ${title}` : "Правила проекта";
   return { id, place, kind: RULES, title: name, about: "Закреплённое об этом месте", rev: 1, state: "ok", at, page: `../doc.html?${new URLSearchParams({ site, page: id, title: name, ...(pic ? { pic } : {}) })}` };
 };
+/** Что есть в «Арене»: записи под областями карты — с кодом, который держат, нарисованной страницей и новым за неделю. Слова придуманы. */
+export const arenaFeats = (T: number): Entity[] => ([
+  ["doors", "move/doors", "Проход через двери", "Дверь арены входит в путь, когда она открыта", ["bot/Falcon.Move/Doors.cs"], "дверь на Валах поместья бот больше не ждёт"],
+  ["chest", "move", "Сундуки по дороге", "Открывает сундук и дожидается добычи", ["bot/Falcon.Move/Chest.cs"]],
+  ["aim", "fight", "Выбор цели", "Кого бить первым и куда стрелять", ["bot/Falcon.Fight/Target.cs", "fight/*.sql"]],
+  ["bosses", "fight", "Карточки боссов", "Что умеет босс и как от этого уйти", ["bot/Falcon.Fight/Hazards.cs"], "у Лахланна кувырок больше не ведёт в стену"],
+  ["windows", "farm", "Окна фермы", "Сколько окон играет и почему остальные стоят", ["tools/windows.mjs"]],
+  ["frames", "farm", "Кадры боя", "Запись боя для разбора", ["bot/Falcon.Record/"]],
+] as Array<[id: string, place: string, title: string, about: string, code: string[], news?: string]>).map(([id, place, title, about, code, news], i) => ({
+  id, place, kind: "feature", title, about, rev: 1, state: "ok", at: T - (i + 2) * DAY, code, ...(i < 4 ? { drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` } : {}), ...(news ? { news: { at: T - 2 * DAY, text: news } } : {}),
+}));
 /** Человек в моке: его словом закреплено. */
 export const YOU = "вы";
 /** Закреплённое и есть источник: у части записано, чьим словом, когда и в каком разговоре она закреплена; у предложенной — кто
@@ -407,7 +418,8 @@ export function useOf(T: number, me: string, own: boolean): UseRow[] {
     { page: "talk-input", sign: "ok", ...none, stuck: 3, refused: 3, stuckAt: last, people: [by(me, 1840, 21, 412), by(anya, 96, 9, 96)] }, { page: "questions", sign: "ok", ...none, people: [by(me, 44, 14, 20)] },
     { page: "session-open", sign: "stuck", ...none, stuck: 7, refused: 4, left: 3, stuckAt: T - 26 * 3_600_000, people: [by(me, 21, 12)] }, { page: "model-switch", sign: "ok", ...none, stuck: 1, again: 1, stuckAt: T - 5 * DAY, people: [by(me, 51, 13, 4)] },
     { page: "rewind", sign: "stuck", ...none, stuck: 3, refused: 1, slow: 2, stuckAt: T - 3 * DAY, people: [by(me, 6, 3), by(anya, 1, 1, 1)] }, { page: "work-list", sign: "ok", ...none, people: [by(me, 320, 22, 60), by(anya, 41, 11, 41)] },
-    ...["fork", "voice", "spend", "telegram"].map((page): UseRow => ({ page, sign: "none", ...none, people: [] })),
+    { page: "doors", sign: "ok", ...none, people: [by(me, 620, 27)] }, { page: "bosses", sign: "stuck", ...none, stuck: 9, refused: 9, stuckAt: last, people: [by(me, 24, 8)] }, { page: "windows", sign: "ok", ...none, people: [by(me, 7, 4, 3)] },
+    ...["fork", "voice", "spend", "telegram", "aim"].map((page): UseRow => ({ page, sign: "none", ...none, people: [] })),
   ];
   return own ? all.map((r) => { const people = r.people.filter((p) => p.person === me); return people.length ? { ...r, people } : { page: r.page, sign: "none", ...none, people }; }) : all;
 }
