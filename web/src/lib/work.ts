@@ -19,10 +19,12 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
   return true;
 }
 
+/** Порядок имён: 2 раньше 10. Один на модуль: сортировка идёт на каждый кадр картины. */
+const names = new Intl.Collator("ru", { numeric: true });
 /** Строки списка: закреплённые выше, затем свой порядок, затем позывной. Занятость строку не двигает. */
 export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): SessionRow[] {
   const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6;
-  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || a.callsign.localeCompare(b.callsign, "ru", { numeric: true }));
+  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || names.compare(a.callsign, b.callsign));
 }
 
 type Rows = { project: string; name: string; rows: SessionRow[] };
@@ -92,11 +94,11 @@ export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: st
   return out;
 }
 
-/** Что светится у свёрнутого — проекта или родителя: работающие сессии и упавшие. */
-export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => works(s) || s.state === "failed").slice(0, 8);
-
-/** Есть ли под свёрнутым законченное, которого человек не читал. */
-export const freshOf = (rows: SessionRow[], me: string): boolean => rows.some((s) => s.unread?.includes(me));
+/** Что светится у свёрнутого — проекта, папки или родителя: упавшие и ждущие ответа, за ними работающие. */
+export function litOf(rows: SessionRow[]): SessionRow[] {
+  const calls = (s: SessionRow) => s.state === "failed" || !!s.ask, lit = rows.filter((s) => works(s) || calls(s));
+  return [...lit.filter(calls), ...lit.filter((s) => !calls(s))].slice(0, 8);
+}
 
 /** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
 export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;

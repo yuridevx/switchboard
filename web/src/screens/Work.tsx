@@ -8,14 +8,14 @@ import { memo, type PointerEvent, type RefObject, useEffect, useMemo, useRef, us
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
-import { confirmDanger, Lamp as LampOf, personWord, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, heldMark, Lamp as LampOf, Mark, personWord, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
-import { BUILTIN, type Filter, groupsOf, freshOf, holderOf, litOf, matches, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsOf, holderOf, litOf, matches, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { isShut, type Layout, layoutOf, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
 import { isMine, lampOf, useFleet, useOut } from "../store/fleet.ts";
@@ -65,7 +65,7 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
   );
 }
 
-/** Какую сессию «Работа» открывает сама: последнюю, с которой человек работал на этом устройстве; её нет — первую, что ждёт его ответа; иначе самую свежую. */
+/** Какую сессию «Работа» открывает сама — из всех, что подошли под фильтр: последнюю, с которой человек работал на этом устройстве; её нет — первую, что ждёт его ответа; иначе самую свежую. */
 export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], me: string, last?: string): string | undefined {
   if (last && sessions[last]) return last;
   const rows = shown.map((c) => sessions[c]).filter((s): s is SessionRow => !!s);
@@ -88,7 +88,7 @@ type On = { open: (c: string) => void; pin: (c: string) => void; fold: (id: stri
 type LineProps = {
   s: SessionRow; group: string; depth: number; on: On; parts: RowParts; selected: boolean; dragging: boolean; /** строку можно взять и перенести */ free: boolean;
   /** слова строки: позывной, дело, как давно, почему в «Моих», чья */ call: string; deed?: string; when: string; why: string; owner?: string;
-  /** под строкой есть дочерние; lit — свёрнуты, и светятся эти */ kids?: true; folded: boolean; lit?: SessionRow[]; /** тикеты в руках: они стоят */ stuck?: WsRow[]; /** остальные */ holds?: WsRow[];
+  /** под строкой есть дочерние; lit — свёрнуты, и светятся эти */ kids?: true; folded: boolean; lit?: SessionRow[]; /** знак тех, кто под свёрнутой строкой */ mark: "ask" | "new" | null; /** тикеты в руках: они стоят */ stuck?: WsRow[]; /** остальные */ holds?: WsRow[];
   /** закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */ pin: "on" | "off" | null;
 };
 /** Свойства те же — строка не рисуется: списки сверяются по содержимому, их складывают заново на каждый кадр. */
@@ -98,14 +98,14 @@ const alike = <P extends object>(a: P, b: P): boolean => (Object.keys({ ...a, ..
 });
 /** Заголовок в списке — проекта или папки: свернуть, лампы свёрнутого, новая сессия. level — ступень папки; у проекта её нет. asks — вопросы человеку.
  *  plus — куда ведёт плюс, plusTip — его подсказка; menu — действия с проектом. */
-const Grp = memo(function Grp({ id, word, level, n, shut, on, lit, fresh, asks, plus, plusTip, plusName, menu }: { id: string; word: string; level?: number; n?: number; shut: boolean; on: On; lit?: SessionRow[]; /** под свёрнутым есть законченное, которого вы не читали */ fresh?: boolean; asks?: WsRow[]; plus?: string; plusTip?: string; plusName?: string; menu?: "own" | "admin" }) {
+const Grp = memo(function Grp({ id, word, level, n, shut, on, lit, mark = null, asks, plus, plusTip, plusName, menu }: { id: string; word: string; level?: number; n?: number; shut: boolean; on: On; lit?: SessionRow[]; /** знак тех, кто под свёрнутым */ mark?: "ask" | "new" | null; asks?: WsRow[]; plus?: string; plusTip?: string; plusName?: string; menu?: "own" | "admin" }) {
   const size = level === undefined ? 14 : 12, I = shut ? IconChevronRight : IconChevronDown;
   return (
     <div className={level === undefined ? "grp" : "grp sp"} style={level === undefined ? undefined : { paddingLeft: 6 + Math.min(level, 4) * 18 }}>
       {level !== undefined && <Guides n={level} />}
       <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => on.fold(id, level !== undefined)}><I size={size} /><span className={`trunc${level === undefined ? "" : " mono"}`}>{word}</span>{n !== undefined && <span className="n">{n}</span>}</button>
       {lit && <Lamps of={lit} />}
-      {fresh && <span className="newdot" role="img" aria-label="есть новое" />}
+      <Mark mark={mark} />
       {asks && <Asks project={id} tickets={asks} />}
       {(plus || menu) && (
         <span className="grp-acts">
@@ -130,7 +130,7 @@ const Grp = memo(function Grp({ id, word, level, n, shut, on, lit, fresh, asks, 
   );
 }, alike);
 /** Строка списка. Кадр об одной сессии рисует заново одну её: у остальных слова те же. */
-const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, free, call, deed, when, why, owner, kids, folded, lit, stuck, holds, pin }: LineProps) {
+const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, free, call, deed, when, why, owner, kids, folded, lit, mark, stuck, holds, pin }: LineProps) {
   const c = s.callsign;
   return (
     <div className={`rowwrap${dragging ? " dragging" : ""}`} data-drag-id={c} data-drag-group={group} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
@@ -141,7 +141,7 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
           {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
         </button>
       )}
-      <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} sub={<>
+      <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} sub={<>
         {owner && <> <span className="chip">{owner}</span></>}
       </>} />
       {pin && (
@@ -203,6 +203,9 @@ export function Work() {
   const [q, setQ] = useState("");
   const find = useRef<HTMLInputElement>(null);
   const asked = q.trim();
+  // этот поиск человек вывел за фильтр; следующий начинается снова внутри него
+  const [past, setPast] = useState(false);
+  if (past && !asked) setPast(false);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
   const [last, setLast] = useLocal<string>("work.last", "");
   const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
@@ -219,7 +222,7 @@ export function Work() {
   // все сессии в порядке человека: в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
   const all = useMemo(() => rowsOf(picture, BUILTIN[1], pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const kept = useMemo(() => all.filter((s) => matches(picture, s, filter, pins)), [all, filter]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => (asked ? kept.filter((s) => found(s, asked)) : kept), [kept, asked]);
+  const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
@@ -243,7 +246,7 @@ export function Work() {
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
     const real = window.location.hash.slice(1).split("?")[0];
     if (real && real !== pathname) return;
-    const pick = pickOpen(picture.sessions, flat, me, last);
+    const pick = pickOpen(picture.sessions, rows.map((s) => s.callsign), me, last);
     if (pick) go(`/work/${pick}`, { replace: true });
   }, [picture.sessions, wide, callsign]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (d: number) => {
@@ -301,29 +304,29 @@ export function Work() {
           {!rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line }} />}
           {blocks.map((b) => {
-            const real = b.id !== NO_PROJECT, tickets = humanOf(boards.get(b.id)), known = b.rows.map((s) => picture.sessions[s.callsign] ?? s);
+            const real = b.id !== NO_PROJECT, tickets = humanOf(boards.get(b.id));
             return (
               <div key={b.id} data-drop-group={asked ? undefined : b.id}>
-                {!asked && <Grp id={b.id} word={b.name} shut={b.shut} on={on} lit={b.shut ? litOf(known) : undefined} fresh={b.shut && freshOf(known, me)} asks={view.asks && tickets.length ? tickets : undefined} menu={real ? (admin ? "admin" : "own") : undefined}
+                {!asked && <Grp id={b.id} word={b.name} shut={b.shut} on={on} lit={b.shut ? litOf(b.rows) : undefined} mark={b.shut ? heldMark(b.rows, me) : null} asks={view.asks && tickets.length ? tickets : undefined} menu={real ? (admin ? "admin" : "own") : undefined}
                   plusTip="Новая сессия в проекте" plusName={b.name} plus={newPath(real ? { project: b.id } : null)} />}
                 {!b.shut && !asked && (view.count || view.map) && <Sum project={b.id} rows={Object.values(picture.sessions).filter((s) => (s.spec.project ?? NO_PROJECT) === b.id)} hands={hands} me={me} open={callsign} count={view.count} map={view.map} onPick={on.pick} />}
                 {b.secs.map(({ level, head, rows }, i) => <div key={head?.id ?? i} className={head ? "space" : undefined}>
-                  {head && <Grp id={head.id} word={head.word} level={level} n={head.held.length} shut={head.shut} on={on} lit={head.shut ? litOf(head.held) : undefined} fresh={head.shut && freshOf(head.held, me)}
+                  {head && <Grp id={head.id} word={head.word} level={level} n={head.held.length} shut={head.shut} on={on} lit={head.shut ? litOf(head.held) : undefined} mark={head.shut ? heldMark(head.held, me) : null}
                     plusTip="Новая сессия в папке" plusName={head.prefix} plus={newPath({ project: b.id, name: head.prefix + "-" })} />}
-                  {rows.map(({ s: was, depth, kids, folded }) => {
-                    const c = was.callsign, s = picture.sessions[c] ?? was, pinned = pins.includes(c), mine = view.ticket ? hands.get(c) : undefined;
+                  {rows.map(({ s, depth, kids, folded }) => {
+                    const c = s.callsign, pinned = pins.includes(c), mine = view.ticket ? hands.get(c) : undefined;
                     // строка папки стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
                     return (
                       <Line key={c} s={s} group={b.id} depth={depth + level + 1} on={on} parts={view} selected={c === held} dragging={drag.dragging === c} free={!asked}
                         call={shortCall(c, b.start)} deed={deedOf(s, me)} when={ago(s.last ?? s.since)} why={whyMine(picture, s, pins)} owner={isMine(picture, s) ? undefined : personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}
-                        kids={kids} folded={!!folded} lit={folded && litOf(folded)} stuck={mine?.stuck} holds={mine?.holds} pin={pinned ? "on" : wide ? "off" : null} />
+                        kids={kids} folded={!!folded} lit={folded && litOf(folded)} mark={folded ? heldMark(folded, me) : null} stuck={mine?.stuck} holds={mine?.holds} pin={pinned ? "on" : wide ? "off" : null} />
                     );
                   })}
                 </div>)}
               </div>
             );
           })}
-          {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setFilterId("all")}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
+          {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
       {split.edge}
