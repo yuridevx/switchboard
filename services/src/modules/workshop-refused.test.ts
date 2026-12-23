@@ -1,7 +1,7 @@
 // Эталоны «Мастерской»: отказы — таблицей. Слово отказа и то, что в нём названо: по нему сессия и человек понимают, что поправить.
 // чьё: код — правила определения и действий с тикетом; тикет pmx6r0757-w529: до него эти отказы не держал ни один тест.
 import { expect, it } from "vitest";
-import { act, apply, as, DEF, NUMBERED, post, ROLE, shop, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, DEF, NUMBERED, post, ROLE, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { FILE } from "../../test/workshop.ts";
 
 const { coder, "move-owner": owner } = DEF.roles;
@@ -43,6 +43,37 @@ it("определение не принято: отказ bad_workshop назы
   expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } } } });
 });
 
+// чьё: замер 16–23 дек. — 94 отказа короткому номеру и 159 правке без title, gist и ready; тикет pmx6r0757-w1075
+it("короткий номер — тикет своего проекта: читать, брать, слить, сослаться, постучать; в ответах и записи номер полный", async () => {
+  const { s } = await shop(DEF, WORKERS);
+  await apply(s);
+  const a = await post(s, "move-owner@laptop", "Бот стоит у двери арены"), b = await post(s, "move-owner@laptop", "Выстрелы в стену"), c = await post(s, "move-owner@laptop", "Дверь арены закрыта");
+  const short = (id: string) => id.replace("site-", ""), links = async () => ((await as(s, "coder@laptop", "board.get", { ticket: short(a) })).result as { ticket: { id: string; links: string[] } }).ticket;
+  expect(await links()).toMatchObject({ id: a });
+  expect(await act(s, "coder@laptop", { do: "take", ticket: short(a), links: [short(b)] })).toMatchObject({ ok: true, result: { id: a } });
+  expect((await links()).links).toEqual([b]);
+  expect((await act(s, "coder@laptop", { do: "add", ticket: short(a), unlink: [short(b)] })).ok).toBe(true);
+  expect((await links()).links).toEqual([]);
+  expect((await act(s, "move-owner@laptop", { do: "merge", ticket: short(c), into: short(b), line: "одна дверь" })).ok).toBe(true);
+  expect(await ticket(s, c)).toMatchObject({ outcome: "dup", lines: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(b) })]) });
+  s.seen.delivered.length = 0;
+  expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: short(a), text: "посмотри" })).ok).toBe(true);
+  expect(wakes(s)[0]!.lines.join()).toContain(a);
+  // человеку со страницы проект назвать надо: своего у него нет
+  expect(await s.ask("board.get", { ticket: short(a), project: "site" })).toMatchObject({ ok: true });
+  expect(await s.ask("board.get", { ticket: short(a) })).toMatchObject({ ok: false, error: "no_project" });
+});
+it("«переписать» с одними ссылками — правка ссылок, с правами «дописать»: чужому взятому ссылку дают, но не снимают", async () => {
+  const { s } = await shop(DEF, WORKERS);
+  await apply(s);
+  const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены"), other = await post(s, "move-owner@laptop", "Выстрелы в стену");
+  await act(s, "coder@laptop", { do: "take", ticket: id });
+  expect((await act(s, "coder-2@laptop", { do: "edit", ticket: id, links: [other] })).ok).toBe(true);
+  expect(await act(s, "coder-2@laptop", { do: "edit", ticket: id, unlink: [other] })).toMatchObject({ ok: false, error: "not_yours" });
+  expect((await act(s, "coder@laptop", { do: "edit", ticket: id, unlink: [other] })).ok).toBe(true);
+  expect(await ticket(s, id)).toMatchObject({ title: "Бот стоит у двери арены", links: [] });
+});
+
 it("действие с тикетом не принято: слово отказа и чего не хватило; тикет не тронут", async () => {
   const { s } = await shop(DEF, WORKERS);
   await apply(s);
@@ -53,6 +84,7 @@ it("действие с тикетом не принято: слово отка�
     ["пост без заголовка", { do: "post", board: "problems" }, "bad_input", "title"],
     ["действие без тикета", { do: "take", project: "site" }, "bad_input", "ticket"],
     ["дописать нечего", { do: "add", ticket: free }, "bad_input", "line"],
+    ["переписать нечего", { do: "edit", ticket: free, title: "Бот стоит у двери арены" }, "bad_input", "title"],
     ["отдать свободный", { do: "give", ticket: free, line: "не моё" }, "bad_input", free],
     ["перенести без доски", { do: "move", ticket: free }, "bad_input", "board"],
     ["перенести туда же", { do: "move", ticket: free, board: "problems" }, "bad_input", "problems"],

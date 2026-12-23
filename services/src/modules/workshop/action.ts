@@ -5,7 +5,7 @@ import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type 
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
-import { applied, asking, boardIn, checksOf, cut, type Edit, errandOp, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, ownOf, parse, placeIn, roleIn, type Row, ROW, said, shop, type Shop, shopOf, type Stored, termOp, watched } from "./base.ts";
+import { applied, asking, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, ownOf, parse, placeIn, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, termOp, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { factOf, proof, ring, ringless, vetted } from "./links.ts";
@@ -183,12 +183,13 @@ async function post(c: Call): Promise<Answer> {
 const PARTS = [["заголовок", "title"], ["суть", "gist"], ["условие", "ready"]] as const;
 const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> = {
   add({ i, spoke, term }) {
-    if (i.line === undefined && i.machine === undefined && i.links === undefined && i.unlink === undefined && !spoke && !term) throw bad("дописать нечего: line, machine, links, unlink, срок (in и or) или word");
+    if (i.line === undefined && i.machine === undefined && i.links === undefined && i.unlink === undefined && !spoke && !term) throw bad(`${i.do === "edit" ? "переписать нечего: title, gist, ready," : "дописать нечего:"} line, machine, links, unlink, срок (in и or) или word`);
     return i.line ? { lines: [{ text: i.line, sys: LINE.words }] } : {};
   },
   edit(c) {
     const { i, was } = c, parts = PARTS.filter(([, k]) => i[k] !== undefined && i[k] !== was[k]);
-    if (!parts.length) throw bad("переписать нечего: title, gist или ready");
+    // меняют не слова, а ссылки, строку, часть для машин или срок — это и есть add, с его правами
+    if (!parts.length) return ACTIONS.add(c);
     over(c);
     const set = Object.fromEntries(parts.map(([, k]) => [k, i[k]!])) as NonNullable<Turn["set"]>;
     // прежний заголовок уходит в строку: хронология не теряет, что было
@@ -340,8 +341,9 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
 }
 
 export const actionHandlers: Bound[] = [
-  handle(boardDo, async (i, ctx) => {
-    const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
+  handle(boardDo, async (said, ctx) => {
+    const project = await shopOfTicket(ctx, said.project, said.ticket), named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
+    const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
     const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
     const c: Call = { i, ctx, sh, sessions, now, me: callerOf({ i, ctx, sh, sessions }), spoke: await spokenIn(i, ctx, sh, sessions), term: termIn(i, now) };
     if (i.do === "post") return post(c);
