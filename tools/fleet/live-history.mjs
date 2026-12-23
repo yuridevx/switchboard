@@ -105,7 +105,7 @@ await check(async (t) => {
     const { key } = await t.must("redeem", { invite: inv.invite });
     const at = Date.now(), file = `talk-${new Date(at).toISOString().slice(0, 10)}.jsonl`;
     const line = JSON.stringify({ kind: "in", talk: past, seq: 1, at, session, id: past, text: `прошлое ${t.tag}` });
-    const put = await (await t.fetch(`${t.base}/call`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ type: "log.write", id: past, file, pos: 0, lines: [line] }) })).json();
+    const put = await (await t.fetch(`${t.base}/call`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ type: "log.write", id: past, files: [{ file, pos: 0, lines: [line] }] }) })).json();
     if (!put.ok) throw new Failed(`запись машины не принята: ${put.error} ${put.why ?? ""}`);
     const read = async () => (await t.must("session.history", { talk: past })).records.length;
     await t.wait(`разговор ${past} в истории`, async () => (await read()) === 1);

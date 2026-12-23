@@ -20,7 +20,7 @@ afterEach(async () => {
 const keep = (st: Stand): Stand => {
   const last = new Map<string, TalkRecord>();
   st.services.handlers["log.write"] = (f) => {
-    for (const l of f.lines as string[]) {
+    for (const l of (f.files as { lines: string[] }[]).flatMap((x) => x.lines)) {
       const r = JSON.parse(l) as Partial<TalkRecord>;
       if (r.talk) last.set(r.talk, r as TalkRecord);
     }

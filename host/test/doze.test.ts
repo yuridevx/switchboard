@@ -31,7 +31,7 @@ async function box() {
     if (f.commit) got.puts.push(f);
     return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/b/${h}`])), done: false };
   };
-  st.services.handlers["log.write"] = (f: any) => (got.talk.push(...(f.lines as string[]).filter((l) => l.includes('"kind"'))), {});
+  st.services.handlers["log.write"] = (f: any) => (got.talk.push(...(f.files as any[]).flatMap((x) => x.lines as string[]).filter((l) => l.includes('"kind"'))), {});
   const { s } = await st.open("site");
   mkdirSync(memoryDir(s.rec.cwd), { recursive: true });
   const say = async (text: string) => {

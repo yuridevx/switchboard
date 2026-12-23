@@ -287,9 +287,9 @@ export const analytics: Module = {
     handle(logWrite, async (i, ctx) => {
       const machine = machineOf(ctx.who.addr)!;
       // файл разговора — записи истории разговоров; остальные файлы — строки журнала
-      const talk = TALK_FILE.test(i.file);
-      const rows = (talk ? i.lines.map((text) => talkRow(ctx.fleet, machine, text)) : i.lines.map((text, n) => logRow(ctx.fleet, machine, i.file, i.pos, n, text))).filter((r): r is string => r !== null);
-      if (rows.length) await insert(ctx.env, ctx.fetch, talk ? TALK : LOG, rows);
+      const rowsIn = (talk: boolean) => i.files.filter((f) => TALK_FILE.test(f.file) === talk).flatMap(({ file, pos, lines }) => lines.map((text, n) => (talk ? talkRow(ctx.fleet, machine, text) : logRow(ctx.fleet, machine, file, pos, n, text)))).filter((r): r is string => r !== null);
+      const talks = rowsIn(true), logs = rowsIn(false);
+      await Promise.all([talks.length && insert(ctx.env, ctx.fetch, TALK, talks), logs.length && insert(ctx.env, ctx.fetch, LOG, logs)]);
       return {};
     }),
 

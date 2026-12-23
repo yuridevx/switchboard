@@ -39,7 +39,7 @@ async function cloud() {
       const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session)!;
       return { session: card(p), point: { point: p.point, at: 1, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) }, files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
     },
-    "log.write": (f: any) => (told.push(...(f.lines as string[]).map((l) => JSON.parse(l) as TalkRecord).filter((r) => r.talk)), {}),
+    "log.write": (f: any) => (told.push(...(f.files as any[]).flatMap((x) => x.lines as string[]).map((l) => JSON.parse(l) as TalkRecord).filter((r) => r.talk)), {}),
     "session.history": (f: any) => ({ talk: f.talk, records: told.filter((r) => r.talk === f.talk && r.seq < (f.before ?? Infinity)).slice(-(f.limit ?? 50)), cut: false }),
     "fleet.list": () => ({ machines: [], people: [], sessions: [...rows.values()] }),
   });
