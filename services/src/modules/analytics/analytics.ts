@@ -1,9 +1,10 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
+import { countUse, daysOf, type Deed } from "./use.ts";
 
 const NAME = "analytics";
 /** Записи модуля: цены моделей флота одной записью. История — в ClickHouse, ей эти записи не нужны. */
@@ -281,6 +282,24 @@ export const analytics: Module = {
         return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}) };
       });
       return { on: true, ok: true, ms, machines };
+    }),
+
+    /** Действия без запроса — такими же строками журнала служб, какие вход пишет о запросах человека. */
+    handle(useAdd, async (i, ctx) => {
+      if (!ctx.hand) throw new Refusal("bad_input", "use.add шлёт страница, за которой сидит человек: метки hand нет");
+      await journal(ctx.env, ctx.fetch, i.rows.map((x) => ({ t: x.at, level: "info" as const, part: "services", msg: "действие", fleet: ctx.fleet, from: ctx.who.addr, ok: true, use: x.action, hand: ctx.hand })));
+      return {};
+    }),
+
+    /** Строки служб лежат в истории под пустой машиной, файлом «services» и местом-временем: отбор идёт по ключу таблицы, а не по всему журналу. */
+    handle(useGet, async (i, ctx) => {
+      const now = Date.now(), from = now - (i.days ?? 30) * 86_400_000, word = (k: string) => `JSONExtractString(data, '${k}')`;
+      const rows = await rowsOf(ctx.env, ctx.fetch, LOG, `SELECT toUnixTimestamp64Milli(at) AS t, ${word("use")} AS u, ${word("from")} AS f, ${word("hand")} AS h, ${word("word")} AS w, ${word("to")} AS o,
+          JSONExtractBool(data, 'ok') AS k, JSONExtractUInt(data, 'ms') AS m
+        FROM ${LOG} FINAL WHERE fleet = {fleet:String} AND machine = '' AND file = 'services' AND pos >= {from:UInt64} AND u != ''`, { fleet: ctx.fleet, from: String(from) });
+      const deeds = rows.map((x): Deed => ({ at: Number(x.t), person: personOf(String(x.f))!, use: x.u as UseKey, phone: x.h === "phone", ok: !!Number(x.k), word: String(x.w), ms: Number(x.m), to: String(x.o) }));
+      // «за сколько дней есть записи» — о флоте, а не о спросившем; имена и числа чужих людей видит только админ
+      return { of: daysOf(deeds, now), rows: countUse(ctx.who.admin ? deeds : deeds.filter((d) => d.person === ctx.who.person), now) };
     }),
 
     /** Пачка строк журнала машины — в ClickHouse внутри запроса: ответ после записи. Не принял — отказ словом, машина пришлёт пачку снова с того же места. */

@@ -122,6 +122,7 @@ export const useAdd = request("use.add", {
 });
 /** Один человек и одна фича за период: n — раз, days — в скольких днях, phone — из раз с телефона, last — последний. */
 export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(), phone: z.number(), last: z.number() });
+export type UseBy = z.infer<typeof UseBy>;
 /** Фича и люди. sign: stuck — с запинкой прошёл каждый пятый раз или чаще, и таких раз хотя бы два; none — за период никто; ok — пользуются.
  *  stuck — раз с запинкой; по видам: refused — отказ, again — то же действие ещё раз за полминуты, slow — ждал дольше 3 с, left — открыл и
  *  ничего не сделал; stuckAt — последний. page — имя записи фичи. */
@@ -133,6 +134,7 @@ export type UseRow = z.infer<typeof UseRow>;
 /** Чем пользуются люди: строка на каждую запись из таблицы действий; of — за сколько последних дней есть данные, не больше спрошенного.
  *  Админу — все люди, остальным и их сессиям — только свои действия. */
 export const useGet = request("use.get", {
-  owner: "analytics", target: "service", reads: true,
+  owner: "analytics", target: "service", reads: true, example: { days: 30 },
+  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ, again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
   input: z.object({ days: z.number().int().min(1).max(90).optional() }), output: z.object({ of: z.number(), rows: z.array(UseRow) }),
 });
