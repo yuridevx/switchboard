@@ -255,7 +255,7 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
+  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed; /** положить память и открыть на ней сессию: пока идёт work, память убранных сессий с диска не удаляется */ laid<T>(work: () => Promise<T>): Promise<T>; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

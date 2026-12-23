@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, contextOf, type FeedEvent, type FileNote, GIST, gistOf, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
@@ -231,7 +231,7 @@ function mark(w: Work, r: Rec<"mark">) {
   const { v } = w;
   if (r.what === "compact") {
     v.compacting = false;
-    const stats = `${NO_STATS}${r.size ? ` · → ${kilo(r.size)}` : ""}`;
+    const stats = `${NO_STATS}${r.size ? ` до ${kilo(r.size)}` : ""}`;
     if (r.text) push(w, { k: "sum", stats, text: r.text });
     else push(w, { k: "sys", icon: "archive", text: stats });
   } else if (r.what === "clear") {
@@ -377,10 +377,16 @@ function local(w: Work, e: Local) {
   w.mine.push(row as Extract<Row, { k: "me" }>);
 }
 
+/** Живое, которое без своих записей ничего не значит: печать, слова о ходе, подсказка ввода. */
+const FLEETING = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
+
 export function fold(events: readonly Event[]): View {
   const records = events.filter(isRec);
   // отметки отката и очистки скрывают записи: правило одно на флот — в договоре
   const shown = new Set(visible(records).map((r) => r.seq));
+  // с записями уходит и то, что печаталось и говорилось между ними; идущие работы, очередь ввода и беды остаются
+  const gone = hiddenBy(records);
+  let place = 0;
   const w: Work = {
     v: { rows: [], tools: {}, tasks: {}, hint: "", compacting: false, thinking: null, open: false },
     sub: 0, n: 0, typing: new Map(), queued: new Map(), mine: [], steps: 0, ctx: 0,
@@ -388,8 +394,11 @@ export function fold(events: readonly Event[]): View {
   };
   for (const e of events) {
     if (isLocal(e)) (w.at = undefined), local(w, e);
-    else if (!isRecord(e)) (w.at = undefined), (LIVE[e.t] as (w: Work, e: Live) => void)(w, e);
-    else if (shown.has(e.seq)) {
+    else if (!isRecord(e)) {
+      if (FLEETING.has(e.t) && gone.some(([from, to]) => place >= from && place < to)) continue;
+      w.at = undefined;
+      (LIVE[e.t] as (w: Work, e: Live) => void)(w, e);
+    } else if ((place = e.seq), shown.has(e.seq)) {
       w.at = e.seq;
       w.sub = 0;
       (RECORD[e.kind] as (w: Work, r: TalkRecord) => void)(w, e);

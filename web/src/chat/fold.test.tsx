@@ -169,6 +169,18 @@ describe("отметки разговора", () => {
     // слов в отметке нет — строка всё равно есть
     expect(fold([...talk, { ...mark, text: undefined }]).rows.at(-1)).toMatchObject({ k: "sys", text: "разговор откачен" });
   });
+  // чьё: проход дев-флота 23 дек. — после «Очистить» в ленте остались напечатанные ответы прежнего разговора, слитые в одну строку
+  it("очистка и откат уносят и живое между своими записями — печать, слова о ходе, подсказку; идущая работа остаётся", () => {
+    const turn: Parameters<typeof feed> = [say("Первый", T), { t: "delta", part: "text", text: "Отв" }, { t: "note", what: "retry", text: "повтор запроса" }, reply([text("Ответ")], T), done(T, 1000), { t: "hint", text: "ещё раз" }, { t: "task", id: "b1", title: "sleep 45", bg: true }];
+    const cleared = feed(...turn, { kind: "mark", what: "clear", at: T });
+    expect(kinds(cleared.rows).filter((k) => k !== "task")).toEqual(["sys"]);
+    expect(cleared.hint).toBe("");
+    expect(Object.keys(cleared.tasks)).toEqual(["b1"]);
+    // печать нового хода — после отметки: она на месте
+    expect(kinds(feed(...turn, { kind: "mark", what: "clear", at: T }, { t: "delta", part: "text", text: "Слу" }).rows).at(-1)).toBe("reply");
+    const back = feed(...turn, { kind: "mark", what: "open", harness: "claude", way: "own", upto: 0, at: T });
+    expect(kinds(back.rows).filter((k) => k !== "task")).toEqual(["sys"]);
+  });
   it("очистка скрывает всё до себя; сжатие — сводка с размером контекста после; перевод на другой харнес — строкой", () => {
     const cleared = feed(say("Первый", T), reply([text("Ответ")], T), done(T, 1000), { kind: "mark", what: "clear", at: T }, say("Заново", T));
     expect(cleared.rows).toMatchObject([{ k: "sys", text: "Разговор очищен" }, { k: "me", text: "Заново" }]);
@@ -176,7 +188,7 @@ describe("отметки разговора", () => {
     const dropped = feed({ kind: "mark", what: "dropped", id: "m-1", from: "pult~yuri@example.com", text: "сделай срез", why: "исход неизвестен", at: T });
     expect(dropped.rows).toMatchObject([{ k: "ban", tone: "wait", title: "Сообщение не дошло до сессии", body: "сделай срез" }]);
     const compact = feed(say("Первый", T), { t: "status", compacting: true }, { kind: "mark", what: "compact", text: "Сделано: шапка.", size: 12_000, at: T });
-    expect(compact.rows.at(-1)).toMatchObject({ k: "sum", stats: "контекст сжат · → 12 тыс", text: "Сделано: шапка." });
+    expect(compact.rows.at(-1)).toMatchObject({ k: "sum", stats: "контекст сжат до 12 тыс", text: "Сделано: шапка." });
     expect(compact.compacting).toBe(false);
     expect(feed({ kind: "mark", what: "open", harness: "agy", was: "claude", way: "history", at: T }).rows).toMatchObject([{ k: "sys", text: "Claude → Gemini" }]);
     // разговор просто открыт — не событие для человека

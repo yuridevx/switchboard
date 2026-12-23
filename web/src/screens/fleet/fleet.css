@@ -87,7 +87,7 @@
 .uselever.order button { width: auto; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
 /* проекты: строка на проект; плашка «Все» и плашка на пул; тёмная — дано проекту; справа — сколько сессий проекта идёт сейчас */
 .cp-routes { display: flex; flex-direction: column; }
-.cp-route { display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+.cp-route { display: grid; grid-template-columns: minmax(130px, 240px) minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
 .cp-route:last-child { border-bottom: 0; }
 .cp-proj { padding-top: 3px; font-size: 13px; font-weight: 600; }
 .cp-chips { display: flex; flex-wrap: wrap; gap: 4px; }

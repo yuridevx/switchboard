@@ -107,9 +107,9 @@ function Ledger() {
                   <Table.Tr key={e.id}>
                     <Table.Td className="muted" style={{ whiteSpace: "nowrap", width: 60 }}>{hhmm(e.at)}</Table.Td>
                     <Table.Td fw={500}>{e.text ?? e.what}</Table.Td>
-                    <Table.Td data-l="Где" className="mono">{e.callsign ? <button type="button" className="linkbtn mono" onClick={() => go(`/work/${e.callsign}`)}>{e.callsign}</button> : e.machine ? <button type="button" className="linkbtn mono" onClick={() => go(`/machine/${e.machine}`)}>{e.machine}</button> : ""}</Table.Td>
+                    <Table.Td data-l="Где" className="mono" style={{ whiteSpace: "nowrap" }}>{e.callsign ? <button type="button" className="linkbtn mono" onClick={() => go(`/work/${e.callsign}`)}>{e.callsign}</button> : e.machine ? <button type="button" className="linkbtn mono" onClick={() => go(`/machine/${e.machine}`)}>{e.machine}</button> : ""}</Table.Td>
                     <Table.Td className="mono muted" data-l="Событие">{e.what}</Table.Td>
-                    <Table.Td className="mono muted" style={{ overflowWrap: "anywhere" }} data-l="Кто">{e.who}</Table.Td>
+                    <Table.Td className="mono muted" style={{ whiteSpace: "nowrap" }} data-l="Кто">{e.who}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>

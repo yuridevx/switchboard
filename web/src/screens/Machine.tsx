@@ -27,7 +27,7 @@ export function Machine() {
   // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
   const scripts = m?.kind === "scripts";
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
-  if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
+  if (!m) return <div className="hole"><span>Такой машины нет: <span className="mono">{name}</span></span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
   const k = keeper.data;
   return (

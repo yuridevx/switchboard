@@ -75,7 +75,8 @@ export function NewForm() {
   const sessions = useFleet((f) => f.sessions);
   const me = useFleet((f) => f.you?.person), admin = useFleet((f) => !!f.you?.admin);
   const prefs = useMyPrefs(), { pins } = usePins(PINS);
-  const places = (prefs.values.places as Place[] | undefined) ?? [];
+  // машины, которой во флоте больше нет, среди недавних мест нет
+  const places = ((prefs.values.places as Place[] | undefined) ?? []).filter((p) => machineRows[p.machine]);
   const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => holdsSessions(m) && !isPlace(m)), me), [machineRows, me]);
   // отдельное место: заказ без имени на одну работу. Компьютера ещё нет — папок спросить не у кого, код приходит из репозитория
   const [seat, setSeat] = useState(was?.seat ?? null), hire = useCall(hireGet, {}, { quiet: !seat }), [size, setSize] = useState(was?.size ?? null), [repo, setRepo] = useState(was?.repo ?? ""), [typing, setTyping] = useState(false);
@@ -91,6 +92,8 @@ export function NewForm() {
   const [prompt, setPrompt] = useState(was?.prompt ?? "");
   const [tags, setTags] = useState(was?.tags ?? []);
   const [chosen, setChosen] = useState(was?.chosen ?? null);
+  // соседки — какими были на открытии формы: чей-то новый ход не меняет модель под рукой
+  const [mates] = useState(sessions);
   const [effort, setEffort] = useState(was?.effort ?? null);
   const [mode, setMode] = useState<Mode>(was?.mode ?? "all");
   const [term, setTerm] = useState(was?.term ?? null);
@@ -122,7 +125,7 @@ export function NewForm() {
   const home = (machine: string, cwd: string) => { setSeat(null); seated(null, code); setMachine(machine); setCwd(cwd); };
   const finalName = name || nameOf(folder);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
-  const model = chosen ?? modelFor(offers, sessions, machine, pins);
+  const model = chosen ?? modelFor(offers, mates, machine, pins);
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
   const { models, levels } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);

@@ -45,7 +45,7 @@ export function Stuck({ project, stuck: all = [] }: { project: string; stuck?: W
   return <Link className="stuck" to={all.length > 1 ? `/workshop/${project}/boards` : ticketPath(all[0].id)} title={all.map((t) => t.title).join("\n")} onClick={(e) => e.stopPropagation()}>стоп{all.length > 1 ? ` ${all.length}` : ""}</Link>;
 }
 
-const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
+const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["new", "закончили"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };
 /** Клетка карты. on — один на всю карту. */
 const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: Cell; here: boolean; on: (c: string) => void }) =>
