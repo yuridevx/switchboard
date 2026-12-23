@@ -74,7 +74,7 @@ function clickhouse(s: Stand) {
     if (q.includes("FROM sb2_log")) {
       // беды сессии: строки журнала её машины уровня warn и error за время из параметров
       const [from, to] = [Number(p.get("param_from")), p.get("param_to") === null ? Infinity : Number(p.get("param_to"))];
-      const rows = [...log.values()].filter((r) => r.fleet === p.get("param_fleet") && r.machine === p.get("param_machine") && r.session === p.get("param_session") && (r.level === "warn" || r.level === "error") && Number(r.at) * 1000 >= from && Number(r.at) * 1000 < to);
+      const rows = [...log.values()].filter((r) => r.fleet === p.get("param_fleet") && r.machine === p.get("param_machine") && r.session === p.get("param_session") && (!q.includes("part = 'host'") || r.part === "host") && (r.level === "warn" || r.level === "error") && Number(r.at) * 1000 >= from && Number(r.at) * 1000 < to);
       return Response.json({ data: rows.sort((a, b) => Number(a.at) - Number(b.at)).map((r) => ({ ms: String(Math.round(Number(r.at) * 1000)), level: r.level, msg: r.msg, text: r.text })) });
     }
     const own = mine.filter((r) => r.talk === p.get("param_talk"));
@@ -362,6 +362,18 @@ describe("session.history: разговор записями из истории
     expect(talk.size).toBe(8);
     // отрезок из середины берёт беды только своего времени: беда после записи 6 — у отрезка с ней
     expect((await history(s, { to: "site@laptop", before: 5 })).troubles).toEqual([{ after: 2, at: T + 2500, level: "warn", msg: "sdk.hook", why: "хук PreToolUse не сработал" }]);
+  });
+
+  // чьё: факт — 23 дек., рабочий журнал: за сутки 97 отказов стояли в открытой заново ленте дважды, строкой Host и строкой посредника
+  it("отказ модели, о котором написали Host, посредник и службы, — одна беда: строка Host", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, turn("t-1", 1, "раз"));
+    const by = (part: string, msg: string) => JSON.stringify({ t: T + 2500, level: "warn", part, msg, callsign: "site@laptop", why: "вызов модели отклонён (404)" });
+    await write(s, [by("host", "call.refused")], 0, "klaptop", "host-2026-12-02.jsonl");
+    await write(s, [by("proxy", "call")], 0, "klaptop", "proxy-2026-12-02.jsonl");
+    await write(s, [by("services", "tool")], 0, "klaptop", "services-2026-12-02.jsonl");
+    expect((await history(s, { to: "site@laptop" })).troubles).toEqual([{ after: 2, at: T + 2500, level: "warn", msg: "call.refused", why: "вызов модели отклонён (404)" }]);
   });
 
   // чьё: код — только переписка с людьми
