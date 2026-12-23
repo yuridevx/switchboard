@@ -101,6 +101,8 @@ export const CHANGED = {
   memory: { owner: "memory", named: true },
   /** число книги метрик ушло от цели или вернулось в неё, имя — проект: отдыхающую сессию оно может будить */
   book: { owner: "book", named: true },
+  /** страница вошла или вышла: записи флота прежние, сменилось лишь, кто на связи. Кадр — только страницам */
+  presence: { owner: "fleet", named: false },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
@@ -122,7 +124,7 @@ export function changedKind(what: unknown): Changed | null {
   return name === undefined ? { kind: kind as ChangedKind } : { kind: kind as ChangedKind, name };
 }
 /** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
- *  страницам — без what: чьи записи, говорит адрес from (serviceOf). at — час события, мс: его несёт вид limits. */
+ *  страницам чьи записи, говорит адрес from (serviceOf); what им — только presence. at — час события, мс: его несёт вид limits. */
 export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional(), at: z.number().optional() }) });
 
 /* ===== Порт двери ===== */

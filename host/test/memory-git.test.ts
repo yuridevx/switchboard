@@ -15,7 +15,7 @@ import { Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), fetch: vi.fn(real.fetch) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -319,11 +319,11 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
   });
 
-  /** Открытый экран «Документы»: n чтений ветки разом; done — сколько из них отвечено. */
+  /** Открытый экран «Документы»: n разных чтений ветки разом; done — сколько из них отвечено. */
   const screen = (n: number) => {
     const got = { done: 0, all: Promise.resolve() };
-    got.all = Promise.all(Array.from({ length: n }, async () => {
-      expect(await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true });
+    got.all = Promise.all(Array.from({ length: n }, async (_, k) => {
+      expect(await st!.request("memory.log", { to: "@laptop", project: "site", place: `p${k}` }, ".memory")).toMatchObject({ ok: true });
       got.done++;
     })).then(() => {});
     return got;
@@ -336,12 +336,62 @@ describe("после сжатия и когда ветка ушла вперёд
     await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     const reads = screen(24);
     await until(() => reads.done >= 1, "экран читает ветку");
-    const from = reads.done;
+    const from = st!.journal().length;
     await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    // у открытия в очереди три действия: получение ветки, копия, чтение папок; на каждое — не больше одного идущего чтения впереди
-    expect(reads.done - from).toBeLessThanOrEqual(3);
+    // у открытия в очереди три действия: получение ветки, копия, чтение папок; на каждое — не больше одного идущего чтения впереди. Счёт — по
+    // порядку строк журнала до «память собрана»: ею кончается последнее действие, дальше сессия поднимает процесс, а чтения идут
+    const lines = st!.journal().slice(from), ready = lines.findIndex((l) => l.why === "prepared" && l.callsign === "late@laptop");
+    expect(ready).toBeGreaterThan(-1);
+    expect(lines.slice(0, ready).filter((l) => l.msg === "request" && l.type === "memory.log").length).toBeLessThanOrEqual(3);
     await reads.all;
     expect(reads.done).toBe(24);
+    expect(st!.journal().filter((l) => l.msg === "request" && l.type === "memory.log")).toHaveLength(24);
+  });
+
+  // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
+  it("одинаковые чтения сходятся: идущее и одно ждущее на всех; спросивший после коммита получает его", async () => {
+    await fleet();
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    vi.mocked(git.history).mockClear();
+    const book = () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    const first = book();
+    await until(() => vi.mocked(git.history).mock.calls.length === 1, "первое чтение идёт");
+    const early = Array.from({ length: 10 }, book);
+    push({ "site/memory/late.md": record("late", ["ui"], "Пришла посреди чтений.") });
+    const late = Array.from({ length: 10 }, book);
+    await first;
+    for (const r of await Promise.all([...early, ...late])) expect(r).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "late" })]) } });
+    expect(git.history).toHaveBeenCalledTimes(2);
+  });
+
+  // чьё: проба приёмки 23 дек. 2026 — вопрос, пришедший между выбором операции из очереди и её началом, подменял ей получение ветки тем, что
+  // стоит за ней: операция ждала его, оно — её, и память машины вставала до перезапуска Host. Сдвиг — в тактах между вопросом и концом получения, в обе стороны
+  it.each([
+    ["чтение экрана", () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")],
+    ["раздача правок", async () => void changed()],
+  ])("%s: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async (_what, ask) => {
+    await fleet();
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const { fetch } = await vi.importActual<typeof git>("@memory/git");
+    // без правки очередь встаёт на такте −5; каждый такт — два чтения настоящим git, на Windows сорок тактов идут 13–20 с
+    for (let shift = -8; shift < 4; shift++) {
+      let got = () => {}, end = () => {};
+      const here = new Promise<void>((r) => (got = r)), gate = new Promise<void>((r) => (end = r));
+      vi.mocked(git.fetch).mockImplementationOnce(async (...a) => { const r = await fetch(...a); got(); await gate; return r; });
+      const first = ask();
+      await here;
+      if (shift < 0) end();
+      for (let n = shift; n < 0; n++) await null;
+      const second = ask();
+      for (let n = 0; n < shift; n++) await null;
+      end();
+      await Promise.all([first, second]);
+    }
+    // очередь жива: за всеми, кто в ней стоял, встаёт и открывается новая сессия
+    await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").filter((l) => l.at === tip).length === 2, "правка дошла до обеих сессий");
   });
 
   // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись

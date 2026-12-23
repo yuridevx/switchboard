@@ -97,6 +97,10 @@ describe("кэш чтений слушает кадр «изменилось»",
     await waitFor(() => expect([...asked].sort()).toEqual([...NAMES].sort()));
     await settled();
     asked.length = 0;
+    // чьё: факт 23 дек. 2026, дев-флот — на каждый вход чужой страницы экран перечитывал всю память проекта из git
+    staleBy({ type: "changed", from: ".fleet", what: "presence" }, false);
+    await settled();
+    expect(asked).toEqual([]);
     // кадр хозяина записей — мастерской: его шлёт применение определения
     staleBy({ type: "changed", from: ".workshop" }, false);
     await waitFor(() => expect(asked).toEqual(["work.dictionary"]));
