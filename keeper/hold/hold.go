@@ -279,7 +279,7 @@ func (h *holder) serve() error {
 	outR, outW, _ := os.Pipe()
 	errR, errW, _ := os.Pipe()
 	// группа ОС программы — до запуска: создать её нельзя — программа не запущена
-	if h.tree, err = NewTree(group, strings.TrimSuffix(wire.WireProcFileLock(h.rec), ".lock"), h.spec.detach); err != nil {
+	if h.tree, err = NewTree(group, wire.WireProcFileGroup(h.rec), h.spec.detach); err != nil {
 		return err
 	}
 	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Env: h.env(), Stdin: stdin, Stdout: outW, Stderr: errW})

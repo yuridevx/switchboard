@@ -57,6 +57,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["движок: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
   ["движок: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input" }, "коробка руками", QUIET],
   ["движок: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask" }, "коробка руками", QUIET],
+  // счёт памяти у программ машины — группами Linux: коробка, пущенная не из своей группы, и Windows его не дают
+  ["предел памяти сессии", "live-ram.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["groups"]],
   ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
   // память проекта, правку которой ждут посреди хода, кладёт коробка: на живом флоте проверка идёт только в ней
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],

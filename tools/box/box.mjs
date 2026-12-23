@@ -43,7 +43,7 @@ const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
 /** есть ли контейнеры без прав root: Podman, которому systemd отдал счёт памяти, и pasta — до петли, на которой живёт коробка */
 const podman = process.platform === "linux" && spawnSync("sh", ["-c", "podman info --format '{{.Host.CgroupManager}} {{.Host.CgroupControllers}}' | grep -q 'systemd.*memory' && command -v pasta"], { stdio: "ignore", timeout: 10_000 }).status === 0;
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"])].join(" ");
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"]), ...(ownGroup() === undefined ? ["groups"] : [])].join(" ");
 const ACCOUNTS = ["a", "b"];
 const DIALECTS = ["openai"];
 const UP_MS = 60_000; // предел подъёма одной части
@@ -82,11 +82,15 @@ function start(name, file, args, env, stdin = "ignore") {
   parts.push({ name, child });
   return child;
 }
+/** Группа ОС, отданная коробке: у того, кто пущен из её подгруппы main. */
+function ownGroup() {
+  return process.platform === "linux" ? /^0::(.*)\/main$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))?.[1] : undefined;
+}
 /** Группа ОС службы машины, Linux: как у службы systemd — своя, Keeper в её подгруппе main: у программ машины идёт счёт памяти, ядра делятся
  *  поровну. Коробку для этого запускают из подгруппы main её собственной группы (ci.yml): раздать контроллеры может только группа с пустым
  *  корнем. Запущена иначе — службы машин живут в группе коробки, счёта у них нет. */
 function groupOf(name) {
-  const own = process.platform === "linux" ? /^0::(.*)\/main$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))?.[1] : undefined;
+  const own = ownGroup();
   if (own === undefined) return undefined;
   const main = path.join("/sys/fs/cgroup", own, `${path.basename(state)}-${name}`, "main");
   fs.mkdirSync(main, { recursive: true });

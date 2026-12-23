@@ -347,7 +347,7 @@ describe("клиент держателя: запись о процессе", ()
     writeFileSync(join(home, "procs", "site@laptop.json"), JSON.stringify(old));
     writeFileSync(join(home, "procs", "host.json"), JSON.stringify({ ...w.file, id: "host", owner: "keeper" }));
     const clock = new FakeClock();
-    const api = realHolders(home, undefined, "boot-2", clock);
+    const api = realHolders(home, undefined, "boot-2", clock, undefined);
     expect(api.records().map((r) => [r.id, r.off?.word]).sort()).toEqual([[ID, "stale"], ["site@laptop", "foreign"]]);
 
     // запись прежней загрузки и запись прежнего протокола: клиент не подключается — отказ словом

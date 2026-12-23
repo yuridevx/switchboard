@@ -83,13 +83,13 @@ export function createMock(o: MockOptions = {}) {
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
-    laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
-    server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
-    "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "Windows 11", keeper: true },
-    hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
+    laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "win32", keeper: true },
+    server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "linux", keeper: true },
+    "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "win32", keeper: true },
+    hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "linux", keeper: true },
     // машина для скриптов: один Keeper, Host на ней нет — сборки Host и SDK у строки нет
     mac: { name: "mac", owner: ME, online: true, since: T - 4 * HOUR, os: "darwin", keeper: true, kind: "scripts" },
-    base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
+    base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "linux", keeper: false },
   };
 
   /** Аккаунт новой сессии машины — вида её провайдера, с принятым входом: выключенный канал не берётся, «первым» — раньше остальных.
@@ -814,7 +814,7 @@ export function createMock(o: MockOptions = {}) {
         if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
       }
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
-      const gone = (["parent", "project", "style", "title", "effort", "persist"] as const).filter((key) => patch[key] === null);
+      const gone = (["parent", "project", "style", "title", "effort", "persist", "ram"] as const).filter((key) => patch[key] === null);
       const mode = persistPatch(s, patch.persist as number | null | undefined, now());
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота

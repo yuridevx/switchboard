@@ -206,6 +206,13 @@ export class FakeHolders implements HolderApi {
   /** чужой слушатель стенда на порту одной из таких записей: сколько соединений принял и что в них пришло */
   foreign: { port: number; conns: number; got: Buffer[]; listening: boolean } | null = null;
   private stranger: { server: net.Server; socks: net.Socket[] } | null = null;
+  /** рычаг: у программ машины идёт счёт памяти */
+  counted = false;
+  /** сессии, чей процесс рождён до счёта: группы со счётом у него нет — по постоянному номеру */
+  uncounted = new Set<string>();
+  /** занято сессией, байты; пределы, которые Host поставил, по порядку */
+  used = 0;
+  limits: Array<{ callsign: string | undefined; start: number; gb: number }> = [];
   private pids = 1000;
   private started = 0;
   private boots = 1;
@@ -217,8 +224,18 @@ export class FakeHolders implements HolderApi {
     return {
       spawn: (s) => (cut ? Promise.reject(new Error("стенд: этот Host оборван")) : this.spawn(s)),
       records: () => (cut ? [] : this.records()),
+      counts: () => this.counts(),
+      group: (id, start) => this.group(id, start),
       cut: () => void (cut = true),
     };
+  }
+
+  counts(): boolean {
+    return this.counted;
+  }
+  group(id: string, start: number) {
+    if (!this.counted || this.uncounted.has(id)) return undefined;
+    return { used: () => this.used, limit: (bytes: number) => void this.limits.push({ callsign: this.who(id), start, gb: bytes / 2 ** 30 }) };
   }
 
   /** Все процессы у держателей, чьи бы они ни были. */

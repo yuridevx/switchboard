@@ -39,6 +39,7 @@ export const SCREENS = [
   ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator("button.tool").first().click())],
   ["session-name", "/work/site@laptop", async (p) => void (await p.getByTitle("Назвать сессию").first().click()), "wide"],
   ["session-inspector-context", "/work/site@laptop", tab("Контекст"), "wide"],
+  ["session-inspector-doc", "/work/ingest@server", async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByLabel("Предел памяти, ГБ").waitFor(); }],
   ["session-inspector-points", "/work/site@laptop", tab("Точки"), "wide"],
   ["session-model-menu", "/work/site@laptop", async (p) => void (await p.getByRole("button", { name: "Модель", exact: true }).click()), "wide"],
   ["session-sheet", "/work/site@laptop", async (p) => void (await p.getByLabel("Инспектор").first().click()), "narrow"],
