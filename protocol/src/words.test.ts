@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { KIND_WORD, KINDS } from "./contracts/keys.ts";
 import { MachinePart } from "./wire.ts";
-import { MACHINE_PART_WORD, modelName, utcWord } from "./words.ts";
+import { MACHINE_PART_WORD, modelName, utcOf, utcWord } from "./words.ts";
 
 describe("подпись модели", () => {
   it.each([
@@ -22,4 +22,6 @@ it("у каждого вида аккаунта и каждой части ма�
   expect(KINDS.map((k) => KIND_WORD[k])).toEqual(["Claude", "ChatGPT", "Gemini"]);
   expect(MachinePart.options.map((p) => MACHINE_PART_WORD[p])).toEqual(["Keeper", "Host", "Посредник"]);
   expect(utcWord(Date.UTC(2026, 11, 22, 9, 5))).toBe("2026-12-22 09:05 UTC");
+  // чьё: page/d-shop — час называет и проверка проекта, тем же видом: службы читают его из её слов
+  expect([utcOf("до 2026-12-22 09:05 UTC: прошло 4 ч из 24"), utcOf("прошло 4 ч из 24"), utcOf("до 2026-99-99 09:05 UTC")]).toEqual([Date.UTC(2026, 11, 22, 9, 5), undefined, undefined]);
 });

@@ -9,14 +9,19 @@ export const BOOK = ".book";
 const GOAL = /^(>=|<=|≥|≤|>|<|=)\s*(-?\d+(?:[.,]\d+)?)(?!\d)/;
 /** Цель числа: знак и порог, дальше — единица словами: «≥ 60 %», «<= 7.7 в час». */
 export const Goal = z.string().regex(GOAL, "цель — знак (≥, ≤, >, <, =) и число, дальше единица словами: «≥ 60 %»");
+const SIGN = { ">=": "≥", "<=": "≤", "≥": "≥", "≤": "≤", ">": ">", "<": "<", "=": "=" } as const;
+/** Цель разобранной: знак, порог и единица словами — то, что стоит после порога: «≥ 60 %» → ≥, 60, «%». Единицы нет — пусто. */
+export function goalOf(goal: string): { sign: (typeof SIGN)[keyof typeof SIGN]; at: number; unit: string } {
+  const [all, op, n] = GOAL.exec(goal)!;
+  return { sign: SIGN[op as keyof typeof SIGN], at: Number(n!.replace(",", ".")), unit: goal.slice(all.length).trim() };
+}
 /** В цели ли значение: правило одно — им судят и книга, и страница. */
 export function inGoal(value: number, goal: string): boolean {
-  const [, op, n] = GOAL.exec(goal)!;
-  const t = Number(n!.replace(",", "."));
-  return op === ">" ? value > t : op === "<" ? value < t : op === "=" ? value === t : op === "<=" || op === "≤" ? value <= t : value >= t;
+  const { sign, at } = goalOf(goal);
+  return { ">": value > at, "<": value < at, "=": value === at, "≤": value <= at, "≥": value >= at }[sign];
 }
-/** Единица цели словами — то, что стоит после порога: «≥ 60 %» → «%»; нет её — пусто. Значение числа читают с той же единицей. */
-export const goalUnit = (goal: string): string => goal.replace(GOAL, "").trim();
+/** Значение числа читают с единицей его цели. */
+export const goalUnit = (goal: string): string => goalOf(goal).unit;
 /** Ссылка тикета на число книги — она же ключ тикета об уходе числа от цели. Тикет с такой ссылкой закрывает книга, когда число в цели. */
 export const numberLink = (name: string): string => `number:${name}`;
 
