@@ -36,7 +36,8 @@ async function cloud() {
     "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f as Put).files.flatMap((x) => x.blocks).map((h) => [h, url(h)])), done: false }),
     "points.list": (f: any) => ({ sessions: saved.filter((p) => p.serial === f.serial).reverse().map(card), points: [], cut: false }),
     "points.get": (f: any) => {
-      const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session)!;
+      const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session);
+      if (!p) throw { word: "not_found", message: "точек нет" };
       return { session: card(p), point: { point: p.point, at: 1, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) }, files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
     },
     "log.write": (f: any) => (told.push(...(f.files as any[]).flatMap((x) => x.lines as string[]).map((l) => JSON.parse(l) as TalkRecord).filter((r) => r.talk)), {}),
@@ -284,6 +285,8 @@ describe("перенос занятой сессии", () => {
    *  её просьбы к прежней машине идут настоящему Host. */
   async function busy(queue = ["первое из очереди", "второе из очереди"]) {
     const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
+    // перенос начинает с последней точки архива: снимок при открытии уже там
+    await until(() => c.saved.some((p) => p.serial === s.rec.serial), "снимок при открытии");
     await send(was, "большая работа");
     await was.settle(CS);
     remember(was, CS, "большая работа");
