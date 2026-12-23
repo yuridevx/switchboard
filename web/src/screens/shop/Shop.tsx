@@ -87,7 +87,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
           <header className={`sh-head${paused ? " paused" : ""}`}>
             <Menu position="bottom-start" offset={4} width={300}>
               <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
-              <Menu.Dropdown><Projects projects={projects} project={project} tab={tab} word={word} />{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Menu.Dropdown>
+              <Menu.Dropdown className="sh-menu"><Projects projects={projects} project={project} tab={tab} word={word} />{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Menu.Dropdown>
             </Menu>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
