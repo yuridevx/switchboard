@@ -134,7 +134,7 @@ export function Gate({ children }: { children: ReactNode }) {
   // строка сверху: человек мог набирать текст; картины ещё не было — показывать нечего
   const shown: GateView = view.screen === "ready" && stopped && !(why === "proto" && seen) ? stopOf(why, kid) : view;
 
-  if (shown.screen === "ready" && (seen || isMock)) return children;
+  if (shown.screen === "ready" && seen) return children;
   if (shown.screen === "ready" || shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "install") return (
     <Frame title="Добавьте Switchboard на экран «Домой»">
