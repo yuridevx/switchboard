@@ -38,8 +38,11 @@ const measure = () => [...document.querySelectorAll('[aria-label="Работа"]
   const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.width, r.top + r.height / 2].map((n) => Math.round(n)).join(" "); };
   return { call: x.dataset.call, row: `${box(x)} ${x.offsetHeight}`, text: box(x.querySelector(".nm")), end: [...x.querySelector(".end").children].map(box), marks: [...x.querySelectorAll(".st, .ic svg")].map((e) => { const r = e.getBoundingClientRect(); return `${r.width}×${r.height}`; }) };
 });
-// чьё: слова владельца — «убрать дрыгание», «все статусы и иконки строго одного размера, чтоб не мигало». Меряется только настоящим браузером
+// чьё: слова владельца — «убрать дрыгание», «все статусы и иконки строго одного размера, чтоб не мигало». Меряется только настоящим браузером.
+// Заголовок проекта — его корневая: она меняется вместе со всеми. Проверку гоняет CI: node shots/run.mjs work-steady
 async function steady(p, quiet) {
+  await p.evaluate(() => window.__mock.transport.call({ id: "root", type: "project.set", project: "stock", root: "stock-critic@server" }));
+  await p.locator('.proj > .grp[data-call="stock-critic@server"]').waitFor();
   await row(p, "lead").locator(".chev").click();
   const spots = (all) => JSON.stringify(all.map(({ marks: _, ...x }) => x)), was = await p.evaluate(measure);
   if (was.length < 10) throw new Error(`строк ${was.length}: мерить нечего`);
