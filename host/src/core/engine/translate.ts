@@ -99,18 +99,22 @@ const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
 /** Память переводчика между сообщениями — то, от чего зависят записи следующих: придержанные записи ответов (held), род вызовов до их
- *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). v — номер формы. */
-export type Kept = { v: 1; held: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
-type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] };
+ *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). Придержанное хранится по потокам — частями
+ *  (held у translator); здесь оно лежит только у памяти, записанной сборкой 135 и раньше. v — номер формы. */
+export type Kept = { v: 1; held?: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
+export type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[]; /** который по счёту: конец хода отдаёт ответы потоков в этом порядке; у памяти сборки 135 — место в списке */ n?: number };
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
-export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept) {
+export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept, filed: (r: EngineRecord) => EngineRecord = (r) => r) {
   /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
   const kinds = new Map<string, Action>(kept?.kinds);
   /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
    *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
    *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
-  const held = new Map<string, Held>(kept?.held);
+  const held = new Map<string, Held>((kept?.held ?? []).map(([key, h], i): [string, Held & { n: number }] => [key, { ...h, after: h.after.map(filed), n: h.n ?? i }]).sort(([, a], [, b]) => a.n - b.n));
+  let next = Math.max(-1, ...[...held.values()].map((h) => h.n!)) + 1;
+  /** потоки, чьё придержанное изменилось с прошлого вопроса: работа — на новое, а не на всё, что накопили десятки субагентов */
+  const touched = new Set<string>(held.keys());
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
   let compacted: { size?: number } | null = kept?.compacted ?? null;
   let refused: string | null = kept?.refused ?? null;
@@ -129,6 +133,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const h = held.get(key);
     if (!h) return [];
     held.delete(key);
+    touched.add(key);
     const usage = usageOf(final ? { ...h.first, ...given(final) } : h.first);
     // размышление называет только итог вызова: в начале ответа его счёт — ноль у любого ответа
     const think = final?.output_tokens_details?.thinking_tokens;
@@ -155,7 +160,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
     const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
     const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [] });
+    touched.add(key);
+    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [], n: next++ });
     return [...mark(), ...before];
   }
 
@@ -174,7 +180,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     });
     // вызов модели ещё идёт: результат ждёт за записью ответа — следующего её блока или конца вызова
     const open = held.get(key);
-    if (results.length && open) return open.after.push(...mark(), ...results), [];
+    if (results.length && open) return touched.add(key), open.after.push(...mark(), ...results.map(filed)), [];
     if (results.length) return [...mark(), ...results];
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики
     if (m.isSynthetic || m.isMeta || (typeof m.uuid === "string" && sent(m.uuid))) return mark();
@@ -268,8 +274,14 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   }
 
   return {
-    /** Память переводчика сейчас; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
-    keep: (): Kept | null => (held.size || kinds.size || compacted || refused !== null ? { v: 1, held: [...held], kinds: [...kinds], compacted, refused } : null),
+    /** Память переводчика сейчас, без придержанного; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
+    keep: (): Kept | null => (kinds.size || compacted || refused !== null ? { v: 1, kinds: [...kinds], compacted, refused } : null),
+    /** Придержанное потоков, где оно изменилось с прошлого вопроса; null — у потока больше ничего нет. */
+    held(): Array<[string, Held | null]> {
+      const out = [...touched].map((key): [string, Held | null] => [key, held.get(key) ?? null]);
+      touched.clear();
+      return out;
+    },
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
      *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
     step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string } {
