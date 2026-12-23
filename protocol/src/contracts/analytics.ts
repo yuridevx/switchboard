@@ -73,7 +73,7 @@ export const USES = {
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
   "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
   // проект и записи
-  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.project.say": "memory-word",
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.say": "memory-word",
   // ресурсы
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
@@ -93,8 +93,8 @@ export const USES = {
   "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
   // страница шлёт сама
   "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
-  "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.project.book": null,
-  "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
+  "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.book": null,
+  "memory.grep": null, "memory.log": null, "memory.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
   "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
   "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
