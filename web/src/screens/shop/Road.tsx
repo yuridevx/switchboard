@@ -38,7 +38,7 @@ function Row({ l, now, live, most, home, whole, near }: { l: Line; now: number; 
   const lead = d ? [...new Set([...l.open.map((x) => x.t.holder), ...(l.open.some((x) => x.t.holder) ? [] : [d.t.holder])].filter(Boolean))] as string[] : l.board?.owner ? [l.board.owner] : [];
   return (
     <div className={`rr${d ? "" : " flow"}${over ? " over" : ""}`} data-line={l.id}>
-      <Link to={to} className="rr-name" title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}</Link>
+      <Link to={to} className={`rr-name${tail ? "" : " whole"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}</Link>
       {live !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out)} most={most} />}</span>}
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : live === undefined ? <Bar n={fresh(made)} most={most} /> : <Cell list={made.filter((x) => x.at! > now - DAY)} cap={3} to={`${to}&p=done`} />}</span>
       <span className="rr-now"><Cell list={held} cap={3} to={to} /></span>
@@ -50,19 +50,19 @@ function Row({ l, now, live, most, home, whole, near }: { l: Line; now: number; 
 
 /** Шапка дней: у сетки она одна, липнет сверху. */
 export const DayHead = ({ now, near, live, say }: { now: number; near: number; live?: number; say?: string }) => (
-  <div className="rr rr-head"><span className="rr-name">{say}</span>{live !== undefined && <span className="rr-live">в проде</span>}<span className="rr-done">сделано</span><span className="rr-now">сейчас</span>{Array.from({ length: near + 1 }, (_, i) => <span key={i} className={kind(i, near)}>{dayName(i, now, near)}</span>)}<span className="rr-none">без срока</span><span className="rr-when" /></div>
+  <div className="rr rr-head"><span className="rr-name">{say}</span>{live !== undefined && <span className="rr-live">в проде</span>}<span className="rr-done">сделано</span><span className="rr-now">сейчас</span>{Array.from({ length: near + 1 }, (_, i) => <span key={i} className={kind(i, near)}>{dayName(i, now, near)}</span>)}<span className="rr-none">без срока</span><span className="rr-when">{near === WIDE && "не раньше"}</span></div>
 );
 
 /** Дела одной строкой: сколько их, сколько частей осталось и до какого дня. Часть двух дел считается один раз. */
 export function sumOf(s: Shop) { const ids = (k: "done" | "open") => new Set(s.deeds.flatMap((d) => d[k].map((x) => x.t.id))).size; return { done: ids("done"), left: ids("open"), last: Math.max(0, ...s.deeds.map((d) => d.at ?? 0)), none: s.deeds.filter((d) => d.at === undefined && d.open.length).length }; }
-const sum = (s: Shop) => { if (!s.deeds.length) return undefined; const { left, last } = sumOf(s); return [count(s.deeds.length, "дело", "дела", "дел"), left && `осталось ${count(left, "часть", "части", "частей")}`, last && `до ${dueWord(last, s.now)}`].filter(Boolean).join(" · "); };
+const sum = (s: Shop, whole: boolean) => { if (!s.deeds.length) return undefined; const { left, last, none } = sumOf(s); return [count(s.deeds.length, "дело", "дела", "дел"), whole && left && `осталось ${count(left, "часть", "части", "частей")}`, whole && last && `не раньше ${dueWord(last, s.now)}`, !whole && none && `без срока ${none}`].filter(Boolean).join(" · "); };
 
 export function Road({ s, home, deedsOnly, say }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean; /** сказать в углу, сколько осталось: над сеткой этого нет */ say?: boolean }) {
   const near = useNear(), boards = deedsOnly ? [] : s.boards.filter((b) => b.open.length || b.done.length), most = Math.max(1, ...s.boards.map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
   const heads = [...s.deeds, ...boards].map((l) => nameParts(l.title)[0]), twice = new Set(heads.filter((h, i) => heads.indexOf(h) !== i));
   return (
     <div className={`road${s.live === undefined ? "" : " has-live"}`} aria-label="Роадмап">
-      <DayHead now={s.now} near={near} live={s.live} say={say ? sum(s) : undefined} />
+      <DayHead now={s.now} near={near} live={s.live} say={sum(s, !!say)} />
       {([["", s.deeds], ["Доски", boards]] as const).map(([word, list]) => list.length > 0 && <Fragment key={word}>{word && s.deeds.length > 0 && <div className="rr-sep">{word} <small>сделано за сутки</small></div>}{list.map((l) => <Row key={l.id} l={l} now={s.now} live={s.live} near={near} most={most} home={home} whole={twice.has(nameParts(l.title)[0])} />)}</Fragment>)}
     </div>
   );

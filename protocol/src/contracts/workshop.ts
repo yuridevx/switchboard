@@ -190,6 +190,8 @@ export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
   asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
+  /** вопрос человеку — его суть: что решить и что будет без ответа */
+  gist: z.string().optional(),
   /** закрытый — чем кончилось: факт «сделано» или почему снят */
   fact: z.string().optional(),
   /** номера кусков дела: тикеты из его ссылок. Сами куски — строками рядом: открытые — на досках, закрытые — в done */

@@ -60,11 +60,12 @@ export function shopOf(boards: WsBoard[], sessions: Record<string, SessionRow>, 
   const heavy = (a: Item, b: Item) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || (a.since ?? Infinity) - (b.since ?? Infinity) || a.t.since - b.t.since, asks = open.filter((x) => x.fate === "you").sort(heavy);
   // чей срок ближе, выше; без срока — ниже; всё сделано, осталось закрыть — последними
   deeds.sort((a, b) => Number(over(a)) - Number(over(b)) || (a.at ?? Infinity) - (b.at ?? Infinity) || a.open.length - b.open.length || a.deed!.t.since - b.deed!.t.since);
-  /** Причины простоя среди этих тикетов: за чем стоит больше — выше. Корень с одним ждущим — причина, только когда крупнее нет. */
-  const causesOf = (l: Item[]): Cause[] => {
+  /** Причины простоя среди этих тикетов: за чем стоит больше — выше. Корень с одним ждущим — причина, только когда крупнее нет. Сколько ждёт за корнем
+   *  во всём проекте, говорит служба: тикет бывает за двумя корнями сразу, а назван у него один. */
+  const causesOf = (l: Item[], whole?: boolean): Cause[] => {
     const by = new Map<Item, number>(), stuck = l.filter((x) => x.fate === "stuck"), mine = l.filter((x) => x.yours), lone = stuck.filter((x) => (x.t.behind ?? 0) < 2), free = lone.filter((x) => !x.t.holder), silent = lone.filter((x) => x.t.holder);
     for (const x of l) if (x.root && x.root.fate !== "you" && x.root.t.state !== "closed") by.set(x.root, (by.get(x.root) ?? 0) + 1);
-    const roots = [...by], big = roots.filter(([, n]) => n > 1);
+    const roots = [...by].map(([x, n]) => [x, whole ? Math.max(n, x.t.behind ?? 0) : n] as const), big = roots.filter(([, n]) => n > 1);
     return [
       ...(mine.length ? [{ key: "you", n: mine.length, title: "Ваш ответ", hot: true, since: oldest(asks) }] : []),
       ...(big.length ? big : roots).map(([x, n]) => ({ key: x.t.id, n, title: x.t.title, at: x.at, since: x.since, who: x.t.holder, x, hot: x.fate === "stuck" })),
@@ -73,7 +74,7 @@ export function shopOf(boards: WsBoard[], sessions: Record<string, SessionRow>, 
     ].sort((a, b) => b.n - a.n || Number(b.hot) - Number(a.hot));
   };
   const all: Shop = {
-    now, live, items, open, deeds, boards: boardLines, you: asks, stuck: open.filter((x) => x.fate === "stuck"), causes: causesOf(open),
+    now, live, items, open, deeds, boards: boardLines, you: asks, stuck: open.filter((x) => x.fate === "stuck"), causes: causesOf(open, true),
     of: (board) => { const l = open.filter((x) => x.t.board === board); return { ...all, items: new Map([...items].filter(([, x]) => x.t.board === board)), open: l, deeds: deeds.filter((d) => d.deed!.t.board === board), boards: boardLines.filter((x) => x.id === board), you: l.filter((x) => x.fate === "you"), stuck: l.filter((x) => x.fate === "stuck"), causes: causesOf(l) }; },
   };
   return all;

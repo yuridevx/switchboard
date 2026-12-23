@@ -2,10 +2,10 @@
 import { type BookNumber, goalUnit, type PanelRow, type SessionRow, type WorkshopDef } from "@sb/protocol";
 import { Link } from "react-router";
 import { ST_WORD, type St, StateMark, stIn } from "../../lib/state.tsx";
-import { count, plural } from "../../lib/time.ts";
+import { plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
-import type { Cause, Shop } from "./model.ts";
+import type { Cause, Item, Shop } from "./model.ts";
 import { sumOf } from "./Road.tsx";
 import { DAY, dueWord, long, midnight, nameOf, nameParts, whyOf } from "./words.ts";
 
@@ -25,20 +25,24 @@ export const boardOf = (h: Hand, s: Shop, def: WorkshopDef): string | undefined 
   const own = h.w.tickets.map((t) => s.items.get(t.id)).find((x) => x?.fate === "work") ?? s.items.get(h.w.tickets[0]?.id ?? ""), board = own?.t.board ?? (h.w.role ? def.roles[h.w.role]?.boards.find((b) => def.boards[b]?.owner === h.w.role) ?? def.roles[h.w.role]?.boards[0] : undefined);
   return board && def.boards[board] ? board : undefined;
 };
-const lineOf = (h: Hand, s: Shop, def: WorkshopDef) => { const b = boardOf(h, s, def); return b ? def.boards[b]!.title : "вне досок"; };
+/** Над чем работают сейчас: дело с кусками в работе — одной строкой, тикет вне дел — своей. Больше рук и больше ждущих — выше. */
+function doing(s: Shop): Array<{ to: Item; title: string; list: Item[] }> {
+  const by = new Map<Item, Item[]>();
+  for (const x of s.open) if (x.fate === "work") { const d = s.deeds.find((d) => d.open.includes(x))?.deed ?? x; by.set(d, [...(by.get(d) ?? []), x]); }
+  const weight = ([d, l]: [Item, Item[]]) => l.length * 10 + Math.max(d.t.behind ?? 0, ...l.map((x) => x.t.behind ?? 0));
+  return [...by].sort((a, b) => weight(b) - weight(a) || b[0].t.moved - a[0].t.moved).map(([to, list]) => ({ to, title: nameParts(to.t.title)[0], list }));
+}
 const Marks = ({ list, cap = 99 }: { list: Hand[]; cap?: number }) => <>{list.length > cap && <small>+{list.length - cap}</small>}{list.slice(0, cap).map(({ s, st }) => <Link key={s.callsign} to={`/work/${s.callsign}`} data-session={s.callsign} aria-label={`${s.callsign}: ${ST_WORD[st]}`}><StateMark st={st} /></Link>)}</>;
 
-/** Кто в деле — по доскам: где сейчас руки. Никто не в деле — все работники одной россыпью: видно, свободны они, стоят или без связи. */
-export function Crew({ hands, to, s, def }: { hands: Hand[]; to: string; s: Shop; def: WorkshopDef }) {
-  const busy = hands.filter((h) => h.st !== "back" && h.live), rest = new Map<string, number>(), lines = new Map<string, Hand[]>();
+/** Сколько в деле и над чем. Никто не в деле — все работники одной россыпью: видно, свободны они, стоят или без связи. */
+export function Crew({ hands, to, s, home }: { hands: Hand[]; to: string; s: Shop; home: string }) {
+  const busy = hands.filter((h) => h.st !== "back" && h.live), rest = new Map<string, number>(), now = doing(s);
   for (const h of hands) if (!busy.includes(h)) { const g = groupWord(h.st); rest.set(g, (rest.get(g) ?? 0) + 1); }
-  for (const h of busy) { const l = lineOf(h, s, def); lines.set(l, [...(lines.get(l) ?? []), h]); }
-  const by = [...lines].sort((a, b) => Number(a[0] === "вне досок") - Number(b[0] === "вне досок") || b[1].length - a[1].length), top = by.length > 3 ? [...by.slice(0, 2), [by.slice(2).map(([l]) => l).join(", "), by.slice(2).flatMap(([, l]) => l)] as [string, Hand[]]] : by;
   return (
     <section className="ps" aria-label="Сессии">
       <h2><Link to={to}><b>{busy.length}</b> {plural(busy.length, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
-      {busy.length ? <div className="ps-lines">{top.map(([l, list]) => <div key={l}><span className="ps-marks"><Marks list={list} cap={6} /></span><span className="clamp1" title={l}>{l}</span></div>)}</div> : <div className={`ps-crew${hands.length > 34 ? " many" : ""}`}><Marks list={hands} /></div>}
-      <p>{[...rest].map(([g, n]) => `${g} ${n}`).join(" · ")}</p>
+      {busy.length ? <div className="ps-lines">{now.slice(0, 3).map(({ to: d, title, list }) => <Link key={d.t.id} to={ticketPath(d.t.id)} data-ticket={d.t.id}><span className="ps-marks">{list.slice(0, 4).map((x) => <i key={x.t.id} className="tmk work" />)}</span><span className="clamp1">{title}</span></Link>)}</div> : <div className={`ps-crew${hands.length > 34 ? " many" : ""}`}><Marks list={hands} /></div>}
+      <p>{busy.length > 0 && now.length > 3 && <><Link to={`${home}/boards?p=work`}>и ещё {now.length - 3}</Link> · </>}{[...rest].map(([g, n]) => `${g} ${n}`).join(" · ")}</p>
     </section>
   );
 }
@@ -73,12 +77,12 @@ export function Speed({ s }: { s: Shop }) {
   const top = Math.max(1, ...bins.map((b) => Math.max(b[0], b[1]))), zero = midnight(s.now), x0 = (t: number) => (N - (end - t) / HOUR) * W;
   return (
     <section className="ps" aria-label="Скорость">
-      <h2><b>{day}</b> {day ? "сделано за сутки" : "за сутки"} <span>{day || was ? `было ${was}` : last ? `последнее — ${long(last, s.now)} назад` : ""}</span></h2>
+      <h2><b>{day}</b> {day ? "сделано за сутки" : "за сутки"}</h2>
       <svg className="ps-chart" viewBox={`0 0 ${N * W} 46`} preserveAspectRatio="none" role="img" aria-label={`За сутки сделано ${day}, пришло ${came}`}>
         {[zero, zero - DAY].map((t) => <line key={t} x1={x0(t)} x2={x0(t)} y1={0} y2={46} />)}
         {bins.map(([d, n], i) => <g key={i}>{d > 0 && <rect x={i * W + 0.7} y={30 - (d / top) * 29} width={W - 1.4} height={(d / top) * 29} className="b-done" />}{n > 0 && <rect x={i * W + 0.7} y={31.5} width={W - 1.4} height={(n / top) * 14} className="b-came" />}</g>)}
       </svg>
-      <p>{came > day * 1.15 && came - day > 4 ? `пришло ${came} — очередь растёт` : `пришло ${came}`}</p>
+      <p>{day || was ? `было ${was} · ` : last ? `последнее ${long(last, s.now)} назад · ` : ""}пришло {came}{came > day * 1.15 && came - day > 4 && " ↑"}</p>
     </section>
   );
 }
@@ -115,7 +119,7 @@ export function Goals({ list, home }: { list: BookNumber[]; home: string }) {
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ n, s, list, home }: { n?: BookNumber; s: Shop; list: BookNumber[]; home: string }) {
   const bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>;
-  const { done, left, last, none } = sumOf(s);
+  const { done, left, last } = sumOf(s);
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
@@ -127,9 +131,9 @@ export function Main({ n, s, list, home }: { n?: BookNumber; s: Shop; list: Book
   if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
-      <h2><b>{left}</b> {plural(left, "часть", "части", "частей")} осталось <span>из {done + left}</span></h2>
+      <h2><b>{left}</b> {plural(left, "часть", "части", "частей")} осталось</h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
-      <p>{[count(s.deeds.length, "дело", "дела", "дел"), last && `до ${dueWord(last, s.now)}`, none && `без срока ${none}`].filter(Boolean).join(" · ")}</p>
+      <p>из {done + left}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</p>
       {off}
     </section>
   );
@@ -143,7 +147,7 @@ function Why({ c, s, most, to, first }: { c: Cause; s: Shop; most: number; to: s
       <span className="why-n"><i style={{ width: `${Math.max(16, (c.n / most) * 100)}%` }}>{c.n}</i></span>
       <span className="clamp1">{x ? nameParts(c.title)[0] : c.title}</span>
       <span className="why-when">{when || nameOf(c.who)}</span>
-      {first && x && <small className="clamp1">{[nameOf(c.who), x.fate === "stuck" && !c.who ? "никто не берёт" : x.t.term?.or.split(/[:;]/)[0] ?? (x.fate === "work" ? "в работе" : whyOf(x, s.now))].filter(Boolean).join(" — ")}</small>}
+      {first && x && <small className="clamp1">за ней {plural(c.n, "ждёт", "ждут", "ждут")} {c.n} · {[c.who && `ведёт ${nameOf(c.who)}`, x.fate === "stuck" && !c.who ? "никто не берёт" : x.t.term?.or.split(/[:;]/)[0] ?? (x.fate === "work" ? "в работе" : whyOf(x, s.now))].filter(Boolean).join(": ")}</small>}
     </Link>
   );
 }

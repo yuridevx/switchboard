@@ -27,13 +27,13 @@ export function whyOf(x: Item, now: number): string {
     case "stuck": return `${who ? `${who} молчит` : "никто не берёт"} ${long(x.since!, now)}`;
     case "work": return who;
     case "free": return `никто не взял ${long(x.t.since, now)}`;
-    case "wait": return x.t.term ? x.t.term.or : x.root ? `за «${x.root.t.title}»` : checkWord(x.t.waits?.[0]) || "ждёт";
+    case "wait": { if (x.t.term) return x.t.term.or; if (x.root) return `за «${x.root.t.title}»`; const w = x.t.waits?.[0] ?? "", said = checkWord(w); return said ? (w.startsWith("check:") ? `мера: ${said}` : said) : "ждёт"; }
     default: return "";
   }
 }
 /** Имя дела — до двоеточия, пояснение — после: имя видно целиком, пояснение сжимается. */
 export function nameParts(title: string): [string, string] {
-  const quoted = /^Дизайн «([^»]{3,40})»:? ?(.*)$/.exec(title);
+  const quoted = /^Дизайн «([^»]{3,64})»:? ?(.*)$/.exec(title);
   if (quoted) return [quoted[1]!, quoted[2]!];
   const i = title.search(/: | — /);
   return i > 7 && i < 44 ? [title.slice(0, i), title.slice(i + (title[i] === ":" ? 2 : 3))] : [title, ""];

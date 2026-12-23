@@ -5,7 +5,7 @@ import { Fragment } from "react";
 import { Link } from "react-router";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
 import { StateMark } from "../../lib/state.tsx";
-import { ago, day, duration, hhmm } from "../../lib/time.ts";
+import { ago, count, day, duration, hhmm } from "../../lib/time.ts";
 import type { Hand } from "./Pulse.tsx";
 import type { Shop } from "./model.ts";
 
@@ -24,7 +24,7 @@ export function Setup({ a, s, hands, connections, now }: { a?: OutputOf<typeof w
   const roles = Object.entries(def.roles).sort(([x], [y]) => Number(Object.values(def.boards).some((b) => b.owner === y)) - Number(Object.values(def.boards).some((b) => b.owner === x)));
   return (
     <div className="su">
-      <div className="su-row su-head"><span>что будит</span><span>роль</span><span>доски</span></div>
+      <div className="su-row su-head"><span>что будит</span><span>{count(roles.length, "роль", "роли", "ролей")}</span><span>доски</span></div>
       {roles.map(([name, r]) => {
         const owns = r.boards.filter((b) => def.boards[b]?.owner === name), more = r.boards.filter((b) => !owns.includes(b)), crew = hands.filter((h) => h.w.role === name);
         return (

@@ -68,7 +68,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
             <>
               {s.you.length > 0 && <You list={s.you} now={s.now} home={home} project={project} />}
               <Look project={project} now={s.now} />
-              <div className="pulse"><Crew hands={hands} to={`${home}/people`} s={s} def={def} /><Speed s={s} /><Main n={onBook.data?.numbers.find((x) => x.main)} list={onBook.data?.numbers ?? []} home={home} s={s} /><Holds s={s} home={home} live={hands.some((h) => h.live)} /></div>
+              <div className="pulse"><Crew hands={hands} to={`${home}/people`} s={s} home={home} /><Speed s={s} /><Main n={onBook.data?.numbers.find((x) => x.main)} list={onBook.data?.numbers ?? []} home={home} s={s} /><Holds s={s} home={home} live={hands.some((h) => h.live)} /></div>
               <Road s={s} home={home} say={onBook.data?.numbers.some((x) => x.main)} />
             </>
           ))}
