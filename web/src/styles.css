@@ -201,6 +201,9 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .panes.solo .pane.list > .pane-head > *, .panes.solo .pane.list > .scroll:not(.board) > * { max-width: 880px; }
 .panes.solo .pane.list > .scroll:not(.board) > * { margin-inline: auto; }
 .panes.solo .pane.list > .pane-head { padding-inline: max(14px, calc((100% - 880px) / 2)); }
+/* доска занимает всю ширину — и шапка её */
+.panes.solo .pane.list:has(> .board) > .pane-head { padding-inline: 14px; }
+.panes.solo .pane.list:has(> .board) > .pane-head > * { max-width: none; }
 
 /* закрепление — по наведению; закреплённая помечена всегда */
 .rowwrap { position: relative; }
@@ -239,7 +242,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .table-wrap { overflow-x: visible; }
   .md pre, .tool-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .md table { font-size: 12.5px; display: table; width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
-  .stats { gap: 6px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .stat { padding: 7px 8px; }
   .stat b { font-size: 15px; }
   .stat span { font-size: 10.5px; line-height: 1.25; }

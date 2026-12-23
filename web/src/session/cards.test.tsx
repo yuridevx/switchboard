@@ -112,6 +112,10 @@ describe("раскрытие", () => {
     cleanup();
     feed([tool({ id: "b", name: "Bash", kind: "command", input: { command: "rm x" } })], { waiting: "b" });
     expect(screen.getByText("ждёт разрешения")).toBeTruthy();
+    cleanup();
+    feed([tool({ id: "q", name: "AskUserQuestion", kind: "ask", input: { questions: [{ question: "Какой цвет?", options: [] }] } })], { waiting: "q" });
+    expect(screen.queryByText("ждёт разрешения")).toBeNull();
+    expect(screen.getAllByText("ждёт ответа").length).toBeGreaterThan(0);
   });
 });
 

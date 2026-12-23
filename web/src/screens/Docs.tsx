@@ -39,7 +39,7 @@ export function Docs() {
   const you = useFleet((f) => f.you);
   const have = useMemo(() => (people.data?.projects ?? []).filter((x) => you?.admin || (!!you && x.members.includes(you.person))), [people.data, you]);
   const [last, setLast] = useLocal("docs.project", "");
-  const pick = project ?? (have.find((x) => x.id === last) ?? have[0])?.id;
+  const pick = project ?? (have.find((x) => x.id === last) ?? have.find((x) => x.repo) ?? have[0])?.id;
   useEffect(() => {
     if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
     if (project && project !== last) setLast(project);

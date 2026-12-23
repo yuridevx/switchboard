@@ -1057,7 +1057,7 @@ export function createMock(o: MockOptions = {}) {
     "analytics.state": () => (analyticsDown ? { on: true, ok: false, error: "ClickHouse не ответил за 10 с", machines: [] } : { on: true, ok: true, ms: 180, machines: [{ machine: "server", rows: 18_420, last: now() - 4 * 60_000 }, { machine: "laptop", rows: 9_310, last: now() - 3 * HOUR }, { machine: "anya-pc", rows: 0 }] }),
     "analytics.query": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
-      const days = Math.max(1, Math.round((Date.parse(f.until) - Date.parse(f.since)) / DAY) + 1);
+      const days = Math.max(1, Math.round((Date.parse(f.until) - Date.parse(f.since)) / DAY));
       const mk = (key: string, w: number, i: number) => ({ key, calls: Math.round(w * (120 + i * 17)), input: Math.round(w * 2.1e6), output: Math.round(w * 4.2e5), cacheRead: Math.round(w * 2.6e7), cacheWrite: Math.round(w * 3.1e6), cost: Math.round(w * 38.4 * 100) / 100 });
       const KEYS: Record<string, Array<[string, number]>> = {
         model: [["claude-fable-5-2", 4.2], ["claude-sonnet-5-5", 1.6], ["claude-opus-5-5", 0.9], ["glm-abliterated", 0.3]],
@@ -1067,15 +1067,7 @@ export function createMock(o: MockOptions = {}) {
         project: [["infra", 3.0], ["site", 2.8], ["research", 1.2]],
       };
       if (f.by === "day") {
-        return { rows: Array.from({ length: days }, (_, i) => {
-          const r = mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i);
-          const cut = f.split ? KEYS[f.split as string] : undefined;
-          if (!cut) return r;
-          const sum = cut.reduce((a, [, w]) => a + w, 0);
-          // доли слоёв немного гуляют по дням
-          const raw = cut.map(([k, w], j) => [k, w * (0.7 + ((i * 5 + j * 3) % 7) / 10)] as const), rawSum = raw.reduce((a, [, w]) => a + w, 0);
-          return { ...r, parts: Object.fromEntries(raw.map(([k, w]) => [k, Math.round((r.cost * w * sum) / (rawSum * sum) * 100) / 100])) };
-        }) };
+        return { rows: Array.from({ length: days }, (_, i) => mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i)) };
       }
       return { rows: KEYS[f.by].map(([k, w], i) => mk(k, (w * days) / 7, i)) };
     },

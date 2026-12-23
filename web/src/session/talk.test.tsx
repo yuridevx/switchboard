@@ -316,6 +316,26 @@ describe("страница раньше", () => {
     vi.unstubAllGlobals();
   });
 
+  // чьё: проход дев-флота 23 дек., телефон — отправили сообщение, поле ввода сжалось, и лента осталась выше: своего сообщения не видно
+  it("отправил сообщение — лента встаёт у низа, где бы ни стояла", async () => {
+    await grow(20);
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 2000 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((v) => void (top = Math.min(v, 1700)));
+    talkAt(C);
+    await screen.findByText("весть 20");
+    top = 900;
+    fireEvent.scroll(document.querySelector(".feed")!);
+    expect(await screen.findByText("К последнему")).toBeTruthy();
+    const box = screen.getByLabelText("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "Моё" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(top).toBe(1700));
+    expect(screen.queryByText("К последнему")).toBeNull();
+  });
+
   // чьё: находка снимков 22 дек. — вопрос уместился без прокрутки, потом под лентой выросла панель идущих работ, и кнопки ушли за край
   it("лента открылась на вопросе, а окно стало ниже — конец вопроса с кнопками остаётся виден", async () => {
     const watched: Array<{ on: Element[]; changed(): void }> = [];

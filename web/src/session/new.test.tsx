@@ -1,9 +1,10 @@
 // Новая сессия: форма одного уровня, папка.
-import { sessionOpen } from "@sb/protocol";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { prefsGet, sessionOpen } from "@sb/protocol";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { NewForm, tabInto } from "../shell/NewSession.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -40,6 +41,27 @@ describe("форма", () => {
     await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
     fireEvent.keyDown(task, { key: "Enter" });
     expect(waits).toHaveLength(2);
+  });
+});
+
+// чьё: проход дев-флота 23 дек. — пока форму заполняли, чужой ход сменил в ней модель с Claude на GPT; первыми стояли места машин, которых нет
+describe("форма: чужие ходы и ушедшие машины", () => {
+  beforeEach(() => fleetUp());
+  afterEach(() => (fleetDown(), vi.restoreAllMocks()));
+  it("другая сессия машины сделала ход — модель в форме та же, что при открытии", async () => {
+    page(<NewForm />, "/new?machine=laptop");
+    const model = await waitFor(() => { const el = screen.getByText("Модель").parentElement!; expect(el.textContent).toMatch(/^Модель.*\d/); return el; });
+    const was = model.textContent, last = Date.now() + 60_000;
+    act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, "docs@laptop": { ...f.sessions["docs@laptop"], last, spec: { ...f.sessions["docs@laptop"].spec, key: "claude", model: "claude-haiku-5-5" } } } })));
+    expect(model.textContent).toBe(was);
+  });
+
+  it("среди недавних мест нет машин, которых нет во флоте", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), places = [{ machine: "gone", cwd: "/tmp/old" }, { machine: "laptop", cwd: "~/projects/site" }];
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === prefsGet ? Promise.resolve({ values: { places } }) : real(def, input))) as never);
+    page(<NewForm />);
+    await screen.findByText("laptop · ~/projects/site");
+    expect(screen.queryByText(/gone/)).toBeNull();
   });
 });
 

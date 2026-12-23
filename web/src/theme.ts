@@ -9,6 +9,8 @@ const variantColorResolver: VariantColorsResolver = (input) => {
   const base = defaultVariantColorsResolver(input);
   const primary = !input.color || input.color === "ink";
   if (input.variant === "filled" && primary) return { ...base, background: "var(--fill-bg)", hover: "var(--fill-bg-hover)", color: "var(--fill-fg)", border: "none" };
+  // прочие залитые — красные «Убрать», «Откатить»: оттенок один в обеих темах, иначе в тёмной белое слово стоит на бледно-розовом
+  if (input.variant === "filled") return { ...base, background: `var(--mantine-color-${input.color}-9)`, hover: `var(--mantine-color-${input.color}-8)`, color: "var(--mantine-color-white)" };
   return base;
 };
 
@@ -27,6 +29,8 @@ export const theme = createTheme({
     Tooltip: { defaultProps: { openDelay: 400, withArrow: false } },
     Modal: { defaultProps: { centered: true, overlayProps: { backgroundOpacity: 0.35, blur: 2 } } },
     Badge: { defaultProps: { variant: "light", radius: "sm" }, styles: { label: { textTransform: "none", fontWeight: 500 } } },
+    // отмеченный — контуром: у залитого в тёмной теме белое слово стоит на белой плашке
+    Chip: { defaultProps: { variant: "outline" } },
     Tabs: { defaultProps: { keepMounted: false } },
   },
 });
