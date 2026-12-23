@@ -84,8 +84,6 @@ export function make(): Module {
   const compacting = new Set<string>();
   /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
   const running = new Map<string, Map<string, Running>>();
-  /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
-  const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
@@ -219,11 +217,8 @@ export function make(): Module {
    *  пока он не скажет «дальше сама» (отметку снимает сама сессия правкой записи). Сообщения других сессий отметку не трогают. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
-    const id = r.id ?? "";
     const who = personOf(r.from ?? "") ?? undefined;
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
-    const v = voiced.get(cs);
-    if (v?.id === id) v.taken = true;
   }
 
   /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
@@ -287,9 +282,8 @@ export function make(): Module {
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
         merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
-        // сказано голосом — тегом: сессия знает, что ответ слушают; молчание до первого слова ответа уйдёт строкой журнала
+        // сказано голосом — тегом: сессия знает, что ответ слушают
         const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, uuid ?? randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
-        if (voice) voiced.set(to, { id: r.uuid, at: host.clock.now(), cut: priority === "now" });
         s.sync();
         return r;
       },
@@ -393,12 +387,6 @@ export function make(): Module {
           if (l.end) runs.delete(l.id);
           else runs.set(l.id, { ...runs.get(l.id), ...l });
         }
-        // первое слово ответа после сказанного голосом: сколько сессия молчала
-        const v = voiced.get(cs);
-        if (v?.taken && l.t === "delta" && l.part === "text" && !l.under) {
-          voiced.delete(cs);
-          host.log.info("voice.turn", { callsign: cs, cut: v.cut, model: s.spec.model, first_ms: host.clock.now() - v.at });
-        }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
@@ -407,8 +395,7 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
-        if (!isUp(state)) voiced.delete(s.callsign);
+        // процесса нет — идущих работ у него тоже нет
         if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
           running.delete(s.callsign);
           // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
@@ -423,7 +410,6 @@ export function make(): Module {
         doing.delete(cs);
         compacting.delete(cs);
         running.delete(cs);
-        voiced.delete(cs);
         ask.forget(cs);
       },
     },
