@@ -20,6 +20,8 @@ export function ago(t: number, now = Date.now()) {
   if (min < 24 * 60) return `${Math.floor(min / 60)} ч`;
   return day(t);
 }
+/** Когда это было, внутри фразы: «12 мин назад»; дальше суток — датой. */
+export const back = (t: number, now = Date.now()) => ago(t, now).replace(/(мин|ч)$/, "$1 назад");
 /** Сколько длится — коротко и дольше суток: «14 ч», «8 дн». */
 export const lasts = (t: number, now = Date.now()) => { const h = (now - t) / 3_600_000; return h < 1 ? ago(t, now) : h < 48 ? `${Math.floor(h)} ч` : `${Math.floor(h / 24)} дн`; };
 export function duration(time: number) {

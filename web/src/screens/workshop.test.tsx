@@ -3,7 +3,7 @@
 // чьё: дизайн мастерской, закреплён словом владельца 10 дек.; «только показ» — его принцип того же дня.
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -13,13 +13,12 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import { CallError, workshopGet } from "@sb/protocol";
+import { CallError } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
-import { setLocal } from "../lib/local.ts";
 import { FailedBar } from "../shell/FailedBar.tsx";
-import { Workshop } from "./Workshop.tsx";
+import { Workshop } from "./shop/Shop.tsx";
 function open(at: string) {
   reads.clear();
   return render(
@@ -45,35 +44,10 @@ beforeEach(async () => {
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("«Мастерская»", () => {
-  it("раздел показывает «Мастерскую» проекта", async () => {
-    open("/workshop/arena/boards");
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
-    await waitFor(() => expect(ids("problems").length).toBe(8));
-    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Обзор", "false"], ["Доски", "true"], ["Панель", "false"], ["Книга", "false"], ["Устройство", "false"]]);
-  });
-
-  // чьё: слово владельца 15 дек. — пауза мастерской
-  it("переключатель «Пауза» в шапке ставит и снимает паузу мастерской: шапка её показывает после перечитывания", async () => {
-    open("/workshop/arena");
-    const sw = await screen.findByRole<HTMLInputElement>("switch", { name: "Пауза" });
-    expect(sw.checked).toBe(false);
-    expect(document.querySelector(".fhead.paused")).toBeNull();
-    fireEvent.click(sw);
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("switch", { name: "Пауза" }).checked).toBe(true));
-    expect(document.querySelector(".fhead.paused")).toBeTruthy();
-    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toMatchObject({ by: expect.stringContaining("~") });
-    fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
-    await waitFor(() => expect(document.querySelector(".fhead.paused")).toBeNull());
-  });
-
   // чьё: слово владельца — закреплённая секция «Обзор отвечает на вопросы владельца» и его «да» прототипу 12 дек.
-  it("обзор — первая вкладка и открывается по умолчанию: складывается из трёх чтений — досок, панели и книги", async () => {
-    const names: string[] = [], call = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (names.push(def.name), call(def, input, o))) as never);
+  it("обзор — первая вкладка и открывается по умолчанию", async () => {
     open("/workshop/arena");
     await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "deeds", "stands", "main", "walls", "piles"]));
-    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected"), x.getAttribute("href")]).slice(0, 2)).toEqual([["Обзор", "true", "/workshop/arena"], ["Доски", "false", "/workshop/arena/boards"]]);
-    expect([...new Set(names)].filter((n) => /^(board|panel|book|ticket)\./.test(n)).sort()).toEqual(["board.get", "book.get", "panel.get"]);
     expect(controls(document.querySelector(".wover")!)).toBe(0);
     expect(document.querySelector('[data-over="human"] [data-ticket]')!.getAttribute("data-ticket")).toBe("arena-w41");
   });
@@ -116,7 +90,7 @@ describe("«Мастерская»", () => {
   });
 
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
-  it("тикет, который ждёт только срока, открывается на «Обзоре», «Досках» и «Панели»: до какого часа и что будет сделано", async () => {
+  it("тикет, который ждёт только срока, открывается на «Обзоре» и «Досках»: до какого часа и что будет сделано", async () => {
     const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date(2026, 11, 10, 14, 30).getTime(), or: "снять замер суток" };
     const late = <T extends { id: string }>(t: T): T => (t.id === "arena-w57" || t.id === "arena-w61" ? { ...t, term } : t);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
@@ -131,9 +105,6 @@ describe("«Мастерская»", () => {
     cleanup();
     open("/workshop/arena/boards");
     await waitFor(() => expect(document.querySelector('[data-ticket="arena-w61"] [data-waits]')!.textContent).toContain(words));
-    cleanup();
-    open("/workshop/arena/panel");
-    await waitFor(() => expect(document.querySelector('[data-worker="coder-2@server"]')!.textContent).toContain(words));
   });
 
   // чьё: дизайн ожиданий, принят 22 дек.: у ждущего назван корень, вопрос человеку никого не держит — видно, что уже делают и до какого часа можно возразить
@@ -149,7 +120,7 @@ describe("«Мастерская»", () => {
   });
 
   // чьё: дизайн поручения, слово владельца 22 дек.; стык дизайнов того же дня — поручение на доске человека остаётся делом держателя
-  it("поручение: доска и панель говорят, кто поручил и у кого оно; вернулось — «принимает»; число передач — когда их больше двух", async () => {
+  it("поручение: доска говорит, кто поручил и у кого оно; вернулось — «принимает»; число передач — когда их больше двух", async () => {
     open("/workshop/arena/boards");
     const tile = async (id: string) => waitFor(() => { const el = document.querySelector(`[data-ticket="arena-${id}"]`); expect(el).toBeTruthy(); return el!; });
     const says = (el: Element) => [el.querySelector("[data-holder]")!.textContent, el.querySelector("[data-passes]")?.textContent];
@@ -157,10 +128,6 @@ describe("«Мастерская»", () => {
     expect(says(await tile("w66"))).toEqual(["принимает crowd-owner", undefined]);
     // обычный тикет — как был
     expect(says(await tile("w57"))).toEqual(["coder-2", undefined]);
-    cleanup();
-    open("/workshop/arena/panel");
-    const asked = async (who: string) => waitFor(() => { const el = document.querySelector(`[data-worker="${who}@server"]`); expect(el).toBeTruthy(); return [...el!.querySelectorAll("[data-asker]")].map((x) => x.textContent); });
-    expect([await asked("coder-2"), await asked("crowd-owner")]).toEqual([["от move-owner"], ["принимает"]]);
   });
 
   it("поручение на доске человека — дело держателя: в «Ждёт вас» его нет, на доске оно «в работе»", async () => {
@@ -188,35 +155,6 @@ describe("«Мастерская»", () => {
     open("/workshop/arena");
     await waitFor(() => expect(document.querySelector('[data-over="walls"]')).toBeTruthy());
     expect(document.querySelector('[data-over="main"]')).toBeNull();
-  });
-
-  // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git
-  it("раздел без проекта в адресе открывает последний открытый проект, без него — первый, у которого названа папка в git", async () => {
-    // последний открытый проект помнит устройство: соседние проверки его уже назвали
-    setLocal("workshop.project", "");
-    open("/workshop");
-    expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Бот");
-    cleanup();
-    setLocal("workshop.project", "arena");
-    open("/workshop");
-    expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Арена");
-  });
-
-  // чьё: приёмка дизайна 10 дек. — проект без своего определения — обычное состояние, а не сбой загрузки; доска «Задачи» — договор поручения, правило 12
-  it("своего определения нет — доска «Задачи», панель и книга пусты, «Устройство» говорит это строкой: ни блока сбоя, ни полосы отказов", async () => {
-    const calm = async () => { await waitFor(() => expect(reads.isFetching()).toBe(0)); expect([document.querySelector(".hole"), ...screen.queryAllByRole("alert")]).toEqual([null]); };
-    const page = open("/workshop/sb/boards");
-    await waitFor(() => expect(document.querySelector('[data-board="human"]')?.textContent).toContain("Задачи"));
-    await calm();
-    expect(document.querySelector("[data-no-def]")).toBeNull();
-    page.unmount();
-    for (const [tab, said] of [["", null], ["panel", null], ["book", null], ["setup", "Определение мастерской ещё не применено"]] as const) {
-      const page = open(`/workshop/sb/${tab}`);
-      expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
-      await calm();
-      expect(document.querySelector("[data-no-def]")?.textContent ?? null).toBe(said);
-      page.unmount();
-    }
   });
   /** Доски «Арены» с правкой строк: edit — новое у тикета, more — ещё тикеты доски. */
   const boarded = (edit: (t: any) => object, more: Record<string, object[]> = {}) => {
@@ -332,145 +270,4 @@ describe("«Мастерская»", () => {
   });
 
   /** Строка работника панели — по позывному или, у роли без сессии, по имени роли. */
-  // строка панели и название роли приходят двумя чтениями: с названием роли (title) строку ждут, пока оно не встанет
-  const worker = async (who: string, title?: string) => waitFor(() => { const el = document.querySelector(`.wlist [data-worker="${who}"]`); expect(el).toBeTruthy(); if (title) expect(el!.querySelector(".wwho b")!.textContent).toBe(title); return el!; });
-
-  it("панель: работник с тикетами показывает их номера ссылками на страницу тикета, позывной — ссылкой в разговор", async () => {
-    open("/workshop/arena/panel");
-    const row = await worker("move-owner@server", "Хозяин движения");
-    expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w52", "/workshop/arena/t/arena-w52"]]);
-    expect(row.querySelector("[data-waits]")!.textContent).toBe("ждёт: example/arena#612");
-    // строка ожидания одна и обрезается: целиком она — в подсказке
-    expect(row.querySelector("[data-waits]")!.getAttribute("title")).toBe("ждёт: example/arena#612");
-    expect(row.querySelector("a[data-holder]")!.getAttribute("href")).toBe("/work/move-owner@server");
-    expect(row.querySelector(".wwho b")!.textContent).toBe("Хозяин движения");
-    expect(row.querySelector("[data-now]")!.textContent).toBe("жду проверок запроса #612 по двери арены · 46 мин");
-    // строка на работника, а не на роль: у кодеров две сессии — две строки
-    expect([...document.querySelectorAll(".wlist [data-worker]")].map((x) => x.getAttribute("data-worker"))).toEqual(["move-owner@server", "crowd-owner@server", "coder@server", "coder-2@server", "build"]);
-    expect(controls(document.querySelector(".wlist")!)).toBe(0);
-  });
-
-  it("панель: роль без сессии стоит строкой «сессии нет»", async () => {
-    open("/workshop/arena/panel");
-    const row = await worker("build", "Сборка");
-    expect(row.querySelector(".wwho b")!.textContent).toBe("Сборка");
-    expect(row.querySelector("[data-none]")!.textContent).toBe("сессии нет");
-    expect(row.querySelectorAll("a")).toHaveLength(0);
-    expect(row.querySelector("[data-now]")!.textContent).toBe("");
-  });
-
-  // чьё: слово владельца 3 дек. «данные флота меняются — без слепков»: панель читает нынешнюю строку сессии, своей копии позывных у страницы нет
-  it("панель: сессию переименовали — следующее чтение показывает нынешний позывной", async () => {
-    const call = apiModule.api.call.bind(apiModule.api);
-    let name = "coder-2";
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
-      const r: any = await call(def, input, o);
-      return def.name === "panel.get" ? { ...r, workers: r.workers.map((w: any) => (w.callsign === "coder-2@server" ? { ...w, callsign: `${name}@server` } : w)) } : r;
-    }) as never);
-    open("/workshop/arena/panel");
-    await worker("coder-2@server");
-    name = "door-coder";
-    void reads.invalidateQueries();
-    const row = await worker("door-coder@server");
-    expect(row.querySelector("a[data-holder]")!.textContent).toBe("door-coder");
-    expect(document.querySelector('.wlist [data-worker="coder-2@server"]')).toBeNull();
-  });
-
-  /** Строка числа книги — по его имени. */
-  const number = async (name: string) => waitFor(() => { const el = document.querySelector(`.wlist [data-number="${name}"]`); expect(el).toBeTruthy(); return el!; });
-  /** Ответ книги с правкой: тест меняет одно поле ответа служб, остальное — мок. */
-  const book = (change: (r: any) => any) => {
-    const call = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { const r = await call(def, input, o); return def.name === "book.get" ? change(r) : r; }) as never);
-  };
-
-  it("книга: число вне цели показывает открытый тикет ссылкой на его страницу; знак, а не один цвет, различает «в цели» и «вне цели»", async () => {
-    open("/workshop/arena/book");
-    const row = await number("crowd-deaths");
-    // книга и определение мастерской приходят двумя ответами: имена ролей встают с определением — его сигнал в строке числа — «будит»
-    await waitFor(() => expect(row.querySelector("[data-wakes]")).toBeTruthy());
-    expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w60", "/workshop/arena/t/arena-w60"]]);
-    expect(row.querySelector("[data-value]")!.textContent).toBe("✕ 8,6 · цель ≤ 7,7");
-    expect(row.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("вне цели");
-    expect(row.querySelector(".wwho")!.textContent).toBe("Смертей в час, худшая зонаХозяин боя с толпой · game");
-    expect([...row.querySelectorAll("[data-wakes]")].map((x) => x.textContent)).toEqual(["будит: Хозяин боя с толпой"]);
-    const ok = await number("crowd-attack");
-    expect(ok.querySelector("[data-value]")!.textContent).toBe("✓ 71 % · цель ≥ 60 %");
-    expect(ok.querySelectorAll("a")).toHaveLength(0);
-    // мера-команда названа словом, а не подключением
-    expect((await number("windows-play")).querySelector(".wwho .fnote")!.textContent).toBe("Сборка · команда");
-    // главное число проекта — первой строкой, хоть оно и в цели; дальше вне цели — сверху, в цели — снизу
-    const rows = [...document.querySelectorAll(".wlist [data-number]")];
-    expect([rows[0].getAttribute("data-number"), rows[0].hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
-    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "true", "late", "false", "false", "false", "false", "false"]);
-  });
-
-  it("книга: число без свежего снимка — «мера не ответила» с прошлым значением и его возрастом; старое число свежим не показано", async () => {
-    open("/workshop/arena/book");
-    const row = await number("route-xp");
-    expect(row.querySelector("[data-value]")!.textContent).toBe("мера не ответила · было 70 % · цель ≥ 90 %");
-    expect(row.querySelector("[data-out]")).toBeNull();
-    expect(row.querySelector(".fwhen")!.textContent).toBe("3 ч");
-    expect(row.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("мера не ответила");
-    cleanup();
-    // книга молчит о сбое, но снимок старше двух тактов расписания — проход не шёл: значение тоже прошлое
-    book((r) => ({ ...r, numbers: r.numbers.map((n: any) => (n.name === "crowd-attack" ? { ...n, at: r.now - 61 * 60_000 } : n.name === "idle-share" ? { name: n.name, title: n.title, owner: n.owner, goal: n.goal, every: n.every } : n)) }));
-    open("/workshop/arena/book");
-    expect((await number("crowd-attack")).querySelector("[data-value]")!.textContent).toBe("мера не ответила · было 71 % · цель ≥ 60 %");
-    // числа ещё не мерили — снимка нет, и «было» показать нечего
-    expect((await number("idle-share")).querySelector("[data-value]")!.textContent).toBe("снимка ещё нет · цель ≤ 10 %");
-  });
-
-  it("устройство: подключение, которое не отвечает, названо словами; книга этого не сказала — строка без этой части; пароля и ключа нет", async () => {
-    open("/workshop/arena/setup");
-    const base = async (name: string) => waitFor(() => { const el = document.querySelector(`.wsetup [data-base="${name}"]`); expect(el).toBeTruthy(); return el!; });
-    const quiet = await base("stats");
-    expect(quiet.querySelector("[data-silent]")!.textContent).toBe("не отвечает · 10 мин");
-    expect(quiet.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("не отвечает");
-    expect(quiet.querySelector("[data-answered]")!.textContent).toBe("отвечала: 3 ч");
-    const game = await base("game");
-    expect(game.querySelector("[data-silent]")).toBeNull();
-    expect(game.textContent).toBe("gameclickhouse · https://game.ch.example:8443falcon_rчисел: 5отвечала: 12 мин");
-    expect((await base("fleet")).querySelector("[data-uses]")!.textContent).toBe("чисел: 2");
-    expect(document.querySelector(".wsetup")!.textContent).not.toMatch(/arena-game|arena-fleet|arena-stats|парол|ключ/i);
-    cleanup();
-    book((r) => ({ ...r, connections: r.connections.map(({ at: _a, silent: _s, ...c }: any) => c) }));
-    open("/workshop/arena/setup");
-    const bare = await base("stats");
-    expect(bare.textContent).toBe("statsclickhouse · https://stats.ch.example:8443stats_rчисел: 1");
-    expect(bare.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("мер ещё не было");
-  });
-
-  it("устройство: строка проекта, роли с будильниками словами, досками, тегами", async () => {
-    open("/workshop/arena/setup");
-    const role = await waitFor(() => { const el = document.querySelector('.wsetup [data-role="move-owner"]'); expect(el).toBeTruthy(); return el!; });
-    expect(document.querySelector("[data-project]")!.textContent).toBe("Аренамастерскаяexample/arena-roles · 4c1e9ab · применено 10 дек. 09:00");
-    expect(document.querySelector("[data-persist]")!.textContent).toBe("Непрерывный режимсвой текстpersist.md");
-    expect(role.querySelector("[data-wake]")!.textContent).toBe("раз в 30 мин · события PR · вебхук · числа: Время впустую, Срочные без хозяина на доске проблем");
-    expect([...role.querySelectorAll("[data-board-of]")].map((x) => x.textContent)).toEqual(["Проблемы", "Перформанс"]);
-    expect([...role.querySelectorAll("[data-tag]")].map((x) => x.textContent)).toEqual(["#бот", "#движение"]);
-    const coder = document.querySelector('.wsetup [data-role="coder"]')!;
-    expect(coder.querySelector(".wwho b")!.textContent).toBe("Кодер × 2");
-  });
-
-  it("на вкладках «Книга» и «Устройство» полей ввода и кнопок действия нет", async () => {
-    const page = open("/workshop/arena/book");
-    await number("route-xp");
-    expect(controls(document.querySelector(".wlist")!)).toBe(0);
-    page.unmount();
-    open("/workshop/arena/setup");
-    await waitFor(() => expect(document.querySelectorAll(".wsetup [data-base]")).toHaveLength(3));
-    expect(controls(document.querySelector(".wsetup")!)).toBe(0);
-  });
-
-  // чьё: слово владельца 3 дек. «данные флота меняются — без слепков»: определение применили заново — страница читает нынешнее
-  it("устройство: подключение убрали из определения — следующее чтение его не показывает", async () => {
-    let gone = false;
-    book((r) => (gone ? { ...r, connections: r.connections.filter((c: any) => c.name !== "stats") } : r));
-    open("/workshop/arena/setup");
-    await waitFor(() => expect(document.querySelectorAll(".wsetup [data-base]")).toHaveLength(3));
-    gone = true;
-    void reads.invalidateQueries();
-    await waitFor(() => expect([...document.querySelectorAll(".wsetup [data-base]")].map((x) => x.getAttribute("data-base"))).toEqual(["game", "fleet"]));
-  });
 });
