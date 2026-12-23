@@ -6,10 +6,10 @@ import { partIn } from "@sb/protocol";
 import { check, Failed, local, LIVE_PROJECT } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
-const ROUNDS = Number(process.env.SB2_ROUNDS ?? 1), ROUND_MS = 4 * 60_000;
+const ROUNDS = Number(process.env.SB2_ROUNDS ?? 1), ROUND_MS = 4 * 60_000, RAM = 4;
 
 await check(async (t) => {
-  const driver = "seat" + t.tag, held = new Set(), times = [];
+  const driver = "seat" + t.tag, held = new Set(), times = [], peaks = [];
   /** Команда Podman на машине провайдера; ответ — её вывод. */
   const podman = async (script) => {
     const r = await t.must("shell.run", { to: "@" + t.machine, shell: "bash", script, wait: 60 });
@@ -21,7 +21,7 @@ await check(async (t) => {
     return go("hire.set", { driver: { name: driver, def: null } });
   });
   // флот коробки живёт на петле этого компьютера: из своей сети контейнер до него не достаёт
-  const def = { kind: "container", machine: t.machine, ...(local() ? { loopback: true } : {}), sizes: { small: { price: 0, cpu: 2, ram: 4 } } };
+  const def = { kind: "container", machine: t.machine, ...(local() ? { loopback: true } : {}), sizes: { small: { price: 0, cpu: 2, ram: RAM } } };
   /** Скрипт в самом контейнере — его же Keeper. */
   const inside = (name, script) => t.call("shell.run", { to: "@" + name, shell: "bash", script, wait: 30 });
   /** Номера процессов Claude Code в контейнере. */
@@ -41,6 +41,10 @@ await check(async (t) => {
     times.push(Date.now() - at);
     const was = await model(name);
     if (!was) throw new Failed("процесса Claude Code в контейнере нет");
+    // потолок сессий — три четверти памяти места: предел контейнера виден его службе; пик частей машины — чтобы заметить, что остатка мало
+    const [limit, peak] = String((await inside(name, "cat /sys/fs/cgroup/p/memory.max /sys/fs/cgroup/parts/memory.peak")).result?.out).trim().split("\n").map((v) => Number(v) / 2 ** 30);
+    if (limit !== RAM * 0.75) throw new Failed(`потолок сессий в месте на ${RAM} ГБ: ${limit} ГБ`);
+    peaks.push(peak);
     const pid = await keeper(name);
     // ответа на этот скрипт нет: служба, которая его исполняет, убита им самим
     await inside(name, `kill -9 ${pid}`);
@@ -59,6 +63,6 @@ await check(async (t) => {
     const left = await podman(`podman ps -aq --filter label=sb2.fleet=${t.fleet} --filter name=sb2-${t.fleet}-p-`);
     if (left) throw new Failed(`контейнеры остались: ${left.split("\n").length}`);
     times.sort((a, b) => a - b);
-    return `до первого ответа: медиана ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} с, дольше всего ${(times.at(-1) / 1000).toFixed(1)} с; контейнеров осталось 0`;
+    return `до первого ответа: медиана ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} с, дольше всего ${(times.at(-1) / 1000).toFixed(1)} с; контейнеров осталось 0; пик частей машины ${Math.max(...peaks).toFixed(2)} ГБ`;
   });
 }, { budgetMs: Math.max(ROUND_MS - 15_000, ROUNDS * ROUND_MS) });
