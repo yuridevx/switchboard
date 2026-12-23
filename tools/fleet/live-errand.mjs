@@ -110,8 +110,16 @@ await check(async (t) => {
     if ((await rm) === "true") throw new Failed(`папка ${k.cwd} не убрана`);
     if ((await state()) !== "failed") throw new Failed(`${k.callsign} не упала: ${await state()}`);
   };
+  /** Поручение вернула служба, а не дочь: та дважды кончила ход без решения, и ответа от неё не будет. Последний отказ инструмента у неё — причина:
+   *  agy, который под нагрузкой открыл разговор без инструментов флота, получает unknown tool. */
+  const quit = async (x, s) => {
+    if (!x.lines.at(-1)?.text.includes("ход дважды кончился без решения")) return undefined;
+    const kid = (JSON.stringify(x.lines).match(new RegExp(`[\\w-]+-${tag}@[\\w-]+`, "g")) ?? []).find((c) => c !== s.callsign);
+    const no = kid && (await t.handle(kid).records()).findLast((r) => r.kind === "tool" && r.error);
+    return `${kid ?? "дочь"} не ответила${no ? `, отказ инструмента: ${String(no.text).split("\n")[0].slice(0, 120)}` : ""}`;
+  };
   /** Поручение вернулось поручившей; line — метка в ответе дочери. Настоящая модель вправе принять ответ сразу, не дожидаясь просьбы проверки. */
-  const returned = (id, s, line) => ticket(id, `вернулось${scripted ? ` со словами «${line}»` : ""}`, (x) => home(x, s) && marked(x, line), (x) => x.term && "вместо ответа назван срок");
+  const returned = (id, s, line) => ticket(id, `вернулось${scripted ? ` со словами «${line}»` : ""}`, (x) => home(x, s) && marked(x, line) && !x.lines.at(-1)?.text.includes("ход дважды кончился без решения"), (x) => (x.term ? "вместо ответа назван срок" : quit(x, s)));
   /** Держатель s назвал срок и ждёт с поручением; from — поручившая. */
   const waits = (id, s, from) => ticket(id, "срок назван", (x) => x.holder === s.callsign && !!x.term, (x) => home(x, from) && "вернулось раньше, чем назван срок");
   /** Дочь вернула поручение, пока поручившая занята: её ход стоит на воротах, и следующий его шаг — handing(дочь, поручение) — отдаёт
