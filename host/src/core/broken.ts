@@ -1,6 +1,6 @@
 // Оборванное не по просьбе — смертью процесса, перезагрузкой, переездом: что записать и продолжит ли сессия сама. Правило одно на все три случая.
 import type { Halt, TalkRecord } from "@sb/protocol";
-import type { CoreRecord, Turn, Waiting } from "./store.ts";
+import type { CoreRecord, Task, Turn, Waiting } from "./store.ts";
 
 /** Что оборвалось: почему; шёл ли ход; сколько работ вёл процесс; что было отдано ему и не взято в ход. human — оборванное было за человеком: его велели
  *  прервать или ход ждал ответа. moved — сессия встала на другом компьютере: её перенесли либо прежний погиб. told — весть об этом отдана новому
@@ -14,7 +14,8 @@ type Rec = Pick<CoreRecord, "turn" | "state" | "tasks" | "lone">;
 
 /** Запись, которую могла оставить сборка 137 или раньше: ход она называла с первого ответа модели, а что было до него — отдельными полями. Занята,
  *  а работ и приказа нет — ход уже шёл. Сборка 136 о прерванном ходе писала только «да», и лишь по просьбе прервать; кто просил, не хранила. */
-export function current({ early, service, ordered, ...rec }: CoreRecord & { early?: Halt; service?: true; ordered?: true }, machine: string): CoreRecord {
+export function current({ early, service, ordered, tasks: held, ...was }: Omit<CoreRecord, "tasks"> & { tasks?: Array<Task | string>; early?: Halt; service?: true; ordered?: true }, machine: string): CoreRecord {
+  const rec: CoreRecord = { ...was, ...(held ? { tasks: held.map((x) => (typeof x === "string" ? { t: "task", id: x } : x)) } : {}) };
   const going = rec.turn ?? (rec.state === "busy" && (ordered || !rec.tasks?.length) ? {} : undefined);
   if (!going) return rec;
   const stopped: Halt | undefined = (going.stopped as unknown) === true ? { why: "asked", by: `@${machine}` } : (going.stopped ?? early);

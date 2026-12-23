@@ -323,7 +323,7 @@ describe("процесс умер посреди хода", () => {
     const background = async (st: Stand) => {
       const id = `bg-${st.holders.spawns.length}-${st.talk().length}`;
       st.proc(CS).send({ type: "system", subtype: "task_started", task_id: id, description: "отчёт" });
-      await until(() => !!row(st).rec.tasks?.includes(id), "команда в фоне");
+      await until(() => !!row(st).rec.tasks?.some((x) => x.id === id), "команда в фоне");
     };
     const over = async (st: Stand) => {
       st.proc(CS).play("tool", (m) => m.type === "result", {});

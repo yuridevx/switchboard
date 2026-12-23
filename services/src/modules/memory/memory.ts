@@ -6,14 +6,14 @@
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
 import { FLEET, home, QUEUE_DAYS, queueMax } from "@memory/core";
 import {
-  changedWhat, DOCS_SITE, machineOf, memoryBook, type MemoryPart, memoryPushed, memoryUnsent, newId, PART_WORD, Refusal, SiteName,
+  changedWhat, DOCS_SITE, docsSite, machineOf, memoryBook, type MemoryPart, memoryPushed, memoryUnsent, newId, PART_WORD, Refusal, SiteName,
 } from "@sb/protocol";
 import { changed, type Env, handle, type Module, outside } from "../../env.ts";
 import { relay } from "../../machine.ts";
 import { machineFor, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { dropDocsSite, dropGitSite, gitSite } from "../sites/contract.ts";
+import { dropGitSite, gitSite } from "../sites/contract.ts";
 import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
@@ -73,7 +73,7 @@ export const memory: Module = {
   // проект убран: свои записи о нём — срок очереди на слово и сайт его записей; текст проекта живёт в git и здесь не хранится
   async gone(env, _w, fleet, project) {
     await drop(env, fleet, { id: `${QUEUE}/${project}` });
-    await dropDocsSite(env, fleet, project);
+    await dropGitSite(env, fleet, { name: docsSite(project), project });
   },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {

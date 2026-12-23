@@ -265,6 +265,8 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docacts { gap: 0; }
   .docacts .far { margin-left: 0; }
 }
+/* телефон: строк две сразу. Имя модели из каталога и усилие приходят позже — ряд перенёсся бы под рукой, и поле ввода прыгнуло бы на строку */
+@container dock (max-width: 400px) { .docacts { flex: 1 0 100%; justify-content: flex-end; } }
 /* мышью значок действия попадается и в 26 точек; пальцу остаётся его крупный размер */
 @media (min-width: 861px) {
   @container dock (max-width: 460px) { .docacts .mantine-ActionIcon-root { --ai-size: 26px; min-width: 26px; min-height: 28px; } }
