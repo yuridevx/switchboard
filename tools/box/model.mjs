@@ -392,7 +392,7 @@ function chatgpt(req, res, url, raw, log) {
     // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
     return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
   }
-  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, default_reasoning_level: "low", supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
   if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
     const body = JSON.parse(raw);
