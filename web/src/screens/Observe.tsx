@@ -177,7 +177,7 @@ function Health() {
       <div className="card" style={{ gap: 4 }}>
         <Group justify="space-between"><Text size="sm" fw={600}>Отказы флота</Text><SegmentedControl size="xs" value={period} onChange={setPeriod} data={PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период отказов" /></Group>
         {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="y" withXAxis={wide} />
+          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ allowDecimals: false }} />
         )}
       </div>
       {d?.hosts && d.hosts.length > 0 && (
