@@ -33,8 +33,8 @@ export function make(): Module {
   /** Позывные живых сессий, которые за этой числятся (правило ownKid): положенное под неё рукой — нет. Здешние называет ядро, остальные — картина флота. Здешних из картины не берём: дочь, убранная этим же ходом,
    *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. */
   async function kidsOf(s: SessionApi): Promise<string[]> {
-    const here = host.sessions().filter((x) => ownKid({ by: x.info.by, under: x.spec.under }, s)).map((x) => x.callsign);
-    const away = ((await host.call(fleetList, { full: true })).sessions as SessionRow[]).filter((x) => ownKid({ by: x.by, under: x.spec?.under }, s) && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
+    const here = host.sessions().filter((x) => ownKid({ ...x.info, under: x.spec.under }, s)).map((x) => x.callsign);
+    const away = ((await host.call(fleetList, { full: true })).sessions as SessionRow[]).filter((x) => ownKid({ ...x, under: x.spec?.under }, s) && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
     return [...here, ...away];
   }
 

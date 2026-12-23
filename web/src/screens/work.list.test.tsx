@@ -1,6 +1,6 @@
 // «Работа» — экран: проекты сворачиваются, фильтр добавляет чужих, имя сессии правится в её шапке.
 import { sessionUpdate } from "@sb/protocol";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
@@ -58,5 +58,16 @@ describe("«Работа» — экран", () => {
     setLocal("work.filter", "all");
     setLocal("work.closed", []);
     await waitFor(() => expect(shown("landing@anya-pc")).toBe(true));
+  });
+  // чьё: находка совета (Astra), 23 дек. — тёзки из удалённого проекта и без проекта стояли рядом двумя одинаковыми строками
+  it("проект удалён: его сессии стоят в «Без проекта», и тёзок там различает метка", async () => {
+    setLocal("work.filter", "all");
+    page(<Work />);
+    const list = () => within(screen.getByLabelText("Работа")), line = (c: string) => document.querySelector(`[aria-label="Работа"] [data-drop-group=""] [data-call="${c}"]`);
+    await waitFor(() => expect(list().getByText("Сайт")).toBeTruthy());
+    const twin = (name: string, project?: string) => { const s = useFleet.getState().sessions["docs@laptop"]; return { ...s, callsign: `${name}@laptop`, serial: `s-${name}`, title: "Проба", spec: { ...s.spec, name, project, under: undefined } }; };
+    act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, "probe-old@laptop": twin("probe-old", "gone"), "probe-new@laptop": twin("probe-new") } })));
+    await waitFor(() => expect(line("probe-old@laptop")).toBeTruthy());
+    expect(["probe-old@laptop", "probe-new@laptop"].map((c) => [line(c)!.querySelector(".name")!.textContent, line(c)!.querySelector(".tag")?.textContent])).toEqual([["Проба", "old"], ["Проба", "new"]]);
   });
 });
