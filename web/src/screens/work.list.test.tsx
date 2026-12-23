@@ -24,7 +24,7 @@ describe("«Работа» — экран", () => {
   const calls = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
   // чьё: находка code-keeper 23 дек. (w785) — на обоих экранах, пульте и телефоне: раскладка списка у них одна
   it("проект удалили — его сессии встают в «Без проекта», счёт и карта их считают, номера вместо имени нет", async () => {
-    for (const [k, v] of [["work.filter", "all"], ["work.group", "project"], ["work.closed", []]] as const) setLocal(k, v as never);
+    for (const [k, v] of [["work.filter", "all"], ["work.closed", []], ["work.row", { count: true, map: true }]] as const) setLocal(k, v as never);
     page(<Work />);
     const head = (name: string) => screen.queryByRole("button", { name: new RegExp(`^${name}`), expanded: true });
     await waitFor(() => expect(head("Инфра")).toBeTruthy());
@@ -74,7 +74,7 @@ describe("«Работа» — экран", () => {
     expect(getLocal<string[]>("work.closed", [])).toEqual(["site"]);
     expect(document.querySelectorAll(".grp .lamps .lamp").length).toBeGreaterThan(0);
     setLocal("work.filter", "all");
-    setLocal("work.closed", ["+site/~free"]);
+    setLocal("work.closed", []);
     await waitFor(() => expect(list().getByText("Новый первый экран")).toBeTruthy());
     // чужая сессия подписана владельцем
     expect(screen.getAllByText("anya@example.com").length).toBeGreaterThan(0);

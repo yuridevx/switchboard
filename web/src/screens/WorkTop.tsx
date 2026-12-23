@@ -38,12 +38,13 @@ const waitWord = ({ waits, term }: WsRow) => {
   const { kind, name } = linkOf(waits[0]);
   return `ждёт ${kind === "check" ? "проверки" : kind === "pr" ? `запроса ${name.slice(name.indexOf("#"))}` : "другого тикета"}`;
 };
-/** Дело сессии одной фразой: чего ждёт, почему упала, чем занята, чем кончила — пока человек этого не прочёл. */
+/** Подпись сессии — имя и под ним это: чего ждёт, почему упала, до какого часа стоит, чем кончила — пока человек этого не прочёл, — а в остальное
+ *  время её собственная фраза «сейчас»; фразы нет — чем занят ход. */
 export function deedOf(s: SessionRow, me: string): string | undefined {
   if (s.ask) return askWord(s.ask);
   if (s.state === "failed" && !s.wait) return s.error ?? "сбой";
-  if (phaseOf(s)) return phaseWord(s);
-  return s.result && s.unread?.includes(me) ? spoken(s.result).trim() || undefined : undefined;
+  const phase = phaseOf(s), done = !phase && s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
+  return phase === "limit" || phase === "rest" ? phaseWord(s) : done || (s.now?.text ?? phaseWord(s));
 }
 
 /** Тикеты в руках — знаком на строке: вставший — «стоп», остальные — тикетом. Один открывает его, несколько — доски проекта. */
@@ -54,7 +55,7 @@ export function Held({ project, stuck = [], holds = [] }: { project: string; stu
 }
 /** Вопросы человеку с досок проекта — числом в его шапке: один открывает его, несколько — доски. */
 export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
-  <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}>? {tickets.length}</Link>;
+  <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}><IconTicket size={13} />{tickets.length}</Link>;
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["new", "закончили"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };

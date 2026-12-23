@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// Сценарии плана тестов страницы — «Работа»: доска не открывает сессию сама, перенос строки в проект.
+// Сценарии плана тестов страницы — «Работа»: вход открывает сессию, ширина списка, перенос строки.
 // Жест перетаскивания подменён: тест зовёт то, что «Работа» делает, когда строка упала (сам жест держат тесты lib/drag и живой сценарий).
 import { prefsSet, sessionUpdate } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -34,20 +34,14 @@ const groupOf = (callsign: string) => document.querySelector(`[aria-label="Ра�
 
 beforeEach(async () => {
   await fleetUp();
-  for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "all"], ["work.closed", ["+infra/coders"]]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("«Работа»", () => {
-  it("1 · вид «Доска» — сессия сама не открывается; вид «Список» на широком экране открывает", async () => {
-    // источник: слово пользователя «работа сразу должна открывать последнюю сессию»; доска — чьё: код
+  it("1 · вход на широком экране сразу открывает сессию — и там, где устройство помнит снятый вид «Доска»", async () => {
+    // источник: слово пользователя «работа сразу должна открывать последнюю сессию»; доски больше нет — слово владельца 23 дек.
     setLocal("work.view", "board" as never);
-    work();
-    // барьер: доска показала картину флота — решение «открыть ли сессию» принято тем же показом
-    await waitFor(() => expect(document.querySelector(".board .tile")).toBeTruthy());
-    expect(screen.getByTestId("at").textContent).toBe("/work");
-    cleanup();
-    setLocal("work.view", "list" as never);
     work();
     await waitFor(() => expect(screen.getByTestId("at").textContent).toMatch(/^\/work\/.+@/));
   });
@@ -94,14 +88,14 @@ describe("«Работа»", () => {
     // источник: дизайн, секция «Сессии видят те же папки и поиск» — перенос в другую папку есть смена позывного; на странице строку туда не переносят
     work("/work/docs@laptop");
     await waitFor(() => expect(groupOf("coders-2@server")).toBe("infra"));
-    // audit ждёт ответа человека, coders-2 и coders-3 работают: на виду они стоят разными кусками
+    // coders-2 и coders-3 стоят в папке coders, audit — строкой под папками, и не первой из них
     const single = "audit@server";
     const spy = vi.spyOn(apiModule.api, "call");
     const saves = () => spy.mock.calls.filter(([def]) => def === prefsSet);
-    // строка одного рода — к другому, и обратно
+    // строка под папками — в папку, и обратно
     flush(() => dragged.drop!({ id: single, before: "coders-2@server", group: "infra" }));
     flush(() => dragged.drop!({ id: "coders-3@server", before: single, group: "infra" }));
-    // барьер: бросок внутри своего рода записал порядок — запись чужих бросков, будь она, ушла бы раньше
+    // барьер: бросок внутри своей папки записал порядок — запись чужих бросков, будь она, ушла бы раньше
     flush(() => dragged.drop!({ id: "coders-3@server", before: "coders-2@server", group: "infra" }));
     await waitFor(() => expect(saves()).toHaveLength(1));
     const saved = (saves()[0][1] as { value: string[] }).value;
@@ -117,7 +111,7 @@ describe("«Работа»", () => {
     const seen = [...document.querySelectorAll('[aria-label="Работа"] [data-call]')].map((x) => x.getAttribute("data-call")!);
     expect(seen.length).toBeLessThan(everyone.length);
     const spy = vi.spyOn(apiModule.api, "call");
-    // двое соседей одного рода: перенос действует внутри него
+    // двое соседей одной папки: перенос действует внутри неё
     const near = "coders-2@server";
     flush(() => dragged.drop!({ id: "coders-3@server", before: near, group: "infra" }));
     await waitFor(() => expect(spy.mock.calls.filter(([def]) => def === prefsSet)).toHaveLength(1));
