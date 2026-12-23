@@ -144,6 +144,9 @@ describe("наблюдение: числа Host", () => {
     // сутки обычных отказов ради нескольких строк «ошибка на месте» не читаются
     await d.run("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO refused (trace, at, type, src) SELECT 't', ? - 7200000 - i, 'message', 'laptop' FROM n", t);
     expect(await health()).toEqual(few);
+    // и сутки событий флота ради нескольких сбоев — тоже
+    await records(s.env, s.fleet, "ledger", []).run("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO events (id, at, what, who) SELECT 'e' || i, ? - i * 60000, 'session.removed', '@laptop' FROM n", t);
+    expect(await health()).toEqual(few);
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 });
