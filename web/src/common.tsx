@@ -13,7 +13,7 @@ import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
 import { phaseWord } from "./lib/work.ts";
-import { lampOf, useFleet, useOut } from "./store/fleet.ts";
+import { lampOf, unanswered, useFleet, useOut } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -46,8 +46,8 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   });
 }
 
-/** Что с сессией прямо сейчас, словом: сжатие, фраза phaseWord, иначе состояние. Одно на шапку, строку режима, карточку в ленте и поиск. */
-export const wordOf = (s: SessionRow): string => (s.compacting ? "сжимает контекст" : phaseWord(s) ?? STATE_WORD[s.state]);
+/** Что с сессией прямо сейчас, словом: сжатие, оставшийся без ответа вопрос, фраза phaseWord, иначе состояние. Одно на шапку, строку режима, карточку в ленте и поиск. */
+export const wordOf = (s: SessionRow): string => (s.compacting ? "сжимает контекст" : unanswered(s) ? STATE_WORD.waiting : phaseWord(s) ?? STATE_WORD[s.state]);
 
 export function Lamp({ state, offline }: { /** у строки сессии — lampOf */ state: SessionState | "rest"; offline?: boolean }) {
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;

@@ -23,6 +23,7 @@ const resultState = (tool: Tool) => (isDenied(tool) ? "denied" : tool.result?.er
 
 export function toolState(tool: Tool, task: Task | undefined, waiting: boolean): string {
   if (waiting) return "wait";
+  if (tool.cut) return "stopped";
   if (task) {
     if (task.end === "stopped") return "stopped";
     if (!task.end) return task.bg ? "bg" : tool.result && !isAgent(tool) ? resultState(tool) : "running";

@@ -289,6 +289,19 @@ describe("живые куски", () => {
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
     expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
   });
+  // чьё: слово code-4 23 дек. — умирая, харнес иногда сперва снимает вопрос: порядок «cancelled», затем «gone», верна последняя
+  it("процесс умер, не дождавшись ответа: одна карточка вопроса, строки «вопрос снят» нет, вызов больше не идёт; в фокусе вопрос на виду", () => {
+    const q = { id: "q1", kind: "question" as const, text: "Какую ветку?", options: [{ label: "main" }], at: T };
+    const mark = (answer: string): Ev => ({ kind: "mark", what: "answer", id: "q1", asked: { q, answer }, at: T });
+    for (const before of [[], [mark("cancelled")]]) {
+      const v = feed(say("Выложи", T), reply([use("q1", "AskUserQuestion", "ask", {}), text("Уточню ветку")], T), ...before, mark("gone"));
+      expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "gone"]);
+      expect(v.rows[2]).toMatchObject({ ask: { id: "q1", text: "Какую ветку?" } });
+      expect([toolState(v.tools.q1, undefined, false), v.tools.q1.answer]).toEqual(["stopped", undefined]);
+      expect(focused(v).map((r) => r.k)).toEqual(["me", "reply", "reply", "gone"]);
+    }
+    expect(feed(say("Выложи", T), mark("cancelled")).rows[1]).toMatchObject({ k: "line", text: "вопрос снят" });
+  });
   it("ход инструмента: сводка харнеса о сделанном — у его карточки, время — от вызова", () => {
     const v = feed(reply([use("c1", "Bash", "command", { command: "npm test" })], T), { t: "run", id: "c1", note: "тесты прошли" }, { t: "run", id: "нет", note: "чужая" });
     expect(v.tools.c1).toMatchObject({ note: "тесты прошли", at: T });

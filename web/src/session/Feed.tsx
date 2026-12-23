@@ -20,6 +20,7 @@ import { Lamp, unableProps, useNow, wordOf } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
+import { GoneCard } from "./Ask.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 
@@ -47,6 +48,8 @@ export type FeedEnv = {
   fork?(o: { upto?: number; text?: string; from: Element }): void;
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
+  /** номер вопроса, которого не дождался умерший процесс: на него ещё отвечают — сообщением */
+  gone?: string;
 };
 const Env = createContext<FeedEnv>({ canAct: false });
 export const FeedEnvProvider = Env.Provider;
@@ -96,7 +99,7 @@ function Asked({ tool }: { tool: Tool }) {
     <>
       {qs.map((q, i) => <Text key={i} size="sm">{q.question}</Text>)}
       {tool.result?.error && !isDenied(tool) ? null : isDenied(tool) ? <Text size="sm" fw={600}>{`отклонено${tool.result?.why ? `: ${tool.result.why}` : ""}`}</Text>
-        : tool.answer ? <Text size="sm" fw={600}>{tool.answer.slice(0, 400)}</Text> : tool.result ? null : <Text size="sm" className="muted">ждёт ответа</Text>}
+        : tool.answer ? <Text size="sm" fw={600}>{tool.answer.slice(0, 400)}</Text> : tool.result || tool.cut ? null : <Text size="sm" className="muted">ждёт ответа</Text>}
     </>
   );
 }
@@ -428,6 +431,8 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
           <div className="ask-seen">ответил {r.who}{r.at ? ` · ${r.at}` : ""}</div>
         </div>
       );
+    case "gone":
+      return <GoneCard ask={r.ask} at={r.at} open={env.gone === r.ask.id} />;
     case "sys":
     case "line":
       return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;

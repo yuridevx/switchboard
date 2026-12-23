@@ -22,10 +22,10 @@ async function busy(st: Stand, proc: FakeProc): Promise<void> {
   proc.send({ type: "assistant", uuid: `11111111-1111-4111-8111-11111111111${st.holders.spawns.length}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
   await until(() => !!st.kernel.sessions.get(CS)!.rec.turn, "ход идёт");
 }
-async function working(holders = new FakeHolders()): Promise<Stand> {
+async function working(holders = new FakeHolders(), from = BOSS): Promise<Stand> {
   const st = keep(await stand({ holders, modules: [chat()] }));
   const { proc } = await st.open("site");
-  await tell(st, "задача", BOSS);
+  await tell(st, "задача", from);
   await until(() => proc.inputs.length === 1, "задача у процесса");
   await busy(st, proc);
   return st;
@@ -121,6 +121,35 @@ describe("процесс умер посреди хода", () => {
     await until(() => third.inputs.length === 1, "сообщение у процесса");
     expect(texts(third)[0]).toContain(says);
     expect(texts(third)[0]).toContain("продолжай");
+  });
+
+  // чьё: слово code-chief 23 дек. — «второй раз не зовём, но по первому уведомлению он должен найти то, ради чего пришёл»; ответ — обычным вводом
+  it.each(["процесс умер", "процесс умер, SDK снял вопрос сигналом", "компьютер погиб"])("вопрос человеку переживает процесс (%s): стоит в строке и в ленте, ответ сообщением приходит с его текстом, новый ход его снимает", async (how) => {
+    let st = await working(undefined, PULT);
+    const input = { questions: [{ question: "Дальше?", options: [{ label: "Да" }, { label: "Нет" }] }, { question: "Когда?", options: [{ label: "Сейчас" }] }] };
+    const row = () => st.kernel.sessions.get(CS)!.row(), marks = () => st.talk().filter((r) => r.kind === "mark" && r.what === "answer" && r.asked.answer === "gone");
+    st.proc(CS).send({ ...running, state: "requires_action" });
+    void st.proc(CS).ask("AskUserQuestion", input, "q-1").catch(() => {});
+    await until(() => row().state === "waiting" && !!row().ask, "вопрос у человека");
+    expect(row().ask).not.toHaveProperty("gone");
+    await st.settle(CS);
+    if (how.includes("сигналом")) st.proc(CS).abortAsk("q-1"), await until(() => !row().ask, "сигнал дошёл");
+    if (how === "компьютер погиб") {
+      await st.holders.reboot();
+      st = keep(await crashed(st, { modules: [chat()] }));
+      await until(() => st.kernel.sessions.get(CS)?.state === "idle", "сессия поднята");
+    } else await killed(st);
+    await st.settle(CS);
+    expect(row()).toMatchObject({ state: "idle", ask: { id: "q-1", kind: "question", gone: true, input } });
+    expect(marks()).toMatchObject([{ id: "q-1", asked: { q: { id: "q-1" }, answer: "gone" } }]);
+    expect(await st.request("answer", { to: CS, ask: "q-1", answer: "Да" }, PULT)).toMatchObject({ ok: false, error: "unknown_question", why: expect.stringContaining("ответьте сообщением") });
+    await tell(st, "да, сейчас");
+    const next = st.proc(CS);
+    await until(() => next.inputs.length === 1, "ответ у процесса");
+    for (const words of ["— Дальше? Варианты: Да · Нет", "— Когда? Варианты: Сейчас", "да, сейчас"]) expect(texts(next)[0]).toContain(words);
+    await busy(st, next);
+    await until(() => !row().ask, "вопрос снят");
+    expect(marks()).toHaveLength(1);
   });
 
   it("новый умер, не кончив хода, — второй сбой подряд: сессия стоит с причиной, третьего процесса нет", async () => {

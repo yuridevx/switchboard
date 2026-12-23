@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, type Ask, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
@@ -27,6 +27,7 @@ export type Row =
   | { k: "line"; key: string; icon?: string; text: string; dim?: string; tone?: string; /** беда сессии — строка журнала машины; n — сколько раз подряд */ log?: boolean; n?: number }
   | { k: "task"; key: string; id: string }
   | { k: "asked"; key: string; kind: string; title?: string; qs: Array<{ question: string; options: string[]; chosen: string[] }>; who: string; at: string }
+  | { k: "gone"; key: string; /** вопрос, которого не дождался умерший процесс */ ask: Ask; at: string }
   | { k: "ban"; key: string; tone: "bad" | "wait"; icon?: string; title: string; body?: string; edit?: string }
   | { k: "res"; key: string; bits: string[] }
   | { k: "sum"; key: string; icon?: string; stats: string; text: string };
@@ -34,7 +35,7 @@ export type Row =
 export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** процесс умер, не дождавшись ответа об этом вызове: итога у него не будет */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
 /** Модель субагента: из его ответов; до первого ответа — из запроса, если названа. */
 export const agentModel = (t: Tool | undefined): string | undefined => t?.model ?? (typeof t?.input?.model === "string" ? t.input.model : undefined);
 /** Фоновая работа или субагент. started — когда началась на машине, мс: часы страницы началом не бывают. */
@@ -76,6 +77,8 @@ type Work = {
   said?: string;
   /** ход, которым прежняя модель пишет суть для новой: его записи ждут конца — в ленту идёт одна строка сути */
   gist?: { turn: TalkRecord[]; row?: Extract<Row, { k: "sum" }> };
+  /** последний снятый вопрос и его строка: умирая, харнес сперва снимает вопрос, а потом о нём говорит отметка «gone» — она главнее */
+  off?: { id: string; row: Row };
 };
 /** Прежняя модель ещё пишет суть. */
 const writing = (w: Work) => !!w.gist && !w.gist.row;
@@ -245,6 +248,11 @@ function mark(w: Work, r: Rec<"mark">) {
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
     else if (r.harness && r.was) moved(w, r.was, r.harness, r.carried);
     w.gist = undefined;
+  } else if (r.asked.answer === "gone") {
+    const asked = v.tools[r.id];
+    if (asked) (asked.cut = true), (asked.answer = undefined);
+    if (w.off?.id === r.id) v.rows.splice(v.rows.indexOf(w.off.row), 1);
+    push(w, { k: "gone", ask: r.asked.q as Ask, at: hhmm(r.at) });
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Parameters<typeof askedOf>[0] | undefined;
@@ -254,7 +262,7 @@ function mark(w: Work, r: Rec<"mark">) {
     if (asked) asked.answer = o.text;
     const qs = q && r.asked?.answer !== "cancelled" ? askedOf(q, r.asked?.answer) : [];
     if (q && qs.length) push(w, { k: "asked", kind: q.kind, ...(q.title ? { title: q.title } : {}), qs, who: o.dim.replace(/^ · /, ""), at: hhmm(r.at) });
-    else push(w, { k: "line", icon: "message-circle-question", text: o.text, ...(o.dim ? { dim: o.dim } : {}) });
+    else w.off = { id: r.id, row: push(w, { k: "line", icon: "message-circle-question", text: o.text, ...(o.dim ? { dim: o.dim } : {}) }) };
   }
 }
 

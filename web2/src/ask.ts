@@ -11,9 +11,9 @@ export function questionsOf(ask: Ask): Q[] {
 export const wordsOf = (kind: Ask["kind"]): Record<AskAction, string> | undefined => (kind === "permission" || kind === "plan" ? ACTION_WORD[kind] : undefined);
 
 const DONE: Record<string, string> = { accept: "Принято", decline: "Отклонено" };
-/** Ответ человека словами: выбранное и своё — у вопроса, действие и причина — у разрешения и плана. Снятый вопрос — пусто. */
+/** Ответ человека словами: выбранное и своё — у вопроса, действие и причина — у разрешения и плана. Снятый вопрос и вопрос умершего процесса — пусто. */
 export function answerWords(ask: Ask, a: unknown): string {
-  if (typeof a === "string") return a === "cancelled" ? "" : a;
+  if (typeof a === "string") return a === "cancelled" || a === "gone" ? "" : a;
   const { answers, action, message } = (a ?? {}) as { answers?: Record<string, string>; action?: string; message?: string };
   if (answers) return Object.values(answers).join("; ");
   return [wordsOf(ask.kind)?.[action as AskAction] ?? DONE[action ?? ""], message].filter(Boolean).join(": ");
