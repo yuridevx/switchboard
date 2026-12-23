@@ -21,7 +21,7 @@ function does({ s, live }: Hand, now: Item[], rest: Item[], at: number): ReactNo
 
 export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def: WorkshopDef; project: string }) {
   const me = useFleet((f) => f.you?.person), busy = (l: Hand[]) => l.filter((h) => h.live).length, rest = restOf(hands), total = `работают ${busy(hands)} из ${hands.length}${rest && ` · ${rest}`}`;
-  const groups = [...Object.keys(def.boards), ""].map((b) => ({ b, list: hands.filter((h) => (boardOf(h, def) ?? "") === b).sort((x, y) => Number(y.role === def.boards[b]?.owner) - Number(x.role === def.boards[b]?.owner) || x.s.callsign.localeCompare(y.s.callsign)) })).filter((g) => g.list.length);
+  const groups = [...Object.keys(def.boards), ""].map((b) => ({ b, list: hands.filter((h) => (boardOf(h, def) ?? "") === b).sort((x, y) => Number(y.role === def.boards[b]?.owner) - Number(x.role === def.boards[b]?.owner) || nameOf(x.s.callsign).localeCompare(nameOf(y.s.callsign), "ru", { numeric: true })) })).filter((g) => g.list.length);
   const empty = Object.entries(def.roles).filter(([name]) => !hands.some((h) => h.role === name));
   return (
     <div className="road men" aria-label="Сессии">

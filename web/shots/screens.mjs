@@ -230,6 +230,7 @@ export const SCREENS = [
   ["settings-proxy", "/settings/proxy"],
   ["settings-github", "/settings/github"],
   ["find", "/find", undefined, "narrow"],
+  ["find-ticket", "/find", async (p) => { await p.getByRole("textbox", { name: "Найти" }).fill("стен"); await p.getByRole("option").filter({ hasText: "Тикет w" }).first().waitFor(); }],
   ["more", "/work", click("Ещё"), "narrow"],
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],

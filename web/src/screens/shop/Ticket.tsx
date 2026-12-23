@@ -6,7 +6,7 @@ import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { stIn } from "../../lib/state.tsx";
-import { titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
+import { OUTCOME, titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
 import { back, byDay, hhmm, lasts, resetWord } from "../../lib/time.ts";
 import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../shell/Page.tsx";
@@ -16,7 +16,7 @@ import { downWord, FATE_WORD, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { useShop } from "./useShop.ts";
-import { nameOf, OUTCOME } from "./words.ts";
+import { nameOf } from "./words.ts";
 import { URL_AT, Words } from "./Words.tsx";
 import "./shop.css";
 

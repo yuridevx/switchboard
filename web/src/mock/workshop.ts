@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Человек действует сам, и мок отвечает по правилам службы: слово закрывает вопрос сессии, дело — «сделано».
-import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, termMs, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type sitesFresh, termMs, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -130,8 +130,6 @@ export function workshopHandlers(c: MockCtx): H {
     t(48, "problems", "Клетка двери меняется вместе с событием арены", "closed", 700, 420, { by: `move-owner${M}`, outcome: "done", fact: "запрос на слияние слит", lines: [{ at: at(420), by: "система", text: "запрос на слияние #601 слит", sys: true }] }),
     t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
   ];
-  // что сессии «Арены» выложили: полоса «Посмотреть» читает строки выкладок из истории флота
-  for (const [site, title, min] of [["doors-map", "Двери арены: где бот стоит", 40], ["boss-cards", "Карточки боссов на новых таблицах", 190], ["doors-map", "Двери арены: где бот стоит", 300], ["dog-fight", undefined, 26 * 60]] as const) c.moves.push({ at: at(min), machine: "server", part: "host", level: "info", msg: "site_publish", session: `move-owner${M}`, data: { project: WORKSHOP_PROJECT, site, url: `https://${site}.example/`, ...(title ? { title } : {}) } } as (typeof c.moves)[number]);
   const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, at: M, cwd: "~/poe2", key: "claude", model: "claude-opus-5-5", ...more });
   let paused: WsPause | undefined;
   const def: WorkshopDef = {
@@ -252,6 +250,8 @@ export function workshopHandlers(c: MockCtx): H {
       points: f.project !== WORKSHOP_PROJECT ? {} : Object.fromEntries(Object.entries(SNAP).map(([name, x], k) => [name, Array.from({ length: 32 }, (_, i): [number, number] => [T - (31 - i) * 3 * HOUR, i === 31 ? x.value : Math.round(x.value * (1 + Math.sin(i * 0.7 + k) * 0.18 + (31 - i) * 0.004) * 10) / 10])])),
     }),
     // как у служб: действие человека. Строка закрывает вопрос сессии; новый час — оставляет его открытым; закрытому и ушедшему — отказ
+    // что сессии выложили: свежее первым
+    "sites.fresh": (f: { project: string }): OutputOf<typeof sitesFresh> => ({ sites: f.project !== WORKSHOP_PROJECT ? [] : ([["doors-map", "Двери арены: где бот стоит", 40], ["boss-cards", "Карточки боссов на новых таблицах", 190], ["dog-fight", undefined, 26 * 60]] as const).map(([name, title, min]) => ({ name, ...(title ? { title } : {}), url: `https://${name}.example/`, by: `move-owner${M}`, at: at(min) })) }),
     "board.do": (f: InputOf<typeof boardDo>): OutputOf<typeof boardDo> => {
       const now = c.now(), say = (x: WsTicket, text: string, sys?: true) => { x.lines.push({ at: now, by: c.ME, text, ...(sys ? { sys } : {}) }); x.moved = now; };
       if (f.do === "post") {
@@ -289,7 +289,7 @@ export function workshopHandlers(c: MockCtx): H {
         const closed: WsBoard["closed"] = {};
         for (const x of tickets) if (x.board === name && x.outcome) closed[x.outcome] = (closed[x.outcome] ?? 0) + 1;
         const mine = tickets.filter((x) => x.board === name), asked = open.filter((x) => x.board === name);
-        if (f.find !== undefined) return { name, ...b, tickets: [...asked, ...mine.filter((x) => x.state === "closed")].filter((x) => hasWords(`${x.title} ${x.gist} ${x.id.split("-").at(-1)}`, f.find!)).map(wide), closed };
+        if (f.find !== undefined) return { name, ...b, tickets: [...asked, ...mine.filter((x) => x.state === "closed")].filter((x) => hasWords(`${x.title} ${x.gist} ${x.id.split("-").at(-1)}`, f.find!.replaceAll(`${WORKSHOP_PROJECT}-`, ""))).map(wide), closed };
         return f.full ? { name, ...b, tickets: asked.map(wide), closed, ended: mine.filter((x) => x.state === "closed").sort((a, z) => z.moved - a.moved).map(wide) } : { name, ...b, tickets: asked.map(row), closed };
       });
       return { boards };

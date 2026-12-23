@@ -137,14 +137,13 @@ describe("«Ждёт вас»", () => {
 });
 
 describe("«Посмотреть»", () => {
-  it("что выложили сессии проекта: свежее — первым, сайт — один раз, чужого проекта нет; имени нет — адресом сайта", async () => {
-    served((def, r) => (def === "log.query" ? { ...r, lines: [{ ...r.lines[0], data: { ...r.lines[0].data, project: "site", site: "alien" } }, ...r.lines] } : r));
+  it("что выложили сессии проекта — ссылками; имени нет — адресом сайта", async () => {
     open("/workshop/arena");
     await waitFor(() => expect(all(".look a")).toHaveLength(3));
     expect(all(".look a").map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Двери арены: где бот стоит40 мин", "https://doors-map.example/"], ["Карточки боссов на новых таблицах3 ч", "https://boss-cards.example/"], ["dog-fight26 ч", "https://dog-fight.example/"]]);
   });
-  it("история молчит — полосы нет, беды на странице нет", async () => {
-    served((def, r) => { if (def === "log.query") throw new CallError("analytics_unavailable", "история молчит"); return r; });
+  it("служба сайтов молчит — полосы нет, беды на странице нет", async () => {
+    served((def, r) => { if (def === "sites.fresh") throw new CallError("timeout", "записи молчат"); return r; });
     open("/workshop/arena");
     await row("all");
     await waitFor(() => expect(document.querySelector(".look")).toBeNull());
