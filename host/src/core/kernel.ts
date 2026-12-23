@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
+import type { Ctx, DecideOpts, HostApi, Image, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -26,9 +26,10 @@ import { current, cutLater, cutOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
+import { landed, shoot } from "./image.ts";
 import { Removed } from "./removed.ts";
 import { Roots } from "./root.ts";
-import { begun, Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, type After, type CoreRecord, type RemovedRow, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
@@ -103,7 +104,7 @@ const stable = (v: unknown): string =>
 export const launchPrint = (parts: Record<string, unknown>): string => createHash("sha256").update(stable(parts)).digest("hex").slice(0, 16);
 
 /** Дела, которые ведёт один модуль набора, словами отказа. */
-const SOLE = { decide: "решения", window: "окно счётчиков", source: "прошлое разговора", claim: "сессии своего имени", kept: "память убранных сессий в архиве", proxied: "строка снимка посреднику", elicit: "формы" } as const;
+const SOLE = { decide: "решения", window: "окно счётчиков", source: "прошлое разговора", claim: "сессии своего имени", put: "память убранных сессий в архиве", proxied: "строка снимка посреднику", elicit: "формы" } as const;
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
@@ -974,7 +975,7 @@ export class Kernel {
     const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
       const old = current(rows.session as CoreRecord, this.machine);
-      const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = old;
+      const { turn, broken } = old, { session: was, section } = landed({ session: old, section: rows.section });
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
@@ -995,7 +996,7 @@ export class Kernel {
       ready.push({
         cut: (beat ? beat.kind === "in" : begun(turn)) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
         rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, sessionId: memory, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, talk, at, input.map(([, w]) => w))), moved: moved ? "asked" : "lost", told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
-        section: rows.section, input,
+        section, input,
       });
     }
     this.disk.tx(() => {
@@ -1050,6 +1051,16 @@ export class Kernel {
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
 
+  /** Снимок сессии модулю owner. Его собственный раздел — место о снимках, а не о сессии: с ним каждый отличался бы от прошлого, и в снимок он не идёт. */
+  image<T>(owner: string, { session, section: { [owner]: _own, ...section }, input }: RemovedRow, o: { files: string[]; kids?: boolean; removed?: true }, work: (i: Image) => Promise<T>): Promise<T> {
+    return shoot({ session, section, input }, { engine: this.engine(session.spec), home: this.o.home, ...o }, work);
+  }
+  /** Раздел модуля по постоянному номеру сессии. Живая она или убранная, решает миг обращения: убрать её могли посреди работы. */
+  private note<T>(owner: string, serial: string): Store<T> {
+    const at = () => ([...this.sessions.values()].some((s) => s.rec.serial === serial) ? this.disk.section<T>(owner, serial) : this.removed.section<T>(serial, owner));
+    return { get: () => at().get(), set: (v) => at().set(v), update: (fn) => at().update(fn) };
+  }
+
   hostFacade(m: Module): HostApi {
     const { home } = this.o;
     return {
@@ -1069,16 +1080,24 @@ export class Kernel {
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
       keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
-      files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
+      image: async (s, work) => {
+        const at = this.sessions.get(s.callsign), rec = at?.rec;
+        if (rec?.serial !== s.serial) throw new Refusal("not_found", `${s.callsign}: сессии уже нет — снимать нечего`);
+        const files = this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []);
+        // отпущенная на другую машину едет и с памятью субагентов: иначе эта дописывала бы их своей точкой, когда сессия уже идёт там
+        const kids = at!.moving && at!.state === "stopped", rows = { session: rec, section: this.disk.sections(rec.serial), input: this.disk.inputs(rec.serial) };
+        return this.image(m.name, rows, { files, kids }, work);
+      },
+      note: (serial) => this.note(m.name, serial),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,
       emit: (f) => void this.send(f),
       store: <T>() => this.disk.section<T>(m.name),
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
-      // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
+      // раскладку памяти знает движок харнеса: у разговора из снимка — движок провайдера его документа
       // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.settled({ id }), this.disk.bury([{ id, key }], this.clock.now()), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      memory: { place: async (id, cwd, files, key) => (await this.removed.settled({ id }), this.disk.bury([{ id, key }], this.clock.now()), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), clean: () => quiet(this.removed.clean()) },
       talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },

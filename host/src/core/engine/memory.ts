@@ -4,7 +4,7 @@ import { createReadStream, existsSync, readFileSync, readdirSync, rmSync, statSy
 import { rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
-import type { MemoryFile } from "../contract.ts";
+import type { MemoryFile } from "./engine.ts";
 
 /** Папка памяти рабочей папки: так её называет Claude Code. */
 const projectDir = (cwd: string) => join(claudeDir(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));

@@ -2,16 +2,16 @@
 // Точка — место в разговоре флота, память харнеса и строки сессии в базе Host; сам разговор точка не хранит — его отдаёт история флота. Файлов папки
 // в ней нет: код живёт в git (слово пользователя 22 дек.: «хранить нужно только сессию, без файлов»). Какие файлы — память, говорит движок.
 // Блок — часть файла до 1 МиБ под именем SHA-256 своего содержимого; разговор режется по переводу строки. Тело блока идёт в хранилище сжатым (gzip), имя — хэш несжатого.
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { basename } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec, HOST_DIR, isMemory, SESSION_FILE } from "@sb/protocol";
-import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Image, type Landing, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
 
@@ -23,13 +23,14 @@ const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
-/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — отпечаток одной памяти в ней, без строк сессии;
+/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — отпечаток одной памяти в ней, без строк сессии, size — сколько в этой памяти байт;
  *  error — причина сбоя последней точки. */
-type Mark = { point?: string; digest?: string; seq?: number; error?: string; saved?: string };
-/** Отпечаток памяти точки: пути, размеры и блоки её файлов. */
-const memoOf = (files: PointFile[]) => sha256(Buffer.from(JSON.stringify(files.filter(isMemory).map((f) => [f.path, f.size, f.blocks]).sort())));
-/** Что из записи убранной сессии нужно её последней точке. */
-type CoreRow = { sessionId: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number };
+type Mark = { point?: string; digest?: string; seq?: number; error?: string; saved?: string; size?: number };
+/** Память точки: отпечаток — пути, размеры и блоки её файлов — и сколько в ней байт. */
+const memoOf = (files: PointFile[]) => {
+  const memory = files.filter(isMemory);
+  return { saved: sha256(Buffer.from(JSON.stringify(memory.map((f) => [f.path, f.size, f.blocks]).sort()))), size: memory.reduce((n, f) => n + f.size, 0) };
+};
 type SaveOpts = { stop?: boolean; interrupt?: boolean; move?: boolean };
 
 async function readAt(f: FileHandle, at: number, size: number): Promise<Buffer> {
@@ -88,42 +89,28 @@ export type PointsApi = { save(s: SessionApi): Promise<unknown> };
 export function make(): Module {
   let host: HostApi;
   let down = false;
-  /** сессии, которые изменились и ждут снимка: с какого часа, таймер и — когда срок пришёл — сколько байт в её памяти */
-  type Due = { at: number; timer?: unknown; size?: number };
+  /** сессии, которые изменились и ждут снимка: с какого часа, таймер, пришёл ли срок */
+  type Due = { at: number; timer?: unknown; ripe?: true };
   const due = new Map<string, Due>();
   /** снимки, о которых не просили, идут по одному на машину, короткие раньше: после выкладки их ждут все сессии разом */
   let line = Promise.resolve();
-  /** размеры считаются по одной сессии на оборот цикла событий: срок у всех приходит в один миг, а папка памяти бывает в десятки тысяч файлов */
-  let scales = Promise.resolve();
   /** точки одной сессии идут по очереди: постоянный номер → последняя недописанная. Сессию убрали — её точка всё ещё здесь */
   const queue = new Map<string, Promise<unknown>>();
   const written = () => Promise.allSettled(queue.values());
-  /** Отметка сессии; сессию убрали — в её строках: по ней сверяется, что память можно удалить с диска. */
-  const markOf = (s: SessionApi) => (host.session(s.callsign)?.serial === s.serial ? s.store<Mark>() : host.memory.left<Mark>(s.serial));
+  const markOf = (s: Pick<SessionApi, "serial">) => host.note<Mark>(s.serial);
 
-  /** Сколько байт в памяти сессии. Не посчиталось — в конец очереди: причину назовёт сам снимок. */
-  function weight(s: SessionApi): number {
-    try {
-      const { root, files } = host.memory.of(s);
-      return files.reduce((n, f) => n + (f.bytes ?? statSync(join(root, f.path)).size), 0);
-    } catch {
-      return Infinity;
-    }
-  }
-
+  const sizeOf = (s: SessionApi) => markOf(s).get()?.size ?? Infinity;
   /** Сессия изменилась: снимок — через ms от первой несохранённой перемены; пока он ждёт очереди машины, второй срок не ставится. */
   function changed(s: SessionApi, ms = SAVE_MS): void {
     const { callsign } = s;
     if (down || due.has(callsign)) return;
     const mine: Due = { at: host.clock.now() };
     const turn = () => {
-      // пока до неё дошёл счёт, снимок мог пройти по просьбе: новая перемена ждёт своего срока
-      scales = scales.then(() => nextTurn()).then(() => void (due.get(callsign) === mine && (mine.size = weight(s))));
-      line = line.then(() => scales).then(() => {
-        const [next] = [...due].filter(([, d]) => d.size !== undefined).sort(([, a], [, b]) => a.size! - b.size!)[0] ?? [], now = next && host.session(next);
-        // перемена могла прийти уже после ухода сессии: снимать нечего, и другим она не мешает
-        if (next && !now) calm(next);
-        return now ? auto(now) : undefined;
+      mine.ripe = true;
+      // срок у многих приходит в один миг: выбирают, когда он назван всем. Длина — у прошлой точки; точки нет — последней
+      line = line.then(() => nextTurn()).then(() => {
+        const [next] = [...due].flatMap(([name, d]) => (d.ripe ? (host.session(name) ?? calm(name) ?? []) : [])).sort((a, b) => sizeOf(a) - sizeOf(b));
+        return next && auto(next);
       });
     };
     due.set(callsign, mine);
@@ -135,62 +122,33 @@ export function make(): Module {
     due.delete(callsign);
   };
 
-  type Shot = Pick<ReturnType<typeof shoot>, "files" | "rows" | "seq"> & { head: ReturnType<typeof headOf> };
-  /** Чья точка. */
-  const headOf = (x: { sid: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number }) => ({
-    sid: x.sid, callsign: x.callsign, serial: x.serial, spec: x.spec, cwd: tildePath(x.cwd, homedir()),
-    ...(x.spec.project ? { project: x.spec.project } : {}),
-    // место точки в разговоре флота: по нему её находят при открытии
-    ...(x.talk ? { talk: x.talk, seq: x.seq } : {}),
-  });
-  /** Файлы памяти разговора с диска — в точку. */
-  const memoryIn = (root: string, files: MemoryFile[]) => files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size }));
-
-  /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. Перенос везёт и
-   *  субагентов: иначе прежняя машина дописывала бы их своей точкой, когда сессия уже идёт на новой. */
-  function shoot(s: SessionApi, moving = false) {
-    const { root, files } = host.memory.of(s, moving);
-    // своя строка раздела — об архиве, а не о сессии: с ней каждая точка отличалась бы от прошлой
-    const { section: { [NAME]: _own, ...section }, ...rows } = s.rows();
-    return {
-      files: [
-        ...memoryIn(root, files),
-        ...host.files(s).map((path) => ({ path: HOST_DIR + path, copy: undefined, file: join(host.dataDir, path), size: statSync(join(host.dataDir, path)).size })),
-      ],
-      rows: Buffer.from(JSON.stringify({ ...rows, section })),
-      head: headOf({ sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: s.info.cwd, talk: s.info.talk, seq: s.info.seq }),
-      seq: s.info.seq,
-    };
-  }
-
   /** Снимок — в архив: назвать блоки, загрузить недостающие по ссылкам, записать точку. С прошлой точки ничего не изменилось — новая не пишется;
-   *  gone — сессию убрали: довольно того, что прошлая несёт всю её память. */
-  async function put(shot: Shot, was: Mark | undefined, tmp: string, keep: (fn: (m: Mark | undefined) => Mark) => void, gone = false): Promise<{ point: string; same?: boolean }> {
-    const blocks: Blocks = new Map(), files: PointFile[] = [];
-    for (const f of shot.files) {
-      const file = f.copy ? join(tmp, basename(f.path)) : f.file;
-      files.push(await (async () => (await f.copy?.(file), toBlocks(file, f.path, f.copy ? statSync(file).size : f.size, blocks)))().catch((e: unknown) => { throw new Refusal("memory_broken", `${f.path}: ${(e as Error).message}`); }));
+   *  об убранной довольно того, что прошлая несёт всю её память. */
+  async function write(image: Image): Promise<{ point: string; same?: boolean }> {
+    const { who } = image, blocks: Blocks = new Map(), files: PointFile[] = [], was = markOf(who).get();
+    for (const f of [...image.memory, ...image.files.map((x) => ({ ...x, path: HOST_DIR + x.path }))]) {
+      files.push(await f.at().then(({ file, size }) => toBlocks(file, f.path, size, blocks)).catch((e: unknown) => { throw new Refusal("memory_broken", `${f.path}: ${(e as Error).message}`); }));
     }
-    const rows = sha256(shot.rows);
-    blocks.set(rows, () => shot.rows);
-    files.push({ path: SESSION_FILE, size: shot.rows.length, blocks: [rows] });
-    const digest = sha256(Buffer.from(JSON.stringify(files))), saved = memoOf(files);
-    if (was?.point && (was.digest === digest || (gone && was.saved === saved))) return { point: was.point, same: true };
+    const rows = sha256(image.rows);
+    blocks.set(rows, () => image.rows);
+    files.push({ path: SESSION_FILE, size: image.rows.length, blocks: [rows] });
+    const digest = sha256(Buffer.from(JSON.stringify(files))), memory = memoOf(files);
+    if (was?.point && (was.digest === digest || (image.removed && was.saved === memory.saved))) return { point: was.point, same: true };
     // имена точек только растут: по ним архив отличает новую от прежней. Часы ушли назад — имя следующее за прежним
     const point = `p${Math.max(Date.now(), was?.point ? parseInt(was.point.slice(1), 36) + 1 : 0).toString(36)}`;
-    const frame = { ...shot.head, point, files };
+    const frame = { ...who, cwd: tildePath(who.cwd, homedir()), ...(who.spec.project ? { project: who.spec.project } : {}), point, files };
     const first = await host.call(pointsPut, frame);
     if (!first.done) {
       for (const [hash, url] of Object.entries(first.upload)) await storePut(url, await zip(await blocks.get(hash)!()));
       const second = await host.call(pointsPut, { ...frame, commit: true });
-      if (!second.done) throw new Refusal("store_failed", `${shot.head.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
+      if (!second.done) throw new Refusal("store_failed", `${who.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }
-    keep((m) => ({ ...m, point, digest, seq: shot.seq, saved }));
+    markOf(who).update((m) => ({ ...m, point, digest, seq: who.seq ?? 0, ...memory }));
     return { point };
   }
 
   /** Точка: снимок — сразу, в архив — по очереди сессии. Что изменится после снимка, — следующей точке. */
-  function save(s: SessionApi, moving = false): Promise<{ point: string; same?: boolean }> {
+  function save(s: SessionApi): Promise<{ point: string; same?: boolean }> {
     const before = queue.get(s.serial);
     const turn = (async () => {
       const t0 = host.clock.now(), since = due.get(s.callsign)?.at;
@@ -198,11 +156,8 @@ export function make(): Module {
       // сколько перемена ждала снимка и сколько он шёл
       const times = () => ({ ...(since === undefined ? {} : { waited: t0 - since }), ms: host.clock.now() - t0 });
       let error: string | undefined;
-      const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
       try {
-        const shot = shoot(s, moving);
-        await before?.catch(() => {});
-        const r = await put(shot, markOf(s).get(), tmp, (fn) => void markOf(s).update(fn));
+        const r = await host.image(s, async (i) => (await before?.catch(() => {}), write(i)));
         host.log.info("point", { callsign: s.callsign, point: r.point, ...times(), ...(r.same ? { why: "то же, что прошлая" } : {}) });
         return r;
       } catch (e) {
@@ -210,7 +165,6 @@ export function make(): Module {
         host.log.warn("point", { callsign: s.callsign, word: e instanceof Refusal ? e.word : "module_failed", why: error, ...times() });
         throw e;
       } finally {
-        rmSync(tmp, { recursive: true, force: true });
         const was = markOf(s).get()?.error;
         if (was !== error) markOf(s).update((m) => ({ ...m, error }));
         if (host.session(s.callsign)) {
@@ -229,7 +183,7 @@ export function make(): Module {
     if (o.stop && !o.move) await host.keep(s, "остановить");
     if (o.interrupt && !o.move) await s.halt({ why: "save", by });
     if (o.stop || o.move) await s.stop({ why: o.move ? "move" : "save", by });
-    return save(s, o.move);
+    return save(s);
   }
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
@@ -238,20 +192,11 @@ export function make(): Module {
     await save(s).catch(() => {});
   }
 
-  /** Последняя точка убранной сессии: из её строк и файлов на диске. Архив уже несёт всю её память — новая не пишется. */
-  async function kept({ serial, root, files, rows }: Left): Promise<void> {
-    // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
-    if (!files.length) return;
-    await queue.get(serial)?.catch(() => {});
-    const session = rows.session as CoreRow, store = host.memory.left<Mark>(serial), tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
-    try {
-      const { [NAME]: _own, ...section } = rows.section;
-      const shot: Shot = { files: memoryIn(root, files), rows: Buffer.from(JSON.stringify({ session, section, input: rows.input })), head: headOf({ ...session, sid: session.sessionId }), seq: session.seq ?? 0 };
-      const r = await put(shot, store.get(), tmp, (fn) => void store.update(fn), true);
-      if (!r.same) host.log.info("point", { callsign: session.callsign, point: r.point, why: "последняя точка убранной сессии дописана" });
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+  /** Последняя точка убранной сессии. Архив уже несёт всю её память — новая не пишется. */
+  async function put(image: Image): Promise<void> {
+    await queue.get(image.who.serial)?.catch(() => {});
+    const r = await write(image);
+    if (!r.same) host.log.info("point", { callsign: image.who.callsign, point: r.point, why: "последняя точка убранной сессии дописана" });
   }
 
   type Got = OutputOf<typeof pointsGet>;
@@ -270,11 +215,10 @@ export function make(): Module {
     writeFiles(memory.root, memory.files);
     return memory.id;
   }
-  type Rows = ReturnType<SessionApi["rows"]>;
   /** Строки сессии из точки; у точки прежней сборки их нет. */
-  async function rowsOf(got: Got): Promise<Rows | undefined> {
+  async function rowsOf(got: Got): Promise<Landing["rows"] | undefined> {
     const file = got.files.find((f) => f.path === SESSION_FILE);
-    return file && (JSON.parse((await download([file])).get(SESSION_FILE)!.toString("utf8")) as Rows);
+    return file && (JSON.parse((await download([file])).get(SESSION_FILE)!.toString("utf8")) as Landing["rows"]);
   }
 
   /** Сессия из точки — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке. Строки в точке есть: на новый компьютер идут
@@ -289,7 +233,7 @@ export function make(): Module {
   /** Сессия встала на другом компьютере: её точка — та, из которой она встала; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
    *  сообщению, а оборванный ход оно начинает само. */
   function landed(s: SessionApi, got: Got, by: string): void {
-    markOf(s).set({ point: got.session.point, saved: known(got) });
+    markOf(s).set({ point: got.session.point, ...known(got) });
     s.mark({ what: "open", way: "memory", by });
     host.log.info("raise", { callsign: s.callsign, sid: got.session.sid, point: got.session.point, why: "сессия с другого компьютера" });
   }
@@ -408,7 +352,7 @@ export function make(): Module {
       return open(rest);
     });
     // та же сессия продолжает свою запись архива, копия начинает новую
-    markOf(s).update((m) => ({ ...m, saved: known(got), ...(same ? { point: got.session.point } : {}) }));
+    markOf(s).update((m) => ({ ...m, ...known(got), ...(same ? { point: got.session.point } : {}) }));
     ctx.log.info("raise", { callsign: s.callsign, sid, point: got.session.point, why: same ? "убранная сессия этой машины" : "копия" });
     return { callsign: s.callsign };
   }
@@ -417,7 +361,7 @@ export function make(): Module {
     name: NAME,
     source,
     claim,
-    kept,
+    put,
     row(s) {
       const error = markOf(s).get()?.error;
       return error ? { archiveError: error } : {};
