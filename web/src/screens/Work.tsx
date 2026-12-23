@@ -142,9 +142,9 @@ function NamePage({ of, onClose }: { of: Naming | null; onClose: () => void }) {
   return <Page name="naming" opened={!!of} onClose={onClose} title={of?.title ?? ""}>{of && <NameForm of={of} onClose={onClose} />}</Page>;
 }
 function NameForm({ of, onClose }: { of: Naming; onClose: () => void }) {
-  const [name, setName] = useState(of.name), can = of.empty || !!name.trim();
-  const save = async () => { if (can && await of.save(name.trim())) onClose(); };
-  return <Stack gap="sm"><TextInput aria-label={of.label} value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus onKeyDown={(e) => e.key === "Enter" && void save()} /><Button disabled={!can} onClick={() => void save()}>{of.button}</Button></Stack>;
+  const [name, setName] = useState(of.name), [busy, setBusy] = useState(false), can = !busy && (of.empty || !!name.trim());
+  const save = async () => { if (!can) return; setBusy(true); if (await of.save(name.trim())) onClose(); else setBusy(false); };
+  return <Stack gap="sm"><TextInput aria-label={of.label} value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus onKeyDown={(e) => e.key === "Enter" && void save()} /><Button loading={busy} disabled={!can} onClick={() => void save()}>{of.button}</Button></Stack>;
 }
 
 export function Work() {
