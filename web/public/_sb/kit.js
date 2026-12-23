@@ -7,7 +7,8 @@
 // ({sb: "c"}); меток «просмотрено» у страницы документа нет — они только у сайтов. Что комментарий пишут или кончили, страница говорит
 // пульту ({sb: "write"}), что отправлены — узнаёт от него ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь: нажатие
 // просит пульт открыть это место или документ ({sb: "to"}); ссылку на другую страницу того же сайта в рамке тоже открывает пульт
-// ({sb: "to", href}).
+// ({sb: "to", href}). Высоту страницы ({sb: "size"}) и место открытого пузыря ({sb: "see"}) пульт узнаёт от неё: страница стоит в полный
+// рост, а листается его колонка.
 // Пояснение узла или стрелки — атрибут data-tip: нажатие открывает его пузырём над узлом; так на документе и на сайте, и своего
 // скрипта пояснений страница не несёт.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель расставляет метки заново.
@@ -143,6 +144,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     pop.classList.toggle("sb-up", tip && up); pop.classList.toggle("sb-down", tip && !up);
     if (tip) pop.style.setProperty("--sb-ax", Math.max(12, Math.min(mid - x, w - 12)) + "px");
     pop.style.top = y + scrollY + "px";
+    if (hosted) tell({ sb: "see", top: y + scrollY, bottom: y + scrollY + h });
   };
   /** Пояснение узла или стрелки (data-tip) — тем же пузырём, над узлом. Повторное нажатие на тот же узел закрывает. */
   let tipOf = null;
@@ -234,6 +236,11 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     } catch (e) { error = e.message; }
     draw();
   };
+  // в рамке пульта страница стоит в полный рост: прокрутка одна, у пульта. Высоту он узнаёт отсюда, и о перемене — тоже
+  if (hosted && typeof ResizeObserver !== "undefined") {
+    const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)) }); };
+    new ResizeObserver(size).observe(document.body);
+  }
   const mark = async (b) => {
     if (!SB.marks) return;
     await (viewed(b) ? db("DELETE FROM sb_marks WHERE block = ? AND page = ?", idOf(b), PAGE) : db("INSERT INTO sb_marks (block, seen, page) VALUES (?, ?, ?) ON CONFLICT (page, block) DO UPDATE SET seen = excluded.seen", idOf(b), JSON.stringify(chgOf(b)), PAGE)).catch(fail);

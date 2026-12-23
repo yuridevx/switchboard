@@ -266,6 +266,8 @@ export const SCREENS = [
   ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
   ["docs-log", "/docs/sb/page/log", async (p) => void (await p.locator(".jrow").first().waitFor())],
   ["docs-place", "/docs/sb/at/services"],
+  // проект под мастерской: шапка с «идёт», «Задачей» и паузой — над документами
+  ["docs-shop", "/docs/arena"],
   // телефон: раздел открывается записями
   ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],

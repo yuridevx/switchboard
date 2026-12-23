@@ -89,8 +89,20 @@ describe("из ленты в документ и обратно", () => {
     await waitFor(() => expect(at()).toBe("/docs/bot/page/flow-bug"));
     await inFeed('.tchat .feed a.addr[data-addr="page/flow-bug"]');
     expect(getLocal("docs.chat.bot", "")).toBe("show@server");
-    // возврат на телефоне — ссылка в шапке документа на ту же сессию
-    expect(document.querySelector<HTMLAnchorElement>(".tphead [data-back]")!.dataset.back).toBe("show@server");
+  });
+  it("телефон: разговора рядом нет — в строке над записью ссылка назад на ту же сессию; открыли запись не из ленты — её нет", async () => {
+    // чьё: слово владельца 3 дек. — «быстрый переход обратно в работу»; одна строка над записью — приёмка code-design-shop 24 дек.
+    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
+    app("/work/show@server");
+    fireEvent.click(await inFeed('.feed a.addr[data-addr="page/flow-bug"]'));
+    await waitFor(() => expect(at()).toBe("/docs/bot/page/flow-bug"));
+    expect((await inFeed(".tphead [data-back]")).dataset.back).toBe("show@server");
+    // имя записи — заголовком на самой странице, над ней одна строка
+    expect([document.querySelector(".trname")!.textContent, document.querySelectorAll(".tphead h2, .sh-head").length]).toEqual(["Как баг идёт от входа до ревью", 0]);
+    cleanup();
+    app("/docs/bot/page/flow-bug");
+    await inFeed(".tphead .sh-up");
+    expect(document.querySelector("[data-back]")).toBeNull();
   });
   it("возврат в работу ставит ленту на тот же ответ с тем же сдвигом, даже если лента выросла, — один раз", async () => {
     // чьё: слово владельца 3 дек. — «быстрый переход обратно в работу»

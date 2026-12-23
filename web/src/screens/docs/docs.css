@@ -43,11 +43,6 @@
 /* пять обзоров в узкой колонке: значкам — тесно, поиску остаётся его значок */
 @container (max-width: 290px) { .tviews .ttoggle { width: 23px; } }
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
-.tnode.top { font-weight: 600; min-height: 34px; }
-/* корень — проект: имя, рядом смена проекта */
-.tnode.top .tname, .tnode.top .tname .trunc { flex: 0 1 auto; }
-.tswitch { display: grid; place-items: center; width: 20px; height: 22px; flex: none; border-radius: 5px; color: var(--muted); }
-.tswitch:hover, .tswitch:focus-visible, .tswitch[aria-expanded="true"] { background: var(--line); color: var(--mantine-color-text); outline: none; }
 .tnode.tfile { gap: 7px; }
 .tnode.tfile .trunc { flex: 1; }
 .tnode:hover, .tpager button:hover:not(:disabled), .jrow:hover { background: var(--surface-2); }
@@ -87,7 +82,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tpager span { padding: 0 4px; }
 .tpager button { width: 24px; height: 24px; border-radius: 6px; font-size: 17px; line-height: 1; }
 .tpager button:disabled { opacity: .3; cursor: default; }
-.siteframe { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: var(--bg); }
+.trec { display: flex; flex-direction: column; background: var(--bg); } .trec[hidden] { display: none; } .siteframe { flex: none; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 
 /* место */
 .thub { padding: 20px 26px 44px; display: flex; flex-direction: column; gap: 20px; }
@@ -151,7 +146,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tforms button { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 5px; color: var(--muted); }
 .tforms button:hover, .tforms button:focus-visible, .gwhere:hover, .gwhere:focus-visible { color: var(--mantine-color-text); outline: none; }
 .tforms button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
-.siteframe[hidden] { display: none; }
 /* обзор «Сессия»: сообщение памяти текстом, как его получит модель */
 .tsview .lwhere { display: flex; gap: 10px; align-items: center; align-self: stretch; cursor: default; }
 .tsview .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
@@ -190,18 +184,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .lwhere { align-self: flex-start; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 7px 8px 3px; cursor: pointer; }
 button.lwhere:hover { color: var(--mantine-color-text); }
 
-/* страница-карта: место, что в нём и что в том */
-.tmap { padding: 16px 20px 40px; background: var(--surface); }
-.tmap svg { display: block; width: 100%; height: auto; min-width: 620px; }
-.tmap .tcrumbs { margin-bottom: 8px; }
-.mlink { fill: none; stroke: var(--line); stroke-width: 1.5; }
-.mnode { cursor: pointer; }
-.mnode rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
-.mnode.root rect { fill: var(--mantine-color-text); stroke: var(--mantine-color-text); }
-.mnode text { font-size: 13px; fill: var(--mantine-color-text); }
-.mnode.root text { fill: var(--surface); font-weight: 600; }
-.mnode:hover rect, .mnode:focus-visible rect { stroke: var(--mantine-color-text); stroke-width: 1.8; }
-.mnode:focus-visible { outline: none; }
 
 /* рабочая сессия: о чём разговор */
 .tabout { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); padding: 1px 6px 2px; }
@@ -221,14 +203,17 @@ button.lwhere:hover { color: var(--mantine-color-text); }
    комментарии, видно в шапке места. */
 @media (max-width: 860px) {
   .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
+  .thead .tcrumbs { display: none; }
+  .trname { margin: 0; padding: 14px 12px 0; font-size: 22px; line-height: 27px; font-weight: 650; overflow-wrap: anywhere; } .tinfo > .trname { padding: 0; }
   .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
   .tspace > .pane.list { border-right: 0; }
   .ttoggle { width: 36px; height: 36px; }
   .ttoggle.out { top: 2px; left: 6px; }
   .tphead .tsess { max-width: 46vw; }
   /* имя — первой строкой, действия — второй: в одну на телефоне они не помещаются. Теги места не просят */
-  .tphead { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 5px; row-gap: 6px; }
+  .tphead { height: auto; min-height: 44px; padding: 2px 10px 2px 8px; gap: 2px 8px; } .tphead:has(.tunsent, .tpager) { flex-wrap: wrap; } .tphead .tforms { margin: 0; }
   .tphead h2 { max-width: 100%; }
+  .tspace.notree .tphead, .tspace.notree .thub { padding-left: 8px; } .tphead .tback { flex: 0 2 auto; margin-left: 0; } .tphead .ttoggle { margin: 0; }
   .tphead .tclip { flex-basis: 0; }
 }
 
@@ -243,7 +228,7 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .drow .vmeta { grid-column: 2; align-self: start; justify-content: flex-start; max-width: none; }
   .drow .twhen { margin-left: auto; min-width: 0; }
   /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
-  .tspace.notree .thead > :first-child { padding-left: 34px; }
+  .tspace.notree .thead.narrow-only .thead-row { padding-left: 34px; }
 }
 
 /* чем пользуются люди: строка в записи фичи и обзор */

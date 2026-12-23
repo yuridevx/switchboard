@@ -43,8 +43,8 @@ describe("обзор «Чем пользуются люди»", () => {
     expect(one(".tpager")!.textContent).toContain("2 из 3");
   });
   it("есть только там, где есть записи фич", async () => {
-    docs("/docs/bot/page/map");
-    await waitFor(() => expect(one('.tviews [data-page="map"]')).toBeTruthy());
+    docs("/docs/bot/page/log");
+    await waitFor(() => expect(one('.tviews [data-page="log"]')).toBeTruthy());
     expect(one('.tviews [data-page="use"]')).toBeNull();
   });
   it("не админ видит свои действия — и заголовки говорят о нём, а не «никто»", async () => {

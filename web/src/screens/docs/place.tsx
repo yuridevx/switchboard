@@ -25,9 +25,10 @@ export function Place({ at, side }: { at: string; side?: React.ReactNode }) {
   return (
     <div className="scroll thub" data-at={at || "~"}>
       {/* путь мест над именем — по нему идут вверх */}
-      <header className="thead">
+      {/* корень — сам проект: его имя стоит в шапке над экраном */}
+      <header className={at ? "thead" : "thead narrow-only"}>
         {up.length > 0 && <Crumbs up={up} />}
-        <div className="thead-row"><h2>{t.titleOf(at)}</h2>{side}</div>
+        <div className="thead-row">{at && <h2>{t.titleOf(at)}</h2>}{side}</div>
         {about && <p className="tdesc">{about}</p>}
       </header>
       {docs.length > 0 && (

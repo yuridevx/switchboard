@@ -1,13 +1,12 @@
-// «Документы» — обзоры: страницы, которые пульт собирает сам. Карта — места проекта на два уровня с погружением. Журнал — кто и когда
+// «Документы» — обзоры: страницы, которые пульт собирает сам. Журнал — кто и когда
 // положил и убрал документы, у строки — разговор, где это было. Здесь же — память сессии текстом и документы проекта по тегу.
 import type { LogEntry, LogWhat } from "@sb/protocol";
-import { useState } from "react";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { count, hhmm } from "../../lib/time.ts";
 import { useLog, useMemoryText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
-import { DocRow, onKey, parentOf, useDocs } from "./shared.tsx";
+import { DocRow, useDocs } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
 const WHAT: Record<LogWhat, string> = { drew: "нарисовал", gone: "убрал" };
@@ -95,47 +94,6 @@ export function TagPage({ tag }: { tag: string }) {
           ))}
         </section>
       ))}
-    </div>
-  );
-}
-
-/* ===== Карта: место, что в нём и что в том — с погружением ===== */
-const RH = 34, NH = 26, X = [14, 236, 492] as const, W = [176, 206, 214] as const, MW = 724;
-
-export function MapPage() {
-  const t = useDocs();
-  const [at, setAt] = useState("");
-  const kidsOf = (p: string) => t.places.filter((g) => parentOf(g.path) === p);
-  let y = 10;
-  const items = kidsOf(at).map((k) => {
-    const place = k.path, gs = kidsOf(place), h = Math.max(1, gs.length) * RH;
-    const o = { place, title: k.title, y: y + h / 2, gs: gs.map((g, i) => ({ place: g.path, title: g.title, y: y + i * RH + RH / 2 })) };
-    y += h + 12;
-    return o;
-  });
-  // корень стоит у верха: длинная карта читается сверху вниз
-  const H = Math.max(y, 96), cy = items.length ? Math.min((items[0].y + items[items.length - 1].y) / 2, 150) : H / 2;
-  const link = (c: 0 | 1, y1: number, y2: number) => { const x1 = X[c] + W[c], x2 = X[c + 1], m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; };
-  // погружение: место, в котором есть ещё места, становится корнем карты; последнее место открывается своей страницей
-  const dive = (place: string) => (kidsOf(place).length ? setAt(place) : t.toPlace(place));
-  const node = (c: 0 | 1 | 2, place: string, title: string, ny: number, run: () => void) => (
-    <g key={place || "~"} className={`mnode${c === 0 ? " root" : ""}`} data-map={place || "~"} role="button" tabIndex={0} onClick={run} onKeyDown={onKey(run)}>
-      <title>{t.pathOf(place)}</title>
-      <rect x={X[c]} y={ny - NH / 2} width={W[c]} height={NH} rx="7" />
-      <text x={X[c] + 11} y={ny + 4.5}>{title}</text>
-    </g>
-  );
-  const up = at ? at.split("/").map((_, i, a) => a.slice(0, i).join("/")) : [];
-  return (
-    <div className="scroll tmap" data-map-at={at || "~"}>
-      {up.length > 0 && <nav className="tcrumbs" aria-label="Выше по карте">{up.map((p) => <button key={p || "~"} type="button" onClick={() => setAt(p)}>{t.titleOf(p)}</button>)}</nav>}
-      <svg viewBox={`0 0 ${MW} ${H}`} style={{ maxWidth: MW * 1.35 }} role="group" aria-label={`Карта: ${t.titleOf(at)}`}>
-        {items.map((k) => <path key={"l" + k.place} className="mlink" d={link(0, cy, k.y)} />)}
-        {items.flatMap((k) => k.gs.map((g) => <path key={"l" + g.place} className="mlink" d={link(1, k.y, g.y)} />))}
-        {node(0, at, t.titleOf(at), cy, () => t.toPlace(at))}
-        {items.map((k) => node(1, k.place, k.title, k.y, () => dive(k.place)))}
-        {items.flatMap((k) => k.gs.map((g) => node(2, g.place, g.title, g.y, () => dive(g.place))))}
-      </svg>
     </div>
   );
 }

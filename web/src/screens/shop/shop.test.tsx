@@ -15,23 +15,30 @@ shopTests();
 const book = (edit: (r: any) => any) => served((def, r) => (def === "book.get" ? edit(r) : r));
 
 describe("каркас", () => {
-  it("проект — в шапке, вкладки — адресами; проект из меню открывается на той же вкладке", async () => {
+  it("проект — в шапке, разделы — адресами; проект из меню открывается на том же разделе", async () => {
     open("/workshop/arena/numbers");
-    const nav = await screen.findByRole("tablist", { name: "Разделы мастерской" });
+    const nav = await screen.findByRole("tablist", { name: "Разделы проекта" });
     expect(within(nav).getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("href"), x.getAttribute("aria-selected")])).toEqual([
-      ["Роадмап", "/workshop/arena", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
+      ["Документы", "/docs/arena", "false"], ["Дела", "/workshop/arena", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Сайт/ }));
     expect(path()).toBe("/workshop/site/numbers");
   });
   it("без проекта в адресе — последний открытый, без него — первый, у которого своя папка в git", async () => {
-    setLocal("workshop.project", "");
+    setLocal("project.last", "");
     const first = open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/bot"));
     first.unmount();
-    setLocal("workshop.project", "arena");
+    setLocal("project.last", "arena");
     open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
+  });
+  // чьё: page/d-project-map, 24 дек. — карта у проекта, который назвал её корень; дела тогда — своим адресом
+  it("определение назвало корень карты — первым разделом «Карта», дела — на своём адресе", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : r));
+    open("/workshop/arena/boards");
+    await waitFor(() => expect(text(".sh-head nav a").slice(0, 3)).toEqual(["Карта", "Документы", "Дела"]));
+    expect(all(".sh-head nav a").slice(0, 3).map((x) => x.getAttribute("href"))).toEqual(["/workshop/arena", "/docs/arena", "/workshop/arena/deeds"]);
   });
   // чьё: свежий взгляд 23 дек. — число без слова у проекта не прочёл никто
   it("меню проектов говорит о каждом: идёт, стоит, сколько ждёт вас; о нынешнем — то же, что шапка", async () => {

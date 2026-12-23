@@ -77,7 +77,7 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/d-memory");
     await waitFor(() => expect(one("iframe.siteframe")).toBeTruthy());
     const words = () => [...document.querySelectorAll(".tmain button, .tmain [role=tab], .tviews button")].map((x) => x.getAttribute("aria-label") ?? x.textContent);
-    expect(words()).toEqual(["Журнал", "Карта проекта", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Страница", "Версия для агента", "Связи и журнал"]);
+    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Страница", "Версия для агента", "Связи и журнал"]);
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one(".jrow")).toBeTruthy());
     expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["нарисовал"]);
@@ -95,7 +95,7 @@ describe("память проекта на экране", () => {
   // чьё: слово владельца 23 дек. — «на телефоне раздел открывается записями, а не разбором» (задание code-design-shop)
   it("телефон: «Документы» открываются записями проекта; рабочей сессии на экране нет, выбор её — в шапке места", async () => {
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
-    setLocal("docs.project", "sb");
+    setLocal("project.last", "sb");
     page(<><At /><Docs /></>, "/docs", "/docs/:project?");
     await waitFor(() => expect(at().textContent).toBe("/docs/sb"));
     await waitFor(() => expect(one('[aria-label="Документы места"] [data-view="direction"]')).toBeTruthy());
@@ -201,6 +201,21 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/move-plan");
     await frameOf("iframe.siteframe");
     expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("страница назвала высоту — рамка в полный рост; пузырь за нижним краем колонки — колонка подвинулась к нему", async () => {
+    // чьё: приёмка code-design-shop 24 дек. — «страница в рамке — по высоте содержимого, без второй прокрутки»
+    docs("/docs/sb/page/d-memory");
+    const p = await frameOf("iframe.siteframe"), box = one(".trec")!;
+    await p.post({ sb: "size", h: 2400 });
+    expect(p.frame.style.height).toBe("2400px");
+    Object.defineProperty(box, "clientHeight", { value: 600 });
+    await p.post({ sb: "see", top: 900, bottom: 1000 });
+    expect(box.scrollTop).toBe(408);
+    await p.post({ sb: "see", top: 500, bottom: 600 });
+    expect(box.scrollTop).toBe(408);
+    await p.post({ sb: "see", top: 100, bottom: 200 });
+    expect(box.scrollTop).toBe(92);
   });
 
   it("17 · поиск не состоялся — на месте списка его причина и «Повторить», а не «Ничего не найдено»; пустой ответ — «Ничего не найдено»", async () => {

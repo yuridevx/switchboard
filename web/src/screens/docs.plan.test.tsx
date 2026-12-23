@@ -59,17 +59,17 @@ describe("эталон «Расход Cloudflare и список докумен�
 });
 
 describe("эталоны «Скилы из документов» — экран «Документы»", () => {
-  it("эталон 26 · обзоры — значками: в структуре обзоров нет, три значка в шапке с именами, открытый нажат", async () => {
+  it("эталон 26 · обзоры — значками: в структуре обзоров нет, два значка в шапке с именами, открытый нажат", async () => {
     // чьё: код — обзоры проекта значками в шапке структуры, в структуре только места и документы
     docs("/docs/bot/page/log");
-    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(3); return el; });
-    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["map", "Карта проекта"], ["session", "Сессия"]]);
-    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(2); return el; });
+    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["session", "Сессия"]]);
+    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     // в структуре — документы, обзоров нет
     await waitFor(() => expect(one('nav.ttree [data-page="charter"]')).toBeTruthy());
-    for (const id of ["log", "map", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
+    for (const id of ["log", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
     // значок открывает свой обзор и встаёт нажатым
-    fireEvent.click(views[2]);
+    fireEvent.click(views[1]);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
     await waitFor(() => expect(one('nav.tviews [data-page="session"]')!.getAttribute("aria-pressed")).toBe("true"));
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
@@ -306,7 +306,7 @@ describe("словарь проекта — общим запросом рабо
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
     // вид документа назван словом словаря мастерской
     expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
@@ -323,7 +323,7 @@ describe("словарь проекта — общим запросом рабо
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
     expect(all(".vkind").map((x) => x.textContent)).not.toContain("rules");
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();
   });

@@ -268,6 +268,16 @@ describe("панель сайта: документ в рамке пульта",
     s.click(s.$("#to"));
     expect(s.msgs).toEqual([{ sb: "to", to: "page/other" }]);
   });
+  // чьё: приёмка code-design-shop 24 дек. — страница в рамке стоит в полный рост, второй прокрутки нет; пузырь у места остаётся на виду
+  it("страница говорит пульту свою высоту и где открылся пузырь; сайту вне рамки говорить некому", async () => {
+    vi.stubGlobal("ResizeObserver", class { run: () => void; constructor(run: () => void) { this.run = run; } observe() { this.run(); } });
+    const s = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc" });
+    expect(s.told("size")).toEqual([{ sb: "size", h: expect.any(Number) }]);
+    s.host({ sb: "c" });
+    s.click(s.$("#urgent"));
+    expect(s.told("see")).toEqual([{ sb: "see", top: expect.any(Number), bottom: expect.any(Number) }]);
+    vi.unstubAllGlobals();
+  });
   // чьё: слово пользователя 2 дек. — жёлтая метка и клавиша A в документах сняты; у сайтов они остаются (эталон 7)
   it("эталон 12 · меток «просмотрено» у страницы документа нет: клавиша A ничего не делает, в базу меток страница не ходит", async () => {
     const d = await site({ comments: true, marks: false }, PAGE, {}, { frame: "sb-doc" });
