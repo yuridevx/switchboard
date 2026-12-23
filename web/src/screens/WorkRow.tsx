@@ -33,33 +33,35 @@ export function stateOf(s: SessionRow, me: string, link?: "off" | "asleep"): St 
   if (s.rest) return "rest";
   return s.state === "stopped" ? "stopped" : "idle";
 }
-/** Зовёт человека · в деле: по ним считает пульс и свёрнутая ветка. */
+/** Зовёт человека · в деле: по ним светит свёрнутая ветка. */
 export const LIT: Array<{ st: St; of: St[]; word: string }> = [
   { st: "ask", of: ["ask"], word: "ждут вас" }, { st: "failed", of: ["failed"], word: "упали" }, { st: "done", of: ["done"], word: "закончили" }, { st: "busy", of: ["busy", "back", "pack", "start"], word: "работают" },
 ];
 const WARM = new Set<St>(["ask", "failed", "done", "busy", "back", "pack", "start", "other", "limit"]);
 
-/** Значок состояния: узнаётся формой, цвет только усиливает. Заполненный круг со знаком — зовёт вас; синее — в деле; контур — ждёт; мелкое серое — стоит. */
-export function StateMark({ st, size = 14 }: { st: St; size?: number }) {
-  const c = { fill: "none", strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+/** Значок состояния. Все одного размера — круг 10,5 точки в клетке 12: сменилось состояние — сменился рисунок, а не место и не величина.
+ *  Полный круг со знаком — зовёт вас; синее — в деле; кольцо — ждёт или стоит, внутри — чего. */
+export function StateMark({ st }: { st: St }) {
+  const line = { fill: "none", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const disc = (c: string) => <circle cx="6" cy="6" r="5.25" className={`f-${c}`} />, ring = (c: string, dash?: string) => <circle cx="6" cy="6" r="4.5" className={`s-${c}`} {...line} strokeDasharray={dash} />;
   const face: Record<St, ReactNode> = {
-    ask: <><circle cx="7" cy="7" r="6.5" className="f-wait" /><path d="M5.2 5.4a1.85 1.85 0 1 1 2.7 1.65c-.6.32-.9.65-.9 1.2" className="s-on" {...c} strokeWidth={1.5} /><circle cx="7" cy="10.4" r=".85" className="f-on" /></>,
-    failed: <><circle cx="7" cy="7" r="6.5" className="f-fail" /><path d="M7 3.6v3.9" className="s-on" {...c} strokeWidth={1.7} /><circle cx="7" cy="10.2" r=".95" className="f-on" /></>,
-    done: <><circle cx="7" cy="7" r="6.5" className="f-idle" /><path d="M4.1 7.2 6.2 9.3 10 5.2" className="s-on" {...c} strokeWidth={1.7} /></>,
-    busy: <circle cx="7" cy="7" r="4.4" className="f-busy" />,
-    back: <><circle cx="7" cy="7" r="4.6" className="s-busy" {...c} /><circle cx="7" cy="7" r="1.9" className="f-busy" /></>,
-    pack: <><circle cx="7" cy="7" r="4.4" className="f-busy" /><path d="M4.8 7h4.4" className="s-on" {...c} /></>,
-    start: <circle cx="7" cy="7" r="4.6" className="s-busy" {...c} strokeDasharray="2.4 2.4" />,
-    stop: <circle cx="7" cy="7" r="4.6" className="s-mute" {...c} strokeDasharray="2.4 2.4" />,
-    other: <><circle cx="7" cy="7" r="4.6" className="s-wait" {...c} /><circle cx="7" cy="7" r="1.6" className="f-wait" /></>,
-    limit: <><circle cx="7" cy="7" r="5" className="s-wait" {...c} /><path d="M7 4.3V7l1.8 1.2" className="s-wait" {...c} strokeWidth={1.4} /></>,
-    rest: <path d="M10.9 8.6A4.7 4.7 0 0 1 5.4 3.1 4.7 4.7 0 1 0 10.9 8.6Z" className="s-busy" {...c} strokeWidth={1.4} />,
-    asleep: <path d="M4.6 4h4.6L4.6 10h4.6" className="s-mute" {...c} />,
-    off: <><circle cx="7" cy="7" r="4" className="s-mute" {...c} strokeWidth={1.4} /><path d="M3 11 11 3" className="s-mute" {...c} strokeWidth={1.4} /></>,
-    stopped: <rect x="4.7" y="4.7" width="4.6" height="4.6" rx="1" className="f-mute" />,
-    idle: <circle cx="7" cy="7" r="2.9" className="s-mute" {...c} strokeWidth={1.4} />,
+    ask: <>{disc("wait")}<path d="M4.45 4.6a1.6 1.6 0 1 1 2.35 1.42c-.52.28-.8.56-.8 1.03" className="s-on" {...line} strokeWidth={1.35} /><circle cx="6" cy="8.85" r=".78" className="f-on" /></>,
+    failed: <>{disc("fail")}<path d="M6 3.1v3.3" className="s-on" {...line} strokeWidth={1.55} /><circle cx="6" cy="8.7" r=".85" className="f-on" /></>,
+    done: <>{disc("idle")}<path d="M3.6 6.2 5.3 7.9 8.5 4.5" className="s-on" {...line} /></>,
+    busy: disc("busy"),
+    back: <>{ring("busy")}<circle cx="6" cy="6" r="2" className="f-busy" /></>,
+    pack: <>{disc("busy")}<path d="M3.7 6h4.6" className="s-on" {...line} /></>,
+    start: ring("busy", "2.3 2.41"),
+    stop: ring("mute", "2.3 2.41"),
+    other: <>{ring("wait")}<circle cx="6" cy="6" r="1.6" className="f-wait" /></>,
+    limit: <>{ring("wait")}<path d="M6 3.8V6l1.5 1" className="s-wait" {...line} strokeWidth={1.25} /></>,
+    rest: <path d="M10.6 7.5A4.75 4.75 0 0 1 4.5 1.4 4.8 4.8 0 1 0 10.6 7.5Z" className="s-busy" {...line} strokeWidth={1.4} />,
+    asleep: <>{ring("mute")}<path d="M4.6 4.5h2.8L4.6 7.5h2.8" className="s-mute" {...line} strokeWidth={1.1} /></>,
+    off: <>{ring("mute")}<path d="M3 9 9 3" className="s-mute" {...line} strokeWidth={1.3} /></>,
+    stopped: <>{ring("mute")}<rect x="4.4" y="4.4" width="3.2" height="3.2" rx=".6" className="f-mute" /></>,
+    idle: ring("calm"),
   };
-  return <svg className="st" viewBox="0 0 14 14" width={size} height={size} role="img" aria-label={ST_WORD[st]} data-st={st}>{face[st]}</svg>;
+  return <svg className="st" viewBox="0 0 12 12" role="img" aria-label={ST_WORD[st]} data-st={st}>{face[st]}</svg>;
 }
 
 /** Слова состояния — продолжением имени: только у тех, кому есть что сказать. */
@@ -84,9 +86,10 @@ export function timeOf(s: SessionRow, st: St, now = Date.now()): string {
   return min < 60 ? `${min || "<1"}м` : min < 1440 ? `${Math.floor(min / 60)}ч` : min < 14 * 1440 ? `${Math.floor(min / 1440)}д` : `${Math.floor(min / 10080)}н`;
 }
 
-/** Кто под свёрнутым зовёт и работает: только знаки, без чисел. */
+/** Кто под свёрнутым: в первой клетке — самый важный из тех, кто зовёт, во второй — работают ли. Клетки те же, что у тикета и модели. */
 export const Lit = memo(function Lit({ sts }: { sts: St[] }) {
-  return <span className="lit">{LIT.map(({ st, of, word }) => sts.some((x) => of.includes(x)) && <span key={st} title={word}><StateMark st={st} size={12} /></span>)}</span>;
+  const calls = LIT.slice(0, 3).find(({ of }) => sts.some((x) => of.includes(x))), busy = sts.some((x) => LIT[3].of.includes(x));
+  return <><span className="ic" title={calls?.word}>{calls && <StateMark st={calls.st} />}</span><span className="ic" title={busy ? LIT[3].word : undefined}>{busy && <StateMark st="busy" />}</span></>;
 }, (a, b) => a.sts.join() === b.sts.join());
 
 export type Shows = { doing: boolean; ticket: boolean; model: boolean; when: boolean; call: boolean };
@@ -98,7 +101,7 @@ export type RowProps = {
 };
 const Ticket = ({ s, stuck = [], holds = [] }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[] }) => {
   const all = stuck.length ? stuck : holds;
-  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} to={all.length > 1 ? `/workshop/${s.spec.project ?? ""}/boards` : ticketPath(all[0].id)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket size={13} stroke={1.8} />{all.length > 1 && all.length}</Link> : null;
+  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} title={all.length > 1 ? `тикетов: ${all.length}` : undefined} to={all.length > 1 ? `/workshop/${s.spec.project ?? ""}/boards` : ticketPath(all[0].id)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
 };
 const same = (a: RowProps, b: RowProps) => (Object.keys({ ...a, ...b }) as Array<keyof RowProps>).every((k) => { const x: unknown = a[k], y: unknown = b[k]; return Object.is(x, y) || (Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.every((v, i) => Object.is(v, y[i]))); });
 
@@ -108,17 +111,16 @@ export const Row = memo(function Row({ s, st, label, tag, depth: d, says, time, 
     <div className={`rowwrap${under ? " over" : ""}${dragging ? " dragging" : ""}${target ? " target" : ""}`} data-drag-id={c} data-drag-group={group} data-depth={d} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
       <div className={`cl${selected ? " sel" : ""}${under ? " top" : ""}${WARM.has(st) && !folder ? " warm" : ""}${st === "off" || st === "stopped" ? " cold" : ""}${st === "ask" || st === "failed" || st === "done" ? " calls" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined}
         style={{ "--d": Math.min(d, 8) } as React.CSSProperties} onClick={() => on.open(c)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && on.open(c)}>
-        {under ? <button type="button" className="chev kidsbtn" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${label}`} onClick={(e) => (e.stopPropagation(), on.fold(s.serial ?? c, true))}>{shut ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}</button> : <span className="chev" />}
-        {folder ? <F size={14} stroke={1.7} className="st fold" role="img" aria-label="папка" /> : <StateMark st={st} />}
+        {under ? <button type="button" className="chev kidsbtn" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${label}`} onClick={(e) => (e.stopPropagation(), on.fold(s.serial ?? c, true))}>{shut ? <IconChevronRight /> : <IconChevronDown />}</button> : <span className="chev" />}
+        {folder ? <F stroke={1.9} className="st fold" role="img" aria-label="папка" /> : <StateMark st={st} />}
         <span className="nm">
-          <span className="who"><span className="name">{role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label}</span>{(shows.call || tag) && <span className="tag">{shows.call ? c : tag}</span>}</span>
+          <span className="who"><span className="name">{role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label}</span>{(shows.call || tag) && <span className="tag">{shows.call ? c : tag}</span>}{s.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
           {shows.doing && says && !shut && <span className="said">{says}</span>}
         </span>
+        {/* две клетки и время — у каждой строки одни и те же: тикет и модель либо кто зовёт и кто работает под свёрнутой */}
         <span className="end">
-          {shows.ticket && <Ticket s={s} stuck={stuck} holds={holds} />}
-          {s.spec.persist && <IconInfinity size={14} stroke={1.8} className="inf" role="img" aria-label="непрерывный режим" />}
-          {under && shut ? <><Lit sts={under} /><span className="tm">{under.length}</span></>
-            : !folder && <>{shows.model && <ModelIcon model={s.spec.model} size={12} />}{shows.when && <span className={`tm${st === "limit" || st === "rest" ? " till" : ""}`}>{time}</span>}</>}
+          {under && shut ? <Lit sts={under} /> : <><span className="ic">{shows.ticket && <Ticket s={s} stuck={stuck} holds={holds} />}</span><span className="ic">{shows.model && !folder && <ModelIcon model={s.spec.model} />}</span></>}
+          <span className={`tm${st === "limit" || st === "rest" ? " till" : ""}`}>{under && shut ? under.length : shows.when && !folder ? time : ""}</span>
         </span>
         {acts && <RowMenu s={s} label={label} folder={folder} on={on} />}
       </div>
@@ -132,7 +134,7 @@ function RowMenu({ s, label, folder, on }: { s: SessionRow; label: string; folde
   return (
     <span className="rowacts">
       <Menu withinPortal position="bottom-end" offset={4} width={232}>
-        <Menu.Target><button type="button" className="handle" data-grab title={"Потянуть — перенести\nНажать — меню"} aria-label={`Место и действия: ${label}`} onClick={(e) => e.stopPropagation()}><IconGripVertical size={15} stroke={2} /></button></Menu.Target>
+        <Menu.Target><button type="button" className="handle" data-grab title={"Потянуть — перенести\nНажать — меню"} aria-label={`Место и действия: ${label}`} onClick={(e) => e.stopPropagation()}><IconGripVertical stroke={2.4} /></button></Menu.Target>
         <Menu.Dropdown onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
           <Menu.Item leftSection={<IconCornerDownRight size={15} />} onClick={() => on.place(c)}>Поставить под…</Menu.Item>
           <Menu.Item leftSection={<IconArrowUp size={15} />} onClick={() => on.shift(c, -1)}>Выше</Menu.Item>

@@ -37,7 +37,7 @@ const SHEET: Array<[string, Item[]]> = [
   ]],
   ["Знаки поверх любого состояния", [
     { cap: "держит тикет", why: "", s: one({ last: T - 40 * MIN }), more: { holds: tk() } },
-    { cap: "работа по тикету стоит", why: "два тикета", s: one({ last: T - 11 * 60 * MIN }), more: { stuck: tk(2) } },
+    { cap: "работа по тикету стоит", why: "", s: one({ last: T - 11 * 60 * MIN }), more: { stuck: tk(2) } },
     { cap: "непрерывный режим", why: "", s: one({ state: "busy", now: now("круг 7: дубли в разборе меток"), last: T - MIN, persist: T + 9e7 }) },
     { cap: "есть тёзка", why: "чем отличается имя", s: one({ last: T - 33 * MIN }), more: { tag: "#2" } },
   ]],
@@ -50,7 +50,7 @@ const SHEET: Array<[string, Item[]]> = [
   ["Когда под ней стоят другие", [
     { cap: "раскрыта", why: "", s: one({ state: "busy", now: now("сверяю метки"), last: T - MIN }), more: { under: ["busy", "idle", "idle"], shut: false } },
     { cap: "свёрнута, под ней тихо", why: "справа — сколько под ней", s: one({ last: T - 3 * MIN }), more: { under: ["idle", "idle", "idle", "stopped"], shut: true } },
-    { cap: "свёрнута, под ней зовут", why: "вопрос, готово, работают", s: one({ last: T - 3 * MIN }), more: { under: ["ask", "done", "busy", "busy", "back", ...Array<St>(17).fill("idle")], shut: true } },
+    { cap: "свёрнута, под ней зовут", why: "первый знак — кто зовёт, второй — работают", s: one({ last: T - 3 * MIN }), more: { under: ["ask", "done", "busy", "busy", "back", ...Array<St>(17).fill("idle")], shut: true } },
     { cap: "папка", why: "сессия, которую не запускали", s: one({ state: "stopped" }), more: { under: ["busy", "idle", "idle"], shut: true, label: "Кодеры приёмки" } },
   ]],
 ];

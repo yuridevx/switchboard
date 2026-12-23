@@ -17,9 +17,9 @@ import { useSplit } from "../lib/Split.tsx";
 import { aboveOf, atBefore, atOf, BUILTIN, type Filter, groupsOf, isShut, labelsOf, matches, nameOfRow, type Node, NO_PROJECT, rowsOf, seenOf, STATE_GROUPS, toggled, treeOf } from "../lib/work.ts";
 import { Conversation, Place, putAt } from "../session/index.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { Peek, Pulse } from "./WorkPeek.tsx";
+import { Peek } from "./WorkPeek.tsx";
 import { Lit, Row, type RowActs, saysOf, type St, stateOf, timeOf } from "./WorkRow.tsx";
-import { humanOf, useBoards, useView } from "./WorkTop.tsx";
+import { useBoards, useView } from "./WorkTop.tsx";
 
 /** Проект списка со своим деревом. */
 type Block = { id: string; name: string; rows: SessionRow[]; shut: boolean; nodes: Node[] };
@@ -87,8 +87,8 @@ const Grp = memo(function Grp({ id, word, sts, shut, on, menu }: { id: string; w
   const I = shut ? IconChevronRight : IconChevronDown;
   return (
     <div className="grp">
-      <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => on.fold(id)}><I size={12} /><span className="trunc">{word}</span><span className="n">{sts.length}</span></button>
-      {shut && <Lit sts={sts} />}
+      <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => on.fold(id)}><I className="st" /><span className="trunc">{word}</span><span className="n">{sts.length}</span></button>
+      {shut && <span className="end lit"><Lit sts={sts} /></span>}
       <span className="grp-acts">
         <Tooltip label="Новая сессия в проекте"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${word}`} onClick={() => on.go(newPath(id ? { project: id } : null))}><IconPlus size={13} /></ActionIcon></Tooltip>
         {menu && (
@@ -171,7 +171,7 @@ export function Work() {
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
-  const { boards, hands } = useBoards(people.data?.projects, picture.sessions);
+  const { hands } = useBoards(people.data?.projects, picture.sessions);
   // все сессии по местам: соседей перетащенной строки берут отсюда — и тех, кого фильтр не показал
   const all = useMemo(() => rowsOf(picture, BUILTIN[1]), [picture.sessions, picture.you]); // eslint-disable-line react-hooks/exhaustive-deps
   const kept = useMemo(() => all.filter((s) => matches(picture, s, filter)), [all, filter]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -313,10 +313,9 @@ export function Work() {
     <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
-        <Pulse rows={all} st={stOf} at={callsign} tickets={[...boards].flatMap(([p, b]) => humanOf(b).map((t) => ({ p, t })))} on={on} />
         <div className="scroll dragbox" ref={box} onPointerOver={(e) => peek(e)} onPointerLeave={() => peek(null)} onPointerDown={() => peek(null)} onScroll={() => peek(null)}>
           {!rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
-          {drag.line !== null && <div className="dragline" style={{ top: drag.line, left: 20 + 14 * Number(box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0) }} />}
+          {drag.line !== null && <div className="dragline" style={{ top: drag.line, left: 22 + 15 * Number(box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0) }} />}
           {blocks.map((b) => {
             const real = b.id !== NO_PROJECT;
             return (
