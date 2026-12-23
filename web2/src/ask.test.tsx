@@ -101,3 +101,22 @@ test("от формы можно отказаться, не заполняя", a
   await press("Отказаться");
   expect(said()).toEqual([{ to: C, ask: "q1", answer: { action: "decline" } }]);
 });
+
+// чьё: слово ведущей 23 дек. — процесс умер, не дождавшись ответа: вопрос виден, нажимать нечего, отвечают сообщением
+test("вопрос умершего процесса: кнопок ответа нет ни на карточке, ни в разговоре; в разговоре — варианты словами и что делать", async () => {
+  const RM = { kind: "permission" as const, text: "rm -rf dist", options: [{ label: "Разрешить" }, { label: "Отклонить" }], gone: true as const };
+  for (const [ask, text, names] of [[{ ...ONE, gone: true as const }, "Каким ключом", ["Заказ", "Запрос", "Ответить"]], [RM, "rm -rf dist", ["Разрешить", "Отклонить", "Разрешать всегда"]]] as const) {
+    for (const where of ["card", "talk"] as const) {
+      await show(ask, where);
+      expect(screen.getAllByText(new RegExp(text)).length).toBeGreaterThan(0);
+      for (const name of names) expect(screen.queryByRole("button", { name })).toBeNull();
+      if (where === "talk") {
+        const box = document.querySelector("[data-gone]")!;
+        expect(box.querySelectorAll("button, input, a")).toHaveLength(0);
+        expect(box.textContent).toContain("Процесс сессии перезапустился — ответьте сообщением");
+        expect([...box.querySelectorAll("li")].map((x) => x.textContent)).toEqual(ask.kind === "question" ? ["Заказ", "Запрос"] : []);
+      } else expect(screen.getByRole("link").getAttribute("href")).toContain(encodeURIComponent(C).slice(0, 3));
+      cleanup();
+    }
+  }
+});

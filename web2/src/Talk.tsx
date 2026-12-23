@@ -219,6 +219,13 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
   const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
   const all = (p = picked) => qs.map((_, i) => [...p[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
   const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i].join(", ")])) });
+  // ждавший процесс умер: нажимать нечего, варианты — словами
+  if (ask.gone) return (
+    <div className="ask" data-gone>
+      {qs.map((q) => <Prose key={q.question} text={[q.question, "", ...(ask.kind === "question" ? q.options ?? [] : []).map((o) => `- ${o.label}${o.description ? ` — ${o.description}` : ""}`)].join("\n")} />)}
+      <p>Процесс сессии перезапустился — ответьте сообщением</p>
+    </div>
+  );
   if (ask.kind === "url") return <div className="ask"><p>{ask.text}</p><div className="acts"><a className="solid" href={ask.url} target="_blank" rel="noreferrer" onClick={() => say({ action: "accept" })}>Открыть</a><button onClick={() => say({ action: "decline" })}>Не нужно</button></div></div>;
   if (ask.kind === "form") return <Form ask={ask} say={say} />;
   if (words) return (

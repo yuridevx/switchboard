@@ -312,11 +312,13 @@ export const archive: Module = {
     handle(pointsGet, async (i, ctx) => {
       const { machine, row } = await find(ctx, i);
       const sid = row.sid;
+      let gone = false;
       if (i.move) {
         // перенос забирает сессию у её машины: это решает владелец той машины или админ. Машина называет человека, который начал перенос
         const person = personOf(i.by ?? "") ?? ctx.who.person;
-        const [owners, admins] = await Promise.all([ctx.platform.owners(ctx.fleet), ctx.platform.admins(ctx.fleet)]);
+        const [owners, admins, machines] = await Promise.all([ctx.platform.owners(ctx.fleet), ctx.platform.admins(ctx.fleet), ctx.platform.machines(ctx.fleet)]);
         const owner = owners[machine];
+        gone = !machines.some((m) => m.name === machine);
         if (person !== owner && !admins.includes(person)) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
       const p = await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
@@ -329,7 +331,7 @@ export const archive: Module = {
       const spec = await db(ctx.env, ctx.fleet, machine).first<{ spec: string }>("SELECT spec FROM specs WHERE sid = ?", sid);
       const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", sid, p.point);
       const place = (await placesOf(ctx.env, ctx.fleet, machine, sid)).get(p.point);
-      return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files };
+      return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files, ...(gone ? { gone } : {}) };
     }),
 
     handle(pointsDelete, async (i, ctx) => {

@@ -100,6 +100,17 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(document.querySelector('[aria-label^="Действия:"]')).toBeNull();
   });
 
+  // чьё: решение code-front 23 дек. (w862) — вид помнит устройство; исходный — «По пулам»
+  it("выбранный вид экран помнит: ушли и вернулись — «Все ресурсы»", async () => {
+    const shown = async () => (page(<Fleet />, "/fleet/accounts", "/fleet/:tab"), await drawn());
+    await shown();
+    expect(screen.getByRole("radio", { name: "По пулам" }).getAttribute("aria-checked")).toBe("true");
+    await all();
+    cleanup();
+    await shown();
+    expect(screen.getByRole("radio", { name: "Все ресурсы" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("2 · «Все ресурсы»: секция на вид — Claude, ChatGPT, Gemini; ресурс — одна строка, сколько бы пулов его ни держало и сколько бы машин его ни видело", async () => {
     page();
     await drawn();
@@ -114,10 +125,10 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     const { keys } = await waitFor(() => apiModule.api.call(keysList, {}));
     for (const kind of [CLAUDE, CHATGPT, GEMINI]) expect(names(document.querySelector(`[data-section="resources"][data-kind="${kind}"]`)).sort()).toEqual(keys.filter((k) => k.protocol === kind).map((k) => k.name).sort());
     expect(document.querySelector('[data-section="projects"], [data-section="pool"], [data-section="free"]')).toBeNull();
-    // почта общая у двух видов: подпись одна, строки разные
-    expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri", "yuri"]);
+    // почта общая у двух видов: к имени — слово вида; решение code-front 23 дек. (w862)
+    expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri · Claude", "yuri · ChatGPT"]);
     // обрезается само имя, а не значок рядом с ним: «без прокси» у длинного имени виден целиком
-    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri");
+    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri · Claude");
   });
 
   it("3 · проект: «Все» и пулы исключают друг друга — keys.route несёт либо all, либо pools; последняя снятая отметка снимает запись", async () => {
@@ -451,10 +462,12 @@ describe("строка ресурса", () => {
     page();
     await drawn();
     await all();
-    const n = (name: string, ch: Channel) => Number(lever(name, ch).querySelector(".chan-n")!.textContent || 0);
+    const n = (name: string, ch: Channel) => Number.parseInt(lever(name, ch).querySelector(".chan-n")!.textContent || "0");
     const on = (ch: Channel) => Object.values(mock.state.sessions).filter((s) => s.account === E("work") && s.state !== "stopped" && s.state !== "failed" && channelOf(s.spec.model, CLAUDE) === ch).length;
     expect([n(E("work"), "fable"), n(E("work"), "other")]).toEqual([on("fable"), on("other")]);
     expect(on("fable")).toBeGreaterThan(0);
+    // чьё: решение code-front 23 дек. (w862) — голое число у ресурса ничего не говорило
+    expect(lever(E("work"), "fable").querySelector(".chan-n")!.textContent).toMatch(/^\d+ сесси[яий]$/);
     const other = on("other");
     fireEvent.click(within(lever(E("work"), "fable")).getByRole("radio", { name: "Выключен" }));
     await waitFor(() => expect(n(E("work"), "fable")).toBe(0));
@@ -561,6 +574,21 @@ describe("рядом с ресурсами", () => {
     page(<Accounts part="history" />);
     await waitFor(() => expect(document.querySelectorAll('[data-card="moves"] .move')).toHaveLength(2));
     expect([...document.querySelectorAll('[data-card="moves"] .move')].map((x) => x.textContent)).toEqual([expect.stringMatching(/ответ 4033 раза$/), expect.stringContaining("docs: work → opslaptop")]);
+  });
+
+  // чьё: решение code-front 23 дек. (w862) — имя ресурса одно на всех экранах; удачный обмен токена человеку не событие, отказ — событие
+  it("22в · имена ресурсов — как на «Ресурсах», у удалённого тоже без ключа; удачного обмена токена нет, отказ есть", async () => {
+    const at = Date.now(), row = (n: number, x: object) => ({ at: at - n * 60_000, machine: "", part: "services", level: "info", ...x });
+    const swap = (n: number, status: number) => row(n, { msg: "account.out", account: G, kind: "exchange", text: `${G}: обмен токена — напрямую, ответ ${status}`, data: { via: "direct", status } });
+    stub("log.query", () => ({ cut: false, lines: [
+      swap(1, 200), swap(2, 400), row(3, { msg: "account.moved", session: "docs@laptop", account: GPT, text: `docs@laptop: ${E("yuri")} → ${GPT} · сменилась модель` }),
+      row(4, { msg: "account.limits", account: GPT, text: "yuri: неделя GPT 58 %" }), row(5, { msg: "account.closed", account: "claude/gone@example.com", text: "claude/gone@example.com: неделя — закрыто" }),
+      row(6, { msg: "account.use", account: E("work"), kind: "first", text: `work · обычные: первым · ~${E("yuri")}` }),
+    ] }));
+    page(<Accounts part="history" />);
+    await waitFor(() => expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => x.textContent)).toEqual([
+      "yuri.g: обмен токена — напрямую, ответ 400", "docs@laptop: yuri · Claude → yuri · ChatGPT · сменилась модель", "yuri · ChatGPT: неделя GPT 58 %", "gone: неделя — закрыто", `work · обычные: первым · ~${E("yuri")}`,
+    ]));
   });
 
   it("22б · история не прочиталась — сказано почему, а не пустая рамка; событий нет — так и сказано", async () => {

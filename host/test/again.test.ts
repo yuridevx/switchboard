@@ -122,6 +122,8 @@ describe("новый компьютер под прежним именем", () 
     await until(() => heard(now).includes("второе из очереди"), "очередь дошла");
     expect(heard(now).split("второе из очереди")).toHaveLength(2);
     expect(heard(now).split(NOTICE)).toHaveLength(2);
+    // ход кончился после снимка — второго конца у него нет
+    expect(now.talk().filter((r) => r.kind === "end")).toEqual([]);
     // взятое до смерти приходит только пересказом — внутри вида, вместе с ответом после снимка; своим сообщением — нет
     expect(heard(now)).toContain(VIEW_LAG);
     expect(heard(now)).toContain("[ты] сделано после снимка");
@@ -175,6 +177,7 @@ describe("новый компьютер под прежним именем", () 
     await c.dead(was);
     const now = await c.computer();
     await until(() => heard(now).includes(NOTICE), "уведомление");
+    expect(now.talk().filter((r) => r.kind === "end")).toMatchObject([{ session: CS, stop: "interrupted" }]);
     await until(() => now.kernel.sessions.get("calm@laptop")?.state === "idle", "вторая готова");
     await now.settle("calm@laptop");
     expect(heard(now, "calm@laptop")).not.toContain(NOTICE);

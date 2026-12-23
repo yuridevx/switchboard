@@ -1,6 +1,6 @@
 // Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt или gemini (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт служба ключей. Каналы вида, окна канала и полосы вида — таблицы и функция договора.
-import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
+import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, MODE_WORD, resourceLabel, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
 
 export type LimitRow = Limit;
 /** Строка ресурса: одна на флот. */
@@ -8,6 +8,8 @@ export type Column = {
   name: string;
   /** вид ресурса: от него — каналы и полосы */
   kind: AccountKind;
+  /** та же почта есть и у ресурса другого вида: к имени нужно слово вида */
+  twin?: true;
   /** вход принят */
   ok: boolean;
   why?: string;
@@ -25,22 +27,30 @@ export type Column = {
   limits: LimitRow[];
 };
 
+/** Имя ресурса на всех экранах: почта до @, а у почты, общей двум видам, — и слово вида. */
+export const labelOf = (c: Pick<Column, "name" | "kind" | "twin">): string => `${resourceLabel(c.name)}${c.twin ? ` · ${KIND_WORD[c.kind]}` : ""}`;
+
 /** Полоса ресурса с числами: полоса вида из договора, её окно и её пять часов, как их назвала служба. */
 export type BarRow = Bar & { row?: LimitRow; fiveRow?: LimitRow };
 export function barRows(c: Pick<Column, "kind" | "limits">): BarRow[] {
   const find = (name?: string) => c.limits.find((l) => l.name === name);
   return barsOf(c.kind).map((b) => ({ ...b, row: find(b.name), fiveRow: find(b.five) }));
 }
+/** Канал полосы ресурс не тратит: выключен. */
+export const isOff = (c: Pick<Column, "channels">, b: Bar): boolean => c.channels[b.channel]?.mode === "off";
+/** Почему ресурс или его полосу не тратят — одним словом на «Ресурсы» и «План»; тратят — пусто. */
+export const closedWord = (c: Column, b?: Bar): string | undefined => (!c.ok ? "вход не принят" : b && isOff(c, b) ? MODE_WORD.off : undefined);
 /** Полоса — свой потолок канала (окно Fable), а не неделя. */
 export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.name;
 
 /** Строки ресурсов: по ключу флота на ресурс любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
 export function columns(keys: KeyRow[]): Column[] {
+  const same = (k: KeyRow) => keys.some((x) => x !== k && isAccount(x.protocol) && x.protocol !== k.protocol && resourceLabel(x.name) === resourceLabel(k.name));
   return keys.flatMap((k): Column[] => {
     if (!isAccount(k.protocol)) return [];
     const kind = k.protocol, bad = k.ok === false;
     return [{
-      name: k.name, kind, ok: !bad, ...(bad ? { why: k.why ?? `${KIND_WORD[kind]} не принял вход` } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
+      name: k.name, kind, ...(same(k) ? { twin: true as const } : {}), ok: !bad, ...(bad ? { why: k.why ?? `${KIND_WORD[kind]} не принял вход` } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
       ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), ...(k.proxy ? { proxy: k.proxy } : {}), limits: k.limits ?? [],
     }];
   }).sort((x, y) => Number(y.ok) - Number(x.ok));

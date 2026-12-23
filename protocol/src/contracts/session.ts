@@ -103,6 +103,8 @@ export const Ask = z.object({
   to: z.string().optional(),
   /** кто видел вопрос в момент, когда он задан: адресат и зрители сессии */
   seen: z.array(z.string()).optional(),
+  /** процесс, который ждал ответа, умер: на answer — отказ, отвечают сообщением. Стоит в строке, пока сессия не начала новый ход */
+  gone: z.literal(true).optional(),
 });
 export type Ask = z.infer<typeof Ask>;
 /** Действия, которые вопрос о разрешении или плане предлагает человеку, — кнопки по ним рисует любая страница. «Разрешать всегда» стоит,
@@ -309,7 +311,7 @@ export const SDK_METHODS = Object.keys(CALL_REPLY) as [SdkMethod, ...SdkMethod[]
 export const TOOL_METHODS = ["interrupt", "compact", "restart", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
 export const sessionCall = request("session.call", {
   owner: "host", target: "session",
-  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых работ нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
+  tool: "Действие над живой сессией: method — interrupt (прервать ход; ход соседа прерывай срочным сообщением — message с priority now: из него он узнает, кто прервал и что делать, а здесь подумает на человека и встанет ждать), compact (сжать разговор), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых работ нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
   input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional() }),
   /** форма ответа — по методу: CALL_REPLY; тип по методу даёт callSession */
   output: z.unknown(),

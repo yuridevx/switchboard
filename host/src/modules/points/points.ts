@@ -23,8 +23,6 @@ const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
-/** Идущее сохранение сессии: чьё. */
-type Saving = { serial: string; last: Promise<unknown> };
 /** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — файлы памяти, которые архив подтвердил: путь → отпечаток,
  *  у всех разговоров, что сессия вела; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
 type Mark = { point?: string; digest?: string; seq?: number; error?: string; origin?: string; saved?: Record<string, string> };
@@ -91,20 +89,16 @@ export type PointsApi = { save(s: SessionApi): Promise<unknown> };
 export function make(): Module {
   let host: HostApi;
   let down = false;
-  /** сессии, которые изменились и ждут снимка: с какого часа и таймер */
-  const due = new Map<string, { at: number; timer?: unknown }>();
-  /** снимки, о которых не просили, идут по одному на машину, короткие раньше: после выкладки их ждут все сессии разом. ready — чей срок пришёл
-   *  и сколько байт в её памяти */
+  /** сессии, которые изменились и ждут снимка: с какого часа, таймер и — когда срок пришёл — сколько байт в её памяти */
+  type Due = { at: number; timer?: unknown; size?: number };
+  const due = new Map<string, Due>();
+  /** снимки, о которых не просили, идут по одному на машину, короткие раньше: после выкладки их ждут все сессии разом */
   let line = Promise.resolve();
-  const ready = new Map<string, number>();
   /** размеры считаются по одной сессии на оборот цикла событий: срок у всех приходит в один миг, а папка памяти бывает в десятки тысяч файлов */
   let scales = Promise.resolve();
-  /** точки одной сессии идут по очереди */
-  const queue = new Map<string, Saving>();
-  /** последние точки убранных сессий, ещё не дописанные: они читают память разговора с диска */
-  const leaving = new Set<Saving>();
-  /** Все начатые точки дописаны — и у сессий, которых уже нет. */
-  const written = () => Promise.allSettled([...queue.values(), ...leaving].map((q) => q.last));
+  /** точки одной сессии идут по очереди: постоянный номер → последняя недописанная. Сессию убрали — её точка всё ещё здесь */
+  const queue = new Map<string, Promise<unknown>>();
+  const written = () => Promise.allSettled(queue.values());
   /** Отметка сессии; сессию убрали — в её строках: по ней сверяется, что память можно удалить с диска. */
   const markOf = (s: SessionApi) => (host.session(s.callsign)?.serial === s.serial ? s.store<Mark>() : host.memory.left<Mark>(s.serial));
 
@@ -122,13 +116,14 @@ export function make(): Module {
   function changed(s: SessionApi, ms = SAVE_MS): void {
     const { callsign } = s;
     if (down || due.has(callsign)) return;
-    const mine: { at: number; timer?: unknown } = { at: host.clock.now() };
+    const mine: Due = { at: host.clock.now() };
     const turn = () => {
       // пока до неё дошёл счёт, снимок мог пройти по просьбе: новая перемена ждёт своего срока
-      scales = scales.then(() => nextTurn()).then(() => void (due.get(callsign) === mine && ready.set(callsign, weight(s))));
+      scales = scales.then(() => nextTurn()).then(() => void (due.get(callsign) === mine && (mine.size = weight(s))));
       line = line.then(() => scales).then(() => {
-        const [next] = [...ready].sort((a, b) => a[1] - b[1])[0] ?? [], now = next ? host.session(next) : undefined;
-        if (next) ready.delete(next);
+        const [next] = [...due].filter(([, d]) => d.size !== undefined).sort(([, a], [, b]) => a.size! - b.size!)[0] ?? [], now = next && host.session(next);
+        // перемена могла прийти уже после ухода сессии: снимать нечего, и другим она не мешает
+        if (next && !now) calm(next);
         return now ? auto(now) : undefined;
       });
     };
@@ -139,7 +134,6 @@ export function make(): Module {
   const calm = (callsign: string) => {
     host.clock.clearTimeout(due.get(callsign)?.timer);
     due.delete(callsign);
-    ready.delete(callsign);
   };
 
   type Shot = Pick<ReturnType<typeof shoot>, "files" | "rows" | "seq"> & { head: ReturnType<typeof headOf> };
@@ -202,7 +196,7 @@ export function make(): Module {
 
   /** Точка: снимок — сразу, в архив — по очереди сессии. Что изменится после снимка, — следующей точке. */
   function save(s: SessionApi, label?: string, moving = false): Promise<{ point: string; same?: boolean }> {
-    const before = queue.get(s.callsign)?.last;
+    const before = queue.get(s.serial);
     const turn = (async () => {
       const t0 = host.clock.now(), since = due.get(s.callsign)?.at;
       calm(s.callsign);
@@ -230,8 +224,8 @@ export function make(): Module {
         }
       }
     })();
-    queue.set(s.callsign, { serial: s.serial, last: turn });
-    return turn;
+    queue.set(s.serial, turn);
+    return turn.finally(() => queue.get(s.serial) === turn && queue.delete(s.serial));
   }
 
   /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
@@ -248,7 +242,7 @@ export function make(): Module {
     await save(s).catch(() => {});
   }
 
-  /** идущие подтверждения: у убранной сессии — по одному */
+  /** идущие подтверждения: у убранной сессии — по одному. Не в queue: её дописывает остановка Host, а подтверждение начнёт заново следующий */
   const asking = new Map<string, Promise<void>>();
   /** Все файлы разговора убранной сессии — в архиве? Чего нет, дописывается последней точкой: из строк сессии и файлов на диске. Прошлые разговоры
    *  сессии (до очистки) и исходный разговор копии так не дописать: точка без своей сессии встала бы поверх её последней. */
@@ -258,7 +252,7 @@ export function make(): Module {
     return next.finally(() => asking.get(x.serial) === next && asking.delete(x.serial));
   }
   async function confirm(x: Left): Promise<void> {
-    for (const q of leaving) if (q.serial === x.serial) await q.last.catch(() => {});
+    await queue.get(x.serial)?.catch(() => {});
     const session = x.rows.session as CoreRow, store = host.memory.left<Mark>(x.serial), mark = store.get();
     const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
     try {
@@ -355,7 +349,8 @@ export function make(): Module {
     const origin = got.session.callsign;
     // перенос ведёт тот же харнес: его память едет файлами. Другой харнес — отказ до того, как прежнюю машину попросят отпустить сессию
     if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
-    if (src.move && !src.point && machineOf(origin) !== host.machine) {
+    // машины сессии во флоте больше нет — отпускать её некому: поднимается копия последней точки. Машина во флоте, но молчит — её ждут
+    if (src.move && !src.point && !got.gone && machineOf(origin) !== host.machine) {
       const moved = await move(origin, named, spec, ctx);
       // сессию там убрали: поднимается копия её последней точки
       if (moved) return moved;
@@ -424,7 +419,7 @@ export function make(): Module {
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
-    if (here) await queue.get(here.callsign)?.last.catch(() => {});
+    if (here) await queue.get(here.serial)?.catch(() => {});
     const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
@@ -475,7 +470,7 @@ export function make(): Module {
       state(s, state) {
         // первая точка — при открытии; у остановленной — мимо очереди: следом сессию могут убрать, и строк её в базе не будет
         if (state === "stopped") void auto(s);
-        else if (!markOf(s).get()?.point && !queue.has(s.callsign)) changed(s, 0);
+        else if (!markOf(s).get()?.point && !queue.has(s.serial)) changed(s, 0);
       },
       // ход взял сообщение, ход кончился, разговор сжат, очищен или откачен
       record(s, r) {
@@ -485,15 +480,7 @@ export function make(): Module {
       live(s, l) {
         if (l.t === "queue") changed(s);
       },
-      // последняя точка читает память с диска
-      removed(cs) {
-        calm(cs);
-        const q = queue.get(cs);
-        queue.delete(cs);
-        if (!q) return;
-        leaving.add(q);
-        return q.last.catch(() => {}).finally(() => leaving.delete(q));
-      },
+      removed: calm,
     },
     requests: {
       "points.save": ({ to, ...o }: { to: string } & SaveOpts) => saveNow(host.session(to)!, o),

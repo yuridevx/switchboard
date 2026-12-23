@@ -8,8 +8,9 @@ import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KIND_WORD, KINDS, MODE_WORD, MOD
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, isCap, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
-import { hhmm, leftWord } from "../../lib/time.ts";
+import { barRows, closedWord, isCap, isOff, labelOf, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
+import { useLocal } from "../../lib/local.ts";
+import { hhmm, leftWord, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { WindowMeter } from "./WindowMeter.tsx";
 
@@ -43,7 +44,7 @@ function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Chan
         ))}
       </span>
       <Tooltip label="Все сессии канала — сюда"><button type="button" className="pull" aria-label={`${who}: все сюда`} disabled={!admin || use.mode === "off"} onClick={onPull}><IconArrowMerge size={15} /></button></Tooltip>
-      <b className="chan-n" aria-label={`сессий: ${n}`}>{n || ""}</b>
+      <b className="chan-n">{n ? nSessions(n) : ""}</b>
     </span>
   );
 }
@@ -62,7 +63,7 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: BarRow; no
     <div className={`rs-bar${row?.full ? " shut" : ""}`} data-bar={b.name} data-ch={b.channel}>
       <span className="rs-word">{b.word}</span>
       {row
-        ? <WindowMeter used={used} full={row.full} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={c.channels[b.channel]?.mode === "off"} days word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
+        ? <WindowMeter used={used} full={row.full} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={isOff(c, b)} days word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
         : <span className="mt none" role="img" aria-label={`${b.word}: замера нет`} />}
       <b className="rs-pct">{row ? Math.round(used * 100) : "—"}<i>%</i></b>
       <span className={`rs-when${shut ? " shut" : ""}`}>{shut ? <>закрыт{row.opens && row.opens > now ? ` ${leftWord(row.opens, now).replace(" ", "\u00a0")}` : ""}{row.shut && <i>{row.shut}</i>}</> : due && due > now ? leftWord(due, now) : ""}</span>
@@ -106,7 +107,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   /** состав пула; drop — пул удалён */ onPool: (pool: Pool & { drop?: true }) => void;
   /** заменить токен — у вида, чей токен вводят на странице */ onToken: (c: Column) => void; onRemove: (c: Column) => void;
 }) {
-  const [view, setView] = useState<"pools" | "all">("pools");
+  const [view, setView] = useLocal<"pools" | "all">("resources.view", "pools");
   const [fresh, setFresh] = useState("");
   const sessions = useFleet((f) => f.sessions);
   const live = Object.values(sessions).filter((s) => s.account && isUp(s.state));
@@ -125,10 +126,10 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
         <KindIcon c={c} />
-        <b className="rs-name" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}><span className="trunc">{resourceLabel(c.name)}</span>{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
+        <b className="rs-name" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}><span className="trunc">{labelOf(c)}</span>{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>
-          : <span className="rs-bad" title={c.why}><IconKeyOff size={15} aria-hidden />вход не принят</span>}
+          : <span className="rs-bad" title={c.why}><IconKeyOff size={15} aria-hidden />{closedWord(c)}</span>}
         {/* действия строки — кнопками */}
         {admin && (
           <span className="rs-acts">

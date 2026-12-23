@@ -936,7 +936,7 @@ export function createMock(o: MockOptions = {}) {
       }
       emit(c, [rec]);
       startLive(c, String(f.text).slice(0, 40), undefined, String(f.text));
-      setRow(c, { state: "busy", doing: "Читает сообщение", unread: [], error: undefined });
+      setRow(c, { state: "busy", doing: "Читает сообщение", unread: [], error: undefined, ask: null });
       return { queued: waits, uuid };
     },
     "message.cancel": (f) => cancelQueued(sess(f).c, f.uuid),
@@ -1007,6 +1007,7 @@ export function createMock(o: MockOptions = {}) {
     answer: (f) => {
       const { c, s } = sess(f);
       if (!s.ask || s.ask.id !== f.ask) throw new Refusal("already_answered", "на этот вопрос уже ответили");
+      if (s.ask.gone) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
       const a = f.answer as any;
       // итог вопроса — отметкой разговора: кто ответил и чем
       emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a, ...(f.via === "push" ? { via: "push" as const } : {}) }, at: now() }]);
@@ -1216,6 +1217,12 @@ export function createMock(o: MockOptions = {}) {
     tick,
     stop: () => timer && clearInterval(timer),
     setAnalyticsDown: (v: boolean) => (analyticsDown = v),
+    /** процесс сессии умер, пока ждал ответа человека: вопрос остаётся в строке и в ленте */
+    die(c: string) {
+      const q = sessions[c].ask!;
+      emit(c, [{ kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
+      setRow(c, { state: "idle", ask: { ...q, gone: true }, doing: undefined });
+    },
     /** память проекта в git не отвечает: нет машины на связи */
     setMemoryDown: memory.setDown,
     /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */

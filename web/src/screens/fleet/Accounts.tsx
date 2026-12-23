@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
-import { columns } from "../../lib/accounts.ts";
+import { type Column, columns, labelOf } from "../../lib/accounts.ts";
 import { Resources, useIcon } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
@@ -69,12 +69,23 @@ export function folded(lines: LogRow[]): Array<LogRow & { times: number }> {
   return [...out.values()];
 }
 
+/** Слова события: ресурс зовётся в них, как на «Ресурсах», а не полным именем ключа; удалённого ресурса в списке нет — тогда по его имени.
+ *  Адрес человека (~почта) бывает той же почтой: он остаётся. */
+export function moveText(l: LogRow, cols: Column[]): string {
+  const own = cols.find((c) => c.name === l.account), short = own && `${resourceLabel(own.name)}:`;
+  let text = l.text ?? [l.session, l.account].filter(Boolean).join(" · ");
+  if (own && short && text.startsWith(short)) text = `${labelOf(own)}:${text.slice(short.length)}`;
+  return text.replace(/(?<![~\w.-])(?:(?:claude|chatgpt|gemini)\/)?[\w.+-]+@[\w.-]+\.\w+/g, (name) => { const c = cols.find((x) => x.name === name); return c ? labelOf(c) : name.includes("/") ? resourceLabel(name) : name; });
+}
+/** Удачный обмен токена — служебный шаг, а не событие ресурса. */
+const routine = (l: LogRow) => l.msg === "account.out" && (l.data as { status?: number } | undefined)?.status === 200;
+
 /** Что система сделала с аккаунтами сама: переходы сессий, закрытые окна, негодные токены — строки истории флота. */
 function Moves() {
-  const q = useCall(logQuery, { msg: "account.", limit: 200 }, { refetch: 60_000 });
+  const q = useCall(logQuery, { msg: "account.", limit: 200 }, { refetch: 60_000 }), cols = columns(useCall(keysList, {}).data?.keys ?? []);
   if (q.error) return <Failed error={q.error} retry={q.refetch} />;
   if (!q.data) return <Loader size="sm" />;
-  const lines = folded(q.data.lines);
+  const lines = folded(q.data.lines.filter((l) => !routine(l)));
   if (!lines.length) return <Text className="muted">Событий нет</Text>;
   return (
     <div className="card" data-card="history"><div className="moves" data-card="moves">
@@ -82,7 +93,7 @@ function Moves() {
         <div key={`${l.at}-${i}`} className="line move">
           <span className="move-at">{ago(l.at)}</span>
           <span className={`move-kind ${moveKind(l)}`} aria-hidden>{moveIcon(l)}</span>
-          <span className="grow" style={{ overflowWrap: "anywhere" }}>{l.text ?? [l.session, l.account].filter(Boolean).join(" · ")}</span>
+          <span className="grow" style={{ overflowWrap: "anywhere" }}>{moveText(l, cols)}</span>
           {l.times > 1 && <span className="muted move-m">{num(l.times)} {plural(l.times, "раз", "раза", "раз")}</span>}
           <span className="mono muted move-m">{l.machine}</span>
         </div>

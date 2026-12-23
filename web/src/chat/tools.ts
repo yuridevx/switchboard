@@ -27,7 +27,7 @@ export function toolState(tool: Tool, task: Task | undefined, waiting: boolean):
     if (task.end === "stopped") return "stopped";
     if (!task.end) return task.bg ? "bg" : tool.result && !isAgent(tool) ? resultState(tool) : "running";
   }
-  return tool.result ? resultState(tool) : "running";
+  return tool.result ? resultState(tool) : tool.cut ? "stopped" : "running";
 }
 
 /** Правки из входа действия «правка»: одна замена, список замен или новый текст целиком (before: null). */
