@@ -1,5 +1,5 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, NAME_FITS, type Note, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, goalUnit, HUMAN, NAME_FITS, type Note, openSpec, PROD_UNITS, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -52,6 +52,9 @@ export function check(text: string, project: string, open: Record<string, number
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
   if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);
+  const prods = Object.entries(def.numbers).filter(([, x]) => x.prod);
+  if (prods.length > 1) errors.push(`${prods.map(([name]) => `numbers.${name}.prod`).join(", ")}: число о часе прода у проекта одно`);
+  for (const [name, x] of prods) if (!PROD_UNITS[goalUnit(x.goal)]) errors.push(`numbers.${name}.prod: единица цели — ${Object.keys(PROD_UNITS).join(" или ")}, а не «${goalUnit(x.goal)}»: значение — сколько ждёт прода самое старое слитое`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
     const asks = x.query !== undefined || x.measure !== undefined;

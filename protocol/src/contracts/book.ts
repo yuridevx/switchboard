@@ -49,6 +49,8 @@ export const bookGet = request("book.get", {
   output: z.object({ now: z.number(), numbers: z.array(BookNumber), connections: z.array(BookConnection), prod: z.number().optional() }),
 });
 
+/** Единицы числа, по которому книга называет час прода, — в миллисекундах. */
+export const PROD_UNITS: Record<string, number> = { ч: 3_600_000, дн: 86_400_000 };
 /** Как менялись числа: до 60 точек на число за четыре дня — одним запросом к истории флота. Отдельно от книги: её читают и сессии, и Host. */
 export const bookHistory = request("book.history", {
   owner: "book", target: "service", reads: true,
