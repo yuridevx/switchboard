@@ -473,6 +473,38 @@ describe("файл разговора и история флота", () => {
     expect(left[4]).toEqual(days.slice(1));
   });
 
+  // чьё: факт — 23 дек. 2026: новые службы не берут журнал у прежнего Host, а машина отстаёт от выкладки на часы и дни
+  it("служба неделю не принимает журнал и разговор: на машине лежит всё, зритель получает ленту с машины; приняла — в истории каждая запись", async () => {
+    const s = await stand({ modules: [chat(), machine({ metricsMs: 30 * 24 * 3_600_000 })] });
+    st = s;
+    await s.open("site");
+    const files = () => readdirSync(join(s.home, "journal")).flatMap((f) => TALK_FILE.exec(f)?.[1] ?? []).sort();
+    const days = Array.from({ length: 8 }, (_, i) => new Date(Date.UTC(2026, 9, 30 + i)).toISOString().slice(0, 10));
+    await say(s, days[0]!);
+    await s.turn(CS);
+    await until(() => s.services.of("log.write").length > 0 && s.clock.pending().includes(SHIP_MS), "первый день в истории");
+    const before = s.services.of("log.write").length;
+    let shut = true;
+    s.services.handlers["log.write"] = () => { if (shut) throw Object.assign(new Error("files: Invalid input"), { word: "bad_input" }); return {}; };
+    for (const day of days.slice(1)) {
+      s.clock.advance(24 * 3_600_000);
+      await say(s, day);
+      await s.turn(CS);
+      await until(() => s.clock.pending().includes(SHIP_RETRY_MS), "отказ принят");
+    }
+    expect(files()).toEqual(days);
+    const watched = await s.request("session.watch", { to: CS, after: 2 }) as unknown as { result: { events: Array<{ seq: number }> } };
+    const all = talk(s).map((r) => r.seq);
+    expect(watched.result.events.map((e) => e.seq)).toEqual(all.filter((n) => n > 2));
+    shut = false;
+    const refused = s.services.of("log.write").length;
+    s.clock.advance(SHIP_RETRY_MS);
+    await until(() => s.clock.pending().includes(SHIP_MS), "долг ушёл");
+    const sent = [...s.services.of("log.write").slice(0, before), ...s.services.of("log.write").slice(refused)].flatMap((f) => f.files as LogFile[])
+      .filter((f) => TALK_FILE.test(f.file)).flatMap((f) => f.lines.map((l) => JSON.parse(l).seq as number));
+    expect(sent.sort((x, y) => x - y)).toEqual(all);
+  });
+
   // дизайн «Gemini во флоте»: «вложение записи — картинка или результат больше пачки — ядро кладёт блоком под его хэшем рядом с файлом разговора;
   // в хранилище файлов блок несёт та же отправка машины перед строкой записи» — чьё: дизайн
   it("картинка результата инструмента и текст длиннее предела — вложениями: в записи имя, хэш, размер и начало текста; в хранилище они уходят раньше записи", async () => {
