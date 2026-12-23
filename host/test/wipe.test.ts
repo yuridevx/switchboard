@@ -290,3 +290,55 @@ it("список прежней сборки: строк сессии в нём 
   await stayed(st, id);
   expect(existsSync(file)).toBe(true);
 });
+
+// чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
+it.each(ALL)("убрали и сразу подняли ею же, она пошла дальше, рядом открыли копию прежней точки · %s: за живую сессию ничего не дописано, её память и после прохода на месте", async (h: H) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
+  s.record({ kind: "mark", what: "clear" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const first = f.saved.at(-1);
+  expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+  expect((await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).result).toEqual({ callsign: CS });
+  const live = st.kernel.sessions.get(CS)!, lead = live.rec.sessionId;
+  expect((st.kernel.disk.section<{ id: string }[]>(GONE).get() ?? []).some((g) => g.id === lead)).toBe(false);
+  M.add(file, "новые слова живой");
+  for (let i = 0; i < 6; i++) live.record({ kind: "mark", what: "clear" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const n = f.saved.length;
+  expect(f.saved.at(-1)).toMatchObject({ sid: lead, seq: live.rec.seq });
+  M.add(file, "самое новое, точки ещё нет");
+  await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { talk: first.talk, point: first.point } }, PULT);
+  for (let i = 0; i < 4; i++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
+  expect(f.saved.slice(n).filter((p) => p.sid === lead && p.seq < live.rec.seq!)).toEqual([]);
+  expect(words(file)).toContain("самое новое");
+});
+
+// чьё: приёмка code-triage, 23 дек. — битая память на диске отказывала в подъёме навсегда, хотя хорошая точка в архиве есть
+it.each(["agy", "codex"] as const)("память убранной сессии на диске битая · %s: причина названа, а подъём идёт из последней точки архива — с предупреждением", async (h) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "хорошие слова");
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  f.answer = "отказывает";
+  await remove(f, st);
+  if (h === "agy") writeFileSync(file, "не база");
+  else writeFileSync(file.replace(id, `${id}_019b0000-8888-7222-8333-444444444444`), head(id, { history_base: { thread_id: "019b0000-9999-7222-8333-444444444444", end_byte_offset: 1 } }));
+  await stayed(st, id);
+  f.answer = "принимает";
+  f.bin = CODEX_BIN;
+  const r = await st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT);
+  expect(r.result).toEqual({ callsign: "back@laptop" });
+  expect(logged(st).filter((l) => l.word === "memory_broken")).toMatchObject([{ level: "warn", why: expect.stringContaining("подъём идёт из последней точки архива") }]);
+  expect(words(file)).toContain("хорошие слова");
+});
+
+// чьё: приёмка code-triage, 23 дек. — прежняя машина дописывала субагентов своей точкой, когда сессия уже шла на новой
+it.each(["agy", "codex"] as const)("перенос сессии с субагентом · %s: точка переноса несёт и его, после удаления прежняя машина ничего не дописывает", async (h) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId;
+  M.talk(st, id, "начало");
+  const kid = M.kid(st, id);
+  expect((await st.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(true);
+  const n = f.saved.length;
+  expect(pathOf(f.saved.at(-1)).some((p: string) => p.includes(KID))).toBe(true);
+  await remove(f, st);
+  await gone(st, id);
+  expect([kid.filter(existsSync), f.saved.length]).toEqual([[], n]);
+});

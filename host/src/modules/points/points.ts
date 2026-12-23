@@ -162,9 +162,12 @@ export function make(): Module {
   /** Файлы памяти разговора с диска — в точку. */
   const memoryIn = (root: string, files: MemoryFile[]) => files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size }));
 
-  /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. */
-  function shoot(s: SessionApi, cut?: Turn) {
-    const { root, files } = host.memory.of(s);
+  /** Точка переноса: оборванный ход сессия продолжит на новой машине. */
+  type Moving = { turn?: Turn };
+  /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. Перенос везёт и
+   *  субагентов: иначе прежняя машина дописывала бы их своей точкой, когда сессия уже идёт на новой. */
+  function shoot(s: SessionApi, moving?: Moving) {
+    const { root, files } = host.memory.of(s, !!moving);
     // своя строка раздела — об архиве, а не о сессии: с ней каждая точка отличалась бы от прошлой
     const { section: { [NAME]: _own, ...section }, session: rec, ...rows } = s.rows();
     return {
@@ -172,7 +175,7 @@ export function make(): Module {
         ...memoryIn(root, files),
         ...host.files(s).map((path) => ({ path: HOST_DIR + path, copy: undefined, file: join(host.dataDir, path), size: statSync(join(host.dataDir, path)).size })),
       ],
-      rows: Buffer.from(JSON.stringify({ ...rows, session: { ...rec, ...(cut ? { turn: cut } : {}) }, section })),
+      rows: Buffer.from(JSON.stringify({ ...rows, session: { ...rec, ...(moving?.turn ? { turn: moving.turn } : {}) }, section })),
       head: headOf({ sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: s.info.cwd, talk: s.info.talk, seq: s.info.seq }),
       seq: s.info.seq,
     };
@@ -209,7 +212,7 @@ export function make(): Module {
   }
 
   /** Точка: снимок — сразу, в архив — по очереди сессии. Что изменится после снимка, — следующей точке. */
-  function save(s: SessionApi, label?: string, cut?: Turn): Promise<{ point: string; same?: boolean }> {
+  function save(s: SessionApi, label?: string, moving?: Moving): Promise<{ point: string; same?: boolean }> {
     const before = queue.get(s.callsign)?.last;
     const turn = (async () => {
       const t0 = host.clock.now(), since = due.get(s.callsign)?.at;
@@ -220,7 +223,7 @@ export function make(): Module {
       let error: string | undefined;
       const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
       try {
-        const shot = shoot(s, cut);
+        const shot = shoot(s, moving);
         await before?.catch(() => {});
         const r = await put(shot, markOf(s).get() ?? had, tmp, (fn) => setMark(s, had, fn), label);
         host.log.info("point", { callsign: s.callsign, point: r.point, ...times(), ...(r.same ? { why: "то же, что прошлая" } : {}) });
@@ -253,10 +256,10 @@ export function make(): Module {
     if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
     // ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий. Оборванный перенос называет в снимке —
     // на новой машине сессия его продолжит
-    const cut = o.move ? s.rows().session.turn : undefined;
+    const moving = o.move ? { turn: s.rows().session.turn } : undefined;
     if (o.interrupt && !o.move) await s.halt();
     if (o.stop || o.move) await s.stop(o.move || undefined);
-    return save(s, o.label, cut);
+    return save(s, o.label, moving);
   }
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
@@ -276,25 +279,24 @@ export function make(): Module {
   }
   async function confirm(x: Left): Promise<void> {
     for (const q of leaving) if (q.serial === x.serial) await q.last.catch(() => {});
-    const { rows, serial } = x, mark = () => (serial ? late.get(serial) : undefined) ?? (rows?.section[NAME] as Mark | undefined);
+    const { rows, serial } = x;
+    let mark = (serial ? late.get(serial) : undefined) ?? (rows?.section[NAME] as Mark | undefined);
+    // отметка последней точки пришла, когда строк сессии в базе уже не было: место ей — в них
+    if (serial && late.delete(serial)) x.update(NAME, mark);
     const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
     try {
       const files = memoryIn(x.root, x.files), missing: string[] = [];
       for (const f of files) {
         const file = f.copy ? join(tmp, basename(f.path)) : f.file;
-        await f.copy?.(file);
-        if (mark()?.saved?.[f.path] !== stamp(await toBlocks(file, f.path, f.copy ? statSync(file).size : f.size, new Map()))) missing.push(f.path);
+        const read = async () => (await f.copy?.(file), stamp(await toBlocks(file, f.path, f.copy ? statSync(file).size : f.size, new Map())));
+        if (mark?.saved?.[f.path] !== (await read().catch((e: unknown) => { throw new Refusal("memory_broken", `${f.path}: ${(e as Error).message}`); }))) missing.push(f.path);
       }
       if (!missing.length) return;
       const session = rows?.session as CoreRow | undefined;
       if (session?.sessionId !== x.id) throw new Refusal("not_saved", `в архиве нет файлов разговора: ${missing.length} из ${files.length}, первый — ${missing[0]}`);
       const { [NAME]: _own, ...section } = rows!.section;
       const shot: Shot = { files, rows: Buffer.from(JSON.stringify({ session, section, input: rows!.input })), head: headOf({ ...session, sid: x.id }), seq: session.seq ?? 0 };
-      const { point } = await put(shot, mark(), tmp, (fn) => {
-        const m = fn(mark());
-        late.set(session.serial, m);
-        x.update(NAME, m);
-      });
+      const { point } = await put(shot, mark, tmp, (fn) => x.update(NAME, (mark = fn(mark))));
       host.log.info("point", { callsign: x.callsign, point, why: `последняя точка убранной сессии дописана: в архиве не было файлов — ${missing.length}` });
     } finally {
       rmSync(tmp, { recursive: true, force: true });

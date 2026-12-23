@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
+import type { Ctx, DecideOpts, HostApi, Landing, MemoryFile, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -962,6 +962,7 @@ export class Kernel {
     }
     this.sessions.set(callsign, s);
     s.save();
+    this.taken(rec.sessionId);
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
@@ -1010,7 +1011,12 @@ export class Kernel {
         section: rows.section, input,
       });
     }
-    this.disk.tx(() => { for (const r of ready) this.disk.seat(r.rec, r.section, r.input); });
+    this.disk.tx(() => {
+      for (const r of ready) {
+        this.disk.seat(r.rec, r.section, r.input);
+        this.taken(r.rec.sessionId);
+      }
+    });
     return ready.map(({ rec }) => {
       const s = new Session(this, rec);
       // кэш провайдера — тот же, что у прошлого разговора: он и продолжается
@@ -1059,6 +1065,14 @@ export class Kernel {
 
   private left(serial: string): Store<LeftRows> {
     return this.disk.section<LeftRows>(`${LEFT}/${serial}`);
+  }
+
+  /** Убранную сессию подняли, и разговор снова ведёт живая: в списке на удаление его больше нет, и дописывать за убранную нечего. */
+  private taken(id: string): void {
+    for (const g of (this.gone.get() ?? []).filter((x) => x.id === id)) {
+      const rest = this.gone.update((was = []) => was.filter((x) => x.id !== id));
+      if (g.serial && !rest?.some((x) => x.serial === g.serial)) this.left(g.serial).set(undefined);
+    }
   }
 
   /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (архив не подтвердил, нужно
@@ -1111,9 +1125,18 @@ export class Kernel {
 
   /** Все файлы разговора — в точках архива; нет — отказ с причиной. */
   private async kept(g: Gone): Promise<void> {
-    const { root, files } = this.engine({ key: g.key }).memory.files(g.id, true), m = this.own.sole.get("kept"), left = g.serial ? this.left(g.serial) : undefined;
-    if (!files.length) return;
-    if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
+    const m = this.own.sole.get("kept"), left = g.serial ? this.left(g.serial) : undefined;
+    let got: { root: string; files: MemoryFile[] };
+    try {
+      got = this.engine({ key: g.key }).memory.files(g.id, true);
+    } catch (e) {
+      throw new Refusal("memory_broken", say(e));
+    }
+    const { root, files } = got;
+    if (!m) {
+      if (files.length) throw new Error("подтвердить, что разговор лежит в архиве, некому");
+      return;
+    }
     await within(m.kept!({
       id: g.id, callsign: g.callsign, serial: g.serial, root, files, rows: left?.get(),
       update: (owner, value) => void left?.update((r) => (r ? { ...r, section: { ...r.section, [owner]: value } } : r)),
@@ -1123,7 +1146,12 @@ export class Kernel {
   private async settled({ talk, session }: { talk?: string; session?: string }): Promise<void> {
     for (const g of this.gone.get() ?? []) {
       const rec = g.serial ? this.left(g.serial).get()?.session : undefined;
-      if (rec?.sessionId === g.id && (talk ? rec.talk === talk : rec.callsign === session)) await this.kept(g);
+      if (rec?.sessionId !== g.id || !(talk ? rec.talk === talk : rec.callsign === session)) continue;
+      await this.kept(g).catch((e: unknown) => {
+        // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
+        if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
+        this.log.warn("memory_drop", { callsign: g.callsign, word: "memory_broken", why: `память разговора ${g.id} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
+      });
     }
   }
 
@@ -1164,7 +1192,7 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.laid(work), settled: (named) => this.settled(named), clean: () => quiet(this.clean()) },
+      memory: { of: (s, kids) => this.engineOf(s).memory.files(s.info.sessionId, kids), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.laid(work), settled: (named) => this.settled(named), clean: () => quiet(this.clean()) },
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };
