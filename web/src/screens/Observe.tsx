@@ -7,7 +7,7 @@ import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { sayWord } from "../api.ts";
 import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
-import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
+import { hostLine, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { usePages } from "../lib/pages.ts";
 import { right, StackTable } from "../lib/StackTable.tsx";
@@ -157,38 +157,15 @@ function MachineLog() {
   );
 }
 
-/** Ряды за период: отказы флота и числа Host выбранной машины. */
-function Series() {
-  const wide = useWide();
-  const machines = useFleet((f) => f.machines);
-  const [sp, setSp] = useSearchParams();
-  const names = Object.values(machines).sort((a, b) => Number(b.online) - Number(a.online)).map((m) => m.name);
-  const machine = sp.get("m") ?? names[0] ?? null;
-  const [period, setPeriod] = useState("24h");
-  const span = SERIES_PERIODS.find(([id]) => id === period)![2];
-  const stats = useSpanCall(obsStats, span, {}, { refetch: 60_000 });
-  const long = span > 24 * 3_600_000;
-  return (
-    <Stack gap="sm">
-      <Group gap="sm">
-        <SegmentedControl size="xs" value={period} onChange={setPeriod} data={SERIES_PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период рядов" />
-        <Select size="xs" w={200} aria-label="Машина" allowDeselect={false} data={names.map((m) => ({ value: m, label: m }))} value={machine} onChange={(v) => v && setSp({ m: v }, { replace: true })} />
-      </Group>
-      <div className="card" style={{ gap: 4 }}>
-        <Text size="sm" fw={600}>Отказы флота</Text>
-        {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="y" withXAxis={wide} />
-        )}
-      </div>
-      {machine ? <HostSeries machine={machine} period={period} /> : <Text size="sm" className="muted">Машин нет</Text>}
-    </Stack>
-  );
-}
+const HOUR = 3_600_000;
+/** Периоды графика отказов: два часа и сутки с неделей, как у чисел Host на экране машины. */
+const PERIODS = [["2h", "2 часа", 2 * HOUR], ...SERIES_PERIODS.slice(1)] as const;
 
 function Health() {
   const go = useNavigate();
   const wide = useWide();
-  const stats = useSpanCall(obsStats, 2 * 3_600_000, {}, { refetch: 15_000 });
+  const [period, setPeriod] = useState("2h"), span = PERIODS.find(([id]) => id === period)![2], long = span > 24 * HOUR;
+  const stats = useSpanCall(obsStats, span, {}, { refetch: period === "2h" ? 15_000 : 60_000 });
   // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;
@@ -199,8 +176,11 @@ function Health() {
         <button type="button" className="stat" onClick={() => go(off[0] ? `/machine/${off[0].name}` : "/fleet/machines")}><b style={off.length ? { color: "var(--st-failed)" } : undefined}>{d ? `${d.machines.online} из ${d.machines.total}` : "…"}</b><span>машин на связи{off.length ? ` · нет ${off.map((m) => m.name).join(", ")}` : ""}</span></button>
         <div className="stat"><b>{d ? d.refused : "…"}</b><span>отказов за час{d?.sessions.failed.length ? ` · сессии со сбоем: ${d.sessions.failed.join(", ")}` : ""}</span></div>
       </div>
-      <div className="card" style={{ padding: "10px 10px 4px" }}>
-        <BarChart h={wide ? 110 : 70} data={(stats.data?.buckets ?? []).map((b) => ({ t: hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withYAxis={false} withXAxis={wide} />
+      <div className="card" style={{ gap: 4 }}>
+        <Group justify="space-between"><Text size="sm" fw={600}>Отказы флота</Text><SegmentedControl size="xs" value={period} onChange={setPeriod} data={PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период отказов" /></Group>
+        {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
+          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="y" withXAxis={wide} />
+        )}
       </div>
       {d?.hosts && d.hosts.length > 0 && (
         <div className="card" style={{ gap: 2 }}>
@@ -208,7 +188,7 @@ function Health() {
             <div key={x.machine} className="line" style={{ flexWrap: "wrap" }}>
               <button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => go(`/machine/${x.machine}`)}>{x.machine}</button>
               <Text size="sm" className="grow" style={{ minWidth: 0, flex: "1 1 220px", overflowWrap: "anywhere" }}>{hostLine(x)}</Text>
-              <Button size="compact-xs" variant="subtle" onClick={() => go(`/observe/series?m=${x.machine}`)}>Ряды</Button>
+              <Button size="compact-xs" variant="subtle" onClick={() => go(`/machine/${x.machine}`)}>Ряды</Button>
             </div>
           ))}
         </div>
@@ -264,7 +244,6 @@ export function Observe() {
   return (
     <TabsPage title="Наблюдение" base="/observe" tabs={[
       ["refused", "Отказы", () => <><Health /><Refused /></>],
-      ["series", "Ряды", () => <Series />],
       ["ledger", "Журнал флота", () => <Ledger />],
       ["analytics", "ClickHouse", () => <Analytics />],
       ["machine", "Журнал машины", () => <MachineLog />],
