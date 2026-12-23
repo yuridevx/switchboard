@@ -132,7 +132,7 @@ export function Place({ at }: { at: string }) {
       {/* закреплённое места: части его документов — что ждёт слова и что закреплено; строка открывает свой документ и показывает
           часть на его странице; что закреплено выше и действует здесь — знаками состояний */}
       <div className="gist here" role="list" aria-label="Закреплено здесь">
-        {own.map((s) => <Line key={s.id} s={s} open={() => t.toPage(s.doc, undefined, s.id)} where={{ title: docOf(s)?.title ?? s.doc, go: () => t.toPage(s.doc, undefined, s.id) }} />)}
+        {own.map((s) => <Line key={s.id} s={s} open={() => t.toPage(s.doc, undefined, s.id)} where={docOf(s)?.title ?? s.doc} />)}
         {(ups.length > 0 || !own.length) && (
           <div className="tups">
             <span className="tnone">{own.length ? "Сверху действует" : ups.length ? "Здесь ничего не закреплено. Сверху действует" : "Здесь ничего не закреплено"}</span>

@@ -52,7 +52,7 @@ function device({ phone = false, still = false }) {
 
 /** Секции документа, что ждут слова, — как их отдаёт реестр. */
 const asksOf = async (doc: string) => (await book()).parts.filter((p) => p.doc === doc && p.state === "ask");
-const yesOf = (ps: MemoryPart[]) => ps.map((p) => ({ record: p.doc, ...(p.whole ? { whole: true } : { section: p.name }), word: "yes" }));
+const yesOf = (ps: MemoryPart[]) => ps.map((p) => ({ record: p.doc, section: p.name, word: "yes" }));
 
 /** Открыть разбор «Ждёт слова» на карточке документа id: она открывается своей плиткой. У рамки карточки — подставное окно страницы. */
 async function open(id: string, to = docs) {
@@ -91,14 +91,14 @@ describe("эталоны «Разбор карточками» — слово о
     expect(called(spy, message)).toEqual([]);
   });
 
-  it("эталон 44 · клавиша F на документе целиком: слово памяти «да» документу, на виду другая карточка; раскладка — любая", async () => {
+  it("эталон 44 · клавиша F: слово памяти «да» секции документа, на виду другая карточка; раскладка — любая", async () => {
     // чьё: слово пользователя 1 дек.
     const spy = vi.spyOn(apiModule.api, "call");
     await open("etalon-32");
     // русская раскладка: буква на клавише F — «а»
     key("KeyF", "а");
     await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
-    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: [{ record: "etalon-32", whole: true, word: "yes" }] });
+    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: [{ record: "etalon-32", section: "et-etalon-32", word: "yes" }] });
     await waitFor(() => expect(shown()).not.toBe("etalon-32"));
     expect(called(spy, message)).toEqual([]);
   });

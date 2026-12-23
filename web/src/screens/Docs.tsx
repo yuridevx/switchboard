@@ -9,7 +9,7 @@
 // Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах; документы, которых сотни, — в месте;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
-// «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
+// «снять»: слово применяется сразу.
 import { docsSite, type KindDef, peopleList, projectSay, siteGet, workDictionary } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
