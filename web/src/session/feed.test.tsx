@@ -8,7 +8,6 @@ import { type Ev, seated } from "../mock/convo.ts";
 import { returned } from "./Composer.tsx";
 import { diffLines } from "./diff.ts";
 import { fenceHtml, showKind, svgUrl, textKind } from "./html.tsx";
-import { pointsHead } from "./Inspector.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");

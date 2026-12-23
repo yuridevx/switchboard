@@ -1,5 +1,5 @@
 // Мок флота — запросы второй итерации экранов: перезапуск Host, ссылка на Keeper, состояние Keeper с pid и планом,
-// точки с веткой, лимиты с временем замера. Ложатся поверх обработчиков screens.ts.
+// лимиты с временем замера. Ложатся поверх обработчиков screens.ts.
 import { type Frame, Refusal } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
@@ -38,12 +38,6 @@ export function iter2Handlers(c: MockCtx, base: H): H {
       if (stable === null) throw new Refusal("not_found", "сборка флоту не назначена");
       const file = f.os === "windows" ? "keeper-windows-amd64.exe" : f.os === "darwin" ? "keeper-darwin-arm64" : "keeper-linux-amd64";
       return { build: stable, file, url: `https://files.example.com/builds/${stable}/${file}?sig=mock`, sha256: "9f2c".padEnd(64, "0") };
-    },
-    // у каждой третьей сессии архива — ветка: точка, поднятая не с последней
-    "points.list": (f) => {
-      const r = base["points.list"]!(f) as { points?: Array<{ point: string; base?: string }> };
-      if ((f.sid || f.talk) && r.points && r.points.length > 3) r.points = r.points.map((p, i, all) => (i === 0 ? { ...p, base: all.at(-2)!.point } : p));
-      return r;
     },
     // лимиты с временем замера: старше часа подписаны «от ЧЧ:ММ»; вход с датой окончания
   };

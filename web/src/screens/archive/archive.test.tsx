@@ -1,5 +1,5 @@
-// Архив: точки в ленте, проверка папки, подъём, поиск, сводка.
-import { createApi, pointsDelete, pointsList, pointsStats, sessionHistory, sessionOpen, sessionStop, talkFind, type ArchSession, type SessionRow } from "@sb/protocol";
+// Архив: подъём, перенос и копия, поиск, сводка, удаление.
+import { createApi, pointsDelete, pointsList, pointsStats, sessionHistory, sessionOpen, talkFind, type ArchSession, type SessionRow } from "@sb/protocol";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fold } from "../../chat/fold.ts";
@@ -7,7 +7,7 @@ import { DeleteTyped } from "../../lib/DeleteTyped.tsx";
 import { createMock, type Mock } from "../../mock/fleet.ts";
 import { placed } from "../../session/talk.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
-import { branches, cutByPoints, modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
+import { modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
 import { nearFirst, raiseInput, stepsOf } from "./Raise.tsx";
 
 vi.hoisted(() => {
@@ -15,73 +15,50 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-describe("точки, папка, подъём", () => {
+/** Запись архива: память сессии site на laptop. */
+const kept = (o: Partial<ArchSession> = {}): ArchSession => ({ sid: "s1", machine: "laptop", callsign: "site@laptop", serial: "s-0a1b2c3d-0000-4000-8000-000000000001", cwd: "~/projects/site", point: "p6", last: 1_800_000_000_000, bytes: 1024, ...o });
+
+describe("папка, подъём", () => {
   const T = 1_800_000_000_000;
   const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
   const ask = (m: Mock) => createApi(m.transport);
-  const s: ArchSession = { sid: "s1", machine: "laptop", callsign: "site@laptop", cwd: "~/projects/site", points: 6, last: T };
-  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — точка архива — место в разговоре флота: в ленте она стоит по месту seq
-  it("точки в ленте — по их месту в разговоре: точка стоит за последней строкой записи с местом не дальше её места", () => {
-    const rows = ["11:0", "12:0", "12:1", "l1", "14:0", "15:0", "16:0"].map((key) => ({ key }));
-    const cut = (points: Array<{ point: string; seq?: number }>) => cutByPoints(rows, points).map((p) => [p.rows.map((r) => r.key).join(" "), p.point]);
-    expect(cut([{ point: "p2", seq: 15 }, { point: "p1", seq: 12 }])).toEqual([["11:0 12:0 12:1 l1", "p1"], ["14:0 15:0", "p2"], ["16:0", undefined]]);
-    // запись на месте 13 своей строки не дала (результат инструмента лежит в строке вызова): точка на ней стоит за строками места 12
-    expect(cut([{ point: "p1", seq: 13 }])[0]).toEqual(["11:0 12:0 12:1 l1", "p1"]);
-    // точка раньше прочитанного отрезка и точка без места в ленту не встают; точка на последней записи — в конце ленты
-    expect(cut([{ point: "p0", seq: 4 }, { point: "old" }, { point: "p9", seq: 16 }])).toEqual([["11:0 12:0 12:1 l1 14:0 15:0 16:0", "p9"]]);
-    // чьё: код — у двух точек на одном месте в ленте стоит последняя
-    expect(cut([{ point: "a", seq: 12 }, { point: "b", seq: 12 }]).map(([, point]) => point)).toEqual(["b", undefined]);
-  });
-  it("ввод подъёма по виду: перенос — без точки и с move; копия — с именем; откат — на своей машине", () => {
-    // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма: источник и точка в source, отличия новой сессии в spec
-    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site", point: "p3" };
+  const s = kept();
+  it("ввод подъёма по виду: подъём и перенос — с move; копия — без него, с именем", () => {
+    // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма: источник в source, отличия новой сессии в spec
+    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site" };
     const source = { session: "site@laptop" };
     expect(raiseInput("move", s, f)).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
-    // аккаунта в подъёме нет: провайдер и модель — из документа точки, аккаунт выбирает машина
-    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source: { ...source, point: "p3" } });
-    expect(raiseInput("rollback", s, f)).toEqual({ to: "@laptop", spec: {}, source: { ...source, point: "p3" } });
-    expect(raiseInput("raise", s, { ...f, name: "site", point: undefined })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
+    // аккаунта в подъёме нет: провайдер и модель — из документа сессии, аккаунт выбирает машина
+    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source });
+    expect(raiseInput("raise", s, { ...f, name: "site" })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
     // архив знает разговор флота сессии — её называют им, а не позывным
-    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true, point: "p3" });
+    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true });
     // в spec — только то, чем новая сессия отличается от источника: та же модель не называется, другая — с провайдером
     const doc = { ...s, key: "claude", model: "claude-fable-5-2" };
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-fable-5-2" }).spec).toEqual({ name: "site-copy" });
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({ name: "site-copy", key: "claude", model: "claude-opus-5-5" });
-    // откат — та же сессия: модель при нём не называется, даже выбранная
-    expect(raiseInput("rollback", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({});
-    expect(stepsOf("rollback", s, "laptop", true)[0]).toBe("Остановить site@laptop");
-    expect(stepsOf("rollback", s, "laptop", false).length).toBe(2);
-    expect(stepsOf("move", s, "server", true).length).toBe(3);
+    expect(stepsOf("move", s, "server").length).toBe(3);
   });
-  it("подъём: откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
+  it("перенос продолжает тот же разговор на новой машине и отпускает прежнюю", async () => {
     const m = quiet(), api = ask(m);
-    // сессию архива называют разговором флота: его находит каталог разговоров, точки и их места отдаёт архив
+    // сессию архива называют разговором флота: его находит каталог разговоров, место точки в нём отдаёт архив
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
-    const { sessions: [arch], points } = await api.call(pointsList, { talk });
-    const source = { talk: arch.talk! }, p2 = points!.find((p) => p.point === "p2")!;
-    expect(p2).toMatchObject({ talk: source.talk, seq: expect.any(Number) });
-    await expect(api.call(sessionOpen, { to: "@laptop", spec: {}, source: { ...source, point: "p2" } })).rejects.toMatchObject({ word: "running" });
-    await api.call(sessionStop, { to: "site@laptop" });
+    const { sessions: [arch] } = await api.call(pointsList, { talk });
+    expect(arch).toMatchObject({ talk, seq: expect.any(Number) });
+    const source = { talk: arch.talk! };
     const before = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;
-    await expect(api.call(sessionOpen, { to: "@laptop", spec: {}, source: { ...source, point: "p2" } })).resolves.toEqual({ callsign: "site@laptop" });
-    expect(m.state.sessions["site@laptop"].state).toBe("idle");
-    // откат — отметка в том же разговоре: записи после места точки скрыты ею, сама отметка — последняя запись
-    const after = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;
-    expect(after.at(-1)).toMatchObject({ kind: "mark", what: "open", way: "memory", upto: p2.seq, talk: source.talk });
-    expect(after.slice(0, -1).map((r) => r.seq)).toEqual(before.filter((r) => r.seq <= p2.seq!).map((r) => r.seq));
-    expect(after.length).toBeLessThan(before.length);
     // перенос: тот же разговор продолжается на новой машине с того же места, прежняя сессию отпускает
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { ...source, move: true } })).resolves.toEqual({ callsign: "site@server" });
     expect(m.state.sessions["site@laptop"]).toBeUndefined();
     const there = await api.call(sessionHistory, { to: "site@server", limit: 200 });
     expect(there.talk).toBe(source.talk);
-    expect(there.records.at(-1)).toMatchObject({ kind: "mark", what: "open", way: "memory", seq: after.at(-1)!.seq + 1, session: "site@server" });
+    expect(there.records.at(-1)).toMatchObject({ kind: "mark", what: "open", way: "memory", seq: before.at(-1)!.seq + 1, session: "site@server" });
     // сессия уже на этой машине — переносить некуда; памяти разговора нет — отказ словом
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { ...source, move: true } })).rejects.toMatchObject({ word: "bad_input" });
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { session: "ghost@laptop" } })).rejects.toMatchObject({ word: "no_memory" });
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: точка разговора не хранит, разговор сессии архива читается из истории флота
-  it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет последнюю точку", async () => {
+  it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет точку", async () => {
     const api = ask(quiet());
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const last = await api.call(sessionHistory, { talk, limit: 3 });
@@ -90,26 +67,15 @@ describe("точки, папка, подъём", () => {
     const first = last.records[0].seq;
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
-    // вызовы модели до точки — записи ответа не дальше её места; у каждой — модель и токены входа, выхода, из кэша и в кэш
-    const { sessions: [arch], points } = await api.call(pointsList, { talk });
+    // вызовы модели — записи ответа; у каждой — модель и токены входа, выхода, из кэша и в кэш
+    const { sessions: [arch] } = await api.call(pointsList, { talk });
     const all = (await api.call(sessionHistory, { talk, limit: 200 })).records;
-    const p2 = points!.find((p) => p.point === "p2")!;
-    const calls = modelCalls(all, p2.seq);
+    const calls = modelCalls(all);
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.length).toBeLessThan(modelCalls(all).length);
-    expect(calls.every((c) => c.seq <= p2.seq!)).toBe(true);
+    expect(calls.length).toBeLessThan(all.length);
     expect(calls[0]).toMatchObject({ kind: "out", model: "claude-fable-5-2", usage: { in: expect.any(Number), out: expect.any(Number), cached: expect.any(Number), written: expect.any(Number) } });
     await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
-    await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p6" })).resolves.toEqual({});
-  });
-});
-
-describe("линия точек", () => {
-  it("ветки линии точек: точка с основой не из предыдущей — ветка с отступом; продолжение ветки держит отступ", () => {
-    const t = branches([{ point: "p1" }, { point: "p2", base: "p1" }, { point: "p3", base: "p2" }, { point: "p4", base: "p1" }, { point: "p5", base: "p4" }]);
-    expect(t.p2).toEqual({ depth: 0 });
-    expect(t.p4).toEqual({ depth: 1, from: "p1" });
-    expect(t.p5).toEqual({ depth: 1 });
+    await expect(api.call(pointsDelete, { sid: arch.sid, expect: arch.point })).resolves.toEqual({});
   });
 });
 
@@ -144,8 +110,8 @@ describe("архив: найденная запись и сводка", () => {
   it("сводка архива: всего и по машинам, пустые машины не показаны, большие первыми", async () => {
     const st = await quiet().call(pointsStats, {});
     expect(st.machines.reduce((n, m) => n + m.sessions, 0)).toBe(st.sessions);
-    const lines = statsLines({ sessions: 3, points: 12, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, bytes: 0 }] });
-    expect(lines.total).toMatch(/^3 сесси.* · 12 точ.* · /);
+    const lines = statsLines({ sessions: 3, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, bytes: 1024 }, { machine: "b", sessions: 2, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, bytes: 0 }] });
+    expect(lines.total).toMatch(/^3 сесси.* · 3,0 МБ$/);
     expect(lines.machines.map((m) => m.machine)).toEqual(["b", "a"]);
     expect(lines.machines[0].line.startsWith("b: 2 сесси")).toBe(true);
   });
@@ -160,10 +126,6 @@ describe("подъём из архива", () => {
     expect(nearFirst(["laptop", "server", "wsl", "base2"], "site", sessions)).toEqual({ order: ["server", "wsl", "base2", "laptop"], near: ["server", "wsl"] });
     expect(nearFirst(["laptop", "server"], undefined, sessions)).toEqual({ order: ["laptop", "server"], near: [] });
   });
-  it("перенос живой сессии идёт с move и без точки: прежняя машина снимает свежую", () => {
-    const s = { sid: "s1", machine: "laptop", callsign: "site@laptop", points: 3, last: T, cwd: "~/p" };
-    expect(raiseInput("move", s, { machine: "server", name: "site", cwd: "~/p", point: "p2" })).toEqual({ to: "@server", spec: {}, source: { session: "site@laptop", move: true } });
-  });
 });
 
 describe("удаление сессии архива", () => {
@@ -171,7 +133,7 @@ describe("удаление сессии архива", () => {
   afterEach(fleetDown);
   it("удаление сессии архива: кнопка ждёт ввода имени", () => {
     const onDelete = vi.fn();
-    page(<DeleteTyped name="site" body="6 точек будут удалены." onDelete={onDelete} />);
+    page(<DeleteTyped name="site" body="Память сессии будет удалена." onDelete={onDelete} />);
     const btn = screen.getByRole<HTMLButtonElement>("button", { name: "Удалить из архива" });
     expect(btn.disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "site" } });
