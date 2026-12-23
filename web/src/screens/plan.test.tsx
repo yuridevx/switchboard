@@ -109,6 +109,14 @@ describe("нажатие на уведомление", () => {
     await push(note);
     expect(w.shown.at(-1)!.o.tag).toBe("site@laptop:done");
   });
+  // чьё: тикет pmx6r0757-w1089 — второй вопрос с доски стирал первый, а «Стоит без движения» открывало экран без тикетов
+  it("о тикете и мастерской: два вопроса — два уведомления; нажатие открывает названную страницу", async () => {
+    const w = worker({}), ask = (id: string) => ({ title: "Вопрос", text: id, kind: "ask", subject: id, path: `/workshop/site/t/${id}` });
+    for (const id of ["site-w1", "site-w2"]) await w.fire("push", { data: { json: () => ask(id) } });
+    expect(new Set(w.shown.map((x) => x.o.tag)).size).toBe(2);
+    for (const data of [ask("site-w1"), { title: "Стоит без движения: 2", text: "", kind: "alert", subject: "stand/site", path: "/workshop/site" }]) await w.fire("notificationclick", { action: "", notification: { data, close() {} } });
+    expect(w.calls.map((c) => c.url)).toEqual(["open:/#/workshop/site/t/site-w1", "open:/#/workshop/site"]);
+  });
   it("10 · страница уже открыта — она выходит вперёд и переходит к сессии; новой вкладки нет", async () => {
     // источник: слово пользователя «при тапе на уведомление сразу открывать сессию»
     const said: unknown[] = [];

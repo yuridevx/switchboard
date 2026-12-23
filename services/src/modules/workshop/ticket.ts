@@ -1,6 +1,6 @@
 // Запись тикета и её последствия: новый тикет и пост по ключу, правка прочитанного, событие о ссылке — и кому об этом сказать: страницам, людям,
 // держателю, тем, кто закрытого ждал.
-import { bySerial, errFields, forHuman, linkOf, newId, prOf, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
+import { bySerial, errFields, forHuman, linkOf, newId, prOf, ticketPath, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import type { PrEnd } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
@@ -54,7 +54,7 @@ export async function asked(sh: Shop, t: { n: number; board: string; title: stri
   const id = idOf(project, t.n), text = [(t.gist ?? "").split("\n")[0]!.trim(), term ? `Ответа нет до ${utcWord(term.at)} — ${term.or}` : ""].filter(Boolean).join("\n");
   for (const to of (await peopleOf(sh)).filter((to) => to !== t.by)) {
     const miss = (why: Record<string, unknown>) => w.log.warn("человек не позван", { module: NAME, fleet, to, ticket: id, ...why });
-    await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: text ? `${text} — ${id}` : id, kind: "ask", force: true })
+    await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: text ? `${text} — ${id}` : id, kind: "ask", subject: id, path: ticketPath(id), force: true })
       .then((r) => void (r.devices.length || miss({ why: "устройств нет" })), (e: unknown) => miss(errFields(e)));
   }
 }

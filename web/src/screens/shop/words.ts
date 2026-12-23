@@ -3,7 +3,6 @@ import { sessionName } from "@sb/protocol";
 import { daysTo, dueDay, resetWord } from "../../lib/time.ts";
 
 export const DAY = 86_400_000;
-export const shopPath = (project: string, tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 /** Сколько дней стоит своими столбцами: на широком — пять, на телефоне — сегодня и завтра; дальше — одним столбцом. */
 export const WIDE = 5, NARROW = 2;
 /** Столбец срока: сегодня — 0, завтра — 1 … near и дальше — near; срока нет — последний. */

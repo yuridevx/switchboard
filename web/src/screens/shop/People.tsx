@@ -1,6 +1,6 @@
 // «Сессии»: та же сетка, что у роадмапа, только строка — работник, и стоят они по доскам: человек спрашивает о линии целиком. Порядок от занятости не
 // меняется: хозяйка доски первой, дальше по имени; занятость — знаком.
-import type { WorkshopDef } from "@sb/protocol";
+import { shopPath, type WorkshopDef } from "@sb/protocol";
 import { IconPlus } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -10,7 +10,7 @@ import { useFleet } from "../../store/fleet.ts";
 import { Cell, DayHead, Days } from "./Grid.tsx";
 import { boardOf, type Hand, restOf } from "./hands.ts";
 import type { Item, Shop } from "./model.ts";
-import { nameOf, NARROW as near, shopPath } from "./words.ts";
+import { nameOf, NARROW as near } from "./words.ts";
 
 /** Чем занята: название тикета в руках; рук нет, а тикеты ждут — чего ждёт ближайший; иначе — её фраза с возрастом. */
 function does({ s, live }: Hand, now: Item[], rest: Item[], at: number): ReactNode {

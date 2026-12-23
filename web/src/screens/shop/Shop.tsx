@@ -1,5 +1,5 @@
 // «Мастерская»: проект одной картиной — шапка с проектом, вкладками и паузой; под ней раздел. Чтения на весь экран одни (useShop).
-import { bookHistory, peopleList, type Project, works, workshopPause } from "@sb/protocol";
+import { bookHistory, peopleList, type Project, shopPath, works, workshopPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { useEffect } from "react";
@@ -20,7 +20,6 @@ import { Crew, Holds, Main, Speed, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
 import { useShop } from "./useShop.ts";
-import { shopPath } from "./words.ts";
 import { You } from "./You.tsx";
 import "./shop.css";
 

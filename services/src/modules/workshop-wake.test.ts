@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, utcWord, type WsBoard, type WsPause, type WsTicket } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { exact } from "./workshop/wake.ts";
-import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
+import { act, ANYA, apply, as, busy, DEF, github, hook, HUMAN, MIN, notes, nudges, NUMBERED, phones, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS, YURI } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { alike, FILE, movedAt, outside, serviceLine, storedDef, storedKnock } from "../../test/workshop.ts";
 
@@ -64,8 +64,9 @@ describe("мастерская: работники ролей", () => {
     named("кодер: лучи и удары босс");
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [], notes: [{ sign: "имя", text: expect.stringContaining("coder-2 — «моё дело»") }] } });
     expect(updates()).toEqual(["coder@laptop", "coder-2@laptop"].map((to) => [to, ".workshop", { title: "кодер: лучи и удары босс" }]));
+    // чьё: тикет pmx6r0757-w1092 — применение, опередившее отправку правки, видно только по тому, что определение прежнее
     const again = await apply(s);
-    expect([updates(), notes(again)]).toEqual([[], undefined]);
+    expect([updates(), notes(again)]).toEqual([[], [{ sign: "повтор", text: expect.stringContaining("повтори workshop_apply") }]]);
     // имя, данное отдельно, стоит, пока роль не назовут заново
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, spec: { ...r.spec, title: "разбор замера" } } : r));
     await apply(s);
@@ -369,6 +370,53 @@ describe("мастерская: будильники роли", () => {
     expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
     const text = wakes(s).flatMap((x) => x.lines).join("\n");
     expect(text.split("проверь замер").length - 1).toBe(1);
+  });
+
+  // чьё: тикет pmx6r0757-w1091 — 23 дек. забытая пауза стояла полчаса зря, и заметил её владелец
+  it("пауза со сроком: в час поставившая разбужена один раз, накопленное ждёт, пауза стоит; повтор меняет час, снятие убирает; без срока сессии — отказ, человеку — можно", async () => {
+    const { s } = await shop(), t0 = Date.now(), who = "coder@laptop";
+    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused?: WsPause }).paused;
+    await apply(s);
+    const mine = await post(s, "move-owner@laptop", "Дверь арены");
+    await act(s, who, { do: "take", ticket: mine });
+    expect(await pause({ on: true })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("паузе нужен срок") });
+    expect(await standing()).toBeUndefined();
+    expect(await pause({ on: true, in: "1h", or: "сниму" })).toMatchObject({ ok: true, result: { paused: true, till: expect.any(Number) } });
+    expect(await pause({ on: true, in: "2h", or: "сниму, когда выложено" })).toMatchObject({ ok: true });
+    await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 61 * MIN);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), t0 + 121 * MIN);
+    expect(wakes(s)).toEqual([{ to: who, lines: [expect.stringContaining("час твоей паузы мастерской проекта site пришёл: сниму, когда выложено")] }]);
+    // час вышел, а пауза стоит: срок остаётся виден
+    expect(await standing()).toMatchObject({ by: who, till: expect.any(Number), or: "сниму, когда выложено" });
+    await fire(s.env, s.fleet, outside(s), t0 + 5 * 60 * MIN);
+    expect(wakes(s)).toEqual([]);
+    // снятая пауза своего часа не ждёт
+    await pause({ on: true, in: "1h", or: "сниму" });
+    await pause({ on: false });
+    expect(wakes(s).flatMap((x) => x.lines).join("\n")).toContain("повторилось у ворот");
+    expect(await s.ask("workshop.pause", { project: "site", on: true })).toMatchObject({ ok: true, result: { paused: true } });
+    await fire(s.env, s.fleet, outside(s), t0 + 7 * 60 * MIN);
+    expect(wakes(s)).toEqual([]);
+    // человек с кнопки срока не назвал, прежний ушёл со снятой паузой
+    expect(await standing()).toEqual({ at: expect.any(Number), by: expect.any(String) });
+  });
+
+  it("час паузы пришёл, а поставившей уже нет — слышат люди мастерской; паузу со сроком ставил человек — слышит он", async () => {
+    const { s } = await shop({ ...DEF, call: ["~anya@example.com"] }), t0 = Date.now();
+    await phones(s);
+    await apply(s);
+    await as(s, "coder@laptop", "workshop.pause", { project: "site", on: true, in: "1h", or: "сниму после выкладки" });
+    s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
+    s.seen.net.length = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 61 * MIN);
+    expect(notes(s)).toEqual([[ANYA, expect.stringContaining("сниму после выкладки")]]);
+    await s.ask("workshop.pause", { project: "site", on: true, in: "1h", or: "включить обратно" });
+    s.seen.net.length = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 130 * MIN);
+    expect(notes(s)).toEqual([[YURI, expect.stringContaining("Вы собирались: включить обратно")]]);
   });
 
   it("пауза встала посреди такта: начатый такт побудок не доделывает, несказанное говорит снятие", async () => {

@@ -1,10 +1,9 @@
 // Чтения одного проекта — доски, определение, книга — и картина из них: ею пользуются экран и страница тикета.
-import { actingDef, boardGet, bookGet, CallError, peopleList, workshopGet } from "@sb/protocol";
+import { actingDef, boardGet, bookGet, CallError, peopleList, shopPath, workshopGet } from "@sb/protocol";
 import { useMemo } from "react";
 import { useCall, useNow, useShown } from "../../common.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { seatsIn, seatsOf, shopOf } from "./model.ts";
-import { shopPath } from "./words.ts";
 
 const MIN = 60_000;
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
