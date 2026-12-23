@@ -59,7 +59,7 @@ export function Fleetwide() {
           <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
         <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : `админов: ${admins.join(", ")}`} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
-        {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" onClick={() => void saveAlerts()}>Сохранить</Button>)}
+        {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" disabled={!alerts.dirty} onClick={() => void saveAlerts()}>Сохранить</Button>)}
       </div>
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
@@ -76,7 +76,7 @@ export function Fleetwide() {
         {admin && (
           <Group>
             <Button size="xs" variant="default" onClick={() => setPrices([...rows, { model: "", input: "", output: "", cacheRead: "", cacheWrite: "" }])}>Добавить модель</Button>
-            {prices.moved ? <Moved take={prices.drop} keep={() => void savePrices()} /> : <Button size="xs" onClick={() => void savePrices()}>Сохранить</Button>}
+            {prices.moved ? <Moved take={prices.drop} keep={() => void savePrices()} /> : <Button size="xs" disabled={!prices.dirty} onClick={() => void savePrices()}>Сохранить</Button>}
           </Group>
         )}
       </div>

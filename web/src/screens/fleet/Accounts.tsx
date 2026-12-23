@@ -3,7 +3,7 @@
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
 import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
-import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, CopyButton, Group, JsonInput, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
@@ -15,7 +15,7 @@ import { columns } from "../../lib/accounts.ts";
 import { Resources, useIcon } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
-import { ago, nSessions } from "../../lib/time.ts";
+import { ago, nSessions, num, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 /** «a = b» построчно ⇄ запись. Пустые строки и строки без «=» пропускаются. */
@@ -58,21 +58,36 @@ const MOVE_ICON: Record<string, React.ReactNode> = { moved: <IconArrowsShuffle s
 const moveIcon = (l: LogRow) => (moveKind(l) === "use" ? useIcon(l.kind ?? "auto") : MOVE_ICON[moveKind(l)]);
 const moveKind = (l: LogRow) => l.msg.slice(l.msg.indexOf(".") + 1);
 
+/** Одно и то же событие — одной строкой: час последнего и сколько раз. Иначе повтор раз в десять секунд вытесняет с экрана всё остальное. */
+export function folded(lines: LogRow[]): Array<LogRow & { times: number }> {
+  const out = new Map<string, LogRow & { times: number }>();
+  for (const l of lines) {
+    const key = [l.msg, l.machine, l.text ?? `${l.session} ${l.account}`].join("\n"), had = out.get(key);
+    if (had) had.times++;
+    else out.set(key, { ...l, times: 1 });
+  }
+  return [...out.values()];
+}
+
 /** Что система сделала с аккаунтами сама: переходы сессий, закрытые окна, негодные токены — строки истории флота. */
 function Moves() {
-  const q = useCall(logQuery, { msg: "account.", limit: 40 }, { refetch: 60_000 });
-  const lines = q.data?.lines ?? [];
+  const q = useCall(logQuery, { msg: "account.", limit: 200 }, { refetch: 60_000 });
+  if (q.error) return <Failed error={q.error} retry={q.refetch} />;
+  if (!q.data) return <Loader size="sm" />;
+  const lines = folded(q.data.lines);
+  if (!lines.length) return <Text className="muted">Событий нет</Text>;
   return (
-    <div className="card" data-card="history">{lines.length > 0 && <div className="moves" data-card="moves">
+    <div className="card" data-card="history"><div className="moves" data-card="moves">
       {lines.map((l, i) => (
         <div key={`${l.at}-${i}`} className="line move">
           <span className="move-at">{ago(l.at)}</span>
           <span className={`move-kind ${moveKind(l)}`} aria-hidden>{moveIcon(l)}</span>
           <span className="grow" style={{ overflowWrap: "anywhere" }}>{l.text ?? [l.session, l.account].filter(Boolean).join(" · ")}</span>
+          {l.times > 1 && <span className="muted move-m">{num(l.times)} {plural(l.times, "раз", "раза", "раз")}</span>}
           <span className="mono muted move-m">{l.machine}</span>
         </div>
       ))}
-    </div>}</div>
+    </div></div>
   );
 }
 
