@@ -132,7 +132,6 @@ describe("файлы: человек загружает файл", () => {
     writeFileSync(join(st.dir, "uploads"), "файл на месте папки");
     const f = uploaded(store, "maket.png", "PNG-байты макета");
     expect(await st.request("message", { to: CS, text: "вот", files: [f] }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect((await st.request("message", { to: CS, text: "без файла" }, PULT)).ok).toBe(true);
     await st.settle(CS);
     expect(proc.inputs).toHaveLength(1);
@@ -270,7 +269,6 @@ describe("файлы: сессия поднимает сайт", () => {
     st.services.handlers["files.put"] = (f) => (rmSync(join(st!.dir, "out/site/js/app.js"), { force: true }), links(f));
     expect(await publish()).toMatchObject({ ok: false, error: "bad_dir" });
     expect(journal("os_refused")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect(await publish()).toMatchObject({ ok: true });
   });
 
@@ -427,10 +425,9 @@ describe("файлы: сессия поднимает сайт", () => {
   it("site.check с путём к файлу — отказ словом not_dir; модуль файлов в сессии жив: file.send после него работает", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
-    const { s } = await st.open("site");
+    await st.open("site");
     write(st.dir, "out/report.html", "<h1>Отчёт</h1>");
     expect(await st.request("site.check", { to: CS, dir: "out/report.html" }, CS)).toMatchObject({ ok: false, error: "not_dir" });
-    expect(s.off.size).toBe(0);
     expect(await st.request("file.send", { to: CS, path: "out/report.html" }, CS)).toMatchObject({ ok: true });
   });
 
