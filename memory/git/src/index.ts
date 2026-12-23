@@ -5,8 +5,8 @@
 // идут его. Состояние папки и её пути считаются от корня папки — раскладка и проверка ядра о репозитории не знают.
 // Состояния пакет не держит: всё лежит в git. Операции одного клона вызывающий ведёт по очереди — они делят его ссылки.
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { link, mkdir, readFile, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fixed, inRoot, keyOf, layout, placed, type Entry, type Section } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
@@ -392,18 +392,57 @@ async function land<V extends { ok: boolean }>(r: Repo, g: Run, w: { from: strin
   return { state: "race", why: `запись не отправлена: ветку ${r.branch} ${ROUNDS} раза подряд меняли другие, пока шло сведение. Правка осталась в копии; следующая запись отправит её` };
 }
 
-/** Перевести файлы копии командой git, у которой всё изменённое уже в индексе: новый файл, которого там нет, git в копии из части папок
- *  (sparse-checkout) молча затирает одноимённым из ветки. false — файл, который она меняет, правит и читатель: git не
- *  тронул ничего. Замка git не взял — это сбой, а не спор правок. */
-async function move(g: Run, args: string[]): Promise<boolean> {
+/** Команда git, которая меняет файлы копии. false — файл, который она меняет, правит и читатель: git не тронул ничего. Замка git не взял — это
+ *  сбой, а не спор правок. */
+async function fits(g: Run, args: string[]): Promise<boolean> {
   const r = await g(args);
   if (r.code === 0) return true;
   const failed = new GitError(`git ${args[0]}`, r.out.trim());
   if (failed.lock) throw failed;
   return false;
 }
+/** Файлы, которых в копии ещё нет, а to их несёт: каждый встаёт только на пустое место. Сам git проверяет место раньше, чем пишет, и файл,
+ *  заведённый читателем между этими двумя шагами, затирал бы молча. false — место занято: git в копии не тронул ничего. */
+async function lay(c: Copy, g: Run, from: string, to: string): Promise<boolean> {
+  // строки: «:режим режим хэш хэш A», затем путь
+  const raw = names((await g.ok(["diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=A", "-z", from, to, ...only(c.roots)])).out);
+  const added = raw.flatMap((x, i) => (i % 2 ? [] : [{ mode: x.split(" ")[1]!, sha: x.split(" ")[3]!, path: raw[i + 1]! }]));
+  if (!added.length) return true;
+  // что читатель уже завёл сам, стоит в индексе: спор о таком файле судит git
+  const own = new Set(names((await g.ok(["ls-files", "-z", ...only(c.roots)])).out)), fresh = added.filter((f) => !own.has(f.path));
+  // спор о другом файле остановил бы перевод после того, как новые уже легли, и копия сочла бы их своей правкой: git спрошен заранее
+  if (!fresh.length) return true;
+  if (!(await fits(g, ["read-tree", "-m", "-u", "-n", from, to]))) return false;
+  // тексты пишет сам git — рядом с копией, на том же диске: на место файл встаёт одной ссылкой
+  const aside = resolve(c.dir, (await g.ok(["rev-parse", "--git-path", "lay"])).out.trim()), index = `${aside}.index`, side = git(c, c.dir, undefined, { GIT_INDEX_FILE: index });
+  const sweep = () => Promise.all([aside, index].map((x) => rm(x, { recursive: true, force: true })));
+  try {
+    // раскладку, оборванную падением Host, никто не убирал
+    await sweep();
+    await side.ok(["read-tree", to]);
+    await side.ok(["checkout-index", "-z", "--stdin", `--prefix=${aside}/`], fresh.map((f) => `${f.path}\0`).join(""));
+    for (const { path } of fresh) {
+      await mkdir(dirname(join(c.dir, path)), { recursive: true });
+      await link(join(aside, path), join(c.dir, path));
+    }
+  } catch (e) {
+    if (["EEXIST", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) return false;
+    throw e;
+  } finally {
+    await sweep();
+  }
+  // в индексе — уже то, что несёт to: следующая команда git этих файлов не пишет, и правка, сделанная в них с этой минуты, цела
+  await g.ok(["update-index", "-z", "--index-info"], fresh.map((f) => `${f.mode} ${f.sha}\t${f.path}\0`).join(""));
+  return true;
+}
+/** Перевести файлы копии с дерева from на to командой git. Всё изменённое сперва встаёт в индекс: иначе убранный файл вернулся бы, а новый
+ *  затёрся бы молча (git копии из части папок, sparse-checkout, неизвестный индексу файл не бережёт). */
+async function move(c: Copy, g: Run, from: string, to: string, args: string[]): Promise<boolean> {
+  await stage(g, c.roots, await dirty(g, c.roots));
+  return (await lay(c, g, from, to)) && fits(g, args);
+}
 /** Копия — на ветку, какой её знает клон. */
-const follow = (c: Copy, g: Run) => move(g, ["checkout", "-q", "--detach", tip(c)]);
+const follow = (c: Copy, g: Run) => move(c, g, "HEAD", tip(c), ["checkout", "-q", "--detach", tip(c)]);
 const stand = (g: Run, commit: string) => g.ok(["update-ref", "--no-deref", "HEAD", commit]);
 
 /** Запись копии: снимок изменённого, сведение с веткой, судья, отправка — и копия на новой ветке. message — слова коммита по изменённым
@@ -422,19 +461,15 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   if (out.state === "refused") return { ...out, held };
   // копия встаёт на ветку. Остановка Host этого не снимает: остановленная на полпути копия сводила бы своё с самой собой
   const after = git(c, c.dir);
-  // пока шли судья и отправка, читатель мог писать дальше: его правка — в индекс, вплотную к переводу файлов
-  const later = async () => stage(after, c.roots, await dirty(after, c.roots));
   if (out.state === "torn") {
-    await later();
     // в файлы ложится сведённое с метками. Автор правит этот файл прямо сейчас — сведёт запись той правки
-    if (!(await move(after, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
+    if (!(await move(c, after, mine, out.tree, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
     await stand(after, out.base);
     const { marked, why } = await apart(after, out.tree, out.files, changed.map((l) => l.slice(3)).filter((f) => !out.files.includes(f)));
     return { state: "conflict", ...(marked ? { held: out.tree } : {}), base: out.base, why };
   }
   // правка в ветке: копия несёт её своим HEAD, чужое встаёт следом
   await stand(after, mine);
-  await later();
   await follow(c, after);
   return out;
 }
@@ -445,10 +480,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined; unsent?: true } | { at?: undefined; files: string[]; unsent?: undefined }> {
   const g = git(c, c.dir, signal);
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
-  const changed = await dirty(g, c.roots);
-  // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы, а новый затёрся бы молча вместе с чужой правкой
-  await stage(g, c.roots, changed);
-  if (await follow(c, g)) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
+  const moved = await follow(c, g), changed = await dirty(g, c.roots);
+  if (moved) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
   const theirs = names((await g.ok(["diff", "--name-only", "--no-renames", "-z", "HEAD", tip(c)])).out);
   return { files: changed.map((l) => l.slice(3)).filter((f) => theirs.includes(f)) };
 }

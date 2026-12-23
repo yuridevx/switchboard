@@ -653,6 +653,36 @@ describe("устройство записи: копия своих коммит�
     for (const text of ["моя строка", "чужая строка"]) expect(get(c, SAME)).toContain(text);
   });
 
+  // чьё: слово code-chief, 23 дек. 2026 (pmx6r0757-w884) — новый файл бережёт устройство, а не часы: git проверял место раньше, чем писал
+  it.each((["получение", "запись", "спор записи"] as const).flatMap((how) => (["файл ветки ещё не лёг", "файл ветки уже лёг"] as const).map((when) => [how, when] as const)))("ветка несёт новый файл, а сессия завела такой же · %s, %s: её текст цел на диске и доходит до ветки", async (how, when) => {
+    const RULE = "sbdev/memory/rule.md", NEW = "sbdev/memory/new.md", text = record("new", "моя строка\n"), message = () => "запись";
+    const c = await machine("c", ["sbdev", "shared"]), early = when === "файл ветки ещё не лёг";
+    put(b, NEW, record("new", "чужая строка\n"));
+    if (how === "спор записи") put(b, RULE, record("rule", "чужое\n"));
+    expect((await write(b, { message, judge: yes })).state).toBe("sent");
+    if (how !== "получение") put(c, RULE, record("rule", "моё\n"));
+    let seen: boolean | undefined;
+    // git уже видел место пустым; второй раз — файл ветки лёг, а копия на ветку ещё не встала
+    const x = { ...c, ran: (op: string) => void (seen === undefined && op === (early ? "git checkout-index" : "git update-index") && ((seen = existsSync(join(c.dir, NEW))), put(c, NEW, text))) };
+    how === "получение" ? await receive(x) : await write(x, { message, judge: yes });
+    expect([seen, get(c, NEW)]).toEqual([!early, text]);
+    for (let k = 0; k < 3 && !remoteFile(NEW).includes("моя строка"); k++) if ((await write(c, { message, judge: yes })).state === "conflict") for (const f of [NEW, RULE]) put(c, f, get(c, f).replace(/^[<=>]{7}.*\n/gm, ""));
+    expect(remoteFile(NEW)).toContain("моя строка");
+    // файла ветки сессия не видела — чужой текст рядом с её
+    if (early) expect(remoteFile(NEW)).toContain("чужая строка");
+  });
+
+  it("ветка несёт новый файл, а перевод остановил спор о другом: нового файла в копии нет, и своей правкой она его не считает", async () => {
+    const c = await machine("c", ["sbdev", "shared"]), RULE = "sbdev/memory/rule.md", NEW = "sbdev/memory/new.md", message = () => "запись";
+    put(b, NEW, record("new", "новое\n"));
+    put(b, RULE, record("rule", "чужое\n"));
+    expect((await write(b, { message, judge: yes })).state).toBe("sent");
+    put(c, RULE, record("rule", "моё\n"));
+    expect(await receive(c)).toEqual({ files: [RULE] });
+    expect(existsSync(join(c.dir, NEW))).toBe(false);
+    expect(await waiting(c)).toEqual([RULE]);
+  });
+
   it("отказанная правка: тот же снимок второй раз не судится; копия берёт чужие правки других файлов, спор называет файлом", async () => {
     const judged = { calls: 0 }, judge = () => (judged.calls++, { ok: false }), text = PORTS.replace("порт 8080", "порт 1");
     put(a, NOTE, text);
