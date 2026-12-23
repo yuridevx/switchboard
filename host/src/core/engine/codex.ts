@@ -73,11 +73,13 @@ function writeHome(dir: string, door: string): void {
 }
 
 /** Запись входа для процесса Codex — вид входа ChatGPT с токеном-заглушкой: в его третьей части секрет, с которым посредник машины пускает
- *  общий вход Codex; настоящий токен подписки ставит посредник. Срок токена далёкий, а час обновления — нынешний: сам Codex вход не
- *  обновляет (проба 15 дек. 2026, Codex 0.177.4). */
-function loginOf(secret: string, now: number): string {
-  const claims = { email: "fleet@stub.invalid", exp: Math.floor(now / 1000) + 10 * 365 * 86_400, "https://api.openai.com/profile": { email: "fleet@stub.invalid" }, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_user_id: "fleet", chatgpt_account_id: "fleet" } };
-  return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: new Date(now).toISOString() });
+ *  общий вход Codex; настоящий токен подписки ставит посредник. Срок токена и час обновления — далёкие: сам Codex вход не обновляет. Нынешнего
+ *  часа в записи нет: файл один на все сессии машины, и меняет его только новый секрет, а не каждый запуск — Windows не даёт подменить файл,
+ *  который в этот миг читает соседний Codex (дев-флот, 23 дек. 2026: EPERM, смена модели не вышла). */
+const FAR = "2099-01-01T00:00:00.000Z";
+function loginOf(secret: string): string {
+  const claims = { email: "fleet@stub.invalid", exp: Date.parse(FAR) / 1000, "https://api.openai.com/profile": { email: "fleet@stub.invalid" }, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_user_id: "fleet", chatgpt_account_id: "fleet" } };
+  return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: FAR });
 }
 
 /** Серверы инструментов в форме настроек Codex: по HTTP — адрес и заголовки; по stdio — команда. */
@@ -199,7 +201,7 @@ export function codexEngine(a: CodexOpts): Engine {
       if (!key || (!entry && o.start !== "attach")) throw new Error("секретов запуска codex нет: вход и дверь хуков не тронуты");
       mkdirSync(a.dir, { recursive: true });
       // живой процесс вход уже прочёл; файл — Host: доступ только владельцу
-      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(entry!, o.now()), 0o600);
+      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(entry!), 0o600);
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -104,7 +104,7 @@ const TABLE: Record<SessionState, Partial<Record<Ev["t"], Handler>>> = {
 /** Отложенная операция у сессии одна: старшая вытесняет младшую. Просьбу о перезапуске перевод не теряет: несёт её с собой. */
 const RANK: Record<After["op"], number> = { restart: 1, move: 2, remove: 3 };
 
-const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
+const words = (x: Exit) => (x.code === null && !x.signal && x.stderr ? `не запустился: ${x.stderr}` : `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`);
 
 /** Обещание, чей отказ вызывающий может не ждать: ошибка уже в журнале или идёт своей веткой. */
 export function quiet<T>(p: Promise<T>): Promise<T> {
@@ -870,15 +870,18 @@ export class Session {
     return Object.fromEntries(MEMO.map((f) => [f, this.rec[f]])) as unknown as Memo;
   }
 
-  /** Процесс на новой записи не встал: запись — прежняя, сессия идёт дальше на своей памяти, модели и очереди. false — возвращать нечего. */
+  /** Процесс на новой записи не встал: запись — прежняя, сессия идёт дальше на своей памяти, модели и очереди. false — возвращать нечего.
+   *  Строку журнала человек видит в ленте: первыми — слова о том, чего не вышло и на чём сессия осталась, причина машины — за ними. */
   private undone(why: string): boolean {
     if (!this.undo) return false;
+    const { spec: next } = this.rec, { spec: back } = this.undo, name = (x: Spec) => (x.model ? modelName(x.model) : (x.key ?? "модели по умолчанию"));
+    const what = next.key !== back.key || next.model !== back.model ? `Смена модели на ${name(next)} не вышла, сессия осталась на ${name(back)}` : "Новый процесс не поднялся, сессия продолжает на прежней памяти";
     Object.assign(this.rec, this.undo);
     this.undo = null;
     this.falls = [];
     this.save();
     this.sync();
-    this.k.log.warn("undone", { callsign: this.callsign, why: `${why} — сессия продолжает на прежнем` });
+    this.k.log.warn("undone", { callsign: this.callsign, why: `${what}. Причина: ${why}` });
     this.rising?.fail(new Error(`${this.callsign}: ${why}`));
     this.raise("resume");
     return true;
