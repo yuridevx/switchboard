@@ -143,6 +143,32 @@ describe("движок agy", () => {
     expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
+  // чьё: слово code-front 23 дек. (w847); формы — факт: вызовы настоящей agy из её разговоров, 23 дек. — список дел {steps: [{status, title}]}, у правки
+  // одна замена либо список Edits. До того список дел лежал в записи сырым, а от правки списком оставался один путь
+  it("список дел agy — родом «список дел» в общих полях, правка списком — со всеми заменами; одна замена и файл целиком — как были", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS), steps = [["done", "разобрать"], ["in_progress", "править"], ["pending", "проверить"], ["skipped", "замерить"]].map(([status, title]) => ({ status, title }));
+    await say("правь", 1);
+    await agy.settle();
+    agy.call("t1", "update_steps", "other", { steps });
+    agy.result("t1", "ok");
+    agy.call("t2", "edit_file", "edit", { Path: "/repo/a.ts", Edits: [{ Target: "один", Replacement: "раз" }, { Target: "два", Replacement: "" }] });
+    agy.result("t2", "ok");
+    agy.call("t3", "edit_file", "edit", { Path: "/repo/a.ts", Target: "три", Replacement: "тройка" });
+    agy.result("t3", "ok");
+    agy.call("t4", "write_file", "edit", { Path: "/repo/b.ts", Content: "новый" });
+    agy.result("t4", "ok");
+    agy.end("end_turn", { inputTokens: 1, outputTokens: 1 });
+    await until(() => st!.talk().at(-1)?.kind === "end", "ход кончился");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? r.parts : [])).flatMap((p) => (p.t === "call" ? [[p.tool, p.kind, p.input]] : []))).toEqual([
+      ["update_steps", "todos", { todos: [{ content: "разобрать", status: "completed" }, { content: "править", status: "in_progress" }, { content: "проверить", status: "pending" }, { content: "замерить", status: "skipped" }] }],
+      ["edit_file", "edit", { path: "/repo/a.ts", edits: [{ old: "один", new: "раз" }, { old: "два", new: "" }] }],
+      ["edit_file", "edit", { path: "/repo/a.ts", old: "три", new: "тройка" }],
+      ["write_file", "edit", { path: "/repo/b.ts", content: "новый" }],
+    ]);
+  });
+
   // чьё: слово владельца 16 дек. — «Число делай»; закреплено: размышление — часть выхода, ноль — «не размышляла». Факт — проба 22 дек.,
   // agy 1.6.1: ответ 5 токенов и размышление 7 — outputTokens 12, thoughtTokens 7
   it("число размышления — в счёте последнего ответа хода, выход прежний; назван ноль — ноль", async () => {

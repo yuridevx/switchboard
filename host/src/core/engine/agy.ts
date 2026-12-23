@@ -29,17 +29,21 @@ export type AgyOpts = { bin: () => string | undefined; dir: string; /** двер
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
 /** Слово agy вместо содержимого двоичного файла в итоге чтения. */
 const BINARY = /^Showing binary file\b/;
-/** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
+/** Род действия по имени инструмента agy: в событии хука вида ACP нет, а своё — список дел — agy видом не называет. */
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
 const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — стук себе: role_knock {in, text}";
-const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
+const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search", update_steps: "todos" };
+const actOf = (name: string, kind?: string): Action => KINDS[kind ?? ""] ?? TOOL_KINDS[name] ?? "other";
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
   if (kind === "command" && typeof a.CommandLine === "string") return { command: a.CommandLine };
   if (kind === "read" && typeof a.Path === "string") return { path: a.Path };
+  if (kind === "edit" && typeof a.Path === "string" && Array.isArray(a.Edits)) return { path: a.Path, edits: a.Edits.map((e) => ({ old: e.Target, new: e.Replacement })) };
   if (kind === "edit" && typeof a.Path === "string") return typeof a.Target === "string" ? { path: a.Path, old: a.Target, new: a.Replacement } : { path: a.Path, content: a.Content };
   if (kind === "search" && typeof a.query === "string") return { query: a.query };
+  // «done» у agy — «completed» списка дел; прочие слова — как есть: сделанным дело с ними не считается
+  if (kind === "todos" && Array.isArray(a.steps)) return { todos: a.steps.map((x) => ({ content: x.title, status: x.status === "done" ? "completed" : x.status })) };
   return a;
 }
 /** Базу разговора копирует один шаг: страниц в ней меньше. */
@@ -378,9 +382,9 @@ export function agyEngine(a: AgyOpts): Engine {
           called.add(u.toolCallId);
           // в подхваченном ходе о вызове, начатом до подмены Host, приходит только продолжение: его запись прежний Host уже сделал
           if (!(joined && u.sessionUpdate === "tool_call_update")) {
-            const kind = KINDS[u.kind] ?? "other", input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
+            const name = String(u.name ?? u.title ?? "tool"), kind = actOf(name, u.kind), input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
             running.set(u.toolCallId, String(u.title ?? u.name ?? "tool"));
-            records.push(...reply.call(u.toolCallId, { tool: String(u.name ?? u.title ?? "tool"), kind, input: inputOf(kind, input) }));
+            records.push(...reply.call(u.toolCallId, { tool: name, kind, input: inputOf(kind, input) }));
           }
         }
         // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам,
@@ -488,7 +492,7 @@ export function agyEngine(a: AgyOpts): Engine {
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           const first = { records: tool({ ...call, status: "in_progress" }), ...said };
-          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = KINDS[call.kind] ?? TOOL_KINDS[name] ?? "other";
+          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = actOf(name, call.kind);
           const answer = await conn.question((signal) => o.decide(name, raw, { act: { kind: act, input: inputOf(act, raw) }, toolUseID: call.toolCallId, signal }), first);
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
@@ -683,7 +687,7 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
-            const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
+            const tool = String(c.name ?? ""), kind = actOf(tool);
             return { tool, kind, input: inputOf(kind, c.args ?? {}) };
           };
           if (name === "PreInvocation") {
