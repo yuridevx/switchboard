@@ -25,8 +25,8 @@ export const bySerial = <T extends { serial?: string; state?: string }>(rows: T[
 /** Узел дерева: сессия и те, кто под ней. */
 export type Branch<T> = { s: T; kids: Branch<T>[]; /** все под ней, на любую глубину */ all: T[] };
 /** Дерево сессий, проекты врозь: верхняя из другого проекта не в счёт. Верхней нет — нижние в корне; кольцо из двух встречных правок строк не теряет:
- *  оно висит на первой по месту. by — порядок соседей. */
-export function treeOf<T extends Seated>(rows: T[], by: (a: T, b: T) => number = byPlace): Branch<T>[] {
+ *  оно висит на первой по месту. */
+export function treeOf<T extends Seated>(rows: T[], /** порядок соседей */ by: (a: T, b: T) => number = byPlace): Branch<T>[] {
   const list = [...rows].sort(by), up = overOf(rows), under = new Map<T, T[]>(), seen = new Set<T>();
   for (const s of list) { const top = up(s); if (top) under.set(top, [...(under.get(top) ?? []), s]); }
   const node = (s: T): Branch<T> => {
