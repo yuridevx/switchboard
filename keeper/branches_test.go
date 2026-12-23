@@ -36,7 +36,7 @@ func TestHostStuckAfterKillFailsAndKeeperAnswers(t *testing.T) {
 	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
 	res, _ := r["result"].(map[string]any)
 	h, _ := res["host"].(map[string]any)
-	if r["ok"] != true || h["state"] != "failed" || h["build"] != float64(1) || res["plan"] != float64(2) {
+	if r["ok"] != true || h["state"] != "failed" || h["build"] != float64(1) {
 		t.Fatalf("ответ Keeper о состоянии: %v", r)
 	}
 	if s.f.hellosN() != 1 {
@@ -102,9 +102,9 @@ func TestSilentPlanAnswerTimesOutAndNextPasses(t *testing.T) {
 	if s.n("plan_refused", "word", "timeout") != 1 {
 		t.Fatal("слово отказа — не timeout: " + journalText(s.home))
 	}
-	// соединение живо: Keeper отвечает по нему, плана у него нет
+	// соединение живо: Keeper отвечает по нему
 	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
-	if res, _ := r["result"].(map[string]any); r["ok"] != true || res["plan"] != float64(0) {
+	if r["ok"] != true {
 		t.Fatalf("ответ Keeper о состоянии: %v", r)
 	}
 	s.f.push(map[string]any{"type": "plan.changed"})
@@ -123,7 +123,6 @@ func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {
 	s.until("Host сборки 1 работает", running(k, 1))
 	old, _ := heldOf(s.home, "host")
 	p := s.f.hostPlan(2, "ok", nil)
-	const sig = "X-Amz-Signature=5ecc0de5ecc0de"
 	s.f.locked(func() { s.f.fileCode["host-2.tgz"] = 403 })
 	s.f.setPlan(p)
 	s.f.push(map[string]any{"type": "plan.changed"})

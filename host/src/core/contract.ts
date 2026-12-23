@@ -60,7 +60,7 @@ export interface SessionApi {
   /** постоянный номер сессии: позывной — имя, номер — ключ */
   readonly serial: string;
   readonly spec: Spec;
-  /** харнес, который ведёт сессию сейчас: у живого процесса прежней сборки он может быть не тем, что называет ключ документа */
+  /** харнес, который ведёт сессию */
   readonly harness: string;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */

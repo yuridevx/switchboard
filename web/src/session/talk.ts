@@ -126,6 +126,30 @@ export function useTalk(callsign: string): Talk {
   /** подписка на ленту стоит: своё сообщение уходит после неё — иначе его записи прошли бы мимо страницы */
   const watching = useRef<Promise<unknown>>(Promise.resolve());
 
+  /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
+   *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
+  const loadMore = useCallback((far?: boolean) => {
+    if (paging.current) return;
+    const to = jump.current, top = behindRef.current[0];
+    const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
+    if (!to && first === undefined) return;
+    const mine = turn.current;
+    paging.current = true;
+    setOlder("loading");
+    const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
+    const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
+    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
+      if (mine !== turn.current) return;
+      const page = placed(r.records, r.troubles);
+      if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
+      else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
+      else change((l) => [...page, ...l]);
+      jump.current = r.cut ? undefined : copiedFrom(firstRecord(to || top ? behindRef.current[0].events : list.current));
+      setMore(r.cut || !!jump.current);
+      done("idle");
+    }, (e) => done({ failed: sayError(e) }));
+  }, [callsign, change]);
+
   useEffect(() => {
     let alive = true;
     /** место последней записи у страницы; нет — история не прочитана: место назовёт машина */
@@ -299,31 +323,7 @@ export function useTalk(callsign: string): Talk {
       link.close();
       quietly(sessionUnwatch, { to: callsign });
     };
-  }, [callsign, online, change]);
-
-  /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
-   *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
-  const loadMore = useCallback((far?: boolean) => {
-    if (paging.current) return;
-    const to = jump.current, top = behindRef.current[0];
-    const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
-    if (!to && first === undefined) return;
-    const mine = turn.current;
-    paging.current = true;
-    setOlder("loading");
-    const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
-    const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
-    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
-      if (mine !== turn.current) return;
-      const page = placed(r.records, r.troubles);
-      if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
-      else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
-      else change((l) => [...page, ...l]);
-      jump.current = r.cut ? undefined : copiedFrom(firstRecord(to || top ? behindRef.current[0].events : list.current));
-      setMore(r.cut || !!jump.current);
-      done("idle");
-    }, (e) => done({ failed: sayError(e) }));
-  }, [callsign, change]);
+  }, [callsign, online, change, loadMore]);
 
   /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт. Машина прежней
    *  сборки ответит своим номером — строка берёт его из ответа */

@@ -2,8 +2,10 @@
   // Линтер кода: npm run lint; в CI — работа «tools». Правила включены поимённо, у каждого — что оно ловит; находка — ошибка, предупреждений нет.
   // Правило, которое ничего не ловит или спорит с верным кодом, снимается. Форматирование линтер не трогает.
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "import", "vitest"],
+  "plugins": ["typescript", "unicorn", "import", "vitest", "react"],
   "categories": { "correctness": "off" },
+  // пометка об отключении, которая ничего не отключает, — тоже ошибка: иначе под ней спрячется следующая
+  "options": { "reportUnusedDisableDirectives": "error" },
   "ignorePatterns": [
     "docs/**",
     // снимки экранов страницы
@@ -31,7 +33,9 @@
     // кольцо импортов: стрелки между файлами — в одну сторону; импорт только типов кольцом не считается
     "import/no-cycle": ["error", { "ignoreTypes": true }],
     // новый вид в union без своей ветки: default его молча проглотит
-    "typescript/switch-exhaustiveness-check": "error"
+    "typescript/switch-exhaustiveness-check": "error",
+    // забытая зависимость: хук помнит прежнее значение, и человек видит старое. Нынешнее без повода — useEffectEvent; список, собранный на показе, — useSame
+    "react/exhaustive-deps": "error"
   },
   "overrides": [
     {

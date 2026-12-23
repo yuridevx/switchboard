@@ -244,12 +244,12 @@ async function wire(provider: Provider, creds: Partial<Creds> = {}, timer = cloc
   });
   const said: Array<string | undefined> = [];
   const gaps: string[] = [];
-  const full: Creds = { key: "k", base: `${upstream}/v1`, dialect: "openai", author: `oai/${MODEL}`, label: "OAI", window: 200_000, ...creds };
+  const full: Creds = { key: "k", base: `${upstream}/v1`, author: `oai/${MODEL}`, label: "OAI", window: 200_000, ...creds };
   const front = await listen((res, _path, anth) => {
     void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), timer).then((r) => said.push(r));
   });
   const call = (anth: Json = {}) => fetch(`${front}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...ASK, ...anth }) });
-  return { hits, said, call };
+  return { hits, said, gaps, call };
 }
 /** Поток Anthropic как объекты. */
 const parse = (text: string): Json[] =>
@@ -443,17 +443,30 @@ describe("число размышления в счёте ответа", () => {
   });
 });
 
-describe("прежний поиск в вебе из истории разговора", () => {
-  // чьё: слово code-trim 23 дек. — прошлые разговоры обязаны читаться: поиск вёл посредник для моделей Meta, его блоки лежат в идущих разговорах
-  it("запрос и находки уходят заметками, сниппет прочитан; элементов поиска у провайдера нет", () => {
-    const encrypted_content = Buffer.from(JSON.stringify({ s: "нашлось" })).toString("base64url");
-    const { body } = toResponses({ ...ASK, messages: [...ASK.messages, { role: "assistant", content: [
-      { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "погода" } },
-      { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [{ type: "web_search_result", url: "https://example.com/a", title: "А", encrypted_content }, { type: "web_search_result", url: "https://example.com/b", title: "Б", encrypted_content: "шифр Anthropic" }] },
-    ] }] });
+describe("блок, которого перевод не знает", () => {
+  // чьё: слово code-trim 23 дек. — прошлый разговор читается: незнакомый блок уходит текстом, а не роняет вызов
+  it("прежний поиск в вебе — у модели и у человека — уходит текстом блока; соседние слова на месте", () => {
+    const asked = { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "погода" } };
+    const found = { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [{ type: "web_search_result", url: "https://example.com/a", title: "А" }] };
+    const { body } = toResponses({ ...ASK, messages: [...ASK.messages, { role: "assistant", content: [asked, found, { type: "text", text: "Солнечно." }] }, { role: "user", content: [found, { type: "text", text: "спасибо" }] }] });
     expect(body.input.slice(1)).toEqual([
-      { type: "message", role: "assistant", content: "(searched the web for: погода)" },
-      { type: "message", role: "assistant", content: "(web search results:\n[1] А\nURL: https://example.com/a\nнашлось\n\n[2] Б\nURL: https://example.com/b)" },
+      { type: "message", role: "assistant", content: JSON.stringify(asked) },
+      { type: "message", role: "assistant", content: JSON.stringify(found) },
+      { type: "message", role: "assistant", content: "Солнечно." },
+      { type: "message", role: "user", content: [{ type: "input_text", text: `[web_search_tool_result] ${JSON.stringify(found)}` }, { type: "input_text", text: "спасибо" }] },
     ]);
+  });
+
+  // чьё: тикет pmx6r0757-w856 — вставка, которую перевод отбросил, видна в журнале видом, без содержимого; история едет в каждом вызове, строка — нет
+  it("вставка системного сообщения, которой перевод не знает: строка журнала с её видом — в том вызове, где она пришла; текст рядом доходит", async () => {
+    const add = { type: "tool_addition", tool: { type: "tool_definition", definition: { name: "ReadNotifications", description: "описание" } } };
+    const w = await wire(stream(textReply("ок")));
+    const talk: Json[] = [...ASK.messages, { role: "system", content: [{ type: "text", text: "к сведению" }, add, add] }];
+    await (await w.call({ messages: talk })).json();
+    expect(w.gaps).toEqual(["вставки, которых перевод не знает, у OAI: tool_addition — модель их не увидела"]);
+    expect((w.hits[0]!.body.input as Json[]).at(-1)).toEqual({ type: "message", role: "developer", content: "к сведению" });
+    // модель ответила, разговор пошёл дальше: вставка едет в истории, новой строки нет
+    await (await w.call({ messages: [...talk, { role: "assistant", content: "понятно" }, { role: "user", content: "дальше" }] })).json();
+    expect([w.hits.length, w.gaps.length]).toEqual([2, 1]);
   });
 });

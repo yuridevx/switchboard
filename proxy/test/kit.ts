@@ -1,6 +1,7 @@
 // Общее у эталонов посредника: стенд на тест, сессии снимка, вызов двери.
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, expect } from "vitest";
-import { KIND_CHANNELS, proxyChanged, proxySecret, proxySessions, type Ladder, type LadderAccount, type LadderChannel, type ProxySession } from "@sb/protocol";
+import { CODEX, CODEX_ENTRY, codexStub, KIND_CHANNELS, proxyChanged, proxySecret, proxySessions, type Ladder, type LadderAccount, type LadderChannel, type ProxySession } from "@sb/protocol";
 import { FakeHost, stand, T0, unmet, until, type Seen, type Stand } from "../stand/index.ts";
 
 export const S1 = "s-0a1b2c3d-0000-4000-8000-000000000001", S2 = "s-0a1b2c3d-0000-4000-8000-000000000002";
@@ -97,3 +98,24 @@ export async function changed(s: Stand, host: FakeHost, what: "keys" | "rewrite"
 }
 /** Отказ 429 Claude с названным окном: пять часов выбраны до часа resets, мс. */
 export const fiveClosed = (resets: number) => ({ "anthropic-ratelimit-unified-representative-claim": "five_hour", "anthropic-ratelimit-unified-5h-reset": String(resets / 1000) });
+
+/* ===== Сессия Codex на аккаунтах ChatGPT ===== */
+
+export const GPT = "gpt-6.3-astra";
+const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+/** Настоящий токен доступа аккаунта: номер аккаунта ChatGPT — в его утверждениях, как у OpenAI. */
+export const token = (account: string) => `${b64u({ alg: "RS256" })}.${b64u({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: account } })}.sigAAAA`;
+export const TALK = { model: GPT, instructions: "будь краток", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "привет" }] }], stream: true };
+/** Аккаунт ChatGPT в лестнице. */
+export const gpt = (name: string, c: Partial<LadderChannel> = {}, a: Partial<LadderAccount> = {}) => rung(name, c, { kind: "chatgpt", ...a });
+/** Сессия Codex на аккаунтах ChatGPT; бэкенд подписки — поддельный провайдер: адрес аккаунта — адрес вызовов модели, как у настоящего. */
+export async function codex(accounts = [gpt(A)]) {
+  const made = await model(accounts, [session(S1, "gpt@laptop", { harness: CODEX, pair: { key: "chatgpt", model: GPT, protocol: "chatgpt" } })]);
+  for (const { name } of accounts) made.s.fleet.values[name] = { value: token(`acc-${name}`), protocol: "chatgpt", base: `${made.s.provider.base}/backend-api/codex` };
+  // у процесса Codex — заглушка входа: токен вида JWT с секретом общего входа; номер аккаунта в ней не настоящий
+  const stub = codexStub((await made.host.call(proxySecret, { who: CODEX_ENTRY })).secret, { exp: 4_000_000_000 });
+  const call = (path: string, init: RequestInit = {}) => fetch(`${made.s.proxy.door}/codex/${S1}${path}`, { ...init, headers: { authorization: `Bearer ${stub}`, "chatgpt-account-id": "stub-account", ...init.headers } });
+  /** Вызов модели, как его шлёт Codex: тело сжато zstd. */
+  const talk = (body: object = TALK) => call("/codex/responses", { method: "POST", headers: { "content-type": "application/json", "content-encoding": "zstd", "session-id": "th-1" }, body: zstdCompressSync(Buffer.from(JSON.stringify(body))) });
+  return { ...made, stub, call, talk };
+}

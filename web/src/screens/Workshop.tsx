@@ -55,7 +55,7 @@ const waitWord = ({ waits = [], term, root }: Pick<WsRow, "waits" | "term" | "ro
 
 /** Плашка тикета на доске — ссылка на его страницу: «можно брать» — пунктиром, «в работе» — залитая, «ждёт» — с тем, чего ждёт,
  *  и сколько; держатель — у взятого, в какой бы стопке он ни лежал. */
-function Tile({ t, project, human, titles }: { t: WsRow; project: string; human: boolean; titles: Titles }) {
+function Tile({ t, human, titles }: { t: WsRow; human: boolean; titles: Titles }) {
   const pile = pileOf(t);
   return (
     <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
@@ -71,7 +71,7 @@ function Tile({ t, project, human, titles }: { t: WsRow; project: string; human:
   );
 }
 
-function Board({ b, def, project, titles }: { b: WsBoard; def?: WorkshopDef; project: string; titles: Titles }) {
+function Board({ b, def, titles }: { b: WsBoard; def?: WorkshopDef; titles: Titles }) {
   // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
   const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
   piles[2].tickets.sort((x, y) => x.since - y.since);
@@ -87,7 +87,7 @@ function Board({ b, def, project, titles }: { b: WsBoard; def?: WorkshopDef; pro
       </header>
       {/* на доске человека первым стоит то, что ждёт его; дела держателей — ниже */}
       {[true, false].flatMap((you) => piles.map((p) => ({ ...p, you, tickets: p.tickets.filter((t) => forHuman(b, t) === you) }))).filter((p) => p.tickets.length).map((p) => (
-        <div key={`${p.you}${p.pile}`} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={p.you} titles={titles} />)}</div>
+        <div key={`${p.you}${p.pile}`} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} human={p.you} titles={titles} />)}</div>
       ))}
     </section>
   );
@@ -95,7 +95,7 @@ function Board({ b, def, project, titles }: { b: WsBoard; def?: WorkshopDef; pro
 
 /** «Панель»: строка на работника — роль, позывной, фраза «сейчас» (пишет сам) с её возрастом, тикеты, которые он держит, и чего они ждут.
  *  Строка без позывного — роль, у которой сессии нет: пустое место видно. */
-function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopDef; project: string }) {
+function Panel({ workers, def }: { workers: PanelRow[]; def?: WorkshopDef }) {
   return (
     <div className="wlist" role="table" aria-label="Панель работы">
       {workers.map((w) => (
@@ -183,12 +183,12 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
       {mine.length > 0 && (
         <section className="wboard" aria-label="Ждёт вас" data-over="human">
           <header className="wboard-h"><h2>Ждёт вас</h2><span className="fnote">{mine.length} · старшему {ago(Math.min(...mine.map((t) => t.since)))}</span></header>
-          <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} project={project} human titles={titles} />)}</div>
+          <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} human titles={titles} />)}</div>
           {mine.length > 3 && <Link className="linkish fnote" to={path(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
         </section>
       )}
       <Deeds byId={byId} waits={(t) => waitWord(t, titles, (w) => waitHuman(w, def))} />
-      <Stands rows={stands} to={ticketPath} says={(t) => <>{out(t)}{says(t)}</>} />
+      <Stands rows={stands} says={(t) => <>{out(t)}{says(t)}</>} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>
@@ -229,7 +229,7 @@ const late = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined &
 
 /** «Книга»: строка на число, главное число проекта — первой, дальше вне цели — сверху. Значение в цели и вне цели различает знак, а не один цвет; мера не ответила —
  *  слова и прошлое значение, возраст в конце строки — возраст снимка. */
-function Book({ numbers, now, def, project }: { numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
+function Book({ numbers, now, def }: { numbers: BookNumber[]; now: number; def?: WorkshopDef }) {
   // главное число проекта — первой строкой и крупнее, каким бы ни был его снимок
   const rank = (n: BookNumber) => (n.main ? -1 : n.value === undefined || late(n, now) ? 1 : n.out ? 0 : 2);
   if (!numbers.length) return <Text className="muted">Чисел нет</Text>;
@@ -321,7 +321,7 @@ export function Workshop() {
   useEffect(() => {
     if (!project && pick) go(path(pick), { replace: true });
     if (project && project !== last) setLast(project);
-  }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project, pick, go, last, setLast]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
   return <Shop project={project} tab={tab} projects={projects} />;
@@ -345,13 +345,13 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
   // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
   useShown(tab === "setup" ? onBook.error : null);
   const body = () => {
-    if (tab === "panel") return workers && <Panel workers={workers} def={def} project={project} />;
-    if (tab === "book") return onBook.data && <Book numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
+    if (tab === "panel") return workers && <Panel workers={workers} def={def} />;
+    if (tab === "book") return onBook.data && <Book numbers={onBook.data.numbers} now={onBook.data.now} def={def} />;
     if (tab === "setup") return defRead.data && <Setup a={defRead.data} name={name} connections={onBook.data?.connections} now={onBook.data?.now} />;
     if (tab === "") return boards && workers && onBook.data && <Overview boards={boards} workers={workers} numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
     return boards && (
       <div className="wboards">
-        {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} titles={titlesOf(boards)} />)}
+        {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} titles={titlesOf(boards)} />)}
       </div>
     );
   };

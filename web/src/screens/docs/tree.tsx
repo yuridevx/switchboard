@@ -2,7 +2,7 @@
 import { Menu } from "@mantine/core";
 import { type EntityState, fixed, type MemoryDoc, under } from "@sb/protocol";
 import { IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconMap2, IconRobot, IconSearch, IconSelector, IconX } from "@tabler/icons-react";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { useFound } from "./book.ts";
@@ -15,11 +15,12 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
   const t = useDocs(), rank = useRank();
   const [opened, setOpened] = useLocal<string[]>(`docs.open.${t.project}`, []);
   const { found, error, refetch } = useFound(t, find ? asPattern(find) : "");
-  // место на пути к открытому раскрывается само
-  useEffect(() => {
+  // место на пути к открытому раскрывается само — когда его открыли: свёрнутое потом рукой остаётся свёрнутым
+  const reveal = useEffectEvent(() => {
     const add = pathUp(at).filter((p) => !opened.includes(p));
     if (add.length) setOpened([...opened, ...add]);
-  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => reveal(), [at]);
   const docs = t.rows.filter((r) => !t.many(r.kind)).sort((a, b) => rank(a) - rank(b));
   // полоска состояний места — по первому виду, которого сотни
   const mass = t.kinds.find((k) => k.many)?.name, things = t.rows.filter((r) => r.kind === mass);

@@ -51,6 +51,10 @@ class Wire {
   greet(o: { acked?: number; in?: number; pid?: number; start?: number } = {}): void {
     this.send(F.greet, text(JSON.stringify({ proto: HOLD.proto, pid: 4101, start: START, acked: 0, in: 0, ...o })));
   }
+  /** Приветствие ушло в сокет — Host его ещё не читал: обещание исполняется раньше, чем цикл дойдёт до чтения. */
+  greeted(): Promise<void> {
+    return new Promise((r) => this.sock!.write(holdFrame(F.greet, text(JSON.stringify({ proto: HOLD.proto, pid: 4101, start: START, acked: 0, in: 0 }))), () => r()));
+  }
   unit(seq: number, line: string): void {
     this.send(F.output, holdUnit(seq, text(line)));
   }
@@ -137,12 +141,15 @@ describe("клиент держателя: ключ, приветствие, в�
     expect(w.said().slice(1)).toEqual([`${F.ack}0`]);
   });
 
+  /** Host работает и ждёт столько: каждый его ход настаёт в свой час. Встал — часы ушли вперёд разом: clock.advance. */
+  const wait = async (clock: FakeClock, ms: number) => { for (let left = ms; left > 0; left -= 250) await clock.due(250); };
+
   it("приветствия нет за срок по часам ядра — отказ словом timeout", async () => {
     const w = await wire();
     const clock = new FakeClock();
     const { h } = client(w.file, { clock });
     await until(() => w.got.length === 1, "ключ у держателя");
-    await clock.due(HOLD.greetMs);
+    await wait(clock, HOLD.greetMs);
     expect(await h.exited).toMatchObject({ code: null, word: "timeout" });
     await until(() => w.closed, "соединение закрыто");
     // процесс без хозяина не остаётся: держателю ушло «убей»
@@ -161,6 +168,44 @@ describe("клиент держателя: ключ, приветствие, в�
     await until(() => w.got.length === 1, "ключ у держателя");
     w.greet();
     expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
+  });
+
+  // чьё: опыт code-4, 23 дек. 2026 (pmx6r0757-w838) — Host встал на 6 секунд сразу после подключения и снял 10 живых процессов из 10; слово
+  // code-chief — «срок приветствия, вышедший из-за собственной остановки Host, не довод снимать процесс»
+  it("Host подключился и встал на 20 секунд, раз и ещё раз: держатель ответил потом — процесс принят, «убей» ему не ушло", async () => {
+    const w = await wire(), clock = new FakeClock(), { h } = client(w.file, { clock });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    for (let i = 0; i < 2; i++) await until(() => clock.pending().length > 0 || h.exitCode !== null, "срок идёт"), clock.advance(20_000);
+    w.greet();
+    expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
+    expect(w.said().slice(1)).toEqual([]);
+  });
+
+  // чьё: факт — опыт w818, 23 дек.: Host стоял 6 с сразу после подключения и снимал живой процесс, 10 из 10 — часы срабатывали раньше чтения сокета
+  it("Host встал на последнем ходе срока, а приветствие уже лежит в сокете — сперва прочитано, потом судят", async () => {
+    const w = await wire(), clock = new FakeClock(), { h } = client(w.file, { clock });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    await until(() => clock.pending().length > 0, "срок идёт");
+    // до последнего хода — без чтения сокета: Host занят, а держатель отвечает
+    for (let i = 1; i < HOLD.greetMs / 250; i++) clock.advance(250);
+    await w.greeted();
+    clock.advance(20_000);
+    expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
+  });
+
+  it("Host встал раньше, чем ушёл ключ, и держатель отказал по своему сроку — Host подключается снова; тот же отказ сразу — конец", async () => {
+    const w = await wire(), clock = new FakeClock(), { h } = client(w.file, { clock });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    clock.advance(HOLD.keyMs);
+    w.send(F.refuse, text("bad_key"));
+    await until(() => w.got.length === 2, "ключ второй раз");
+    w.greet();
+    await h.hello;
+    expect(w.said()).toEqual([w.said()[0], w.said()[0]]);
+    const near = await wire(), other = client(near.file).h;
+    await until(() => near.got.length === 1, "ключ у второго держателя");
+    near.send(F.refuse, text("bad_key"));
+    expect(await other.exited).toMatchObject({ code: null, word: "bad_key" });
   });
 
   it("приветствие называет другой процесс или другой старт, чем запись, — отказ, ввод не уходит", async () => {

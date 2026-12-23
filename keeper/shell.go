@@ -369,21 +369,10 @@ func (k *Keeper) shellEnded(s *script, code int, drained bool) {
 	}
 	k.note("run_end", kv...)
 	if tell {
-		// сессия пустила запуск и не дождалась — конец придёт ей сообщением; остановка Keeper ждёт его до предела запроса
-		k.links.Add(1)
-		go func() {
-			defer k.links.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), callWait)
-			defer cancel()
-			var r reply
-			f := map[string]any{"type": "notice", "id": "r" + newID(), "trace": "t" + newID(), "to": s.owner, "kind": "news",
-				"text": text + ". Вывод — shell_wait с run " + s.id + "."}
-			if err := k.post(ctx, f, &r); err != nil {
-				k.warn("run_message", "run", s.id, "to", s.owner, "why", err.Error())
-			} else if !r.OK {
-				k.warn("run_message", "run", s.id, "to", s.owner, "why", r.Error+" "+r.Why)
-			}
-		}()
+		// сессия пустила запуск и не дождалась — конец придёт ей сообщением
+		k.tell(map[string]any{"type": "notice", "to": s.owner, "kind": "news", "text": text + ". Вывод — shell_wait с run " + s.id + "."}, func(why string) {
+			k.warn("run_message", "run", s.id, "to", s.owner, "why", why)
+		})
 	}
 	close(s.over)
 }
@@ -527,7 +516,7 @@ func (k *Keeper) shellStop() {
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
 
-// shellInfo — что это за машина: ОС, оболочки с путём и версией, папка пользователя; node — версия Node, если он на машине есть.
+// shellInfo — что это за машина: ОС, оболочки с путём и версией, папка пользователя.
 func shellInfo() wire.WireShellInfo {
 	home, _ := os.UserHomeDir()
 	info := wire.WireShellInfo{Os: osName(), Shells: []string{}, Home: home, Found: make([]wire.WireShellInfoFoundItem, 0, len(shellNames))}
@@ -559,10 +548,5 @@ func shellInfo() wire.WireShellInfo {
 		}()
 	}
 	wg.Wait()
-	for _, f := range info.Found {
-		if f.Shell == "node" && f.Version != nil {
-			info.Node = "v" + *f.Version
-		}
-	}
 	return info
 }

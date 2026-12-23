@@ -2,9 +2,9 @@
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Boundary, personWord, useUi } from "../common.tsx";
+import { Boundary, personWord, useNow, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
 import { useFleet, waitsYou } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
@@ -45,12 +45,7 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
 }
 
 function OfflineBar() {
-  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting");
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow();
   return (
     <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>

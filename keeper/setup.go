@@ -153,7 +153,7 @@ func redeem(base, invite, fleet string) (key, machine string, err error) {
 	var r reply
 	ctx, cancel := context.WithTimeout(context.Background(), redeemWait)
 	defer cancel()
-	if err := postCall(ctx, base, "", map[string]any{"type": "redeem", "id": "r" + newID(), "trace": "t" + newID(), "invite": invite}, &r); err != nil {
+	if err := postCall(ctx, base, "", map[string]any{"type": "redeem", "invite": invite}, &r); err != nil {
 		return "", "", fmt.Errorf("приглашение не принято: %w", err)
 	}
 	if !r.OK {
@@ -271,7 +271,7 @@ func leave(home string) string {
 	var r reply
 	ctx, cancel := context.WithTimeout(context.Background(), leaveWait)
 	defer cancel()
-	err := postCall(ctx, c.Base, key, map[string]any{"type": "revoke", "id": "r" + newID(), "trace": "t" + newID(), "kid": kid}, &r)
+	err := postCall(ctx, c.Base, key, map[string]any{"type": "revoke", "kid": kid}, &r)
 	switch {
 	case err == nil && r.OK:
 		return fmt.Sprintf("машина %s ушла из списка флота: пропуск %s отозван", c.Machine, kid)

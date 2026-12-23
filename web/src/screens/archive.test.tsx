@@ -162,6 +162,24 @@ describe("архив: каталог разговоров", () => {
     fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
     await waitFor(() => expect(document.querySelector("[data-hit]")?.textContent).toContain("Проверь счёт для ООО «Ромашка»"));
   });
+  // чьё: код — отказ останавливает дочитку, пока он в силе; прошедшее чтение его снимает
+  it("дочитка отказала, а потом история ответила сама (вернулись в окно) — лента доходит до найденной записи без «Раньше»", async () => {
+    let refuse = true;
+    sent = (name, input) => {
+      if (name !== "session.history") return input;
+      if (refuse && input.before !== undefined) throw new Error("история не ответила");
+      return { ...input, limit: 3 };
+    };
+    page("/archive");
+    await waitFor(() => expect(catalog().getByText("billing@laptop")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Поиск по архиву"), { target: { value: "ромашка" } });
+    await waitFor(() => expect(catalog().getByText("billing@laptop").closest(".row")!.querySelector("mark")).toBeTruthy());
+    fireEvent.click(catalog().getByText("billing@laptop"));
+    await waitFor(() => expect(failedReads(reads, []).join()).toContain("история не ответила"));
+    refuse = false;
+    void reads.refetchQueries({ queryKey: ["session.history"] });
+    await waitFor(() => expect(document.querySelector("[data-hit]")?.textContent).toContain("Проверь счёт для ООО «Ромашка»"));
+  });
 });
 
 describe("архив: разговор и точки", () => {

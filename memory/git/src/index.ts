@@ -145,21 +145,46 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
 }
 
 /** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
- *  Ответ — коммит копии: это и есть «что дано читателю». */
-export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
-  const g = git(c, c.dir, signal);
-  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, tip(c)]);
+ *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
+export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Promise<string> {
+  const g = git(c, c.dir, signal), at = left?.at ?? tip(c);
+  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, at]);
   else {
-    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, tip(c)]);
+    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, at]);
     await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
     await g.ok(["checkout", "--detach"]);
   }
+  if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
   return rev(g, "HEAD");
 }
 
-/** Убрать рабочую копию вместе с неотправленным в ней. */
-export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal): Promise<void> {
-  await git(c, c.clone, signal).ok(["worktree", "remove", "--force", END, c.dir]);
+/** Правка копии, которой в ветке нет: at — коммит ветки, от которого она, diff — заплатка git (base64). С ней та же копия встаёт в другом клоне. */
+export type Unsent = { at: string; diff: string };
+/** Чего из копии в ветке нет; всё ушло — ничего. */
+export async function unsent(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<Unsent | undefined> {
+  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
+  if (!changed.length) return undefined;
+  await stage(g, c.roots, changed);
+  // после своей отправки копия стоит на своём коммите, пока не взяла ветку: другому клону взять его неоткуда, а общий предок в ветке есть. Правка
+  // той же строки поверх отправленной от него — спор: его сведёт автор, текст цел
+  const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
+  return { at, diff: (await g.ok(["diff", "--cached", "--binary", at, ...only(c.roots)])).raw.toString("base64") };
+}
+
+const ASIDE = "-unsent-";
+/** Отложенная ли это копия — та, которую removeCopy не снесла. */
+export const isAside = (dir: string) => dir.includes(ASIDE);
+
+/** Убрать рабочую копию. Правку, которой в ветке ещё нет, git не сносит — такая копия отложена рядом, ответ — её папка и файлы
+ *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. */
+export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal, o: { fresh?: boolean } = {}): Promise<{ dir: string; files: string[] } | undefined> {
+  const g = git(c, c.clone, signal), gone = await g(["worktree", "remove", ...(o.fresh ? ["--force"] : []), END, c.dir]);
+  if (gone.code === 0) return undefined;
+  const files = (await dirty(git(c, c.dir, signal), [""])).map((l) => l.slice(3));
+  if (!files.length) throw new GitError("git worktree remove", gone.out.trim());
+  const dir = `${c.dir}${ASIDE}${Date.now()}`;
+  await g.ok(["worktree", "move", END, c.dir, dir]);
+  return { dir, files };
 }
 
 /** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
@@ -351,14 +376,14 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 
 /** Получить чужие правки в копию. at — коммит ветки, на котором копия теперь стоит. Файл, который ветка поправила, правит, завёл или убрал и
  *  читатель — копия остаётся на прежнем, files — о каких файлах спор: его сведёт запись этой правки. Правки других файлов получению не
- *  мешают. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
-export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined } | { at?: undefined; files: string[] }> {
+ *  мешают. unsent — в копии лежит правка, которой в ветке нет. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined; unsent?: true } | { at?: undefined; files: string[]; unsent?: undefined }> {
   const g = git(c, c.dir, signal);
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
   const changed = await dirty(g, c.roots);
   // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы молча вместе с чужой правкой
   await stage(g, c.roots, changed);
-  if (await follow(c, g)) return { at: await rev(g, "HEAD") };
+  if (await follow(c, g)) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
   const theirs = names((await g.ok(["diff", "--name-only", "--no-renames", "-z", "HEAD", tip(c)])).out);
   return { files: changed.map((l) => l.slice(3)).filter((f) => theirs.includes(f)) };
 }

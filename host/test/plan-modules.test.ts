@@ -185,7 +185,7 @@ describe("план v2: точки сами", () => {
     await st.turn(CS);
     await until(() => puts() === 1, "точка при открытии");
     writeFileSync(fileOf(s), line(1));
-    const memory = (st.kernel as any).engineOf(s).memory, files = memory.files;
+    const memory = (st.kernel as any).engine(s.rec.spec).memory, files = memory.files;
     memory.files = (...x: unknown[]) => { memory.files = files; throw new Error(`ENOENT: ${x[0]}`); };
     await st.clock.due(SAVE_MS);
     await until(() => puts() === 2, "снимок после сбоя счёта");

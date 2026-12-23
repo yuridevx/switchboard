@@ -25,7 +25,7 @@ const ACTION_LOOK: Record<Exclude<Action, "other">, Required<Pick<ToolKind, "wor
 const TASKS: ToolKind = { word: "Задачи", icon: "list-checks", keys: ["subject", "taskId"] };
 const CRON: ToolKind = { word: "Расписание", icon: "calendar-clock", keys: ["reason", "prompt", "cron"] };
 const STOP_TASK: ToolKind = { word: "Остановка задачи", icon: "square", keys: ["task_id", "shell_id"] };
-const OUTPUT_OF: ToolKind = { word: "Вывод задачи", icon: "terminal", keys: ["task_id", "bash_id"] };
+const OUTPUT_OF: ToolKind = { word: "Вывод задачи", icon: "terminal", keys: ["task_id"] };
 const WORKTREE: ToolKind = { word: "Ворктри", icon: "git-branch", keys: ["name", "action"] };
 
 /** Инструменты файлов сервера fleet у процесса Claude Code: отправить файл человеку и поднять сайт.
@@ -41,7 +41,6 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   [SEND_TOOL]: { word: "Отправка файла", icon: "file-text", keys: ["title", "path"] },
   [SITE_TOOL]: { word: "Сайт", icon: "globe", keys: ["title", "dir"] },
   PowerShell: { word: "PowerShell", icon: "terminal" },
-  MultiEdit: { word: "Правки", icon: "file-pen" },
   Write: { word: "Запись файла", icon: "file-plus", open: false },
   NotebookEdit: { word: "Ячейка блокнота", icon: "notebook-pen", open: false },
   Glob: { word: "Файлы по маске", icon: "folder-search" },
@@ -50,9 +49,7 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   EnterPlanMode: { word: "Режим плана", icon: "clipboard-list" },
   Monitor: { word: "Наблюдение", icon: "radar", keys: ["description", "command"] },
   TaskStop: STOP_TASK,
-  KillShell: STOP_TASK,
   TaskOutput: OUTPUT_OF,
-  BashOutput: OUTPUT_OF,
   TaskCreate: TASKS,
   TaskUpdate: TASKS,
   TaskGet: TASKS,

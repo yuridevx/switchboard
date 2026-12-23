@@ -54,7 +54,7 @@ export function waitsYou(p: Picture): boolean {
 /** Открыл сессию сам этот человек — с любого своего устройства. */
 export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
-export function isMine(p: Picture, s: SessionRow, seen = new Set<string>()): boolean {
+export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
   if (!me) return false;
   if (openedBy(me, s)) return true;

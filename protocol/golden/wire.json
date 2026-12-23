@@ -121,7 +121,6 @@
      "pid": 4101
     },
     "os": "linux",
-    "plan": 103,
     "pid": 900
    },
    {
@@ -160,7 +159,6 @@
      "pid": 4101
     },
     "os": "linux",
-    "plan": 105,
     "pid": 900,
     "parts": [
      {
@@ -352,7 +350,6 @@
      "node"
     ],
     "home": "C:\\Users\\u",
-    "node": "v24.1.0",
     "found": [
      {
       "shell": "powershell",

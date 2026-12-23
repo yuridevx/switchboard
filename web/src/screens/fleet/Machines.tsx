@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow, type OutputOf, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { type ReactNode, useState } from "react";
@@ -11,7 +11,10 @@ import { ago, nSessions, usd } from "../../lib/time.ts";
 import { hostDown, isPlace, keeperOn, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
-export const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
+const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
+/** Host и Keeper машины словами: от её службы — read; служба не на связи — последнее известное. */
+export const hostWord = (m: MachineRow, k?: OutputOf<typeof keeperState>) => (k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`);
+export const keeperWord = (m: MachineRow, read: { data?: OutputOf<typeof keeperState>; error: unknown }) => (!keeperOn(m) ? (m.keeper === false ? "не на связи" : "—") : read.data ? `сборка ${read.data.build}` : read.error ? "не отвечает" : "…");
 
 export type MachineOs = "windows" | "linux" | "darwin";
 const OS_WORD: Record<MachineOs, string> = { windows: "Windows", linux: "Linux", darwin: "macOS" };
@@ -85,7 +88,6 @@ function MachineCard({ m }: { m: MachineRow }) {
   const tended = keeperOn(m), down = hostDown(m);
   const keeper = useCall(keeperState, tended ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
-  const k = keeper.data;
   const scripts = m.kind === "scripts";
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
@@ -96,8 +98,8 @@ function MachineCard({ m }: { m: MachineRow }) {
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>{down ? "Host не на связи" : "без связи"} {ago(m.since)}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
-      {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!tended ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
-      <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!tended ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
+      {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {hostWord(m, keeper.data)}</Text>}
+      <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {keeperWord(m, keeper)}</Text>
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{osWord(m.os)}</Text>}
       <Here machine={m.name} sessions={here} />
       <Group gap={6} wrap="nowrap">

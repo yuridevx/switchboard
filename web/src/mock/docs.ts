@@ -92,7 +92,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       s.parts = s.parts.filter((p) => !(p.doc === f.doc && p.state === "ask" && !ids.has(p.id)));
       for (const o of f.offers) {
         if (s.parts.some((p) => p.id === o.id)) continue;
-        s.parts.push({ id: o.id, doc: f.doc, place: f.place, text: o.text, state: "ask", ...(o.held ? { held: o.held } : {}), ...(o.whole ? { whole: true } : {}), src: { who: by, at: c.now(), ...talk }, ...(s.thens[o.id] ? { then: s.thens[o.id] } : {}) });
+        s.parts.push({ id: o.id, doc: f.doc, place: f.place, text: o.text, state: "ask", ...(o.held ? { held: o.held } : {}), src: { who: by, at: c.now(), ...talk }, ...(s.thens[o.id] ? { then: s.thens[o.id] } : {}) });
         logged(s, { at: c.now(), doc: f.doc, part: o.id, who: by, what: "offer", text: o.text, ...talk });
       }
     }
@@ -108,7 +108,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     return {};
   };
   /** Что агент уже предлагает в документе: запись несёт предложения целиком. */
-  const offersOf = (s: Site, doc: string) => s.parts.filter((p) => p.doc === doc && p.state === "ask").map((p) => ({ id: p.id, text: p.text, ...(p.held ? { held: p.held } : {}), ...(p.whole ? { whole: true } : {}) }));
+  const offersOf = (s: Site, doc: string) => s.parts.filter((p) => p.doc === doc && p.state === "ask").map((p) => ({ id: p.id, text: p.text, ...(p.held ? { held: p.held } : {}) }));
   const asPut = (row: Entity, why: string): Put => ({ doc: row.id, place: row.place, kind: row.kind, title: row.title, about: row.about ?? row.title, page: row.page ?? "", why });
 
   /* ===== Рабочие сессии: с ними человек говорит на экране «Документы» ===== */

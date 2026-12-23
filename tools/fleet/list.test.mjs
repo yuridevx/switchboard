@@ -1,7 +1,7 @@
 // Эталоны списка живых проверок: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, BOX, FLEET, HAND, HEAVY, NOISY, PLACES, PROD, QUIET, rows, select, skipped } from "./list.mjs";
+import { ALONE, BOX, FLEET, HAND, HEAVY, NOISY, PLACES, PROD, QUIET, rows, select, skipped, WAITING } from "./list.mjs";
 
 const SECOND = "вторая-машина";
 const list = rows({ fleet: "test", device: "ci", machine: "первая", second: SECOND, pairs: ["box/m1", "box-openai/m2"] });
@@ -41,21 +41,21 @@ test("прод: идут только строки со словом «прод�
   const got = select(list, { place: PROD });
   assert.ok(got.length > 0);
   assert.deepEqual(names(got), names(list.filter((r) => words(r).includes(PROD))));
-  for (const r of got) assert.equal(r[5], QUIET, `${r[0]}: на проде только тихие`);
+  for (const r of got) assert.ok([QUIET, WAITING].includes(r[5]), `${r[0]}: на проде только тихие и ждущие`);
 });
 
 // чьё: код — поле «где идёт» вместо пометки «годна проду»
-test("у каждой строки поле «где идёт» — из известных слов; дорожка — одна из четырёх; названия не повторяются", () => {
+test("у каждой строки поле «где идёт» — из известных слов; дорожка — одна из пяти; названия не повторяются", () => {
   for (const r of list) {
     assert.ok(words(r).length > 0 && words(r).every((w) => PLACES.includes(w)), `${r[0]}: «${r[4]}»`);
-    for (const lane of typeof r[5] === "string" ? [r[5]] : words(r).map((w) => r[5][w === HAND ? FLEET : w])) assert.ok([QUIET, HEAVY, NOISY, ALONE].includes(lane), `${r[0]}: дорожка ${lane}`);
+    for (const lane of typeof r[5] === "string" ? [r[5]] : words(r).map((w) => r[5][w === HAND ? FLEET : w])) assert.ok([QUIET, HEAVY, NOISY, WAITING, ALONE].includes(lane), `${r[0]}: дорожка ${lane}`);
   }
   assert.equal(new Set(names(list)).size, list.length);
 });
 
 // чьё: дизайн «Тесты без случайности», шаг 6 — тихие идут разом на первой машине; вторая отдана шумной дорожке
 test("тихая строка не называет вторую машину", () => {
-  for (const r of list.filter((x) => x[5] === QUIET || x[5] === HEAVY)) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
+  for (const r of list.filter((x) => [QUIET, HEAVY, WAITING].includes(x[5]))) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
 });
 
 // чьё: решение ведущей 4 дек. — в волне тихих сессия agy начинала ход без инструментов флота и индекса документов: 2 красных из 46 запусков main
