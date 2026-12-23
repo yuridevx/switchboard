@@ -515,12 +515,14 @@ export class Session {
         void h.exited.then(async (x) => (await waitOr(k.clock, run.read ?? Promise.resolve(), STEP_MS, () => undefined), this.events.post({ t: "exit", run, x, yes: () => this.exitSaved(run, x) })));
         return h;
       };
-      const kept = kind === "attach" ? this.boundary.kept(k.holders.records().find((x) => x.id === rec.serial)?.file?.start) : undefined;
+      const since = kind === "attach" ? k.holders.records().find((x) => x.id === rec.serial)?.file?.start : undefined;
+      if (kind !== "attach") this.boundary.fresh();
+      const kept = this.boundary.kept(since), memory = since === undefined ? [] : this.boundary.parts(since);
       try {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, ...(rec.ran ? { ran: rec.ran } : {}), start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(run.joined ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), filed: (r) => this.filed(r), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -1233,6 +1235,7 @@ export class Session {
       // сессии, которой в списке ядра уже нет, строки не достаются — как в save
       if (start === undefined || !this.listed) return;
       if (step.keep !== undefined) this.boundary.remember(start, step.keep);
+      for (const [name, value] of step.parts ?? []) this.boundary.part(start, name, value);
       if (step.upto !== undefined) this.boundary.seen(start, step.upto);
     });
     // порядок закреплён: файл разговора, база, подтверждение держателю
@@ -1616,6 +1619,15 @@ export class Session {
     return this.rec.talk;
   }
 
+  /** Вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста. */
+  private filed(r: EngineRecord): EngineRecord {
+    if (r.kind !== "tool") return r;
+    return {
+      ...r, pics: undefined, ...(r.pics?.length ? { pics: r.pics.map((p) => ("data" in p ? { name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) } : p)) } : {}),
+      ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
+    };
+  }
+
   /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.
    *  Место сохраняется в записи сессии тем же шагом базы, что указатель на запись. Сессии, которой в списке ядра нет, запись не достаётся — как в save. */
   record(given: EngineRecord): void {
@@ -1635,12 +1647,7 @@ export class Session {
       this.calls = [];
     }
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
-    // вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста
-    const kept = r.kind === "tool" ? {
-      ...(r.pics?.length ? { pics: r.pics.map((p) => ({ name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) })) } : { pics: undefined }),
-      ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
-    } : {};
-    const full = { ...r, ...own, ...kept, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
+    const full = { ...this.filed(r), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
     this.k.talk.append(full, this.listed ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }

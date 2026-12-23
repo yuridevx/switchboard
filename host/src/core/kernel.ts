@@ -31,6 +31,8 @@ import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } f
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
+/** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
+const LINK_WHY: Record<string, string> = { ping: "на ping нет ответа: молчала сеть или стоял главный поток Host", open: "соединение не открылось за два такта" };
 const MODULE_MS = 12_000;
 const SHUTDOWN_MS = 30_000;
 /** Сон компьютера: дослать историю и снимки. Меньше, чем ждёт ответа служба: отказ должен дойти. */
@@ -75,7 +77,7 @@ export type KernelOptions = {
   holders: HolderApi;
   /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
-  connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState) => void }) => Link;
+  connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState, why?: string) => void }) => Link;
   /** провод к службам; по умолчанию — POST /call */
   transport?: Transport;
   clock?: Clock;
@@ -596,13 +598,13 @@ export class Kernel {
   private connect(): void {
     const { base, fleet, key } = this.o;
     const onFrame = (f: Frame) => this.onFrame(f);
-    const onState = (st: LinkState) => this.onLink(st);
+    const onState = (st: LinkState, why?: string) => this.onLink(st, why);
     this.link = this.o.connect
       ? this.o.connect({ onFrame, onState })
       : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState });
   }
 
-  private onLink(state: LinkState): void {
+  private onLink(state: LinkState, why?: string): void {
     if (state !== "open") this.accepted = false;
     // соединение закрыто — с правом переподключения или без: ответа ждущие строки уже не получат
     if (state === "closed" || state === "stopped") for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
@@ -610,7 +612,7 @@ export class Kernel {
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
-      this.log.warn("link_closed");
+      this.log.warn("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");
