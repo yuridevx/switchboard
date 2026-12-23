@@ -15,7 +15,7 @@ import { Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), fetch: vi.fn(real.fetch) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -358,6 +358,35 @@ describe("после сжатия и когда ветка ушла вперёд
     await first;
     for (const r of await Promise.all([...early, ...late])) expect(r).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "late" })]) } });
     expect(git.history).toHaveBeenCalledTimes(2);
+  });
+
+  // чьё: проба приёмки 23 дек. 2026 — вопрос, пришедший между выбором операции из очереди и её началом, подменял ей получение ветки тем, что
+  // стоит за ней: операция ждала его, оно — её, и память машины вставала до перезапуска Host. Сдвиг — в тактах между вопросом и концом получения, в обе стороны
+  it.each([
+    ["чтение экрана", () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")],
+    ["раздача правок", async () => void changed()],
+  ])("%s: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async (_what, ask) => {
+    await fleet();
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const { fetch } = await vi.importActual<typeof git>("@memory/git");
+    for (let shift = -20; shift < 20; shift++) {
+      let got = () => {}, end = () => {};
+      const here = new Promise<void>((r) => (got = r)), gate = new Promise<void>((r) => (end = r));
+      vi.mocked(git.fetch).mockImplementationOnce(async (...a) => { const r = await fetch(...a); got(); await gate; return r; });
+      const first = ask();
+      await here;
+      if (shift < 0) end();
+      for (let n = shift; n < 0; n++) await null;
+      const second = ask();
+      for (let n = 0; n < shift; n++) await null;
+      end();
+      await Promise.all([first, second]);
+    }
+    // очередь жива: за всеми, кто в ней стоял, встаёт и открывается новая сессия
+    await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").filter((l) => l.at === tip).length === 2, "правка дошла до обеих сессий");
   });
 
   // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись

@@ -122,6 +122,9 @@ export function make(o: { /** адрес репозитория для git; те
     let l = lines.get(repo);
     if (!l) lines.set(repo, (l = { busy: false, first: [], screen: [], later: [], empty: [] }));
     const line = l;
+    // выбор операции и начало её тела — один такт: тело первым делом снимает себя со списка ждущих (fetching, telling, asked), и пришедший
+    // между выбором и началом подменил бы ей получение ветки тем, что стоит за ней, — очередь встала бы навсегда. По той же причине
+    // свободная очередь начинает со следующего такта: поставивший успевает записать себя в список
     const next = (): void => {
       const job = line.first.shift() ?? line.screen.shift() ?? line.later.shift();
       line.busy = !!job;
@@ -132,8 +135,10 @@ export function make(o: { /** адрес репозитория для git; те
       }
     };
     return new Promise<T>((done, fail) => {
-      line[turn].push(() => Promise.resolve().then(fn).then(done, fail));
-      if (!line.busy) next();
+      line[turn].push(() => (async () => fn())().then(done, fail));
+      if (line.busy) return;
+      line.busy = true;
+      queueMicrotask(next);
     });
   }
 
