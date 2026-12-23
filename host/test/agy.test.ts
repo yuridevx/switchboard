@@ -111,6 +111,40 @@ describe("движок agy", () => {
     ]);
   });
 
+  // чьё: факт опыта 23 дек. 2026 (agy 1.6.1): два agy, открывая разговор разом, мешают друг другу писать формы инструментов в общую папку,
+  // и проигравший весь разговор несёт модели все объявления сервера вместо имён
+  it("две сессии agy открываются разом: вторая просит разговор, когда первая свой получила", async () => {
+    await fleet();
+    st!.holders.agyHoldNew = true;
+    const asked = (cs: string) => st!.agy(cs)?.of("session/new").length ?? 0;
+    const first = st!.open("site", GEMINI), second = st!.open("next", GEMINI);
+    await until(() => asked(CS) + asked("next@laptop") === 1 && st!.agy(CS)?.of("initialize").length === 1 && st!.agy("next@laptop")?.of("initialize").length === 1, "разговор просит одна");
+    const [one, two] = asked(CS) ? [CS, "next@laptop"] : ["next@laptop", CS];
+    await st!.agy(two).settle();
+    expect(asked(two)).toBe(0);
+    st!.agy(one).releaseNew();
+    await until(() => asked(two) === 1, "вторая просит разговор");
+    st!.agy(two).releaseNew();
+    expect((await Promise.all([first, second])).map((x) => x.s.state)).toEqual(["idle", "idle"]);
+  });
+
+  // чьё: слово пользователя 2 нояб. — «у всех операций должен быть лимит»; code-chief 23 дек.: зависший не держит остальных
+  it("agy завис, открывая разговор: через 10 с разговор просит следующая сессия", async () => {
+    await fleet();
+    st!.holders.agyHoldNew = true;
+    const asked = (cs: string) => st!.agy(cs)?.of("session/new").length ?? 0;
+    const stuck = st!.open("site", GEMINI);
+    await until(() => asked(CS) === 1, "первая просит разговор");
+    const next = st!.open("next", GEMINI);
+    await until(() => st!.agy("next@laptop")?.of("initialize").length === 1, "вторая поднялась");
+    await st!.agy("next@laptop").settle();
+    expect(asked("next@laptop")).toBe(0);
+    st!.clock.advance(10_000);
+    expect((await next).s.state).toBe("idle");
+    st!.agy(CS).releaseNew();
+    expect((await stuck).s.state).toBe("idle");
+  });
+
   // чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте», эталон 2 «тот же ход записями от любого харнеса»
   it("ход записями: входящее, ответ с рассуждением, текстом и вызовом команды, итог инструмента, ответ со счётом токенов и конец хода — места подряд; в ходе busy, после — idle", async () => {
     await fleet();
@@ -705,6 +739,24 @@ describe("движок agy", () => {
     await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
     expect(await st!.request("session.call", { to: CS, method: "commands" }, PULT)).toMatchObject({ ok: true, result: [{ name: "goal", about: "команда goal" }, { name: "usage", about: "команда usage" }] });
     expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: true, result: { used: 51, max: 1_048_576, parts: [{ name: "Разговор", tokens: 51 }] } });
+  });
+
+  // чьё: тикет pmx6r0757-w1077 — agy называет команды один раз, и после смены Host живую сессию было не сжать, а меню «/» пустело
+  it("команды, названные agy прежнему Host, знает и новый: список на месте, сжатие по просьбе идёт", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.commands(["compact", "usage"]);
+    agy.say("готово");
+    agy.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.state === "idle", "новый Host подключился");
+    expect(await st!.request("session.call", { to: CS, method: "commands" }, PULT)).toMatchObject({ ok: true, result: [{ name: "compact" }, { name: "usage" }] });
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => agy.prompts.length === 2, "ход сжатия у agy");
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "/compact" }]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 3 — копия разговора у agy: свой разговор под новым номером, исходный жив

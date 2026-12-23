@@ -95,6 +95,20 @@ await check(async (t) => {
     return `${fleetTool(sent.call.tool)} · у адресата запись ${got.seq} от ${got.from}`;
   });
 
+  // с этим сессия приходит на поручение: процесса ещё не было, а первый же шаг — инструменты флота. Разом — потому что процессы одного харнеса
+  // делят папку данных: agy, открывая разговоры вместе, терял инструменты, которых нет под рукой (23 дек. 2026, agy 1.6.1)
+  await partTurn("Ф4а первая задача: четыре сессии открыты разом, и первый же ход каждой пишет соседу и зовёт инструмент не под рукой", async () => {
+    const peer = await t.session({ name: "eng-cold" });
+    const word = "старт-" + tag, turn = script(H.fleet("fleet_list", { machine }), H.fleet("message", { to: peer.callsign, text: script(say(word)) }), say("отправлено"));
+    const cold = await Promise.all([1, 2, 3, 4].map((n) => t.session({ name: `eng-cold${n}`, prompt: turn })));
+    for (const c of cold) for (const tool of ["fleet_list", "message"]) {
+      const got = answerOf(c.first.records, tool);
+      if (got.refused) throw new Failed(`${c.callsign}, ${tool} первым ходом: ${short(got.text, 160)}`);
+    }
+    await t.wait(`сообщения четырёх у ${peer.callsign}`, async () => { const from = new Set((await peer.records()).filter((r) => r.kind === "in").map((r) => r.from)); return cold.every((c) => from.has(c.callsign)); });
+    return `${cold.length} сессии · у адресата сообщения от каждой`;
+  });
+
   // что дошло до модели, называет только она сама: утверждение — за двойником, он читает настоящий запрос харнеса.
   // На флоте записи «добавка дошла» нет — шаг там не идёт
   if (t.lacks("mind")) await partTurn("Ф5 добавка к промпту: слова машины о флоте дошли до модели", async () => {

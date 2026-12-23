@@ -26,8 +26,8 @@ export const bySerial = <T extends { serial?: string; state?: string }>(rows: T[
 export type Branch<T> = { s: T; kids: Branch<T>[]; /** все под ней, на любую глубину */ all: T[] };
 /** Дерево сессий, проекты врозь: верхняя из другого проекта не в счёт. Верхней нет — нижние в корне; кольцо из двух встречных правок строк не теряет:
  *  оно висит на первой по месту. */
-export function treeOf<T extends Seated>(rows: T[]): Branch<T>[] {
-  const list = [...rows].sort(byPlace), up = overOf(rows), under = new Map<T, T[]>(), seen = new Set<T>();
+export function treeOf<T extends Seated>(rows: T[], /** порядок соседей */ by: (a: T, b: T) => number = byPlace): Branch<T>[] {
+  const list = [...rows].sort(by), up = overOf(rows), under = new Map<T, T[]>(), seen = new Set<T>();
   for (const s of list) { const top = up(s); if (top) under.set(top, [...(under.get(top) ?? []), s]); }
   const node = (s: T): Branch<T> => {
     seen.add(s);
@@ -55,10 +55,10 @@ export function branchOf<T extends Seated>(rows: T[], callsign: string): Branch<
   const find = (list: Branch<T>[]): Branch<T> | undefined => { for (const b of list) { const got = b.s.callsign === callsign ? b : find(b.kids); if (got) return got; } return undefined; };
   return find(treeOf(rows));
 }
-/** Кто стоит прямо под верхней, по порядку; без верхней — кто в корне. rows — сессии одного проекта. */
-export function peersOf<T extends Seated>(rows: T[], top: T | undefined): T[] {
+/** Кто стоит прямо под верхней, по порядку; без верхней — кто в корне. rows — сессии одного проекта, by — порядок соседей. */
+export function peersOf<T extends Seated>(rows: T[], top: T | undefined, by: (a: T, b: T) => number = byPlace): T[] {
   const up = overOf(rows);
-  return rows.filter((s) => up(s) === top).sort(byPlace);
+  return rows.filter((s) => up(s) === top).sort(by);
 }
 /** Число последнего места: час, а у соседа часы спешили — больше, чем у него. */
 export const atLast = (peers: Seated[], now: number): number => Math.max(now, ...peers.map((s) => atOf(s) + 1));

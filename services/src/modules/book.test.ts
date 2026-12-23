@@ -536,10 +536,33 @@ describe("книга метрик: числа — условия побудки 
     const said = /measure — готовая мера(.*?); либо check /.exec(bookGet.tool!)![1]!;
     const named = [...said.matchAll(/([a-z][a-z-]*) \{([a-z, ]+)\}/g)].map(([, name, params]) => [name!, params!.split(", ").sort()] as const);
     // остальное книга даёт мере сама
-    const own = ["fleet", "project", "workers"];
+    const own = ["fleet", "project", "workers", "root"];
     const real = Object.entries(MEASURES).map(([name, sql]) => [name, [...new Set([...sql.matchAll(/\{(\w+):/g)].map((m) => m[1]!))].filter((x) => !own.includes(x)).sort()] as const);
     expect(Object.fromEntries(named)).toEqual(Object.fromEntries(real));
     expect(named).toHaveLength(real.length);
+  });
+
+  // чьё: договор page/d-project-root — мера «стоят без дела» корневую не считает, позывной ей даёт служба
+  it("«стоят без дела»: книга называет мере нынешний позывной корневой; корневой нет — пусто; другим мерам — ничего", async () => {
+    const idle = { title: "Стоят без дела", owner: "fight", measure: "idle-sessions", params: { hours: "24", human: "no" }, goal: "= 0", every: "15m" };
+    const { s } = await shop({ ...DEF, numbers: { idle, moved: { ...idle, measure: "fact-done", params: { hours: "24" } } } }, {});
+    s.env.CH_URL = BASE;
+    const asked: Record<string, string | null>[] = [], net = s.state.net;
+    s.state.net = (url, init) => {
+      if (!url.startsWith(BASE)) return net(url, init);
+      const body = String(init?.body ?? ""), name = Object.keys(MEASURES).find((m) => MEASURES[m] === body);
+      if (name) asked.push({ name, root: new URL(url).searchParams.get("param_root") });
+      return Response.json({ meta: [{ name: "value" }], data: [[0]], rows: 1 });
+    };
+    expect(await apply(s)).toMatchObject({ ok: true });
+    const t0 = Date.now() + STEP + 1000, site = s.state.projects.find((p) => p.id === "site")!;
+    await fire(s.env, s.fleet, outside(s), t0);
+    // номер у проекта прежний, а сессия переехала: мере — нынешний позывной
+    s.state.sessions = [{ ...worker, callsign: "lead@laptop", state: "stopped" }, { ...worker, callsign: "lead@server" }];
+    site.root = worker.serial!;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(asked.filter((x) => x.name === "idle-sessions").map((x) => x.root)).toEqual(["", "lead@server"]);
+    expect(asked.filter((x) => x.name === "fact-done").map((x) => x.root)).toEqual([null, null]);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
