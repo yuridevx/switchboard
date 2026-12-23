@@ -9,6 +9,7 @@ import type { Spent } from "./records.ts";
 import { send } from "./machine.ts";
 import { withLate } from "./modules/builds/contract.ts";
 import { note } from "./modules/obs/contract.ts";
+import { machineFor, member } from "./project.ts";
 
 /** Обработчики по имени запроса: у имени один модуль. */
 export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> & { gone: { module: string; run: NonNullable<Module["gone"]> }[] } {
@@ -124,7 +125,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      reply = (await send({ platform }, fleet, { ...input, to: String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
+      const project = def.target === "project" ? (await member({ platform, fleet, who: who! }, String(input.project))).id : undefined;
+      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);

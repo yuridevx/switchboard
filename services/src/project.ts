@@ -1,18 +1,26 @@
 // Проект запроса: кто пришёл и в какой проект. Проекты живут в записях объекта флота — службы читают их в момент вопроса.
 // Правило одно для всех модулей служб: мастерской, документов, памяти.
-import { CALL_MS, kindOf, type Project, Refusal, within } from "@sb/protocol";
+import { CALL_MS, kindOf, machineOf, type Project, Refusal, within } from "@sb/protocol";
 import type { Ctx, Outside } from "./env.ts";
+import { standing } from "./machine.ts";
 
 /** Проекты флота — из записей объекта флота, в момент вопроса. */
 export const projects = (w: Pick<Outside, "platform">, fleet: string): Promise<Project[]> => within(w.platform.projects(fleet), CALL_MS, "объект флота не назвал проекты");
 
 /** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
-export async function member(ctx: Ctx, project: string): Promise<Project> {
+export async function member(ctx: Pick<Ctx, "platform" | "fleet" | "who">, project: string): Promise<Project> {
   const all = await projects(ctx, ctx.fleet);
   const p = all.find((x) => x.id === project);
   if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
   if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
   return p;
+}
+
+/** Машина, которая ответит о проекте: текст его она читает из своего клона. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
+export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
+  const sessions = await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
+  const warm = new Set(sessions.filter((s) => s.spec.project === project).map((s) => machineOf(s.callsign)));
+  return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
 /** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. */
