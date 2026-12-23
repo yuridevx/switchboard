@@ -134,6 +134,8 @@ export const SCREENS = [
   ["spend", "/spend"],
   ["spend-down", "/spend", async (p) => { await p.evaluate(() => window.__mock.setAnalyticsDown(true)); await p.getByText("30 дней").click(); }],
   ["fleet-machines", "/fleet/machines"],
+  // заказанные компьютеры: спит, не встал, место — у каждого своя лампа
+  ["fleet-machines-hired", "path:/?still&hired#/fleet/machines", async (p) => void (await p.locator('[data-order="night"]').scrollIntoViewIfNeeded())],
   ["fleet-add-machine", "/fleet/machines", click("Добавить машину"), "wide"],
   ["fleet-accounts", "/fleet/accounts"],
   ["fleet-accounts-all", "/fleet/accounts", async (p) => void (await p.getByRole("radio", { name: "Все ресурсы" }).click())],

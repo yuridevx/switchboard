@@ -26,8 +26,7 @@ export type Row =
   | { k: "sys"; key: string; icon: string; text: string; tone?: "wait" | "swap"; retry?: boolean }
   | { k: "line"; key: string; icon?: string; text: string; dim?: string; tone?: string; /** беда сессии — строка журнала машины; n — сколько раз подряд */ log?: boolean; n?: number }
   | { k: "task"; key: string; id: string }
-  | { k: "asked"; key: string; kind: string; title?: string; qs: Array<{ question: string; options: string[]; chosen: string[] }>; who: string; at: string }
-  | { k: "gone"; key: string; /** вопрос, которого не дождался умерший процесс */ ask: Ask; at: string }
+  | { k: "asked"; key: string; ask: Ask; /** ответ и кто его дал; нет — вопроса не дождался умерший процесс */ got?: { qs: ReturnType<typeof askedOf>; who: string }; at: string }
   | { k: "ban"; key: string; tone: "bad" | "wait"; icon?: string; title: string; body?: string; edit?: string }
   | { k: "res"; key: string; bits: string[] }
   | { k: "sum"; key: string; icon?: string; stats: string; text: string };
@@ -262,16 +261,16 @@ function mark(w: Work, r: Rec<"mark">) {
     const asked = v.tools[r.id];
     if (asked) (asked.cut = true), (asked.answer = undefined);
     if (w.off?.id === r.id) v.rows.splice(v.rows.indexOf(w.off.row), 1);
-    push(w, { k: "gone", ask: r.asked.q as Ask, at: hhmm(r.at) });
+    push(w, { k: "asked", ask: r.asked.q as Ask, at: hhmm(r.at) });
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
-    const q = r.asked?.q as Parameters<typeof askedOf>[0] | undefined;
+    const q = r.asked?.q as Ask | undefined;
     const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer, via: r.asked?.via });
     // номер вопроса — номер вызова: итог встаёт и на его карточку
     const asked = v.tools[r.id];
     if (asked) asked.answer = o.text;
     const qs = q && r.asked?.answer !== "cancelled" ? askedOf(q, r.asked?.answer) : [];
-    if (q && qs.length) push(w, { k: "asked", kind: q.kind, ...(q.title ? { title: q.title } : {}), qs, who: o.dim.replace(/^ · /, ""), at: hhmm(r.at) });
+    if (q && qs.length) push(w, { k: "asked", ask: q, got: { qs, who: o.dim.replace(/^ · /, "") }, at: hhmm(r.at) });
     else w.off = { id: r.id, row: push(w, { k: "line", icon: "message-circle-question", text: o.text, ...(o.dim ? { dim: o.dim } : {}) }) };
   }
 }

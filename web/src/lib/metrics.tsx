@@ -3,7 +3,8 @@ import { obsSeries, type HostMetrics } from "@sb/protocol";
 import { AreaChart, BarChart, LineChart } from "@mantine/charts";
 import { SegmentedControl, Text } from "@mantine/core";
 import { memo, useMemo, useState } from "react";
-import { Failed, STATE_WORD, useSpanCall, useWide } from "../common.tsx";
+import { Failed, useSpanCall, useWide } from "../common.tsx";
+import { STATE_WORD } from "./state.tsx";
 import { day, duration, hhmm } from "./time.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN;
