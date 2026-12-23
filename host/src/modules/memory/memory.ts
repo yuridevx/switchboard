@@ -333,11 +333,17 @@ export function make(o: { /** адрес репозитория для git; те
       await received(repo)!.then(() => told(s)).catch(warn(s, "правки ветки не получены"));
     }, { turn: "later", key: s.callsign });
   }
-  async function told(s: SessionApi): Promise<void> {
-    const g = s.store<Given>().get();
-    if (!g || !isReady(s.state)) return;
-    const c = await copyOf(s, g);
-    const got = await receive(c, host.signal, { fetched: true });
+  /** letter — письмо автору о его записи: уходит, когда git машины с копией кончил, — команда, которую письмо велит, замка уже не встретит. */
+  async function told(s: SessionApi, letter?: string): Promise<void> {
+    const g = s.store<Given>().get(), say = () => void (letter && answer(s, letter));
+    if (!g || !isReady(s.state)) return say();
+    let c: Copy, got: Awaited<ReturnType<typeof receive>>;
+    try {
+      c = await copyOf(s, g);
+      got = await receive(c, host.signal, { fetched: true });
+    } finally {
+      say();
+    }
     // отказанная правка спорит с веткой: до сессии не доходит ничья правка, и вывести копию может только автор. Правку посреди шага и файл с
     // метками сведёт ближайшая запись — о них письма нет
     const apart = g.held && g.torn !== MARKED ? got.files?.join(", ") : undefined;
@@ -531,9 +537,9 @@ export function make(o: { /** адрес репозитория для git; те
       // метки всё ещё в файлах — сессии уже сказано
       if (!r.verdict.ok && r.verdict.refusal.word === "conflict" && g.torn === MARKED) return;
       const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь (файла в ветке уже нет — убери его); остальное уйдёт следующей записью.`;
-      answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
+      const letter = `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`;
       // чужие правки, которых копия не взяла посреди шага: следующего сигнала о ветке они не ждут
-      return told(s);
+      return told(s, letter);
     }
     set(settled);
     // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
