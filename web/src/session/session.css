@@ -203,6 +203,9 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docval:has(> .w.word) { width: auto; flex: none; max-width: none; }
   /* провайдер модели остаётся и в узком ряду: по нему видно, чья это модель */
   .docval .w, .cacheclock .w { display: none; }
+  /* срок непрерывного режима виден и здесь: без него смена срока не меняет на экране ничего */
+  .persist-mark .w { display: inline; }
+  .persist-mark .more { display: none; }
   .docval .mp-word { max-width: 120px; }
 }
 @container dock (max-width: 540px) { .docval .mp-word { max-width: 96px; } }
