@@ -719,9 +719,9 @@ export function make(o: { /** адрес репозитория для git; те
         }
         s.store<Given>().set({ ...given, full: undefined, were });
         const read = host.clock.now();
-        const text = () => whole(s, given, can, signal, cost);
-        // срок внешнего вышел — очередь репозитория может стоять на том же получении ветки: своя копия читается мимо неё
-        const w = await (outer.late.aborted ? text() : inLine(given.repo, text));
+        // своя копия читается мимо очереди репозитория: прежние записи и правки копии кончены раньше шага prepare, а новых без процесса нет.
+        // Очередь, которую держит чужое, — открытия соседей или висящее получение ветки — запуск не ждёт
+        const w = await whole(s, given, can, signal, cost);
         took.read = host.clock.now() - read;
         signal.throwIfAborted();
         texts.set(s.callsign, w);
