@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -290,12 +290,13 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   const [files, setFiles] = useState(false);
   // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы». Пока показ не
   // пришёл, вернутся ли файлы, неизвестно: выбранные заранее, они получили бы отказ вместе с разговором
-  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true });
+  // начался или кончился ход — ответ другой: счёт ходов изменился, а Gemini место находит только между ходами
+  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true }, { while: inTurn(s.state) });
   const d = dry.data;
   return (
     <Stack gap="sm">
       <SegmentedControl value={files ? "both" : "talk"} onChange={(v) => setFiles(v === "both")} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !d || !!d.nofiles }]} aria-label="Что откатить" />
-      {dry.error ? <Failed error={dry.error} /> : !d ? <Loader size="sm" /> : (
+      {dry.error ? <Failed error={dry.error} say={dry.error instanceof Refusal && !NO_REPLY.has(dry.error.word) ? dry.error.why : undefined} /> : !d ? <Loader size="sm" /> : (
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
           <Text size="sm">Из разговора уйдёт ходов: <b>{d.gone}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>

@@ -43,10 +43,10 @@ const textOf = (m: Said): string => {
 function rewindPoint(all: Said[], at: string | undefined): Cut {
   const said = all.filter((m) => !m.parent_tool_use_id);
   const i = at ? said.findIndex((m) => m.uuid === at) : 0;
-  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (i < 0) throw new Refusal("not_found", "в памяти Claude этого сообщения нет: выберите соседнее");
   if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
-  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", "это сообщение — до сжатия разговора, а память модели теперь начинается со сводки: выберите сообщение после сжатия или очистите разговор");
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => spoken(m) && !m.isCompactSummary).length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
