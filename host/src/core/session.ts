@@ -136,7 +136,7 @@ export class Session {
   private k: Kernel;
   private run: Run | null = null;
   /** итог идущего хода уже пришёл, новый ход не начат: работа, кончившая до итога, отдала свой итог модели в этом же ходе */
-  private resulted = true;
+  private resulted: boolean;
   /** причина идущего или ближайшего запуска: её называет тот, кто запуск начал */
   private cause: Cause = { why: "boot" };
   /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
@@ -145,7 +145,7 @@ export class Session {
   }
   /** Идёт ли ход. Состояния мало: пока жив фоновый субагент, Claude «свободна» не называет, хотя ход уже кончен. */
   private get turning(): boolean {
-    return isBusy(this.state) && (!!this.rec.turn || !this.resulted);
+    return isBusy(this.state) && !this.resulted;
   }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
    *  после конца хода идёт фон. */
@@ -227,6 +227,8 @@ export class Session {
     this.rec = rec;
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
+    // ход, начатый при прежнем Host, ещё идёт: его итог впереди
+    this.resulted = !rec.turn;
     this.cursor = k.disk.section<Cursor>(CURSOR, rec.serial);
     this.keep = k.disk.section<Kept>(KEEP, rec.serial);
     this.waiting = new Map(k.disk.inputs(rec.serial));
