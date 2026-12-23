@@ -445,6 +445,7 @@ export function coreModule(k: Kernel): CoreModule {
       try {
         await session(to).start(ctx.from);
       } catch (e) {
+        if (e instanceof Refusal && e.word === "no_proxy") throw e;
         throw new Refusal("open_failed", `${to}: ${(e as Error).message}`);
       }
       return {};
