@@ -479,7 +479,6 @@ export class Kernel {
     if (!recs.length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
     // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
-    this.talk.sync();
     // сессию убирали, когда прежний Host ушёл: удаление доводится после снятия её процесса — он снимается как процесс без хозяина
     const leaving = recs.filter((rec) => rec.remove !== undefined);
     for (const rec of recs) {
@@ -490,7 +489,7 @@ export class Kernel {
         this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
         continue;
       }
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
+      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.disk.talkEnd(rec.talk).seq);
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
@@ -1075,7 +1074,8 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.free(id, files.keys()), await this.removed.spared(id), this.removed.taken(id), [...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.removed.laid(work), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: (shipped) => quiet(this.removed.clean(shipped)) },
+      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.free(id, files.keys()), await this.removed.spared(id), this.removed.taken(id), [...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.removed.laid(work), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      talk: { unsent: () => this.disk.unsent(), sent: (ns, lost) => this.disk.talkSent(ns, lost), drop: (day) => this.disk.dropTalk(day) },
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };

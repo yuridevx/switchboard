@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { EngineRecord, SessionState, Spec, SpecEdit, TalkRecord } from "@sb/protocol";
 import type { Broken } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
@@ -104,12 +104,6 @@ export type After = { op: "remove" | "move" | "restart"; at: number; by?: string
  *  в момент отдачи и дальше живут его судьбой; сообщение снято, не дойдя до хода, — они снова строки очереди. */
 export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; cut?: { turn: number; content: string }; given?: { start: number; seq: number }; carry?: Array<{ id: string; at: number; name: string; text: string }> };
 
-/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
- *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */
-export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string; src?: string };
-/** Источник записи разговора ключом индекса: старт держателя, номер куска вывода и номер записи внутри куска. */
-export const srcKey = (s: { start: number; seq: number; i: number }): string => `${s.start}:${s.seq}:${s.i}`;
-
 /** Курсор вывода держателя у сессии — строка базы, одна на сессию: start — старт держателя, чьи куски читаются; seen — последний обработанный
  *  кусок. Обработан ли кусок, решает только он: кусок после него приходит снова. Той же операцией базы, что двигает курсор, ложится всё,
  *  что кусок породил.
@@ -138,7 +132,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putTalk" | "talkAfter" | "talkAt" | "talkMsg" | "talkSrc" | "talkEnd" | "unsent" | "talkSent" | "lost" | "dropTalk", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -159,10 +153,11 @@ export class Disk {
         create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
         create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
         create table if not exists removed (serial text primary key, n integer not null, value text not null) without rowid;
-        create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
-        create index if not exists talk_msg on talk (talk, msg) where msg is not null;
-        create index if not exists talk_src on talk (src) where src is not null;
-        create table if not exists talk_file (file text primary key, size integer not null) without rowid;
+        create table if not exists record (n integer primary key autoincrement, talk text not null, seq integer not null, day text not null, msg text, src text, value text not null, sent integer, unique (talk, seq));
+        create index if not exists record_msg on record (talk, msg) where msg is not null;
+        create index if not exists record_src on record (src) where src is not null;
+        create index if not exists record_wait on record (n) where sent is null;
+        create index if not exists record_day on record (day) where sent = 1;
         pragma user_version = ${SCHEMA}`);
     } catch (e) {
       this.db.close();
@@ -188,16 +183,16 @@ export class Disk {
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
       delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
       delInputs: this.db.prepare("delete from input where serial = ?"),
-      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg, src) values (?, ?, ?, ?, ?, ?, ?)"),
-      ptr: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq = ?"),
-      ptrs: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq > ? order by seq"),
-      ptrMsg: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and msg = ?"),
-      ptrSrc: this.db.prepare("select talk, seq, file, pos, len from talk where src = ? and talk = ?"),
-      ptrLast: this.db.prepare("select max(seq) as seq from talk where talk = ?"),
-      delPtrs: this.db.prepare("delete from talk where file = ?"),
-      files: this.db.prepare("select file, size from talk_file"),
-      putFile: this.db.prepare("insert into talk_file (file, size) values (?, ?) on conflict do update set size = excluded.size"),
-      delFile: this.db.prepare("delete from talk_file where file = ?"),
+      putTalk: this.db.prepare("insert into record (talk, seq, day, msg, src, value) values (?, ?, ?, ?, ?, ?)"),
+      talkAfter: this.db.prepare("select value from record where talk = ? and seq > ? order by seq"),
+      talkAt: this.db.prepare("select value from record where talk = ? and seq = ?"),
+      talkMsg: this.db.prepare("select seq from record where talk = ? and msg = ?"),
+      talkSrc: this.db.prepare("select value from record where src = ? and talk = ?"),
+      talkEnd: this.db.prepare("select seq, sent from record where talk = ? order by seq desc limit 1"),
+      unsent: this.db.prepare("select n, day, value from record where sent is null order by n"),
+      talkSent: this.db.prepare("update record set sent = ? where n = ?"),
+      lost: this.db.prepare("select seq from record where talk = ? and sent = 0"),
+      dropTalk: this.db.prepare("delete from record where day < ? and sent = 1"),
     };
   }
 
@@ -285,7 +280,7 @@ export class Disk {
     });
   }
 
-  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Записи её разговора остаются до своего срока. */
   dropSession(serial: string): void {
     this.tx(() => {
       this.q.delRec.run(serial);
@@ -294,51 +289,59 @@ export class Disk {
     });
   }
 
-  // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
+  // ───────────────────────── записи разговоров ─────────────────────────
 
-  putPtr(p: TalkPtr): void {
-    this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null);
+  /** src — источник записи: старт держателя, номер куска вывода и номер записи в нём. */
+  putTalk(r: TalkRecord, src?: string): void {
+    this.q.putTalk.run(r.talk, r.seq, new Date(r.at).toISOString().slice(0, 10), (r.kind === "in" && r.id) || null, src ?? null, JSON.stringify(r));
   }
 
-  ptr(talk: string, seq: number): TalkPtr | undefined {
-    return this.q.ptr.get(talk, seq) as TalkPtr | undefined;
+  /** Записи разговора после места seq, по порядку. */
+  talkAfter(talk: string, seq: number): TalkRecord[] {
+    return (this.q.talkAfter.all(talk, seq) as Array<{ value: string }>).map((r) => JSON.parse(r.value) as TalkRecord);
   }
 
-  /** Указатели разговора после места seq, по порядку. */
-  ptrs(talk: string, seq: number): TalkPtr[] {
-    return this.q.ptrs.all(talk, seq) as TalkPtr[];
+  /** Запись разговора на месте seq; на машине её нет — undefined. */
+  talkAt(talk: string, seq: number): TalkRecord | undefined {
+    const r = this.q.talkAt.get(talk, seq) as { value: string } | undefined;
+    return r && (JSON.parse(r.value) as TalkRecord);
   }
 
-  /** Указатель входящего с этим номером сообщения. */
-  ptrMsg(talk: string, msg: string): TalkPtr | undefined {
-    return this.q.ptrMsg.get(talk, msg) as TalkPtr | undefined;
+  /** Место входящего с этим номером сообщения. */
+  talkMsg(talk: string, msg: string): number | undefined {
+    return (this.q.talkMsg.get(talk, msg) as { seq: number } | undefined)?.seq;
   }
 
-  /** Указатель записи разговора с этим источником: кусок вывода уже дал её прежнему Host. */
-  ptrSrc(talk: string, src: string): TalkPtr | undefined {
-    return this.q.ptrSrc.get(src, talk) as TalkPtr | undefined;
+  /** Запись разговора с этим источником: кусок вывода её уже дал. */
+  talkFrom(talk: string, src: string): TalkRecord | undefined {
+    const r = this.q.talkSrc.get(src, talk) as { value: string } | undefined;
+    return r && (JSON.parse(r.value) as TalkRecord);
   }
 
-  /** Наибольший номер записи разговора в индексе; записей нет — 0. */
-  ptrLast(talk: string): number {
-    return (this.q.ptrLast.get(talk) as { seq: number | null }).seq ?? 0;
+  /** Последняя запись разговора на машине: место и ушла ли она в историю; записей нет — место 0. */
+  talkEnd(talk: string): { seq: number; sent: boolean } {
+    const r = this.q.talkEnd.get(talk) as { seq: number; sent: number | null } | undefined;
+    return { seq: r?.seq ?? 0, sent: r?.sent !== null };
   }
 
-  /** Файлы дня в индексе: сколько байт каждого в нём учтено. */
-  talkFiles(): Map<string, number> {
-    return new Map((this.q.files.all() as Array<{ file: string; size: number }>).map((r) => [r.file, r.size]));
+  /** Записи, которых история флота ещё не приняла, старшие первыми. */
+  *unsent(): Iterable<{ n: number; day: string; value: string }> {
+    yield* this.q.unsent.iterate() as Iterable<{ n: number; day: string; value: string }>;
   }
 
-  putTalkFile(file: string, size: number): void {
-    this.q.putFile.run(file, size);
+  /** История приняла записи; lost — длиннее пачки: в историю не ушла и остаётся на машине. */
+  talkSent(ns: number[], lost = false): void {
+    this.tx(() => ns.forEach((n) => void this.q.talkSent.run(lost ? 0 : 1, n)));
   }
 
-  /** Файла дня в индексе больше нет: ни указателей, ни его строки. */
-  dropTalkFile(file: string): void {
-    this.tx(() => {
-      this.q.delPtrs.run(file);
-      this.q.delFile.run(file);
-    });
+  /** Место записи разговора, которой история флота не получила. */
+  lost(talk: string): number | undefined {
+    return (this.q.lost.get(talk) as { seq: number } | undefined)?.seq;
+  }
+
+  /** Принятые историей записи дней раньше day — с машины. */
+  dropTalk(day: string): void {
+    this.q.dropTalk.run(day);
   }
 
   records(): CoreRecord[] {

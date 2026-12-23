@@ -130,7 +130,7 @@ export function coreModule(k: Kernel): CoreModule {
   /** Место в памяти харнеса, которым кончается копия «до записи upto»: запись после неё — входящее, память берётся до него. Его номер у флота
    *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес или перед ним в памяти пусто. */
   async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
-    const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
+    const next = src.rec.talk ? k.disk.talkAt(src.rec.talk, upto + 1) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
     // с этим сообщением модель взяла вид: то, что в нём пересказано, до него в её памяти не стоит
     if (src.rec.view?.msg === next.id) return undefined;
@@ -145,7 +145,7 @@ export function coreModule(k: Kernel): CoreModule {
     } catch (e) {
       const talk = s.rec.talk, at = id && talk && (e as Refusal).word === "not_found" ? s.place(id) : undefined;
       if (!talk || !at) throw e;
-      const before = k.talk.at(talk, at - 1), after = visible(k.talk.after(talk, at - 1) ?? []).filter((r) => r.kind === "in"), first = after[0];
+      const before = k.disk.talkAt(talk, at - 1), after = visible(k.talk.after(talk, at - 1) ?? []).filter((r) => r.kind === "in"), first = after[0];
       // сообщение, пришедшее посреди хода, местом не бывает
       if (!first || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
       return { gone: after.length, text: first.text };
@@ -163,7 +163,7 @@ export function coreModule(k: Kernel): CoreModule {
       const { rec } = src, doc = { ...copied(rec.spec), ...spec, name: spec.name ?? rec.spec.name };
       // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
       // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
-      const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.talk.at(rec.talk, since) : undefined;
+      const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.disk.talkAt(rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
       // вид, который источник ещё не взял, в его памяти не стоит
       const same = k.engine(doc).harness === src.harness && !unseen(rec);
