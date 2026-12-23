@@ -296,10 +296,10 @@ export function make(): Module {
     return file && (JSON.parse((await download([file])).get(SESSION_FILE)!.toString("utf8")) as Rows);
   }
 
-  /** Сессия из точки — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке. */
+  /** Сессия из точки — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке. Строки в точке есть: на новый компьютер идут
+   *  только точки с ними, при переносе точка — только что снятая. */
   async function landing(got: Got, spec: Partial<Spec> = {}, moved?: boolean): Promise<Landing> {
-    const rows = await rowsOf(got);
-    if (!rows) throw new Refusal("no_memory", `${got.session.callsign}: точку ${got.point.point} снимала прежняя сборка — строк сессии в ней нет`);
+    const rows = (await rowsOf(got))!;
     const cwd = folder(spec.cwd ?? got.session.cwd), files = await download(got.files.filter((f) => f.path.startsWith(HOST_DIR)));
     writeFiles(host.dataDir, new Map([...files].map(([path, data]) => [path.slice(HOST_DIR.length), data])));
     return { rows, cwd, memory: await lay(got, cwd, spec.key ?? got.session.spec?.key), at: got.point.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
