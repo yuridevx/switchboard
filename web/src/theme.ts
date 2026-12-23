@@ -29,6 +29,8 @@ export const theme = createTheme({
     Tooltip: { defaultProps: { openDelay: 400, withArrow: false } },
     Modal: { defaultProps: { centered: true, overlayProps: { backgroundOpacity: 0.35, blur: 2 } } },
     Badge: { defaultProps: { variant: "light", radius: "sm" }, styles: { label: { textTransform: "none", fontWeight: 500 } } },
+    // отмеченный — контуром: у залитого в тёмной теме белое слово стоит на белой плашке
+    Chip: { defaultProps: { variant: "outline" } },
     Tabs: { defaultProps: { keepMounted: false } },
   },
 });

@@ -6,7 +6,7 @@ import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
-import { num } from "../lib/time.ts";
+import { usd } from "../lib/time.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Observe } from "./Observe.tsx";
 import { Spend } from "./Spend.tsx";
@@ -36,13 +36,41 @@ it("«Расход»: итог — сумма дней, в таблице стр
   page(<Spend />, "/spend");
   await waitFor(() => expect(rows().length).toBeGreaterThan(0));
   const span = asked(analyticsQuery) as { since: string; until: string };
+  // день until в счёт не входит: последний столбик — сегодня
+  expect(span.until).toBe(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
   const { rows: days } = await ask(analyticsQuery, { ...span, by: "day" }), { rows: models } = await ask(analyticsQuery, { ...span, by: "model" });
   expect(days).toHaveLength(7);
-  expect(screen.getByText("расход").previousElementSibling!.textContent).toBe(`$${num(Math.round(days.reduce((sum, d) => sum + d.cost!, 0)))}`);
-  expect(rows().map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(models.map((m) => `$${num(m.cost!)}`));
+  expect(screen.getByText("расход").previousElementSibling!.textContent).toBe(usd(days.reduce((sum, d) => sum + d.cost!, 0)));
+  expect(rows().map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(models.map((m) => usd(m.cost!)));
   fireEvent.click(screen.getByRole("radio", { name: "Машины" }));
   const { rows: machines } = await ask(analyticsQuery, { ...span, by: "machine" });
   await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(machines.map((m) => m.key)));
+});
+
+/** Ответ службы расхода — свой у теста; остальное отвечает мок. */
+const spent = (reply: (by: string) => unknown) => {
+  const real = apiModule.api.call.bind(apiModule.api);
+  spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: { by: string }) => (def === analyticsQuery ? reply(input.by) : real(def as never, input as never))) as never);
+};
+const line = (key: string, output: number, more = {}) => ({ key, calls: 2, input: 5, output, cacheRead: 7, cacheWrite: 1, ...more });
+// чьё: факт — дев-флот 23 дек.: цен нет, а экран говорил «$0» над миллионами токенов; одна модель стояла тремя строками
+it("«Расход» без цен: денег на экране нет; одна модель под разными именами каталога — одна строка с суммой; вызов без модели назван словами", async () => {
+  spent((by) => Promise.resolve({ rows: by === "day" ? [line("2026-12-22", 3000)] : [line("", 1), line("claude-opus-5-5", 10), line("claude-opus-5-5[1m]", 20), line("glm-x", 500)] }));
+  page(<Spend />, "/spend");
+  await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell").slice(0, 4).map((c) => c.textContent))).toEqual([["glm-x", "2", "5", "500"], ["Opus 5.5", "4", "10", "30"], ["модель не названа", "2", "5", "1"]]));
+  expect(document.body.textContent).not.toContain("$");
+  expect(screen.queryByText("расход")).toBeNull();
+});
+it("«Расход» с ценой не у всех моделей: у модели без цены так и сказано, а не ноль", async () => {
+  spent((by) => Promise.resolve({ rows: by === "day" ? [line("2026-12-22", 30, { cost: 1.5 })] : [line("glm-x", 10), line("claude-opus-5-5", 20, { cost: 1.5 })] }));
+  page(<Spend />, "/spend");
+  await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual([usd(1.5), "нет цены"]));
+});
+it("«Расход», пока ответа нет, нулей не показывает", async () => {
+  spent(() => new Promise(() => {}));
+  page(<Spend />, "/spend");
+  await screen.findByRole("heading", { name: "Расход" });
+  expect(screen.queryByText("вызовов модели")).toBeNull();
 });
 
 // чьё: заголовок Spend.tsx — «аналитика стоит в стороне: её отказ ничего не ломает»

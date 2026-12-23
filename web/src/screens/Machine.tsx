@@ -12,7 +12,7 @@ import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { dueOf, filesOf, rollState } from "../lib/roll.ts";
 import { ago, day, hhmm } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
-import { AddMachine, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
+import { AddMachine, HOST_WORD, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
 export function Machine() {
@@ -53,7 +53,7 @@ export function Machine() {
               {m.online && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
               {m.online && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
               {m.online && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
-              <dt>Система</dt><dd>{k?.os ?? m.os ?? "—"}</dd>
+              <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>
               {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
             </dl>
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>

@@ -2,7 +2,7 @@
 // Тесты экрана «Флот → Ресурсы» на моке флота: виды «По пулам» и «Все ресурсы», что дано проектам, пулы и их общий остаток, строка ресурса
 // с полосами вида, индикатор окна, метка «беречь Fable», рычаги каналов, действия строки кнопками; рядом — «История» и «Провайдеры».
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Channel, type KeyRow, type Limit } from "@sb/protocol";
+import { barsOf, CallError, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Channel, type KeyRow, type Limit } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -116,6 +116,8 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(document.querySelector('[data-section="projects"], [data-section="pool"], [data-section="free"]')).toBeNull();
     // почта общая у двух видов: подпись одна, строки разные
     expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri", "yuri"]);
+    // обрезается само имя, а не значок рядом с ним: «без прокси» у длинного имени виден целиком
+    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri");
   });
 
   it("3 · проект: «Все» и пулы исключают друг друга — keys.route несёт либо all, либо pools; последняя снятая отметка снимает запись", async () => {
@@ -546,9 +548,30 @@ describe("рядом с ресурсами", () => {
     const feed = await waitFor(() => { const el = document.querySelector('[data-card="moves"]'); expect(el).toBeTruthy(); return el as HTMLElement; });
     expect(within(feed).getByText("docs: work → ops · неделя work выбрана")).toBeTruthy();
     expect(within(feed).getByText("laptop")).toBeTruthy();
-    expect(spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "log.query").map((c) => c[1])).toEqual([{ msg: "account.", limit: 40 }]);
+    expect(spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "log.query").map((c) => c[1])).toEqual([{ msg: "account.", limit: 200 }]);
     // журнал флота лентой переходов не читается: история аккаунтов — одна, в ClickHouse
     expect(spy.mock.calls.some((c) => c[0] === ledgerRead)).toBe(false);
+  });
+
+  it("22а · повтор одного события — одна строка с часом последнего и счётом: остальное он с экрана не вытесняет", async () => {
+    // чьё: факт — дев-флот 23 дек.: 378 одинаковых отказов каталога из 400 строк за час
+    const at = Date.now(), dead = (n: number) => ({ at: at - n * 10_000, machine: "", part: "services", level: "info", msg: "account.out", account: "claude/dead@example.com", text: "claude/dead@example.com: каталог — напрямую, ответ 403" });
+    stub("log.query", () => ({ lines: [dead(1), dead(2), { at: at - 25_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", text: "docs: work → ops" }, dead(3)], cut: false }));
+    page(<Accounts part="history" />);
+    await waitFor(() => expect(document.querySelectorAll('[data-card="moves"] .move')).toHaveLength(2));
+    expect([...document.querySelectorAll('[data-card="moves"] .move')].map((x) => x.textContent)).toEqual([expect.stringMatching(/ответ 4033 раза$/), expect.stringContaining("docs: work → opslaptop")]);
+  });
+
+  it("22б · история не прочиталась — сказано почему, а не пустая рамка; событий нет — так и сказано", async () => {
+    // чьё: факт — дев-флот 23 дек.: пока база отвечала, экран был пустой рамкой; отказ выглядел бы так же
+    stub("log.query", () => { throw new CallError("analytics_unavailable", "ClickHouse не ответил"); });
+    page(<Accounts part="history" />);
+    expect(await screen.findByRole("button", { name: "Повторить" })).toBeTruthy();
+    cleanup();
+    vi.restoreAllMocks();
+    stub("log.query", () => ({ lines: [], cut: false }));
+    page(<Accounts part="history" />);
+    expect(await screen.findByText("Событий нет")).toBeTruthy();
   });
 
   it("23 · вкладка «История» — строки истории; на «Ресурсах» их нет; «Провайдеры» — ключи провайдеров без экрана ресурсов", async () => {
