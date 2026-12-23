@@ -101,7 +101,15 @@ const over = (status: unknown) => !!status && status !== "running" && status !==
 /** Память переводчика между сообщениями — то, от чего зависят записи следующих: придержанные записи ответов (held), род вызовов до их
  *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). v — номер формы. */
 export type Kept = { v: 1; held: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
-type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] };
+type Out = Extract<EngineRecord, { kind: "out" }>;
+type Held = { id: string; first: Record<string, any> | undefined; rec: Out; after: EngineRecord[]; /** номер субагента, чей это ответ */ agent?: string };
+/** Ответ субагента, отданный без счёта: итога вызова среди его сообщений нет. Его дочитывает движок — по номеру субагента и номеру ответа. */
+export type Open = Pick<Held, "id" | "first" | "rec" | "agent">;
+/** Запись ответа со счётом: начало вызова, поверх — его итог. Размышление называет только итог: в начале ответа его счёт — ноль у любого ответа. */
+export function counted(rec: Out, first: Record<string, any> | undefined, final?: Record<string, any>): Out {
+  const usage = usageOf(final ? { ...first, ...given(final) } : first), think = final?.output_tokens_details?.thinking_tokens;
+  return usage ? { ...rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } } : rec;
+}
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
 export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept) {
@@ -124,15 +132,17 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     compacted = null;
     return [{ kind: "mark", what: "compact", ...(text ? { text } : {}), ...(size ? { size } : {}) }];
   };
-  /** Отдать придержанную запись ответа потока: со счётом конца вызова, если он пришёл, иначе — начала. */
+  /** ответы субагентов, отданные этим шагом без счёта */
+  let open: Open[] = [];
+  /** Отдать придержанную запись ответа потока: со счётом конца вызова, если он пришёл, иначе — начала. Ответ субагента счёта начала не несёт:
+   *  конца вызова SDK о нём не говорит никогда, и начало (единицы токенов) сошло бы за итог. */
   const release = (key: string, final?: Record<string, any>): EngineRecord[] => {
     const h = held.get(key);
     if (!h) return [];
     held.delete(key);
-    const usage = usageOf(final ? { ...h.first, ...given(final) } : h.first);
-    // размышление называет только итог вызова: в начале ответа его счёт — ноль у любого ответа
-    const think = final?.output_tokens_details?.thinking_tokens;
-    return [usage ? { ...h.rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } } : h.rec, ...h.after];
+    if (final || !key) return [counted(h.rec, h.first, final), ...h.after];
+    if (h.first) open.push(h);
+    return [h.rec, ...h.after];
   };
   const releaseAll = (): EngineRecord[] => [...held.keys()].flatMap((k) => release(k));
 
@@ -155,7 +165,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
     const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
     const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [] });
+    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [], ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
     return [...mark(), ...before];
   }
 
@@ -271,9 +281,11 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     /** Память переводчика сейчас; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
     keep: (): Kept | null => (held.size || kinds.size || compacted || refused !== null ? { v: 1, held: [...held], kinds: [...kinds], compacted, refused } : null),
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
-     *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
-    step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string } {
+     *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. open — ответы субагентов среди записей, чей
+     *  счёт надо дочитать. */
+    step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string; open?: Open[] } {
       const live: Live[] = [];
+      open = [];
       if (!m || typeof m !== "object" || m.isReplay) return { records: [], live };
       if (!named(kindOf(m))) return { records: [], live, unknown: kindOf(m) };
       const key = typeof m.parent_tool_use_id === "string" ? (m.parent_tool_use_id as string) : "";
@@ -305,7 +317,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         live.push({ t: "status", compacting: false, thinking: null });
         records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof m.result === "string" && m.result ? { text: m.result as string } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
       }
-      return { records, live };
+      return { records, live, ...(open.length ? { open } : {}) };
     },
   };
 }
