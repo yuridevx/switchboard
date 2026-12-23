@@ -73,7 +73,7 @@ export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v =
 /** Что харнес умеет: по каждому действию над разговором и по каждой настройке — true либо причина словами, почему нет. Запись полная:
  *  движок, пропустивший действие или настройку, не собирается. Отказ «харнес не умеет» со словами причины говорит ядро (session.ts) —
  *  до движка такое действие не доходит. */
-export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string> };
+export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string>; /** кончить ход вместе с последним вызовом: инструмент turn_end */ turnEnd: true | string };
 /** Харнес не умеет того, чего запись Able знать не может: метода по имени (Wire.call) или функции, пропавшей из его программы.
  *  Причина — словами; отказом её делает ядро, там же, где отказ по записи. */
 export class Unable extends Error {}

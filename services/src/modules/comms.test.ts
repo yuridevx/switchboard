@@ -1,9 +1,9 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { contract, RECORD_SERVICE, toolText, z } from "@sb/protocol";
+import { contract, RECORD_SERVICE, toolName, toolText, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
-import { lean, toolContent, toolName } from "./mcp/mcp.ts";
+import { lean, toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
 async function rpc(s: Stand, method: string, params: unknown, as = "kanya1", extra: Record<string, string> = {}) {

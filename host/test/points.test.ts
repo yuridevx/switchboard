@@ -112,12 +112,12 @@ describe("точки ядра: ядро сводит точки модулей",
   });
 
   // чьё: дизайн «Gemini во флоте», шаг «Точки ядра для модулей» — «хуков SDK в модулях 0»
-  it("хуков харнеса модуль не отдаёт: никто не подписан — у процесса только хук движка «после сжатия»; модуль с ключом hooks во вкладе — сессия не открывается, причина названа", async () => {
+  it("хуков харнеса модуль не отдаёт: никто не подписан — у процесса только хуки движка; модуль с ключом hooks во вкладе — сессия не открывается, причина названа", async () => {
     st = await stand({ modules: [{ name: "quiet", compose: () => ({}) }] });
     const { proc, q } = await st.open("site");
-    // свой хук движка — «после сжатия»: им он берёт сводку сжатия; точек модулей за ним нет
-    expect(Object.keys(hooksOf(q))).toEqual(["PostCompact"]);
-    expect(proc.hookEvents).toEqual(["PostCompact"]);
+    // свои хуки движка: «после сжатия» — им он берёт сводку, «пачка вызовов» — им кончает ход шагом с turn_end; точек модулей за ними нет
+    expect(Object.keys(hooksOf(q))).toEqual(["PostCompact", "PostToolBatch"]);
+    expect(proc.hookEvents).toEqual(["PostCompact", "PostToolBatch"]);
     await st.stop();
     st = await stand({ modules: [{ name: "sly", compose: () => ({ hooks: { Stop: [{ hooks: [async () => ({})] }] } }) }] });
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } })).toMatchObject({ ok: false, error: "open_failed", why: "sly: опция hooks — её держит ядро" });

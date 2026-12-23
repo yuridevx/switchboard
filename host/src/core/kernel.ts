@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, fleetList, harnessOf, hiddenBy, ledgerAdd, say, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, fleetList, harnessOf, hiddenBy, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -373,7 +373,7 @@ export class Kernel {
         const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
         const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
         ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
-        servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } };
+        servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}`, ...(this.engine(s.rec.spec).able.turnEnd === true ? {} : { [TOOLS_LACK]: toolName(turnEnd.name) }) } } };
       } catch (e) {
         conflicts.push(`секрет сессии: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
       }

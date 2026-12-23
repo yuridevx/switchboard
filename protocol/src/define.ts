@@ -98,7 +98,7 @@ export const SECRET_MARK = "•••";
 /** Вход вызова инструмента флота для записи разговора: значения полей-секретов запроса заменены отметкой. tool — имя инструмента у сервера
  *  флота (имя запроса с «_» вместо точки). Инструмент не флота или без секретов — вход как есть. */
 export function unsecret(tool: string | undefined, input: Record<string, unknown>): Record<string, unknown> {
-  const def = [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && d.name.replaceAll(".", "_") === tool);
+  const def = [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && toolName(d.name) === tool);
   const named = def?.secret!.filter((k) => input[k] !== undefined && input[k] !== null) ?? [];
   return named.length ? { ...input, ...Object.fromEntries(named.map((k) => [k, SECRET_MARK])) } : input;
 }
@@ -115,6 +115,9 @@ export const contract = {
 
 /** Предел Claude Code на описание инструмента: длиннее — обрезает молча. */
 export const TOOL_TEXT_MAX = 4096;
+/** Имя инструмента у сервера флота — имя запроса с «_» вместо точки; и обратно: чей это инструмент. */
+export const toolName = (request: string) => request.replaceAll(".", "_");
+export const toolDef = (tool?: string): RequestDef | undefined => contract.tools().find((d) => toolName(d.name) === tool);
 /** Описание инструмента для модели: текст хозяина и пример вызова из договора — без полей, которых модель не видит. */
 export const toolText = (d: RequestDef): string => (d.example === undefined ? d.tool! : `${d.tool}
 Пример: ${JSON.stringify(Object.fromEntries(Object.entries(d.example as object).filter(([k]) => !d.hidden?.includes(k))))}`);
@@ -122,6 +125,8 @@ export const toolText = (d: RequestDef): string => (d.example === undefined ? d.
 /** Заголовок запроса к серверу инструментов флота: сколько байт объявлений инструментов (имя, описание, схема входа) примет харнес клиента.
  *  Харнес с таким пределом инструменты сверх него модели молча не объявляет — сервер укладывает в предел все, укорачивая длинные описания. */
 export const TOOLS_BUDGET = "x-sb-tools-budget";
+/** Заголовок того же запроса: инструменты, которых харнес сессии не умеет, через запятую — модели они не объявляются. Называет их Host по записи движка. */
+export const TOOLS_LACK = "x-sb-tools-lack";
 
 export type InputOf<D> = D extends RequestDef<infer I, any> ? I : never;
 export type OutputOf<D> = D extends RequestDef<any, infer O> ? O : never;

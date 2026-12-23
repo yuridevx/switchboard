@@ -6,7 +6,7 @@
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import { partIn, type TalkRecord } from "@sb/protocol";
 import { answerOf, callsOf, check, Failed, TOOLS } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { last, say, tool, turn as script } from "./turn.mjs";
 
 /** Просьба родителю: один вызов message сервера fleet с задачей дочери — инструментом харнеса пробных сессий (SB2_HARNESS). */
 const give = (to: string, task: string) => script(TOOLS.fleet("message", { to, text: task }), say("задача отдана"));
@@ -84,6 +84,28 @@ await check(async (t: any) => {
     await stands([b, a, made]);
     if ((await made.row()).state !== "stopped") throw new Failed(`папка не остановлена: ${(await made.row()).state}`);
     return `${b.callsign}, ${a.callsign} под ${top.callsign} · папка ${name} · кольцо — ${no.error} · под верхней ${row.below.sessions}`;
+  });
+
+  // чьё: дизайн «Конец хода — вместе с последним вызовом» (23 дек.): обращение к модели ради «отправлено» несло весь разговор
+  await stepTalk("ответ соседу последним шагом: ход кончен вместе с вызовом, слова шага — в записи конца; вызов отказал или просил человек — ход идёт дальше", async () => {
+    /** Записи хода, начатого просьбой с этой меткой: отвечала ли модель ещё раз после вызовов и чем ход кончился. */
+    const turnOf = async (s: any, mark: string) => t.wait(`конец хода «${mark}» у ${s.callsign}`, async () => {
+      const all = (await s.records()) as TalkRecord[], from = all.findLastIndex((r) => r.kind === "in" && r.text.includes(mark)), end = all.findIndex((r, i) => i > from && r.kind === "end");
+      const turn = all.slice(from, end), called = turn.findLastIndex((r) => r.kind === "tool");
+      return from >= 0 && end > 0 && called > 0 && { again: turn.slice(called).some((r) => r.kind === "out"), text: (all[end] as { text?: string }).text };
+    });
+    const answer = (to: string, mark: string) => script(last(`ответила ${mark}`, TOOLS.fleet("message", { to, text: `ответ ${mark}` })), say("дальше"));
+    const [plain, refused, human] = ["te-one", "te-two", "te-man"].map((x) => `${x}-${t.tag}`) as [string, string, string];
+    await hand(answer(parent.callsign, plain), plain);
+    const one = await turnOf(child, plain);
+    if (one.again || one.text !== `ответила ${plain}`) throw new Failed(`ход с последним шагом: модель ${one.again ? "спросили ещё раз" : "больше не спрашивали"}, слова конца «${one.text}»`);
+    await hand(answer(`te-nobody@${t.machine}`, refused), refused);
+    const two = await turnOf(child, refused);
+    if (!two.again || two.text !== "дальше") throw new Failed(`вызов отказал, а ход кончен так: слова конца «${two.text}»`);
+    await parent.turn(answer(child.callsign, human));
+    const man = await turnOf(parent, human);
+    if (!man.again || man.text !== "дальше") throw new Failed(`просил человек, а ход кончен так: слова конца «${man.text}»`);
+    return "соседу — без второго обращения к модели; отказ и человек — ход продолжен";
   });
 
   // чьё: стык дизайнов — инструмент session_call держали только пары, которых больше нет: другую сессию сжимают и очищают им

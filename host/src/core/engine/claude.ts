@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
+import { fleetTool, Refusal, toolDef, toolName, turnEnd, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { waitOr, type Clock } from "../clock.ts";
@@ -63,6 +63,7 @@ const ABLE: Able = {
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+  turnEnd: true,
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора.
@@ -173,9 +174,18 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
+/** Последний ли это шаг хода: в нём turn_end, а ответы остальных вызовов модели не нужны — это записи во флот, и ни одна не отказала. Отказ Claude Code
+ *  отдаёт строкой, ответ инструмента флота — блоками. */
+function lastStep(calls: Array<{ tool_name?: unknown; tool_response?: unknown }>): boolean {
+  const defs = calls.map((c) => toolDef(fleetTool(String(c.tool_name))));
+  return defs.includes(turnEnd) && defs.every((d, n) => d && !d.reads && Array.isArray(calls[n]!.tool_response));
+}
+
 /** Точки хода — хуками Claude Code: PreToolUse — before, Stop — end. Точки нет — нет и хука. Предел точки —
- *  timeout хука: его держит Claude Code. */
-function hooksOf(p: ModulePoints): Record<string, unknown[]> {
+ *  timeout хука: его держит Claude Code. PostToolBatch кончает ход шагом с turn_end; Stop Claude Code тогда не зовёт, и точку end спрашивает он же.
+ *  compacted — сводка от хука «после сжатия». Порядок хуков — их номера у процесса: новый — последним, иначе у процесса, пережившего подмену Host,
+ *  ответ ушёл бы не тому. */
+function hooksOf(p: ModulePoints, compacted: (summary: string) => void): Record<string, unknown[]> {
   const limit = (name: PointName) => (p.limits?.[name] ? { timeout: p.limits[name] } : {});
   const before = async (h: ToolHook) => {
     const why = await p.before!(callOf(h));
@@ -185,9 +195,18 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     const words = await p.end!();
     return words ? { decision: "block", reason: words } : {};
   };
+  const batch = async (i: { tool_calls?: Array<{ tool_name?: unknown; tool_response?: unknown }>; agent_id?: unknown }) => {
+    if (i.agent_id || !lastStep(i.tool_calls ?? [])) return {};
+    const words = await p.end?.();
+    return words ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: words } } : { continue: false, stopReason: toolName(turnEnd.name) };
+  };
   return {
     ...(p.before ? { PreToolUse: [{ ...limit("before"), hooks: [before] }] } : {}),
     ...(p.end ? { Stop: [{ ...limit("end"), hooks: [end] }] } : {}),
+    // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
+    // сжатие субагента (у события его номер) — не сжатие разговора сессии
+    PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
+    PostToolBatch: [{ ...limit("end"), hooks: [batch] }],
   };
 }
 
@@ -220,9 +239,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
-    // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
-    // сжатие субагента (у события его номер) — не сжатие разговора сессии; хуки точек модулей на том же событии остаются
-    hooks: ((h) => ({ ...h, PostCompact: [...(h.PostCompact ?? []), { hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }] }))(hooksOf(o.points)),
+    hooks: hooksOf(o.points, compacted),
   };
 }
 
@@ -365,6 +382,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Raw | null {
         const out: Raw = { records: [], live: [], lines: [] };
+        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
+        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        if (taken.length) out.taken = taken;
+        // вложение, взятое уже после конца хода: свой итог у него есть, а хода не было — ни шагов модели, ни причины конца, ни команды
+        if (m.type === "result" && m.subtype === "success" && m.num_turns === 0 && !m.result && !m.terminal_reason && !m.local_command) return out;
         if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
           // очистка: харнес начал свой разговор заново
           current = m.session_id;
@@ -383,9 +405,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
         // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
         if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
         if (m.type === "result") out.ended = true;
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
-        if (taken.length) out.taken = taken;
         Object.assign(out, t.step(m));
         if (m.type === "system" && m.subtype === "session_state_changed" && STATES[m.state]) out.state = STATES[m.state];
         return out;
