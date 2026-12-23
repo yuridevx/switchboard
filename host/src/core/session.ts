@@ -177,6 +177,8 @@ export class Session {
   private asking: string | undefined;
   /** сообщения «сейчас», чьё прерывание хода ещё идёт: отдаются после него */
   private cutting = new Set<string>();
+  /** ход, который прервали не сообщением соседа: человек, очистка или сама машина */
+  private stopped = -1;
   private wake = () => {};
   /** как поднят нынешний процесс; у поднимающегося — как его поднимают: названо до события «стартует» */
   launched: Launch | undefined;
@@ -990,7 +992,7 @@ export class Session {
   /** Ввод — строкой в базу, целиком и до ответа отправителю: с этого места его ведёт очередь ввода, память Host источником не служит. */
   input(content: unknown, o: InputOpts & { /** приказ харнесу: его кладёт только ядро (act) */ order?: Order } = {}): string {
     // поля записи разговора процессу не идут: кто сказал и его слова без служебной обёртки, тег входящего, файлы, голос
-    const { from, words, tag, files, voice, uuid, ...opts } = o;
+    const { from, words, tag, files, voice, uuid, cut, ...opts } = o;
     // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
     const id = uuid ?? randomUUID();
     this.said.add(id);
@@ -1003,15 +1005,16 @@ export class Session {
     // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
     // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
     if (rec && !uuid) this.record(rec);
-    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
+    const { wire } = this, now = o.priority === "now" && !quiet && !!wire && isBusy(this.state), cuts = now && this.turning;
+    if (cuts && cut === undefined) this.stopped = this.turns;
+    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
     this.k.disk.putInput(this.rec.serial, id, w);
     if (w.rec) this.tell(this.queued(id, w));
-    const { wire } = this;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
     // Прерывание не ответило за ступень — сообщение отдаётся как есть
-    if (o.priority === "now" && !quiet && wire && isBusy(this.state)) {
+    if (now) {
       this.cutting.add(id);
       void waitOr(this.k.clock, wire.interrupt().catch(() => {}), STEP_MS, () => undefined).then(() => (this.cutting.delete(id), this.wake()));
     } else this.wake();
@@ -1037,7 +1040,8 @@ export class Session {
   }
 
   private forEngine(id: string, w: Waiting): Input {
-    return { ...w.opts, id, content: w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
+    // кто прервал ход, решается в миг отдачи: пока сообщение ждало, его мог остановить и человек
+    return { ...w.opts, id, content: w.cut && w.cut.turn !== this.stopped ? w.cut.content : w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
   }
 
   /** Ввод запуска: движок берёт по одному сообщению, и только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого
@@ -1159,6 +1163,7 @@ export class Session {
   async act(method: CallMethod, args: unknown[]): Promise<unknown> {
     const can = this.engine.able.acts[method], { wire } = this;
     if (can !== true) throw unable(can);
+    if (method === "interrupt" && this.turning) this.stopped = this.turns;
     if (method !== "compact" && method !== "clear") return wire ? able(() => wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     const barred = wire?.barred?.(method);
     if (barred) throw unable(barred);
@@ -1504,7 +1509,7 @@ export class Session {
   async halt(): Promise<boolean> {
     const { run, wire } = this;
     if (!wire || !this.turning) return true;
-    const turn = this.turns;
+    const turn = (this.stopped = this.turns);
     void wire.interrupt().catch(() => {});
     return this.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);
   }

@@ -69,6 +69,10 @@ async function files(cwd: string, q: string, signal: AbortSignal, now: () => num
   return found;
 }
 
+/** Сообщение соседа прервало ход. Программа модели всякое прерывание называет словом человека: «пользователь велел остановиться и ждать» — и
+ *  сессия ждала бы его (23 дек. 2026 — 70 минут). Кто прервал, знает машина. */
+const cutBy = (from: string) => `Твой ход прервало это сообщение от ${from}, а не человек: человек тебя не останавливал, и ждать его не нужно. Ответь и продолжай дело. Прерванный вызов мог выполниться частично — проверь, прежде чем повторять.`;
+
 export function make(): Module {
   let host: HostApi;
   const viewers = new Map<string, Set<string>>();
@@ -90,7 +94,8 @@ export function make(): Module {
     const uuid = o.uuid ?? randomUUID();
     const attrs = o.ticket ? { ticket: o.ticket } : {};
     if (kind === "task") merge(s, { asker: from });
-    return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
+    const body = o.body ?? text;
+    return deliver(s, from, text, envelope(from, kind, body, attrs), uuid, o.priority ?? "next", { cut: envelope(from, kind, `${cutBy(from)}\n\n${body}`, attrs), tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
   /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них и файлы с местом
@@ -103,7 +108,7 @@ export function make(): Module {
 
   /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
-  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
+  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { cut?: string; tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
     return { queued: waits, uuid };
