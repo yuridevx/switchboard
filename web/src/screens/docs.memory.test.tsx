@@ -301,7 +301,7 @@ describe("память проекта на экране", () => {
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
-    expect(called(spy, projectGrep).at(-1)).toEqual({ project: "sb", pattern: "клон", mode: "docs" });
+    expect(called(spy, projectGrep).at(-1)).toEqual({ project: "sb", pattern: "клон" });
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "" } });
     // журнал проекта
     fireEvent.click(one('.tviews [data-page="log"]')!);

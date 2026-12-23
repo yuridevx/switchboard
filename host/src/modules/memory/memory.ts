@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
@@ -85,17 +85,14 @@ const messageOf = (p: Place, all: Folder, o: { dir: string; writes: boolean; tag
 const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 /** Сколько коммитов несёт один ответ журнала. */
 const LOG_PAGE = 100;
-/** Предел текста в одном ответе поиска, знаков: ответ инструмента длиннее 25 000 токенов Claude Code модели не отдаёт, с 10 000
- *  предупреждает; 20 000 знаков — под порогом (замер 1 дек.: токен — 2,12 знака). */
-const ANSWER_MAX = 20_000;
 /** Сколько потоку поиска даётся на один шаблон. */
 const GREP_MS = 2_000;
 /** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своей копии. */
 const OUTER_MS = 5_000;
-/** Поток поиска: строки каждого текста, где шаблон совпал, парой «номер, текст». */
+/** Поток поиска: есть ли в каждом тексте строка, где шаблон совпал. */
 const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
 const re = new RegExp(pattern, "iu");
-parentPort.postMessage(texts.map((t) => t.split("\\n").flatMap((l, n) => (re.test(l) ? [[n + 1, l]] : []))));`;
+parentPort.postMessage(texts.map((t) => t.split("\\n").some((l) => re.test(l))));`;
 /** Секции записи со знаком по ключам — с подписью «состояние и слова»: по ней в истории находят коммит, который секцию такой сделал.
  *  Запись, закреплённая целиком, — одна часть с ключом "". */
 function signed(text: string): Map<string, { s: Section; sig: string }> {
@@ -774,29 +771,19 @@ export function make(o: { /** адрес репозитория для git; те
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает служба. */
       "memory.book": ({ project }: { project: string }, ctx: Ctx) => read(ctx, project, ["book"], book),
       "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }, ctx: Ctx) => read(ctx, i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
-      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }, ctx: Ctx) => read(ctx, project, ["grep", pattern, mode], async (p, r) => {
+      "memory.grep": ({ project, pattern }: { project: string; pattern: string }, ctx: Ctx) => read(ctx, project, ["grep", pattern], async (p, r) => {
         // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
         try { new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
-        const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "record" ? [{ root: f.root, path: e.path, text: e.text }] : [])));
+        const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => { const at = layout(e.path); return at.kind === "record" ? [{ root: f.root, doc: at.name, text: e.text }] : []; }));
         // шаблон исполняет отдельный поток с пределом времени: перебор без конца на одной строке Host не держит
         const w = new Worker(SCAN, { eval: true, workerData: { pattern, texts: records.map((x) => x.text) } }), stop = () => void w.terminate();
         host.signal.addEventListener("abort", stop, { once: true });
-        const lines = await within(new Promise<[number, string][][]>((res, rej) => {
+        const hit = await within(new Promise<boolean[]>((res, rej) => {
           w.once("message", res);
           w.once("error", rej);
           w.once("exit", () => rej(new Refusal("stopped", "поиск остановлен: Host останавливается")));
         }), GREP_MS, () => new Refusal("bad_pattern", `шаблон не уложился в ${GREP_MS / 1000} с поиска — упрости его: вложенные повторы вроде (a+)+ перебирают строку без конца`), host.clock).finally(() => (stop(), host.signal.removeEventListener("abort", stop)));
-        const got = records.flatMap((x, n) => (lines[n]!.length ? [{ ...x, lines: lines[n]! }] : []));
-        const found: (Found & { shared?: boolean })[] = [], more = { docs: 0, hits: 0 };
-        let size = 0;
-        for (const f of got) {
-          const at = layout(f.path) as { name: string; place: string }, text = f.lines.reduce((n, l) => n + l[1].length, 0);
-          // предел ответа — по тексту строк; в режиме docs строк нет, и предела ему не нужно
-          if (mode !== "docs" && size + text > ANSWER_MAX && found.length) { more.docs++; more.hits += f.lines.length; continue; }
-          size += text;
-          found.push({ doc: at.name, place: at.place, title: parse(f.text).head?.name || at.name, hits: f.lines.length, ...(mode === "docs" ? {} : { lines: f.lines }), ...(shared(p, f.root) ? { shared: true } : {}) });
-        }
-        return { found, ...(more.docs ? { more } : {}) };
+        return { found: records.flatMap((x, n) => (hit[n] ? [{ doc: x.doc, ...(shared(p, x.root) ? { shared: true } : {}) }] : [])) };
       }),
       /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
       "memory.text": ({ project, tags }: { project: string; tags?: string[] }, ctx: Ctx) => read(ctx, project, ["text", tags], async (p, r) => {

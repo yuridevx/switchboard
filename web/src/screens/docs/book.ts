@@ -35,7 +35,7 @@ export function useLog(project: string | null, of: { row: MemoryDoc } | { place:
 
 /** Записи, в тексте которых служба нашла шаблон; пока ответа нет — undefined. Поиск не состоялся — error: это не «ничего не найдено». */
 export function useFound(t: Pick<DocsCtx, "project" | "rows">, pattern: string): { found?: MemoryDoc[]; error: unknown; refetch: () => void } {
-  const q = useCall(projectGrep, pattern ? { project: t.project, pattern, mode: "docs" } : null);
+  const q = useCall(projectGrep, pattern ? { project: t.project, pattern } : null);
   const found = useMemo(() => q.data?.found.flatMap((f) => t.rows.find((r) => r.id === f.doc && same(r, f)) ?? []), [q.data, t.rows]);
   return { found, error: found ? null : q.error, refetch: () => void q.refetch() };
 }

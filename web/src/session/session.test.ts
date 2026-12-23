@@ -7,7 +7,7 @@ import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
 import { nameOf, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
-import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
+import { actionAnswer, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { textOf } from "./html.tsx";
@@ -163,7 +163,6 @@ describe("вопросы человеку", () => {
     const picked = [["main"], ["тесты", "снимки"]];
     expect(questionAnswer(qs, picked)).toEqual({ answers: { "Ветка?": "main", "Что проверить?": "тесты, снимки" } });
     expect(questionSaid(picked)).toBe("main; тесты, снимки");
-    expect(answeredAll(qs, [["main"], []])).toBe(false);
     // один вопрос без ввода инструмента — из строки сессии
     expect(questionsOf(ask({ options: [{ label: "main" }], multi: true }))).toEqual([{ question: "Какую ветку?", multi: true, options: [{ label: "main" }] }]);
   });

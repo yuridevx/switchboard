@@ -55,9 +55,6 @@ export type LogEntry = z.infer<typeof LogEntry>;
 /** Ссылка записи from: to — «page/имя» или «at/путь». */
 export const Ref = z.object({ from: z.string(), to: z.string() });
 export type Ref = z.infer<typeof Ref>;
-/** Найденное в одной записи: hits — сколько строк совпало; lines — строки парой «номер, текст». */
-export const Found = z.object({ doc: z.string(), place: z.string(), title: z.string(), hits: z.number(), lines: z.array(z.tuple([z.number(), z.string()])).optional() });
-export type Found = z.infer<typeof Found>;
 
 /** Принятое слово человека: кто сказал, его слова дословно и где они сказаны — сессия и номер его сообщения в её разговоре. */
 export const Said = z.object({ who: z.string(), words: z.string(), at: WordAt.optional() });
@@ -134,7 +131,7 @@ export type MemoryPart = z.infer<typeof MemoryPart>;
 const To = { to: MachineAddr };
 const BookIn = z.object({ project: z.string().min(1) });
 const LogIn = z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional() });
-const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() });
+const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1) });
 const TextIn = z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() });
 const SayIn = z.object({
   project: z.string().min(1),
@@ -161,13 +158,12 @@ export const memoryLog = request("memory.log", {
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), more: z.number().int().positive().optional() }),
 });
 
-/** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript, регистр не различается.
- *  mode: lines — строки файла парой «номер, текст» (по умолчанию), docs — только записи с числом совпавших строк. more — ответ
- *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
+/** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript на строку файла, регистр не различается.
+ *  found — записи, где есть совпавшая строка. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
 export const memoryGrep = request("memory.grep", {
   owner: "host-memory", target: "machine", reads: true,
   input: GrepIn.extend(To),
-  output: z.object({ found: z.array(Found.extend({ shared: z.boolean().optional() })), more: z.object({ docs: z.number(), hits: z.number() }).optional() }),
+  output: z.object({ found: z.array(z.object({ doc: z.string(), shared: z.boolean().optional() })) }),
 });
 
 /** Что получит сессия проекта с этими тегами: сообщение «память целиком» текстом — тем же, что уходит сессии на её первый ход.
