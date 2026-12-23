@@ -1,5 +1,5 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
-import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
+import { Callsign, Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionNow, SessionRow, SessionState } from "./session.ts";
 import { Hello, type HelloOk } from "../wire.ts";
 import { Repo } from "./github.ts";
@@ -138,7 +138,10 @@ export const lost = (m: Pick<MachineRow, "online" | "kind"> | undefined): boolea
 /** Короткая строка сессии в ответе fleet.list: то, что нужно модели, чтобы найти сессию и написать ей. Полная строка — с full: true. */
 export const SessionBrief = z.object({
   callsign: z.string(), state: z.string(), title: z.string().optional(), cwd: z.string(), key: z.string().optional(), model: z.string().optional(),
-  parent: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
+  /** под кем стоит — позывной верхней; нет — в корне проекта */
+  under: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
+  /** только с fold: сколько сессий под ней на любую глубину, сколько из них работают и ждут ответа */
+  below: z.object({ sessions: z.number(), busy: z.number(), waiting: z.number() }).optional(),
   /** фраза сессии о своём деле и время записи */
   now: SessionNow.optional(),
   /** с сессией работает этот человек, пока не скажет «дальше сама»: пиши в её тикет, а не ей */
@@ -152,26 +155,22 @@ export const SessionBrief = z.object({
 });
 export type SessionBrief = z.infer<typeof SessionBrief>;
 
-/** Неймспейс в ответе fleet.list с fold: начало имён его сессий и счёт — всего, работают, ждут человека. */
-export const SpaceRow = z.object({ space: z.string(), project: z.string().optional(), sessions: z.number(), busy: z.number(), waiting: z.number() });
-export type SpaceRow = z.infer<typeof SpaceRow>;
-
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Машина kind: hired — заказанная: без связи она спит, а не сломана, — сообщение её сессии или session_open её разбудит. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Машина kind: hired — заказанная: без связи она спит, а не сломана, — сообщение её сессии или session_open её разбудит. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, under (под кем стоит — позывной; нет — в корне проекта), project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Сессии идут деревом: сначала верхняя, за ней те, кто под ней. under — только её ветка: {\"under\":\"lead@laptop\"}. fold: true — только верхний уровень (с under — только стоящие прямо под ней), у строки below — сколько сессий под ней, busy и waiting: с него начинай большой флот. Место сессии меняет session_update, новой его даёт session_open — поле place.", example: {"project":"q7k2","fold":true}, reads: true,
   input: z.object({
     machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
     /** слова запроса: каждое — в названии или позывном (правило found) */
     q: z.string().optional(),
-    /** картина неймспейсами: сессии в неймспейсах уходят из sessions в счёт spaces */
+    /** только ветка этой сессии, без неё самой */
+    under: Callsign.optional(),
+    /** только верхний уровень отобранного; кто ниже — счётом below */
     fold: z.boolean().optional(),
     /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */
     full: z.boolean().optional(),
   }),
   output: z.object({ machines: z.array(MachineRow), sessions: z.array(z.union([SessionRow, SessionBrief])),
-    /** только с fold: неймспейсы верхнего уровня каждого проекта; space — начало имени целиком, счёт — со вложенными */
-    spaces: z.array(SpaceRow).optional(),
     people: z.array(z.object({ person: Person, name: z.string().optional(), devices: z.array(z.string()) })) }),
 });
 
