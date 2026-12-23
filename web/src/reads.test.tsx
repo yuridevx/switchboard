@@ -2,7 +2,7 @@
 // Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн «Страница узнаёт об изменении», тикет pmx6r0757-142.
 import { MantineProvider } from "@mantine/core";
-import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectBook, projectSet, CallError, strategyGet } from "@sb/protocol";
+import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, memoryBook, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -44,7 +44,7 @@ afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Открытые чтения служб: настройки, память проекта, план подписок, ключи. */
 function Reads() {
-  const a = useCall(prefsGet, {}), b = useCall(projectBook, { project: "bot" }), c = useCall(strategyGet, { from: 0, to: 1 }), d = useCall(keysList, {});
+  const a = useCall(prefsGet, {}), b = useCall(memoryBook, { project: "bot" }), c = useCall(strategyGet, { from: 0, to: 1 }), d = useCall(keysList, {});
   return <output data-testid="got">{[a, b, c, d].every((q) => q.data) ? "все" : ""}</output>;
 }
 
@@ -80,13 +80,13 @@ describe("кэш чтений слушает кадр «изменилось»",
     await elsewhere(apiModule.api.call(keysRoute, { project: "site", all: true }));
     await waitFor(() => expect(calls.count("strategy.get")).toBe(1));
     await settled();
-    expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("memory.project.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
+    expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("memory.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
   // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь проекта называет применённое определение мастерской;
   // папка памяти и адрес сайта из git — запись проекта
   it("чтения памяти, словарь и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — словарь, остальное — нет", async () => {
-    const NAMES = ["memory.project.book", "memory.project.text", "work.dictionary", "site.get"];
+    const NAMES = ["memory.book", "memory.text", "work.dictionary", "site.get"];
     const asked: string[] = [];
     const Open = () => (NAMES.forEach((name) => useQuery({ queryKey: [name, "bot"], queryFn: async () => (asked.push(name), name), staleTime: Infinity, retry: false })), null);
     show(<Open />);
@@ -163,7 +163,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     await waitFor(() => expect(useFleet.getState().sessions).not.toBe(was));
     await waitFor(() => expect(calls.names().length).toBe(4));
     await settled();
-    expect(calls.names().sort()).toEqual(["keys.list", "memory.project.book", "prefs.get", "strategy.get"]);
+    expect(calls.names().sort()).toEqual(["keys.list", "memory.book", "prefs.get", "strategy.get"]);
     expect(bytes).toHaveBeenCalledTimes(1);
   });
 

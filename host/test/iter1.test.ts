@@ -1,10 +1,9 @@
 // Эталоны первой итерации: функции старой системы, которых не хватало в Host v2.
-import { existsSync, mkdirSync, mkdtempSync, appendFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, appendFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
@@ -74,21 +73,19 @@ describe("ядро: открытие и документ", () => {
     expect(st.link.rows("t@laptop").at(-1)!.row).toMatchObject({ title: "Почини шапку сайта" });
   });
 
-  it("session.update: fast, style, thinking — настройками Claude сразу; title — переименованием; cwd — после хода; ответ называет now и later", async () => {
+  it("session.update: fast, style, thinking — настройками Claude сразу; title — переименованием; cwd — новым процессом, и он встаёт с ними же; ответ называет now и later", async () => {
     st = await stand();
     const { s } = await st.open("site");
     const other = join(st.dir, "other");
     mkdirSync(other);
     const first = st.sdk.last(CS)!;
     const r = await st.request("session.update", { to: CS, patch: { model: "m2", fast: true, style: "short", thinking: false, title: "Новый заголовок", cwd: other } });
-    expect(r.result).toMatchObject({ later: ["cwd"] });
-    expect((r.result as any).now.sort()).toEqual(["fast", "model", "style", "thinking", "title"]);
+    expect(r.result).toMatchObject({ later: [] });
+    expect((r.result as any).now.sort()).toEqual(["cwd", "fast", "model", "style", "thinking", "title"]);
     expect(first.calls.find((c) => c.name === "applyFlagSettings")!.args[0]).toEqual({ fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false });
     // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
     expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
-    // папка встаёт с новым процессом: его просят отдельно
-    await s.restart(PULT);
     // пересказ размышления просят всегда (слово владельца 22 дек.) — рядом с настройками сессии, а не вместо них
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false, showThinkingSummaries: true } });
   });
@@ -211,16 +208,17 @@ describe("chat: строка и лента", () => {
   });
 
   // чьё: код — зритель дочитывает пропущенное по месту записи; хвост, которого у машины уже нет, он дочитывает историей
-  it("лента: зритель называет место последней записи и получает записи после него из файла разговора; следующей записи у машины нет — gap", async () => {
+  it("лента: зритель называет место последней записи и получает записи после него с машины; следующей записи у машины нет — gap", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     expect((await st.request("session.watch", { to: CS }, PULT)).result).toEqual({ seq: 0 });
     /** Результат инструмента: запись разговора сразу. */
     const result = (n: number) => proc.send({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
-    /** Файл разговора ушёл в историю и убран с машины — так его убирает отправка журнала. */
+    /** Записи ушли в историю и убраны с машины — так его убирает отправка журнала. */
     const shipped = () => {
-      const dir = join(st!.home, "journal");
-      for (const f of readdirSync(dir).filter((n) => TALK_FILE.test(n))) unlinkSync(join(dir, f));
+      const log = st!.kernel.talk;
+      log.sent([...log.unsent()].at(-1)!.n, []);
+      log.drop("9999");
     };
     const watch = async (after: number) => (await st!.request("session.watch", { to: CS, after }, PHONE)).result as { seq: number; events?: Array<{ seq: number }>; gap?: boolean };
     for (const n of [1, 2, 3]) result(n);

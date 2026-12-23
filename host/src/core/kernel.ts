@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, replyLevel, sessionHistory, socketLink, stopwatch, visible,
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
@@ -22,11 +22,12 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
-import { cutOf } from "./broken.ts";
+import { cutLater, cutOf, turnOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
 import { Removed } from "./removed.ts";
+import { Roots } from "./root.ts";
 import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
@@ -174,6 +175,8 @@ export class Kernel {
   private opening = new Set<string>();
   /** убранные сессии, чья память ещё на диске */
   readonly removed: Removed;
+  /** корневые сессии проектов: отказы и подъём упавшей */
+  readonly roots = new Roots(this);
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -192,7 +195,7 @@ export class Kernel {
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
-    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.clock, this.log), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.log), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
       this.disk = new Disk(join(o.home, "store"));
       this.removed = new Removed(this);
@@ -477,9 +480,6 @@ export class Kernel {
     // убранной сессии знаком: прежний Host упал между её уборкой и уходом держателя
     const left = new Set(this.disk.removedAll().map((r) => r.session.serial)), alive = seen.filter((r) => r.off?.word !== "stale" && !left.has(r.id));
     if (!recs.length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
-    // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
-    // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
-    this.talk.sync();
     // сессию убирали, когда прежний Host ушёл: удаление доводится после снятия её процесса — он снимается как процесс без хозяина
     const leaving = recs.filter((rec) => rec.remove !== undefined);
     for (const rec of recs) {
@@ -490,7 +490,7 @@ export class Kernel {
         this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
         continue;
       }
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
+      if (rec.talk) this.talk.cut(rec.talk, (rec.seq = Math.max(rec.seq ?? 0, this.talk.end(rec.talk).seq)));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
@@ -573,6 +573,8 @@ export class Kernel {
     if (this.shutting) return;
     for (const rec of leaving) this.erase(rec, "удаление, начатое прежним Host, доведено");
     this.log.info("ready", { build: this.o.build });
+    // упавшие до этого старта сами не поднимаются — кроме корневых
+    for (const s of this.sessions.values()) if (s.state === "failed") this.roots.fell(s);
   }
 
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
@@ -612,7 +614,7 @@ export class Kernel {
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
-      this.log.warn("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
+      this.log.info("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");
@@ -710,10 +712,7 @@ export class Kernel {
     const to = typeof f.to === "string" ? f.to : undefined;
     const done = (r: Reply, module?: string): Reply => {
       const ms = lap();
-      const line = { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module };
-      if (r.ok) this.log.info("request", line);
-      else if (r.error === "module_failed") this.log.error("request", line);
-      else this.log.warn("request", line);
+      this.log[replyLevel(r)]("request", { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module });
       return { ...r, ...(f.trace ? { trace: f.trace } : {}), spans: [{ part: "host", ms }] };
     };
     if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
@@ -828,8 +827,9 @@ export class Kernel {
     return realDir(dir);
   }
 
-  /** Записи разговора из истории флота — страницами, пока не дойдёт до места after: в ответе бывают и записи раньше него. Не ответила — отказ словом. */
-  private async told(talk: string, after: number): Promise<TalkRecord[]> {
+  /** Записи разговора из истории флота — страницами, пока не дойдёт до места after: в ответе бывают и записи раньше него. found — дальше
+   *  страницы с этой записью не идти. Не ответила — отказ словом. */
+  private async told(talk: string, after: number, found?: (r: TalkRecord) => boolean): Promise<TalkRecord[]> {
     const head: TalkRecord[] = [];
     // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
     const end = this.clock.now() + CALL_MS;
@@ -840,8 +840,20 @@ export class Kernel {
       const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
       head.unshift(...page.records);
       before = page.records[0]?.seq;
-      if (!page.cut || !before || before <= after + 1) return head;
+      if (!page.cut || !before || before <= after + 1 || (found && page.records.some(found))) return head;
     }
+  }
+
+  /** Записи разговора с места seq: с машины, а ушедшие с неё — из истории. */
+  async recordsFrom(talk: string, seq: number): Promise<TalkRecord[]> {
+    return this.talk.after(talk, seq - 1) ?? (await this.told(talk, seq - 1)).filter((r) => r.seq >= seq);
+  }
+
+  /** Место входящего с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
+  async placeOf(talk: string | undefined, id: string): Promise<number | undefined> {
+    if (!talk) return undefined;
+    const it = (r: TalkRecord) => r.kind === "in" && r.id === id;
+    return this.talk.find(talk, id) ?? (await this.told(talk, 0, it).catch(() => [])).find(it)?.seq;
   }
 
   /** Документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений: ключа, которого в договоре
@@ -968,7 +980,8 @@ export class Kernel {
   async seat(list: Landing[]): Promise<Session[]> {
     const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
-      const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, ordered: _ordered, broken, fork: _fork, ...was } = rows.session as CoreRecord;
+      const { turn, early: _early, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, ordered: _ordered, broken, fork: _fork, ...was } = rows.session as CoreRecord;
+      const old = { ...(rows.session as CoreRecord), turn: turnOf(turn, this.machine) };
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
@@ -988,13 +1001,14 @@ export class Kernel {
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         cut: (beat ? beat.kind === "in" : turn) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
-        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, sessionId: memory, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, later)), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
     }
     this.disk.tx(() => {
       for (const r of ready) {
         this.disk.seat(r.rec, r.section, r.input);
+        if (r.rec.talk) this.talk.cut(r.rec.talk, r.rec.seq ?? 0);
       }
     });
     return ready.map(({ rec, cut }) => {
@@ -1061,6 +1075,7 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
+      keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
       files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,
@@ -1069,7 +1084,9 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.settled({ id }), [...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
+      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.settled({ id }), this.disk.bury([{ id, key }], this.clock.now()), [...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };
@@ -1088,6 +1105,7 @@ export class Kernel {
   }
 
   private async down(why: string): Promise<void> {
+    this.roots.stop();
     this.log.info("shutdown", { stop: true, by: `.keeper@${this.machine}`, why: `остановка: ${why}` });
     this.abort.abort();
     let waits = "начатые запросы";

@@ -13,7 +13,7 @@ export const REDIAL_MS = 1_000;
 /** Открытое соединение канала: строка — кадр. */
 export type ProxyWire = { send(f: Frame): void; close(): void };
 /** Открыть соединение: door — адрес двери вызовов посредника, его Host отдаёт процессам сессий. Не открылось — отказ с причиной словами. */
-export type Dial = (on: { frame(f: Frame): void; closed(why: string): void }) => Promise<{ wire: ProxyWire; door: string }>;
+export type Dial = (on: { frame(f: Frame): void; /** planned — посредник попрощался сам: его останавливают или меняют */ closed(why: string, planned?: boolean): void }) => Promise<{ wire: ProxyWire; door: string }>;
 
 /** Настоящее соединение: файл двери посредника → порт и ключ канала на 127.0.0.1. */
 export function fileDial(file: string): Dial {
@@ -26,7 +26,7 @@ export function fileDial(file: string): Dial {
         return failed(new Error(`файл двери посредника ${file} не прочитан: ${(e as Error).message}`));
       }
       const s = net.connect(door.channel.port, "127.0.0.1");
-      let open = false, rest = "", said = "";
+      let open = false, rest = "", said = "", planned = false;
       s.setEncoding("utf8");
       s.once("connect", () => {
         open = true;
@@ -40,12 +40,12 @@ export function fileDial(file: string): Dial {
           const f = parseFrame(rest.slice(0, at));
           rest = rest.slice(at + 1);
           // посредник закрывает канал словом: остановка, чужой ключ, канал открыт заново
-          if (f?.type === "bye") said = `${String(f.word ?? "bye")}${f.why ? ` — ${String(f.why)}` : ""}`;
+          if (f?.type === "bye") (planned = f.word === "bye"), said = `${String(f.word ?? "bye")}${f.why ? ` — ${String(f.why)}` : ""}`;
           else if (f) on.frame(f);
         }
       });
       s.on("error", (e) => (said ||= e.message));
-      s.on("close", () => (open ? on.closed(said || "соединение закрыто") : failed(new Error(`канал посредника на порту ${door.channel.port} не открылся: ${said || "нет соединения"}`))));
+      s.on("close", () => (open ? on.closed(said || "соединение закрыто", planned) : failed(new Error(`канал посредника на порту ${door.channel.port} не открылся: ${said || "нет соединения"}`))));
     });
 }
 
@@ -73,13 +73,13 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
   let first = () => {};
   const tried = new Promise<void>((r) => (first = r));
 
-  function lost(why: string): void {
+  function lost(why: string, planned = false): void {
     wire = null;
     door = undefined;
     open = new Promise<void>((r) => (up = r));
     for (const [id, done] of [...pending]) done({ type: "reply", id, ok: false, error: "no_proxy", why: `канал с посредником оборвался: ${why}` });
     if (stopped) return;
-    o.log.warn("proxy_closed", { why: `канал с посредником закрыт: ${why} — вызовы сессий идут, Host подключается заново` });
+    o.log[planned ? "info" : "warn"]("proxy_closed", { why: `канал с посредником закрыт: ${why} — вызовы сессий идут, Host подключается заново` });
     o.closed();
     again();
   }

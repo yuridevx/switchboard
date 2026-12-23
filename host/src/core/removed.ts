@@ -49,7 +49,7 @@ export class Removed {
 
   /** Последняя точка — в архив, строки убранной — из базы. Архив не принял — отказ, строки ждут. */
   private last(r: RemovedRow): Promise<void> {
-    const { serial, sessionId, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
+    const { serial, sessionId, talk, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
     if (going) return going;
     const work = (async () => {
       const m = this.k.sole("kept");
@@ -63,7 +63,7 @@ export class Removed {
       await within(m.kept!({ serial, ...memory, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
         this.k.disk.removed(serial).set(undefined);
-        this.k.disk.bury([{ id: sessionId, key }, ...old, ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
+        this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
       });
       this.refused.delete(serial);
     })().finally(() => this.paying.delete(serial));
@@ -121,9 +121,15 @@ export class Removed {
 
   private async sweep(now: number): Promise<void> {
     const { disk, log } = this.k;
-    for (const { id, key } of disk.dead(now - IDLE_MS)) {
+    for (const { id, key, talk } of disk.dead(now - IDLE_MS)) {
       if (this.k.shutting) return;
       if ([...disk.records(), ...disk.removedAll().map((r) => r.session)].some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id))) continue;
+      // прежний разговор сессии хранит одна история: запись длиннее пачки она не приняла и не примет — память остаётся
+      const lost = talk && this.k.talk.lost(talk);
+      if (lost) {
+        this.no(id, () => `память разговора ${id} осталась на диске: в истории флота нет записи ${lost} — она длиннее пачки`);
+        continue;
+      }
       try {
         await this.k.engine({ key }).memory.drop(id);
         disk.undead(id);

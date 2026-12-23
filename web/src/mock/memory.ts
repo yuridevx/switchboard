@@ -1,5 +1,5 @@
 // Мок флота — память проекта в git: записи папки проекта и общей папки флота, их секции со знаком и история коммитов.
-// Отвечает на запросы экрана у службы памяти (memory.project.*): реестр, журнал, поиск, «что получит сессия» и слово человека.
+// Отвечает на запросы экрана о памяти проекта (memory.*): реестр, журнал, поиск, «что получит сессия» и слово человека.
 // Слово меняет состояние: «да» делает ждущую секцию закреплённой новым коммитом от имени человека, и служба говорит страницам
 // «изменилось» — экран перечитывает реестр. Страницу записи (web/public/mock-site/record.html) мок рисует из той же записи:
 // части она несёт в своей разметке, поэтому после слова свежей её делает перезагрузка. Файл записи текстом — text().
@@ -148,21 +148,21 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       return text;
     },
     handlers: {
-      "memory.project.book": (f) => {
+      "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
           agreed: 0, docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },
-      "memory.project.log": (f) => {
+      "memory.log": (f) => {
         const g = repo(f.project), place = f.place as string | undefined, more = rest(f.project);
         const one = f.record !== undefined || place !== undefined || f.shared !== undefined;
         const log = g.log.filter((e) => (!one || !!e.shared === !!f.shared) && (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, g.records.find((r) => r.name === e.doc && !!r.shared === !!e.shared)?.place ?? "")));
         const others = f.shared ? [] : more.log.filter((e) => (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, more.docs.find((d) => d.id === e.doc)?.place ?? "")));
         return { log: [...log, ...others].reverse().sort((a, b) => b.at - a.at) };
       },
-      "memory.project.grep": (f) => {
+      "memory.grep": (f) => {
         const g = repo(f.project), more = rest(f.project);
         let re: RegExp;
         try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
@@ -171,7 +171,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
             .flatMap(({ text, ...r }) => (text.split("\n").some((l) => re.test(l)) ? [r] : [])),
         };
       },
-      "memory.project.text": (f) => {
+      "memory.text": (f) => {
         const g = repo(f.project), tags = Array.isArray(f.tags) ? (f.tags as string[]) : [], more = rest(f.project);
         // закреплённое — дословно: общей папки флота и корня проекта — всем, остальных записей — по тегам сессии; дальше индекс
         const held = g.records.filter((r) => r.shared || r.place === "" || !tags.length || r.tags.some((t) => tags.includes(t)));
@@ -183,7 +183,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
           text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Закреплено\n\n${fixed.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).concat(more.docs.map((d) => `- [${d.title}](page/${d.id}) — ${d.about ?? ""}`)).join("\n")}`].join("\n\n"),
         };
       },
-      "memory.project.say": (f) => {
+      "memory.say": (f) => {
         const g = repo(f.project), all = f.says as Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }>, more = rest(f.project);
         const onShelf = (x: { record: string; shared?: boolean }) => !x.shared && more.docs.some((d) => d.id === x.record);
         const far = all.filter(onShelf), says = all.filter((x) => !onShelf(x));

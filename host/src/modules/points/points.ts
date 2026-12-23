@@ -231,6 +231,7 @@ export function make(): Module {
   /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
   async function saveNow(s: SessionApi, o: SaveOpts, by: string): Promise<{ point: string; same?: boolean }> {
     // при переносе ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий
+    if (o.stop && !o.move) await host.keep(s, "остановить");
     if (o.interrupt && !o.move) await s.halt({ why: "save", by });
     if (o.stop || o.move) await s.stop({ why: o.move ? "move" : "save", by });
     return save(s, o.label, o.move);
