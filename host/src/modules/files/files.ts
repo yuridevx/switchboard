@@ -47,14 +47,6 @@ export function make(): Module {
     if (within.aborted) refuse(within.reason, step);
   };
 
-  /** Хэши файлов папки сайта, посчитанные выкладкой, которая не дошла до конца: сессия → её папка, в ней файл → отметка файла и хэш.
-   *  Выкладка, не уложившаяся в предел, повтором продолжает с этого места, а не хэширует заново: большой сайт выкладывается за несколько запросов.
-   *  Запись у сессии одна: её снимает выложенный сайт, заменяет выкладка другой папки и уносит с собой сессия. */
-  const hashed = new Map<string, { root: string; seen: Map<string, { stamp: string; size: number; hash: string }> }>();
-  /** Отметка файла, пока она та же, хэш годен: размер, время правки, время смены и номер файла. Время правки ставит и тот, кто пишет файл
-   *  (распаковка с сохранёнными датами), время смены и номер — только ОС: подменённый файл при тех же размере и дате хэшируется заново. */
-  const stampOf = (f: { size: number; mtimeMs: number; ctimeMs: number; ino: number }) => `${f.size}:${f.mtimeMs}:${f.ctimeMs}:${f.ino}`;
-
   /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
   const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);
 
@@ -184,7 +176,6 @@ export function make(): Module {
     start(h) {
       host = h;
     },
-    on: { removed: (callsign) => void hashed.delete(callsign) },
     api: { put, attach } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
@@ -202,28 +193,17 @@ export function make(): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        const kept = hashed.get(to);
-        const seen = kept?.root === root ? kept.seen : new Map<string, { stamp: string; size: number; hash: string }>();
-        hashed.set(to, { root, seen });
         // обход, хэширование, загрузка и запись сайта — одно действие под одним пределом и сигналом остановки: остановка — между каталогами,
-        // между кусками файла и перед записью сайта. Сделанное до предела остаётся: хэши — в seen, содержимое — в хранилище
-        const { found, files, fresh, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
+        // между кусками файла и перед записью сайта. Загруженное до предела остаётся в хранилище: повтор грузит только недостающее
+        const { found, files, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
           const found = await walk(root, within);
           const byHash = new Map<string, { path: string; file: string; size: number }>();
           const files: Array<{ path: string; hash: string; size: number }> = [];
-          let fresh = 0;
           for (const { path, file } of found.files) {
-            const stamp = stampOf(await stat(file));
-            alive(within, "хэширование файлов сайта");
-            let known = seen.get(file);
-            if (known?.stamp !== stamp) {
-              let size = 0;
-              const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
-              seen.set(file, (known = { stamp, size, hash }));
-              fresh++;
-            }
-            byHash.set(known.hash, { path, file, size: known.size });
-            files.push({ path, hash: known.hash, size: known.size });
+            let size = 0;
+            const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
+            byHash.set(hash, { path, file, size });
+            files.push({ path, hash, size });
           }
           // между хэшем и загрузкой — запрос к службе, а служба хэш не сверяет: хэш считается и по тому чтению, чьи байты идут в хранилище
           const read = async (hash: string) => {
@@ -236,15 +216,13 @@ export function make(): Module {
           const at = await commitOf(root);
           alive(within, "запись сайта");
           const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
-          return { found, files, fresh, sent, at, ...put };
+          return { found, files, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
-          throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места (хэшей посчитано ${seen.size}, загруженное — в хранилище)`);
+          throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места, загруженное — в хранилище`);
         });
-        // запись у сессии одна, и её могла заменить выкладка другой папки, начатая позже: чужую запись конец этой выкладки не снимает
-        if (hashed.get(to)?.seen === seen) hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
       },
 
