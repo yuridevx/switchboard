@@ -97,7 +97,7 @@ export function ModelPicker({ value, onPick, face, title, field, className, ask,
       <Popover.Target>
         {field
           ? <InputBase component="button" type="button" label="Модель" pointer onClick={() => setOpen(!open)} aria-haspopup="listbox">{face}</InputBase>
-          : <button {...rest} ref={button} type="button" className={className} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
+          : <button ref={button} type="button" className={className} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)} {...rest}>{face}</button>}
       </Popover.Target>
       <Popover.Dropdown p={6}>
         <TextInput size="xs" autoFocus aria-label="Найти модель" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
