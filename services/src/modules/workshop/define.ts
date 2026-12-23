@@ -50,7 +50,7 @@ export function check(text: string, project: string, open: Record<string, number
   }
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
   const place = (path: string, at?: string) => { if (at !== undefined && !def.places.some((x) => x.path === at)) errors.push(`${path}: места ${at} нет в словаре places`); };
-  place("map", def.map);
+  place("map", def.map || undefined);
   for (const [name, board] of Object.entries(def.boards)) place(`boards.${name}.place`, board.place);
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);

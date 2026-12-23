@@ -4,12 +4,15 @@
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
 import { CALL_MS, kindOf } from "../frame.ts";
 import { Serial } from "../wire.ts";
-import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
 import { atWork, Effort, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./models.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
+
+/** Где человек сказал своё слово: сессия и номер его сообщения (id входящей записи её разговора). */
+export const WordAt = z.object({ session: Callsign, id: z.string().min(1) });
+export type WordAt = z.infer<typeof WordAt>;
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */
 export const WORKSHOP = ".workshop";
@@ -54,14 +57,14 @@ export function checkOutcome(c: Pick<Command, "run" | "for">, r: { state: string
 export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
 /** Будильники роли: every — такт расписания (тихий без повода), numbers — числа книги, чей уход от цели будит роль, pr — события
  *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url), work — события работы
- *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа, asks — только версия,
- *  которая тронула секции, ждущие слова. Тикета у такой побудки нет: проверяющий пишет строку в тикет автора или сообщение ему.
+ *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа; asks ничего не
+ *  значит: такой будильник молчит, уберут его из определений — уйдёт и поле. Тикета у такой побудки нет: проверяющий пишет строку в тикет автора или сообщение ему.
  *  Стук будит любую роль. */
 export const WakeWork = z.strictObject({ when: z.enum(["doc", "site"]), kinds: z.array(z.string().min(1)).min(1).optional(), asks: z.literal(true).optional() });
 export type WakeWork = z.infer<typeof WakeWork>;
 /** Подходит ли событие работы автора будильнику. */
-export const workFits = (f: WakeWork, e: { when: WakeWork["when"]; kind?: string; asks?: boolean }): boolean =>
-  f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && (!f.asks || !!e.asks);
+export const workFits = (f: WakeWork, e: { when: WakeWork["when"]; kind?: string }): boolean =>
+  f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && !f.asks;
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
  *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
@@ -104,7 +107,7 @@ export type CheckDef = z.infer<typeof CheckDef>;
 export const checkLink = (name: string): string => `check:${name}`;
 /** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places, tags и asks —
  *  словарь документов проекта: его читают службы и страница входом работы проекта; мастерская сверяет по нему только теги ролей. events — имя доски, на которую ложатся события служб проекта
- *  (расхождение с закреплённым, очередь на слово, умерший вход аккаунта, комментарии к сайту без адресата): тикет по ключу, хозяина-роль
+ *  (неушедшая правка памяти, умерший вход аккаунта, комментарии к сайту без адресата): тикет по ключу, хозяина-роль
  *  доски будит новое на ней; не названа — такое событие остаётся строкой журнала. */
 export const WorkshopDef = z.strictObject({
   project: Name,
@@ -118,8 +121,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
-  /** место, чьи части — области карты проекта; не названо — области — верхние места */
-  map: z.string().min(1).optional(),
+  /** место, чьи части — области карты проекта; пусто — верхние места; поля нет — карты у проекта нет */
+  map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
@@ -238,7 +241,7 @@ export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | n
  *  urgent — срочность. */
 export const WsDo = z.enum(["post", "add", "edit", "take", "give", "move", "merge", "close", "urgent"]);
 export type WsDo = z.infer<typeof WsDo>;
-/** Меры части тикета для людей: заголовок — знаков, суть — строк; строка — LINE_MAX, как у секции документа, которая ждёт слова. */
+/** Меры части тикета для людей: заголовок — знаков, суть — строк; строка — LINE_MAX памяти. */
 export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
@@ -282,7 +285,7 @@ export const boardGet = request("board.get", {
 
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service", hidden: ["asker"], atHand: true,
-  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет ключа открыт, событие — строка в нём и счётчик count. add — дописать: line — строка хронологии; machine — в часть для машин (журналы); links — ссылки: запрос на слияние (владелец/репозиторий#номер или адрес), тикет, число, сообщение; открытый запрос или тикет — тикет ждёт; unlink — снять их; in (2h) и or — срок: в час or придёт держателю; свободному ставит роль-хозяин доски. На доску человека свободным — только с in и or (что делаешь без ответа) либо с word (просил показать). edit — переписать title, gist, ready. take — взять; взят другим — отказ taken. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into. close — закрыть: outcome done — только с фактом: запрос из links слит и тикет не ждёт, тикеты из links закрыты, хоть один done, число — лишь книга, check:имя — «да» проверки проекта, или человек; сессии — только держателю; иначе no_fact; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый меняет и закрывает человек и хозяин доски; прочие дописывают, ссылок не снимают. Поручение — post с to (позывной или роль) и ready: тикет сразу у той сессии, а ты его примешь. Она отдаёт give — вернётся тебе; give с to — передать дальше; закрывает и переписывает только поручившая: close done, line. line и machine — любому действию. word: {session, id} — слово человека: права его, вопрос ему закрывает. notes — замечания к словам для людей, запись прошла. Отказы: no_ticket, no_board, closed, not_yours, not_given — поручение не дошло, bad_input.",
+  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет ключа открыт, событие — строка в нём и счётчик count. add — дописать: line — строка хронологии; machine — в часть для машин (журналы); links — ссылки: запрос на слияние (владелец/репозиторий#номер или адрес), тикет, число, сообщение; открытый запрос или тикет — тикет ждёт; unlink — снять их; in (2h) и or — срок: в час or придёт держателю; свободному ставит роль-хозяин доски. На доску человека свободным — только с in и or (что делаешь без ответа) либо с word (просил показать). edit — переписать title, gist, ready. take — взять; взят другим — отказ taken. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into. close — закрыть: outcome done — только с фактом: запрос из links слит и тикет не ждёт, тикеты из links закрыты, хоть один done, число — лишь книга, check:имя — «да» проверки проекта, или человек; сессии — только держателю; иначе no_fact; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый меняет и закрывает человек и хозяин доски; прочие дописывают, ссылок не снимают. Поручение — post с to (позывной или роль) и ready: тикет сразу у той сессии, а ты его примешь. Она отдаёт give — вернётся тебе; give с to — передать дальше; закрывает и переписывает только поручившая: close done, line. line и machine — любому действию. word: {session, id} — слово человека: права его, вопрос ему закрывает. notes — замечания к словам для людей, запись прошла. Отказы: no_ticket, no_board, closed, not_yours, not_given — поручение не дошло, no_word, bad_input.",
   example: { do: "take", ticket: "w12" },
   input: z.object({
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),

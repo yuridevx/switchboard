@@ -19,6 +19,7 @@ import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
 import { Look } from "./Look.tsx";
 import { seatsIn, shopOf } from "./model.ts";
+import { News } from "./News.tsx";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
@@ -80,7 +81,7 @@ function usePlace(at: string) {
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
   const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused, word = s && verdict(s, hands.some((h) => h.live), paused);
   // карту включает определение; у остальных первым стоят «Дела»
-  const has = def?.map !== undefined, map = useMap(project, s, def), tabs = has ? TABS : TABS.flatMap(([id, w]) => (id === "deeds" ? [] : [[id, id ? w : "Дела"] as const]));
+  const has = def?.map !== undefined, map = useMap(project, s, def), tabs = !def ? [] : has ? TABS : TABS.flatMap(([id, w]) => (id === "deeds" ? [] : [[id, id ? w : "Дела"] as const]));
   const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`), pause = () => void act(workshopPause, { project, on: !paused });
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
@@ -94,7 +95,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
         {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <Areas s={s} map={map.atlas} home={home} project={project} /> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
+        {!tab && has ? map.atlas ? <><Areas s={s} map={map.atlas} home={home} project={project} /><News map={map.atlas} project={project} /></> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;

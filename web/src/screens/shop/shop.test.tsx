@@ -18,8 +18,9 @@ describe("каркас", () => {
   it("проект — в шапке, вкладки — адресами; проект из меню открывается на той же вкладке", async () => {
     open("/workshop/arena/numbers");
     const nav = await screen.findByRole("tablist", { name: "Разделы мастерской" });
+    await within(nav).findByRole("tab", { name: "Карта" });
     expect(within(nav).getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("href"), x.getAttribute("aria-selected")])).toEqual([
-      ["Роадмап", "/workshop/arena", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
+      ["Карта", "/workshop/arena", "false"], ["Дела", "/workshop/arena/deeds", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Сайт/ }));
     expect(path()).toBe("/workshop/site/numbers");
@@ -34,15 +35,15 @@ describe("каркас", () => {
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
   });
   // чьё: свежий взгляд 23 дек. — число без слова у проекта не прочёл никто
-  it("меню проектов говорит о каждом: идёт, стоит, сколько ждёт вас; о нынешнем — то же, что шапка", async () => {
+  it("меню проектов говорит о каждом: идёт или стоит; о нынешнем — то же, что шапка", async () => {
     seat("coder-2", { state: "busy" });
     open("/workshop/arena");
     await waitFor(() => expect(text(".sh-word")).toEqual(["идёт"]));
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     const arena = await screen.findByRole("menuitem", { name: /^Арена/ });
-    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт1"));
+    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт"));
     seat("coder-2");
-    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}1`));
+    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}`));
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
@@ -73,7 +74,7 @@ describe("каркас", () => {
     await waitFor(() => expect(names()).toEqual(usual));
     expect(all(".sh-pick[data-bare]")).toEqual([]);
     free();
-    await waitFor(() => expect(all(".sh-pick b").map((x) => x.textContent)).toEqual(["1"]));
+    await waitFor(() => expect(all(".sh-pick[data-bare]").length).toBeGreaterThan(0));
     expect(names()).toEqual(usual);
   });
   // чьё: слово владельца 15 дек. — пауза мастерской
