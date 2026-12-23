@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, byPlace, overOf, type Place,
+  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
   changedWhat,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -128,6 +128,17 @@ export function createMock(o: MockOptions = {}) {
     };
   };
   const sessions: Record<string, SessionRow> = {};
+  /** Корневая проекта, как у платформы: есть, пока сессия с записанным номером стоит в этом проекте. */
+  const rootIn = (p: Project) => Object.values(sessions).find((s) => !!p.root && s.serial === p.root && s.spec.project === p.id);
+  /** Корневую не останавливают, не убирают и не уводят в другой проект: назначают другую. */
+  const keepRoot = (s: SessionRow) => { const p = projects.find((x) => rootIn(x) === s); if (p) throw new Refusal("root", `${s.callsign} — корневая проекта ${p.name}: сначала назначьте другую`); };
+  /** Корневой нет, а сессия в проекте одна, папки не в счёт, и она работает, — она корневая. */
+  const crownOnly = (id?: string) => {
+    const p = projects.find((x) => x.id === id), own = Object.values(sessions).filter((s) => s.spec.project === id && !(s.fresh && s.state === "stopped"));
+    if (!p || rootIn(p) || own.length !== 1 || own[0]!.state === "stopped" || own[0]!.state === "failed") return;
+    p.root = own[0]!.serial;
+    changed("fleet");
+  };
   const add = (r: SessionRow) => (sessions[r.callsign] = r);
 
   add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", last: T - 1 * MIN, context: 0.42 }));
@@ -682,8 +693,8 @@ export function createMock(o: MockOptions = {}) {
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
       // документ копии — документ источника с названными отличиями; место — рядом с исходной, сразу после неё
-      const { title: _title, under: _under, at: _at, ...same } = here.spec, mates = rowsIn(here.spec.project), up = overOf(mates), next = mates[mates.indexOf(here) + 1 + mates.slice(mates.indexOf(here) + 1).findIndex((x) => up(x) === up(here))];
-      const place: Place = f.place ?? (next && next !== here && up(next) === up(here) ? { before: next.callsign } : { under: up(here)?.callsign ?? null });
+      const { title: _title, under: _under, at: _at, ...same } = here.spec, mates = rowsIn(here.spec.project), top = overOf(mates)(here), peers = peersOf(mates, top), next = peers[peers.indexOf(here) + 1];
+      const place: Place = f.place ?? (next ? { before: next.callsign } : { under: top?.callsign ?? null });
       const c = seat(m, { ...same, ...given, ...spotOf(place, given.project ?? here.spec.project), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
       // как на флоте: история нового разговора отстаёт от событий машины — первое чтение истории копии пусто
@@ -725,8 +736,8 @@ export function createMock(o: MockOptions = {}) {
   };
 
   /* Место в дереве — теми же правилами договора, что у Host */
-  /** Сессии проекта по местам. */
-  const rowsIn = (project?: string) => Object.values(sessions).filter((s) => s.spec.project === project).sort(byPlace);
+  /** Сессии проекта. */
+  const rowsIn = (project?: string) => Object.values(sessions).filter((s) => s.spec.project === project);
   /** Место запроса — в поля документа. me — кого ставят; у новой её ещё нет. */
   const spotOf = (place: Place, project?: string, me?: SessionRow): { under?: string; at: number } => {
     if ((place.under === undefined) === (place.before === undefined)) throw new Refusal("bad_input", "place: назовите одно из двух — under или before");
@@ -734,7 +745,7 @@ export function createMock(o: MockOptions = {}) {
     if (named && !mate) throw new Refusal("not_found", `${named}: такой сессии в ${project ? `проекте ${project}` : "корне без проекта"} нет`);
     const top = place.before ? up(mate!) : mate;
     if (me && (mate === me || (top && (top === me || aboveOf(rows, top).includes(me))))) throw new Refusal("bad_input", `${named} стоит под ${me.callsign}: кольца в дереве не бывает`);
-    const peers = rows.filter((s) => s !== me && up(s) === top);
+    const peers = peersOf(rows, top).filter((s) => s !== me);
     return { ...(top ? { under: top.serial } : {}), at: place.before ? atBefore(peers, mate!) : atLast(peers, now()) };
   };
 
@@ -766,7 +777,13 @@ export function createMock(o: MockOptions = {}) {
     },
     "project.set": (f) => {
       const p = projects.find((x) => x.id === f.project);
-      if (p) Object.assign(p, { name: f.name, ...(f.members ? { members: f.members } : {}) });
+      if (p && f.root) {
+        const s = sessions[String(f.root)];
+        if (!s || s.spec.project !== p.id) throw new Refusal("not_found", `${f.root}: такой сессии в проекте нет`);
+        if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${f.root} не работает: корневая всегда живая`);
+        p.root = s.serial;
+      }
+      if (p) Object.assign(p, { ...(f.name ? { name: f.name } : {}), ...(f.members ? { members: f.members } : {}) });
       else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME] });
       return {};
     },
@@ -794,6 +811,7 @@ export function createMock(o: MockOptions = {}) {
       const title = f.spec.title ?? (f.prompt ? String(f.prompt).slice(0, 60) : undefined);
       sessions[c] = { callsign: c, serial: nextSerial(), state: f.stopped ? "stopped" : "starting", ...(f.stopped ? { fresh: true as const } : {}), spec: { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}), name }, by: MY_ADDR, since: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(title ? { title } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
+      crownOnly(f.spec.project);
       if (f.stopped) return { callsign: c };
       setTimeout(() => {
         if (!sessions[c]) return;
@@ -812,6 +830,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: место проверено до правки и ложится вместе с ней
       const spot = f.place && spotOf(f.place, patch.project === undefined ? s.spec.project : patch.project ?? undefined, s);
       hasMode(patch.key ?? s.spec.key, patch.mode ?? s.spec.mode);
+      if (patch.project !== undefined && patch.project !== (s.spec.project ?? null)) keepRoot(s);
       // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
@@ -857,15 +876,18 @@ export function createMock(o: MockOptions = {}) {
       const live = s.state !== "stopped" && s.state !== "failed";
       const slow = keys.filter((k) => (live && ["cwd", "project"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
       if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
+      if (sessions[c]!.spec.project !== s.spec.project) for (const p of [s.spec.project, sessions[c]!.spec.project]) crownOnly(p);
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: slow };
     },
-    "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), {}),
+    "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
     "session.remove": (f) => {
       const c = String(f.to);
+      if (sessions[c]) keepRoot(sessions[c]);
       if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
-      return setRow(c, null), {};
+      const home = sessions[c]?.spec.project;
+      return setRow(c, null), crownOnly(home), {};
     },
     "session.rewind": (f) => {
       const { c, s } = sess(f);
@@ -1257,6 +1279,8 @@ export function createMock(o: MockOptions = {}) {
     /** память проекта в git не отвечает: нет машины на связи */
     /** строка сессии меняется, как от машины: кадром всем страницам */
     setRow,
+    /** прошлый ход разговора: что сказал человек и чем сессия ответила */
+    pastTurn: (c: string, ago: number, ask: string, answer: string) => void emit(c, shortTurn(now() - ago, ask, answer)),
     setMemoryDown: memory.setDown,
     /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */
     trouble: (c: string, level: "warn" | "error", msg: string, why: string) => void emit(c, [trouble(level, msg, why, now())]),

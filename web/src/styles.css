@@ -68,8 +68,10 @@ body { overflow: hidden; }
 .row .t { font-weight: 500; }
 .row .sub { color: var(--muted); font-size: 12.5px; }
 .aged { flex: none; white-space: pre; }
-.undername { display: flex; min-width: 0; font-size: 12.5px; }
-.undername > .who { flex: 0 1000000 auto; white-space: pre; }
+/* строка под именем: что не влезло — «под: …», «корневая: …», — уходит на вторую строку целиком, а видна одна: иначе от него остаётся точка */
+.undername { display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; min-width: 0; font-size: 12.5px; }
+.undername > .who { flex: 0 1 auto; max-width: 100%; white-space: pre; }
+.undername > .trunc:first-child { max-width: 100%; }
 .undername a { color: inherit; text-decoration: none; }
 .undername a:hover { color: var(--mantine-color-text); text-decoration: underline; }
 .row .when { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }

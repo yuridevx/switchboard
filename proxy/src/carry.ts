@@ -238,11 +238,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
         const refused = up.status >= 400 ? await bytesOf(up) : null;
-        const why = refused ? refusalText(up.headers, refused) : undefined;
+        const why = refused ? refusalText(up.headers, refused) : undefined, mends = !!why && !!d.mends?.(up.status, why);
         let verdict: Verdict = { act: "pass" };
-        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why } : {}), line: line(up.status, ms, why) });
+        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why, mends } : {}), line: line(up.status, ms, why) });
         else {
-          o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
+          o.log[up.status < 400 || mends ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
           // провайдер не принял ключ: значение забыто — следующий вызов спросит службу
           if (up.status === 401 && route.name) o.keys.refused(route.name, keyTail(route.key!));
         }
@@ -251,7 +251,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (verdict.act === "pass") {
           // принятый вызов разговора продлевает тёплую сессию; итог уходит Host с заголовками ответа — раньше записи ответа в разговоре
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);
-          called(up.status, why);
+          // без слов отказа Host о нём человеку не скажет
+          called(up.status, mends ? undefined : why);
           const ear = listen();
           await pass(up, res, refused, d.status?.(up.status), ear);
           return ear.ended();

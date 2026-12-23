@@ -1,7 +1,7 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Callsign, Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionNow, SessionRow, SessionState } from "./session.ts";
-import { Hello, type HelloOk } from "../wire.ts";
+import { Hello, type HelloOk, Serial } from "../wire.ts";
 import { Repo } from "./github.ts";
 
 export const PassRow = z.object({
@@ -84,12 +84,13 @@ export function splitFolder(id: string): { repo: string; folder: string } | null
 }
 /** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». */
 export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitFolder(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
-/** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет. */
-export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional() });
+/** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет.
+ *  root — корневая сессия, постоянным номером: одна на проект, записана только здесь. Сессии с этим номером в проекте нет — нет и поля. */
+export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional(), root: Serial.optional() });
 export type Project = z.infer<typeof Project>;
 
 export const peopleList = request("people.list", {
-  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; people — люди, их проекты и кто админ.", example: {}, reads: true,
+  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; root — постоянный номер корневой сессии (в fleet_list у её строки root: true); people — люди, их проекты и кто админ.", example: {}, reads: true,
   input: Empty, output: z.object({ people: z.array(PersonRow), projects: z.array(Project) }),
 });
 export const peopleSet = request("people.set", {
@@ -103,10 +104,10 @@ export const peopleRemove = request("people.remove", {
 });
 export const projectSet = request("project.set", {
   owner: "fleet", target: "fleet", admin: true,
-  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую). Новому проекту нужно name. Отказы: not_found (нового проекта без name или человека из members нет).",
+  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую); root — корневая сессия проекта, позывным: она одна и всегда живая, снять её нельзя — назначают другую; единственная сессия проекта становится корневой сама. Новому проекту нужно name. Отказы: not_found (нового проекта без name, человека из members или такой сессии в проекте нет), stopped (root — остановлена, упала или папка).",
   example: {"project":"site","repo":"home/profiles/site"},
   /** project — номер проекта. */
-  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), repo: ProjectRepo.optional() }), output: Done,
+  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), repo: ProjectRepo.optional(), root: Callsign.optional() }), output: Done,
 });
 export const projectRemove = request("project.remove", {
   owner: "fleet", target: "fleet", admin: true,
@@ -142,6 +143,8 @@ export const SessionBrief = z.object({
   callsign: z.string(), state: z.string(), title: z.string().optional(), cwd: z.string(), key: z.string().optional(), model: z.string().optional(),
   /** под кем стоит — позывной верхней; нет — в корне проекта */
   under: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
+  /** корневая сессия своего проекта */
+  root: z.literal(true).optional(),
   /** только с fold: сколько отобранных сессий под ней на любую глубину, сколько из них работают и ждут ответа */
   below: z.object({ sessions: z.number(), busy: z.number(), waiting: z.number() }).optional(),
   /** фраза сессии о своём деле и время записи */
@@ -160,7 +163,7 @@ export type SessionBrief = z.infer<typeof SessionBrief>;
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Машина kind: hired — заказанная: без связи она спит, а не сломана, — сообщение её сессии или session_open её разбудит. late у машины — ей назначена другая сборка: ставит её или не смогла. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, under (под кем стоит — позывной; нет — в корне проекта), project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Сессии идут деревом: сначала верхняя, за ней те, кто под ней. under — только её ветка: {\"under\":\"lead@laptop\"}. fold: true — только верхний уровень (с under — только стоящие прямо под ней), у строки below — сколько отобранных сессий под ней, busy и waiting: с него начинай большой флот. Верхняя остаётся и тогда, когда q, state или machine подошла не она, а кто-то под ней. Место сессии меняет session_update, новой его даёт session_open — поле place.", example: {"project":"q7k2","fold":true}, reads: true,
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Машина kind: hired — заказанная: без связи она спит, а не сломана, — сообщение её сессии или session_open её разбудит. late у машины — ей назначена другая сборка: ставит её или не смогла. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, under (под кем стоит — позывной; нет — на верхнем уровне проекта), root (корневая сессия своего проекта: одна на проект), project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Сессии идут деревом: сначала верхняя, за ней те, кто под ней. under — только её ветка: {\"under\":\"lead@laptop\"}. fold: true — только верхний уровень (с under — только стоящие прямо под ней), у строки below — сколько отобранных сессий под ней, busy и waiting: с него начинай большой флот. Верхняя остаётся и тогда, когда q, state или machine подошла не она, а кто-то под ней. Место сессии меняет session_update, новой его даёт session_open — поле place.", example: {"project":"q7k2","fold":true}, reads: true,
   input: z.object({
     machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
     /** слова запроса: каждое — в названии или позывном (правило found) */

@@ -473,6 +473,102 @@ describe("страница раньше", () => {
   });
 });
 
+// чьё: находка соседки 23 дек. (w997) — история отвечает раньше машины, и пустая она у разговора, который уже начался
+describe("разговор, которого в истории ещё нет", () => {
+  const talkAt = (callsign: string) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${callsign}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={callsign} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  };
+  const EMPTY = "Сообщений пока нет";
+  const none = () => screen.queryByText(EMPTY), feed = () => document.querySelector(".feed-in")!.textContent;
+  /** История пуста, а подписку отвечает тест: go — ответ машины, no — отказ. */
+  const silent = (o: { bare?: boolean } = {}) => {
+    let go!: () => void, no!: () => void;
+    const held = new Promise<void>((ok, bad) => ((go = ok), (no = () => bad(new CallError("not_allowed", "нельзя")))));
+    stub = async (name, input, real) => {
+      if (name === "session.watch") return held.then(real).then((r) => (o.bare ? { ...r, events: [], live: [], seq: 0, gap: undefined } : r));
+      const r = await real();
+      return name === "session.history" && !input.talk ? { ...r, records: [], troubles: [], cut: false } : r;
+    };
+    return { go: () => act(async () => void go()), no: () => act(async () => void no()) };
+  };
+  const row = (o: object) => act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, [C]: { ...f.sessions[C], ...o } } })));
+  const read = () => waitFor(() => expect(calls.some((c) => c.name === "session.history" && c.done)).toBe(true));
+
+  it("новая: пока машина не ответила, лента читается, слов «сообщений нет» нет; ответила — сообщения на месте", async () => {
+    const { go } = silent();
+    talkAt(C);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    expect([none(), !!document.querySelector(".feed-in .mantine-Loader-root")]).toEqual([null, true]);
+    await go();
+    await waitFor(() => expect(document.querySelectorAll(".feed-in .me, .feed-in .res").length).toBeGreaterThan(0));
+    expect(none()).toBeNull();
+  });
+  it("и правда пусто — машина ответила, и слова встают", async () => {
+    const { go } = silent({ bare: true });
+    talkAt(C);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    expect(none()).toBeNull();
+    await go();
+    expect(await screen.findByText(EMPTY)).toBeTruthy();
+  });
+  it("свежая копия: слов нет и после ответа машины — разговор исходной ещё читается", async () => {
+    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session: C } }))) as { callsign: string };
+    calls.length = 0;
+    let page!: () => void;
+    const { go } = silent(), was = stub, held = new Promise<void>((r) => (page = r));
+    stub = (name, input, real) => was(name, input, name === "session.history" && input.talk ? () => held.then(real) : real);
+    talkAt(callsign);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    expect(none()).toBeNull();
+    await go();
+    await waitFor(() => expect(asked("session.history").some((i) => i.talk)).toBe(true));
+    expect(none()).toBeNull();
+    await act(async () => void page());
+    await waitFor(() => expect(document.querySelectorAll(".feed-in .me, .feed-in .res").length).toBeGreaterThan(0));
+  });
+  it("давняя: история ответила — разговор виден, машину не ждут", async () => {
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    stub = (name, _input, real) => (name === "session.watch" ? held.then(real) : real());
+    talkAt(C);
+    await waitFor(() => expect(document.querySelectorAll(".feed-in .me, .feed-in .res").length).toBeGreaterThan(0));
+    await act(async () => void go());
+  });
+  it("машина отказала — её слова, а не вечное чтение", async () => {
+    const { no } = silent();
+    talkAt(C);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await no();
+    await waitFor(() => expect(feed()).toContain("нельзя"));
+    expect(document.querySelector(".feed-in .mantine-Loader-root")).toBeNull();
+  });
+  it("ответа не будет — машина не на связи, сессия остановлена, папка: слова сразу, как прочитана история", async () => {
+    const name = C.split("@")[1];
+    for (const o of [{ state: "stopped" }, { state: "stopped", fresh: true }, null]) {
+      silent();
+      if (o) row(o);
+      else (row({ state: "idle", fresh: undefined }), act(() => useFleet.setState((f) => ({ machines: { ...f.machines, [name]: { ...f.machines[name], online: false } } }))));
+      calls.length = 0;
+      const { unmount } = talkAt(C);
+      await read();
+      expect(await screen.findByText(EMPTY)).toBeTruthy();
+      unmount();
+    }
+  });
+  it("соединение оборвалось, и подписаться не на чем — слова встают, чтение не вечно", async () => {
+    let state!: (s: "closed") => void;
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" ? ((state = (s) => o.onState?.(s)), { close() {}, wake() {} } as never) : open(role, o)));
+    silent();
+    talkAt(C);
+    await read();
+    expect(none()).toBeNull();
+    act(() => state("closed"));
+    expect(await screen.findByText(EMPTY)).toBeTruthy();
+  });
+});
+
 describe("история отказала", () => {
   const talkAt = (callsign: string) => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

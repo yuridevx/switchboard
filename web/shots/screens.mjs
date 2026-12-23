@@ -124,7 +124,7 @@ export const SCREENS = [
   ...both("work-stock-less", async (p) => { await row(p, "lead").locator(".chev").click(); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
   ["work-stock-peek", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await p.locator(".peek").waitFor(); return "hover"; }, "wide"],
   ["work-stock-menu", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await row(p, "duty").locator(".handle").click(); await p.getByRole("menuitem").first().waitFor(); }, "wide"],
-  ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click())),
+  ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp button.chev').first().click())),
   // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
   ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
   ...both("work-steady", steady),
@@ -219,6 +219,9 @@ export const SCREENS = [
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
+  ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
+  ["workshop-ticket-silent", "path:/?still&stock#/workshop/stock/t/stock-w41"],
   // цепочка ожиданий: чем держится; вопрос человеку — «идём так» и час
   ["workshop-chain", "/workshop/arena/t/arena-w64"],
   ["workshop-question", "/workshop/arena/t/arena-w41"],

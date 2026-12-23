@@ -1,30 +1,28 @@
 // Место сессии в дереве: поставить и вернуть, на строку выше или ниже, ветку в другой проект, завести и убрать папку. Место держит документ сессии — его же
 // меняют сами сессии своим инструментом. Страница называет верхнюю или соседа, число места считает машина.
-import { aboveOf, type Branch, byPlace, CLAUDE, machineOf, overOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit, treeOf } from "@sb/protocol";
+import { aboveOf, branchOf, CLAUDE, machineOf, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { act, sayError } from "../api.ts";
 import { confirmDanger, Undo } from "../common.tsx";
+import { bySeat, rootsNow, seated, useRoots } from "../lib/roots.ts";
 import { nameOfRow, NO_PROJECT } from "../lib/work.ts";
 import { Page } from "../shell/Page.tsx";
 import { holdsSessions, useFleet } from "../store/fleet.ts";
 
-/** Строки картины, какими они стоят в этот миг. */
-const rowsNow = () => Object.values(useFleet.getState().sessions);
+/** Строки дерева, какими они стоят в этот миг: корневых проектов среди них нет. */
+const rowsNow = () => seated(Object.values(useFleet.getState().sessions), rootsNow());
 const rowNow = (c: string): SessionRow | undefined => useFleet.getState().sessions[c];
 const fail = (message: string) => void notifications.show({ message, color: "red", autoClose: 10_000 });
 
 /** Соседи по порядку вместе с ней самой: под той же верхней, в том же проекте. */
 function matesOf(rows: SessionRow[], s: SessionRow): SessionRow[] {
-  const up = overOf(rows), top = up(s);
-  return rows.filter((x) => x.spec.project === s.spec.project && up(x) === top).sort(byPlace);
+  const own = rows.filter((x) => x.spec.project === s.spec.project);
+  return peersOf(own, overOf(own)(s), bySeat(rootsNow()));
 }
 /** Все под сессией, на любую глубину: верхние раньше нижних. */
-export function belowOf(rows: SessionRow[], s: SessionRow): SessionRow[] {
-  const find = (list: Array<Branch<SessionRow>>): SessionRow[] | undefined => { for (const b of list) { const got = b.s === s ? b.all : find(b.kids); if (got) return got; } return undefined; };
-  return find(treeOf(rows)) ?? [];
-}
+export const belowOf = (rows: SessionRow[], s: SessionRow): SessionRow[] => branchOf(rows, s.callsign)?.all ?? [];
 
 /** Просьба о месте. Машина называет применённое: слова place в ответе нет — она на прежней сборке и поле молча отбросила. */
 async function put(to: string, place: Spot, patch: SpecEdit = {}, failed?: (e: unknown) => boolean): Promise<boolean> {
@@ -46,7 +44,7 @@ export async function putAt(c: string, place: Spot, how = "на новом ме�
     void put(c, mate && overOf(now)(mate) === over ? { before: mate.callsign } : { under: over?.callsign ?? null });
   };
   notifications.hide(id);
-  notifications.show({ id, autoClose: 6000, message: <Undo label={`${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "в корне проекта"}`} onUndo={() => (notifications.hide(id), back())} /> });
+  notifications.show({ id, autoClose: 6000, message: <Undo label={`${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "на верхнем уровне проекта"}`} onUndo={() => (notifications.hide(id), back())} /> });
 }
 /** На строку выше или ниже среди соседей, которых видно: спрятанный фильтром шагом не считается. */
 export function shift(c: string, d: -1 | 1, seen: (s: SessionRow) => boolean = () => true): void {
@@ -80,7 +78,7 @@ export async function newFolder(project: string, title: string, top?: string): P
 /** Убрать папку: стоящих под ней ставит в корень само дерево — верхней у них больше нет. */
 export function dropFolder(s: SessionRow): void {
   const rows = rowsNow(), up = overOf(rows), kids = rows.filter((x) => up(x)?.callsign === s.callsign).length;
-  confirmDanger({ title: `Убрать папку «${nameOfRow(s)}»?`, confirm: "Убрать", body: kids ? `Сессии под ней (${kids}) встанут в корень проекта.` : undefined, onConfirm: () => act(sessionRemove, { to: s.callsign }) });
+  confirmDanger({ title: `Убрать папку «${nameOfRow(s)}»?`, confirm: "Убрать", body: kids ? `Сессии под ней (${kids}) встанут на верхний уровень проекта.` : undefined, onConfirm: () => act(sessionRemove, { to: s.callsign }) });
 }
 
 /** Место сессии: под кем она стоит и какая по счёту. */
@@ -89,12 +87,12 @@ export function Place({ c, onClose }: { c?: string; onClose: () => void }) {
   return <Page name="place" opened={!!s} onClose={onClose} title={s ? `Место: ${nameOfRow(s)}` : ""}>{s && <PlaceForm key={s.callsign} s={s} onClose={onClose} />}</Page>;
 }
 function PlaceForm({ s, onClose }: { s: SessionRow; onClose: () => void }) {
-  const rows = Object.values(useFleet((f) => f.sessions)), now = overOf(rows)(s)?.callsign ?? null, [top, setTop] = useState(now);
+  const sessions = useFleet((f) => f.sessions), rows = seated(Object.values(sessions), useRoots()), now = overOf(rows)(s)?.callsign ?? null, [top, setTop] = useState(now);
   // саму себя и тех, кто под ней, в выборе нет
   const fit = rows.filter((x) => x.spec.project === s.spec.project && x.callsign !== s.callsign).map((x) => [...aboveOf(rows, x), x]).filter((path) => !path.includes(s));
   return (
     <Stack gap="sm">
-      <Select label="Стоит под" placeholder="в корне проекта" searchable clearable value={top} onChange={setTop}
+      <Select label="Стоит под" placeholder="на верхнем уровне проекта" searchable clearable value={top} onChange={setTop}
         data={fit.map((path) => ({ value: path.at(-1)!.callsign, label: path.map(nameOfRow).join(" › ") })).sort((a, b) => a.label.localeCompare(b.label, "ru"))} />
       <Group>
         <Button disabled={top === now} onClick={() => (onClose(), void putAt(s.callsign, { under: top }))}>Поставить</Button>

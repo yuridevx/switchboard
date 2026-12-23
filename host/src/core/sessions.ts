@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { aboveOf, atBefore, atLast, boardDo, byPlace, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -77,7 +77,7 @@ export function coreModule(k: Kernel): CoreModule {
     const next = before ? find(before) : undefined, top = next ? over(next) : under ? find(under) : undefined;
     if (next && next === self) throw new Refusal("bad_input", `${before}: перед самой собой не встать`);
     if (self && top && (top === self || aboveOf(rows, top).includes(self))) throw new Refusal("bad_input", `${top.callsign} ${top === self ? "сама под собой не стоит" : `стоит под ${self.callsign}`}: кольца в дереве не бывает`);
-    const peers = rows.filter((x) => x !== self && over(x) === top);
+    const peers = peersOf(rows, top).filter((x) => x !== self);
     return { ...(top ? { under: top.serial } : {}), at: next ? atBefore(peers, next) : atLast(peers, k.clock.now()) };
   }
   /** Копия встаёт рядом с исходной: под той же верхней, сразу после неё. Исходной во флоте уже нет — без места. Места копии никто не просил: картина
@@ -86,10 +86,10 @@ export function coreModule(k: Kernel): CoreModule {
   async function besides(callsign: string, project?: string): Promise<Spot> {
     const src = await rowOf(callsign);
     if (!src || (project !== undefined && project !== src.spec.project)) return {};
-    const rows = (await mates(src.spec.project)).sort(byPlace), over = overOf(rows), own = rows.find((x) => x.callsign === callsign);
+    const rows = await mates(src.spec.project), own = rows.find((x) => x.callsign === callsign);
     if (!own) return {};
-    const peers = rows.filter((x) => over(x) === over(own)), next = peers[peers.indexOf(own) + 1];
-    return { under: over(own)?.serial, at: next ? atBefore(peers, next) : atLast(peers, k.clock.now()) };
+    const top = overOf(rows)(own), peers = peersOf(rows, top), next = peers[peers.indexOf(own) + 1];
+    return { under: top?.serial, at: next ? atBefore(peers, next) : atLast(peers, k.clock.now()) };
   }
 
   /** Документ, который берёт копия живой сессии: имя и заголовок тоже остаются у источника. */
@@ -336,7 +336,7 @@ export function coreModule(k: Kernel): CoreModule {
       // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
       s.pause("rewind", true);
       try {
-        if (!(await s.halt())) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
+        if (!(await s.halt({ why: "rewind", by: ctx.from }))) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
         if (changed) {
           // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
           const r = await back(false);
@@ -427,8 +427,8 @@ export function coreModule(k: Kernel): CoreModule {
       return k.doze(!!force);
     },
 
-    async "session.stop"({ to }: { to: string }) {
-      await session(to).stop();
+    async "session.stop"({ to }: { to: string }, ctx) {
+      await session(to).stop({ why: "stop", by: ctx.from });
       return {};
     },
 
@@ -464,7 +464,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»
       if (method === "restart") return void quiet(s.restart(ctx.from)), {};
-      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
+      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args], ctx.from));
     },
   };
 

@@ -26,8 +26,11 @@ export class FakeQuery {
   private initOk!: (r: Record<string, unknown>) => void;
   private initFail!: (e: Error) => void;
   private initDone = false;
+  private readonly later: string[];
 
-  constructor(p: Params) {
+  /** later — модели, вышедшие позже движка: их он отдаёт в приветствии под тем же именем */
+  constructor(p: Params, later: string[] = []) {
+    this.later = later;
     this.options = p.options ?? {};
     this.init = new Promise((res, rej) => {
       this.initOk = res;
@@ -89,7 +92,8 @@ export class FakeQuery {
     }
     if (x.$ === "initialized") {
       this.initDone = true;
-      this.initOk({ commands: [], models: [], account: {} });
+      const { model } = this.options;
+      this.initOk({ commands: [], models: model && this.later.includes(model.replace("[1m]", "")) ? [{ value: model, resolvedModel: model, displayName: model, description: "Custom model" }] : [], account: {} });
       // ждущие вопросы разрешения процесс отдаёт в ответе на приветствие: подключившийся query() получает их без новой строки запроса
       for (const a of x.pending ?? []) void this.ask(a);
     } else if (x.$ === "can_use_tool") {
@@ -185,13 +189,15 @@ export class FakeSdk {
   readonly cliCalls: Array<{ args: string[]; env: Record<string, string | undefined>; input?: string }> = [];
   /** путь к claude, как его находит Host */
   bin = "/opt/sdk/claude";
+  /** модели, которых движок не знает */
+  later: string[] = [];
 
   constructor(version = PINNED) {
     this.version = version;
   }
 
   query = (p: Params) => {
-    const q = new FakeQuery(p);
+    const q = new FakeQuery(p, this.later);
     this.queries.push(q);
     signal();
     return q as never;
