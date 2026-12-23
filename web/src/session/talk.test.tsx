@@ -1,7 +1,7 @@
 // Разговор на странице: история записями из службы истории, подписка с места последней записи, кадры ленты по местам.
 // Эталоны 26 и 28 дизайна «Gemini во флоте: один разговор, любые харнесы» — часть страницы. Флот — мок: история и машина в нём — разные запросы,
 // как на флоте; отставание истории от машины тест задаёт подменой ответа истории.
-import { type FeedEvent, isRecord, notice, sessionHistory, sessionOpen, sessionRewind, type TalkRecord } from "@sb/protocol";
+import { CallError, type FeedEvent, isRecord, notice, READ_MS, sessionHistory, sessionOpen, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -190,6 +190,23 @@ describe("лента страницы по местам записей", () => {
     unmount();
     window.dispatchEvent(new Event("online"));
     expect(wakes).toBe(3);
+  });
+
+  // чьё: коробка 23 дек. (w797) — после сна картина зелёная, а лента молчала дольше минуты без слов: просьба о подписке пропала
+  it("подписка осталась без ответа — слова на месте ленты и новая просьба сама; удалась — записи догнаны, слов нет", async () => {
+    await grow(20);
+    let lost = 2;
+    stub = (name, _input, go) => (name !== "session.watch" || !lost ? go() : --lost ? new Promise(() => {}) : Promise.reject(new CallError("offline", "Failed to fetch")));
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(lost).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(READ_MS));
+    expect(String((result.current.error as Error).message)).toContain("лента не ответила");
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(lost).toBe(0);
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+    expect(result.current.error).toBeNull();
   });
 
   // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями

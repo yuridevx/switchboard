@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, copiedFrom, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -97,6 +97,8 @@ let localSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
+/** Пауза перед новой просьбой о подписке, мс. */
+const AGAIN_MS = 1000;
 
 export function useTalk(callsign: string): Talk {
   const [events, setEvents] = useState<Event[]>([]);
@@ -132,6 +134,8 @@ export function useTalk(callsign: string): Talk {
     let owed: number | undefined;
     /** недостающее прошлое уже читается */
     let asking = false;
+    /** соединение зрителя стоит; подписка на ленту на нём не удалась — новых записей не будет, пока не удастся */
+    let up = false, deaf = false;
     /** сколько чтений истории и подписок впереди: идут по одному, кадры ленты ждут их конца */
     let busy = 0;
     let line: Promise<void> = Promise.resolve();
@@ -199,8 +203,15 @@ export function useTalk(callsign: string): Talk {
       // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
       if (!alive) return;
       const from = last;
-      const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
+      const r = await within(api.call(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) }), READ_MS, "лента не ответила").catch((e: unknown) => {
+        if (!alive) return;
+        // без подписки лента молчала бы при живой картине: об этом — слова на месте ленты. Ответа не было — запрос ушёл в мёртвое соединение
+        // браузера, просим снова, пока стоит соединение зрителя; оборвалось и оно — попросит его возвращение
+        (deaf = true), setError(e);
+        if (!(e instanceof Refusal) || NO_REPLY.has(e.word)) setTimeout(() => alive && up && deaf && void sync(() => watch()), AGAIN_MS);
+      });
       if (!r || !alive) return;
+      deaf = false;
       const here = owed === undefined || owed === from;
       if (r.gap && again && here) {
         const at = await read(from ?? 0);
@@ -230,7 +241,7 @@ export function useTalk(callsign: string): Talk {
       else if (at !== undefined && online) await sync(() => ((last = at), watch()));
       asking = false;
     };
-    missing.current = () => void reread();
+    missing.current = () => void (deaf ? sync(() => watch()) : reread());
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места: записи после него отдаст
      *  машина, а чего у неё нет — история. Пришла запись, а прошлое прочитано не всё — страница просит его снова. */
     const take = (f: Frame): void => {
@@ -270,7 +281,8 @@ export function useTalk(callsign: string): Talk {
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
       // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
       onState: (s) => {
-        if (s !== "open") return;
+        up = s === "open";
+        if (!up) return;
         const lacking = owed !== undefined;
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
       },
