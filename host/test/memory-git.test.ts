@@ -70,6 +70,8 @@ async function fleet(o: Parameters<typeof stand>[0] = {}, before: (h: Stand["ser
 const session = () => st!.kernel.sessions.get(CS)!;
 const copy = () => join(st!.home, "memory", "copies", session().rec.serial);
 /** Строки журнала модуля памяти о сессии: why — что он сделал. */
+/** Коммит, который сессии дан: до него копия дошла. */
+const givenTo = () => st!.stored("host-memory").sessions[CS]?.at;
 const told = (why: string) => st!.journal().filter((l) => l.msg === "memory" && l.why === why);
 const open = (spec: Record<string, unknown>, tags: string[] = ["ui"]) => st!.open("site", { project: "site", tags, ...spec }, PULT);
 const tell = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
@@ -210,7 +212,7 @@ describe("скилы памяти", () => {
     push(files);
     changed();
     await until(() => told("changed").length === 1, "правки ветки получены");
-    expect(told("changed")[0]).toMatchObject({ told: true });
+    expect(told("changed")[0]).toMatchObject({ callsign: CS });
     await tell("что нового?");
     await until(() => st!.agy(CS).prompts.length === 2, "второй ход у agy");
     const text = (st!.agy(CS).prompts[1]!.prompt[0] as unknown as { resource: { text: string } }).resource.text;
@@ -272,7 +274,7 @@ describe("после сжатия и когда ветка ушла вперёд
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1."), "site/memory/dump.md": record("dump", ["db"], "Дамп по ночам.") });
     changed();
     await until(() => told("changed").length === 1, "правки ветки получены");
-    expect(told("changed")[0]).toMatchObject({ callsign: CS, at: tip, told: true });
+    expect(told("changed")[0]).toMatchObject({ callsign: CS, at: tip });
     // свободную сессию вложение не будит: процессу ничего не ушло, хода нет
     expect(st!.proc(CS).inputs).toHaveLength(had);
     expect(s.state).toBe("idle");
@@ -288,8 +290,9 @@ describe("после сжатия и когда ветка ушла вперёд
     // изменилось только чужое по тегам: копия на новом коммите, сессии сказать нечего
     const next = push({ "site/memory/dump2.md": record("dump2", ["db"], "Ещё дамп.") });
     changed();
-    await until(() => told("changed").length === 2, "вторые правки получены");
-    expect(told("changed")[1]).toMatchObject({ at: next, told: false });
+    await until(() => givenTo() === next, "вторые правки получены");
+    // чьё: разбор журнала 23 дек. (pmx6r0757-w1096) — каждая шестая строка флота говорила, что сказать нечего
+    expect(told("changed")).toHaveLength(1);
     expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
   });
 
@@ -442,11 +445,11 @@ describe("после сжатия и когда ветка ушла вперёд
     changed();
     changed();
     changed();
-    await until(() => told("changed").at(-1)?.at === first, "копия на первом коммите");
+    await until(() => givenTo() === first, "копия на первом коммите");
     // следующий сигнал встаёт в очередь клона за всем, что в ней ждёт: его раздача — знак, что прежние прошли
     const tip = push({ "site/memory/stand2.md": record("stand2", ["ui"], "Стенд на машине s2.") });
     changed();
-    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    await until(() => givenTo() === tip, "копия на последнем коммите");
     // три сигнала подряд — одно получение, четвёртый — второе
     expect(merges() - had).toBe(2);
     expect(git.fetch).toHaveBeenCalledTimes(2);
@@ -467,7 +470,7 @@ describe("после сжатия и когда ветка ушла вперёд
     gate = undefined;
     changed();
     fail(new Error("службы не ответили"));
-    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    await until(() => givenTo() === tip, "копия на последнем коммите");
     expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([]);
   });
 
@@ -487,7 +490,7 @@ describe("после сжатия и когда ветка ушла вперёд
     vi.mocked(git.fetch).mockImplementation(fetch);
     expect(await book()).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "stand" })]) } });
     changed();
-    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    await until(() => givenTo() === tip, "копия на последнем коммите");
     expect(warned()).toEqual([[CS, "no_net", "правки ветки не получены — no_net: ветка не отвечает"]]);
   });
 
@@ -510,7 +513,7 @@ describe("после сжатия и когда ветка ушла вперёд
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
     await fleet({ home: old.home, holders: old.holders });
     await until(() => told("changed").length === 1, "правки ветки получены после подмены");
-    expect(told("changed")[0]).toMatchObject({ from: given, at: tip, told: true });
+    expect(told("changed")[0]).toMatchObject({ from: given, at: tip });
     const content = await said("что нового?");
     expect(content.map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
     expect(told("start")).toHaveLength(1);
@@ -544,7 +547,7 @@ describe("новый процесс прежнего разговора: пам�
     let tip = "";
     await restart(() => (tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") })));
     await until(() => told("changed").length === 1, "разница после запуска");
-    expect(told("changed")[0]).toMatchObject({ from: given, at: tip, told: true });
+    expect(told("changed")[0]).toMatchObject({ from: given, at: tip });
     expect(heads(await said("что нового?"))).toEqual([NEWS, undefined]);
     expect(told("start")).toHaveLength(1);
   });
@@ -792,7 +795,7 @@ describe("ключ, проект и копия", () => {
     writeFileSync(free, "");
     changed();
     await until(() => told("changed").length > 0, "разница пришла");
-    expect(told("changed")[0]).toMatchObject({ from: given.at, at: tip, told: true });
+    expect(told("changed")[0]).toMatchObject({ from: given.at, at: tip });
   });
 
   // чьё: чтение совета 23 дек. 2026 (pmx6r0757-w952) — у ожидания в очереди клона свой предел
@@ -810,7 +813,7 @@ describe("ключ, проект и копия", () => {
     await until(() => st!.journal().some((l) => l.msg === "memory" && l.level === "warn"), "отказ в журнале");
     expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn")).toMatchObject([{ word: "timeout", why: expect.stringContaining(`служба не дала вход в ${REPO} в предел`) }]);
     changed();
-    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    await until(() => givenTo() === tip, "копия на последнем коммите");
   });
 
   // чьё: замер 23 дек. 2026 — при 40 открытиях разом чтение своих копий по одной занимало до 9 с из 12 с предела вклада
@@ -868,7 +871,7 @@ describe("ключ, проект и копия", () => {
     const next = async () => {
       const tip = push({ "site/memory/stand.md": record("stand", ["ui"], `Стенд, правка ${++n}.`) });
       changed();
-      await until(() => told("changed").at(-1)?.at === tip, `правка ${n} в копии`);
+      await until(() => givenTo() === tip, `правка ${n} в копии`);
     };
     await next();
     await next();

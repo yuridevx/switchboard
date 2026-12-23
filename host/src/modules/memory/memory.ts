@@ -376,7 +376,8 @@ export function make(o: { /** адрес репозитория для git; те
       const { was, now, gone } = await compared(c, g, to), mine = gone.filter((x) => x.author === s.callsign);
       const text = memoryChanged({ was: was.records, now: now.records, skills: { was: was.skills, now: now.skills }, ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}), replaced: { at: g.at, files: mine } });
       if (text) put(s, text);
-      host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text, ...(mine.length ? { replaced: mine.map((x) => x.path) } : {}) });
+      // сказать нечего — строки нет: копий у репозитория десятки, и на каждую правку молчит большинство
+      if (text) host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, ...(mine.length ? { replaced: mine.map((x) => x.path) } : {}) });
     }
     if (given !== g.at) s.store<Given>().update((cur) => cur && { ...cur, at: given });
   }

@@ -72,6 +72,8 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
 async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE) {
   const { s } = await st.open(name, { project: "site", tags: ["ui"], ...spec }, PULT);
   const cs = s.callsign, dir = join(st.home, "memory", "copies", st.kernel.sessions.get(cs)!.rec.serial);
+  /** коммит, который сессии дан: до него копия дошла */
+  const at = () => st.stored("host-memory").sessions[cs]?.at;
   const told = (why: string, more: Record<string, unknown> = {}) => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === why && Object.entries(more).every(([k, v]) => (l as Record<string, unknown>)[k] === v));
   let n = 0;
   /** Сессия правит файл копии своим инструментом: вызов и его результат — записями разговора, как их даёт харнес. */
@@ -100,7 +102,7 @@ async function open(st: Stand, name: string, spec: Record<string, unknown> = CLA
   };
   /** Сообщения флота, пришедшие процессу сессии: ответы модуля памяти автору. */
   const letters = () => st.proc(cs).inputs.map((i) => (typeof i.message.content === "string" ? i.message.content : (i.message.content as Array<{ text: string }>).map((c) => c.text).join("\n"))).filter((t) => t.includes(`<fleet from="@${st.kernel.machine}" kind="message">`));
-  return { s, cs, dir, told, edit, turn, end, letters };
+  return { s, cs, dir, told, at, edit, turn, end, letters };
 }
 type Seat = Awaited<ReturnType<typeof open>>;
 /** Запись сессии дошла до исхода: строка журнала модуля с этим состоянием. */
@@ -122,8 +124,8 @@ describe("запись сессии уходит в ветку и приходи
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
     expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
     // B на другой машине получает ветку по кадру службы: запись — разницей по её тегу
-    await until(() => b.told("changed", { at: tip() }).length === 1, "B получила правки");
-    expect(b.told("changed")[0]).toMatchObject({ from: was, told: true });
+    await until(() => b.at() === tip(), "B получила правки");
+    expect(b.told("changed")[0]).toMatchObject({ from: was });
     expect(existsSync(join(b.dir, "site", "memory", "stand.md"))).toBe(true);
     const had = harness === GEMINI ? 0 : desk.proc(b.cs).inputs.length;
     expect((await desk.request("message", { to: b.cs, text: "что нового?" }, PULT)).ok).toBe(true);
@@ -217,7 +219,7 @@ describe("автор узнаёт, что его строку заменили",
     a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
     await written(a, "sent");
     await a.end();
-    await until(() => b.told("changed", { at: tip() }).length === 1, "правка у второй");
+    await until(() => b.at() === tip(), "правка у второй");
     return { st, a, b, mine: tip() };
   };
 
@@ -226,7 +228,7 @@ describe("автор узнаёт, что его строку заменили",
     await b.turn("поправь порт");
     b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
     await written(b, "sent");
-    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    await until(() => a.at() === tip(), "замена у автора");
     await st.settle(a.cs);
     expect([st.proc(a.cs).inputs.length, a.s.state, a.letters().length]).toEqual([had, "idle", 0]);
     expect(await next(st, a)).toEqual([`- Твои строки заменены (файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443». Прежний текст целиком: git show ${mine.slice(0, 8)}:site/memory/ports.md`]);
@@ -250,7 +252,7 @@ describe("автор узнаёт, что его строку заменили",
     await written(b, "conflict");
     b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
     await written(b, "sent");
-    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    await until(() => a.at() === tip(), "замена у автора");
     expect(await next(st, a)).toEqual([expect.stringContaining(`(файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443».`)]);
     expect(await next(st, b)).toEqual([]);
   });
@@ -260,7 +262,7 @@ describe("автор узнаёт, что его строку заменили",
     await b.turn("поправь запись");
     b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443").replace("## Прод", "## Боевой флот"));
     await written(b, "sent");
-    await until(() => a.told("changed", { at: tip() }).length === 1, "правка у автора");
+    await until(() => a.at() === tip(), "правка у автора");
     expect(await next(st, a)).toEqual([]);
   });
 });
@@ -506,7 +508,7 @@ describe("гонка правок и остановка", () => {
     b.edit(FILE, PORTS.replace("порт 443", "порт 8443"));
     await written(b, "sent");
     const theirs = tip();
-    await until(() => a.told("changed", { at: theirs }).length === 1, "правка в копии a");
+    await until(() => a.at() === theirs, "правка в копии a");
     await a.turn("допиши тест");
     a.edit(FILE, `${old}\n## Тест\nпорт 1\n`);
     await written(a, "sent");
@@ -514,7 +516,7 @@ describe("гонка правок и остановка", () => {
     expect(a.letters()[0]).toContain(`- отмена · ${FILE}: запись целиком отменила свежую правку: ${b.cs} (${theirs.slice(0, 8)}).`);
     a.edit(FILE, `${PORTS.replace("порт 443", "порт 8443")}\n## Тест\nпорт 1\n`);
     await written(a, "sent", 2);
-    await until(() => b.told("changed").length === 2, "b получила обе");
+    await until(() => b.at() === tip(), "b получила обе");
     b.edit(FILE, readFileSync(join(b.dir, FILE), "utf8").replace("порт 8443", "порт 9443"));
     await written(b, "sent", 2);
     await desk.settle(b.cs);
@@ -580,17 +582,16 @@ describe("гонка правок и остановка", () => {
     expect(apart()[0]).toContain(`спорит с чужой — ${FILE}. Поправь файл в копии ${a.dir}`);
     for (const n of [2, 3]) {
       theirs({ "site/memory/base.md": record("base", ["ui"], `База на машине db${n}.`) });
-      await until(() => b.told("changed", { at: tip() }).length === 1, `правка ${n} у соседки`);
+      await until(() => b.at() === tip(), `правка ${n} у соседки`);
     }
     await st.settle(a.cs);
     // берёт ли копия, пока спор идёт, чужие правки других файлов — не закреплено
     expect(apart()).toHaveLength(1);
-    const got = a.told("changed").length;
     // автор вернул файлу текст ветки: правки снова доходят
     sh(a.dir, ["checkout", "origin/main", "--", FILE]);
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
     await written(a, "sent");
-    await until(() => a.told("changed").length > got, "чужие правки дошли");
+    await until(() => a.at() === tip(), "чужие правки дошли");
     await refuse(NEXT(9200), 2);
     theirs({ [FILE]: NEXT(9300) });
     await until(() => apart().length === 2, "новый спор назван");
