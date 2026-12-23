@@ -85,7 +85,7 @@ describe("движок agy", () => {
     // самые объёмные сверх этого молча выбрасывает
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-budget", value: "60000" }, { name: "x-sb-answer-budget", value: "48000" }],
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-budget", value: "60000" }, { name: "x-sb-answer-budget", value: "10000" }],
     });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     // чьё: факт — журнал изменений agy 1.5.26 и коробка 15 дек. 2026 на 1.5.31: без списка серверов agy грузит их инструменты лениво, и модель
