@@ -31,6 +31,13 @@ describe("карта", () => {
     const once = ["fight", "move", "farm", "rest"].flatMap((id) => marks(document.querySelector(`[data-line="${id}"]`)!));
     expect(new Set(once).size).toBe(once.length);
   });
+  it("счёт пользования не ответил — столбиков нет, области и работа на месте", async () => {
+    served((def, r) => { if (def === "use.get") throw new CallError("unknown_request", "use.get здесь не обслуживается"); return r; });
+    open("/workshop/arena");
+    const fight = await row("fight");
+    await still();
+    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
+  });
   it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
     const { unmount } = open("/workshop/arena");
     await row("fight");
@@ -89,7 +96,7 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("fight");
     await still();
-    expect(all(".ft").filter((x) => !x.classList.contains("un"))).toEqual([]);
+    expect(all(".ft")).toEqual([]);
     expect(screen.queryByRole("button", { name: "чем пользуются" })).toBeNull();
   });
   it("память не ответила — причина и «Повторить» на месте областей, числа и разделы целы", async () => {
