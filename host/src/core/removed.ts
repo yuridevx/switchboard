@@ -52,15 +52,11 @@ export class Removed {
     const { serial, sessionId, talk, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
     if (going) return going;
     const work = (async () => {
-      const m = this.k.sole("kept");
+      const m = this.k.sole("put");
       if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
-      let memory;
-      try {
-        memory = this.k.engine({ key }).memory.files(sessionId, true);
-      } catch (e) {
-        throw new Refusal("memory_broken", say(e));
-      }
-      await within(m.kept!({ serial, ...memory, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
+      // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
+      const put = this.k.image(m.name, r, { files: [], kids: true, removed: true }, async (i) => void (i.memory.length && (await m.put!(i))));
+      await within(put, KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
         this.k.disk.removed(serial).set(undefined);
         this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());

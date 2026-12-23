@@ -1,7 +1,7 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
 import { CALL_REPLY, Refusal, type EngineRecord, type Live, type Mode, type SdkMethod, type SessionState } from "@sb/protocol";
-import type { MemoryFile, ModulePoints, PermissionResult, Placed } from "../contract.ts";
+import type { ModulePoints, PermissionResult, Placed } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
 
@@ -84,6 +84,10 @@ export class Unable extends Error {}
  *  gone — сколько ходов уйдёт; kept — сообщение, которым кончится память (нет — уходит всё: разговор начинается заново);
  *  text — текст сообщения, к которому откатывают. Сообщения нет — отказ not_found; это ответ инструмента — bad_input. */
 export type Cut = { gone: number; kept?: string; text?: string };
+
+/** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое; copy — файл
+ *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
+export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
 
 /** Возврат файлов к сообщению: что изменится (изменилось) либо no — почему файлы не вернуть. */
 export type Restored = { files: string[]; plus: number; minus: number } | { no: string };
