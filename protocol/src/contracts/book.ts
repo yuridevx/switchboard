@@ -40,5 +40,13 @@ export const bookGet = request("book.get", {
   tool: "Книга метрик проекта: числа с хозяевами (owner — роль), целями и снимками. value и at — последний снимок: значение и когда снято (мс); out: true — вне цели; silent — мера после снимка не ответила или сказала «рано» (at, why): значение рядом — прежнее, не свежее. ticket — открытый тикет о числе, holder — кто его держит: пока он взят, число ведёт взявший. now — время ответа. Меру снимают службы по расписанию every; числа и подключения к базам задаёт workshop.json (workshop_apply): connections — kind clickhouse, url, user, key — имя ключа флота вида clickhouse с паролем; numbers — title, owner, goal («≥ 60 %»), every, board — доска тикета об уходе от цели, main: true — главное число проекта (одно, в ответе первым), мера — from и query (подключение и путь файла запроса от папки определения), measure — готовая мера по истории флота (from ей не нужен): urgent-free {board} — свободные срочные на доске, take-time {board, hours} — медиана минут «свободен → взят», waiting {board} — открытые тикеты доски, которые чего-то ждут, idle-sessions {hours, human} — сессии вне ролей, что стоят дольше срока без дел и фона: human: \"no\" — без человека, \"yes\" — с ним, fact-done {hours} — % «сделано» фактом машины, dup-caught {hours} — % дублей, пойманных при постинге, empty-wakes {hours} — % побудок без действия, fix-held {hours} — % правок, что держат (проверка «да» против кругов), fix-kept {hours} и fix-failed {hours} — сколько правок держит и сколько нет, self-closed {hours} — % тикетов чисел, закрытых сами, given {hours} — отдано на доску; либо check {at, run, for, cwd} — команда на машине. params — параметры запроса ({имя:Тип} в тексте; fleet и project книга даёт сама). Число в wake.numbers роли — её условие побудки: ушло от цели — роль будят. У подключения at — когда последний раз ответило мере, silent — последняя мера по нему не ответила. Тикет со ссылкой number:имя книга закрывает «сделано», когда число в цели. project — номер проекта (сессии не нужен).",
   example: {},
   input: z.object({ project: z.string().optional() }),
-  output: z.object({ now: z.number(), numbers: z.array(BookNumber), connections: z.array(BookConnection) }),
+  /** prod — всё, что слито раньше этого часа, уже в проде: час снимка минус значение числа с отметкой prod */
+  output: z.object({ now: z.number(), numbers: z.array(BookNumber), connections: z.array(BookConnection), prod: z.number().optional() }),
+});
+
+/** Как менялись числа: до 60 точек на число за четыре дня — одним запросом к истории флота. Отдельно от книги: её читают и сессии, и Host. */
+export const bookHistory = request("book.history", {
+  owner: "book", target: "service", reads: true,
+  input: z.object({ project: z.string() }),
+  output: z.object({ points: z.record(z.string(), z.array(z.tuple([z.number(), z.number()]))) }),
 });
