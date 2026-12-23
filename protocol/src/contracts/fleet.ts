@@ -141,7 +141,7 @@ export const lost = (m: Pick<MachineRow, "online" | "kind"> | undefined): boolea
 /** Короткая строка сессии в ответе fleet.list: то, что нужно модели, чтобы найти сессию и написать ей. Полная строка — с full: true. */
 export const SessionBrief = z.object({
   callsign: z.string(), state: z.string(), title: z.string().optional(), cwd: z.string(), key: z.string().optional(), model: z.string().optional(),
-  /** под кем стоит — позывной верхней; нет — в корне проекта */
+  /** под кем стоит — позывной верхней; нет — на верхнем уровне проекта */
   under: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
   /** корневая сессия своего проекта */
   root: z.literal(true).optional(),

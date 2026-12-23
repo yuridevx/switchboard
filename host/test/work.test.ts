@@ -106,7 +106,7 @@ describe("сессия убирает себя", () => {
     const { proc } = await st.open("design", spec);
     await st.open("near", spec, "design@laptop");
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
-    const kid = (callsign: string) => `сессия ${callsign} — убери (session_remove) или поставь в корень (session_update, place: {under: null})`;
+    const kid = (callsign: string) => `сессия ${callsign} — убери (session_remove) или поставь на верхний уровень (session_update, place: {under: null})`;
     away(st, "far@server", "near@laptop");
     expect((await remove()).deny).toBe(`Сессия не убрана — за тобой: ${kid("near@laptop")}; ${kid("far@server")}. Сдай названное и вызови session_remove ещё раз.`);
     // своя дочь убрана, а в картине флота её строка ещё стоит: держит только дальняя
@@ -127,7 +127,7 @@ describe("сессия убирает себя", () => {
       ],
     });
     expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE })).deny).toBe(
-      "Сессия не убрана — за тобой: сессия kid@server — убери (session_remove) или поставь в корень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.",
+      "Сессия не убрана — за тобой: сессия kid@server — убери (session_remove) или поставь на верхний уровень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.",
     );
   });
 
@@ -146,7 +146,7 @@ describe("сессия убирает себя", () => {
     await leave();
     // до конца хода у сессии появилась дочерняя
     await st.open("probe", { project: "site" }, "design@laptop");
-    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("Сессия не убрана — за тобой: сессия probe@laptop — убери (session_remove) или поставь в корень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.");
+    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("Сессия не убрана — за тобой: сессия probe@laptop — убери (session_remove) или поставь на верхний уровень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.");
     expect([leaving(), st.kernel.sessions.has("design@laptop")]).toEqual([undefined, true]);
     // дочерняя убрана, но до конца хода ей написал человек: отметка стоит — сама она не уходит
     await st.request("session.remove", { to: "probe@laptop" });
