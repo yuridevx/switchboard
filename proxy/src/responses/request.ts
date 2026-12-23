@@ -37,40 +37,17 @@ function textOf(content: unknown): string {
 
 const dataUrl = (mediaType: string, data: string) => `data:${mediaType};base64,${data}`;
 
-function imagePart(block: Json): Json {
-  const s = block.source ?? {};
-  if (s.type === "base64") return { type: "input_image", image_url: dataUrl(s.media_type, s.data) };
-  if (s.type === "url") return { type: "input_image", image_url: s.url };
-  return { type: "input_text", text: `[image omitted: unsupported source type ${s.type}]` };
-}
-
-function documentParts(block: Json): Json[] {
-  const s = block.source ?? {};
-  const title = block.title ? `Document: ${block.title}\n` : "";
-  if (s.type === "base64" && s.media_type === "application/pdf") return [{ type: "input_file", filename: `${block.title ?? "document"}.pdf`, file_data: dataUrl(s.media_type, s.data) }];
-  if (s.type === "base64") return [{ type: "input_text", text: title + Buffer.from(s.data, "base64").toString("utf8") }];
-  if (s.type === "text") return [{ type: "input_text", text: title + s.data }];
-  if (s.type === "content") return ((s.content ?? []) as Json[]).map((c) => (c.type === "image" ? imagePart(c) : { type: "input_text", text: title + (c.text ?? "") }));
-  if (s.type === "url") return [{ type: "input_text", text: `${title}[document at ${s.url}]` }];
-  return [{ type: "input_text", text: `${title}[document omitted: unsupported source type ${s.type}]` }];
-}
+/** Картинку и документ Claude Code шлёт содержимым: картинки — base64, документы — PDF. */
+const imagePart = ({ source: s }: Json): Json => ({ type: "input_image", image_url: dataUrl(s.media_type, s.data) });
+const pdfPart = ({ source: s, title }: Json): Json => ({ type: "input_file", filename: `${title ?? "document"}.pdf`, file_data: dataUrl(s.media_type, s.data) });
 
 /** Чего Responses не выражает — остаётся текстом, а не пропадает молча. */
 const fallbackText = (block: Json): Json => ({ type: "input_text", text: `[${block.type}] ${JSON.stringify(block)}` });
 
 function userPart(block: Json): Json[] {
-  switch (block.type) {
-    case "text":
-      return block.text ? [{ type: "input_text", text: block.text }] : [];
-    case "image":
-      return [imagePart(block)];
-    case "document":
-      return documentParts(block);
-    case "search_result":
-      return [{ type: "input_text", text: `Search result: ${block.title ?? ""} (${block.source ?? ""})\n${textOf(block.content)}` }];
-    default:
-      return [fallbackText(block)];
-  }
+  if (block.type === "text") return block.text ? [{ type: "input_text", text: block.text }] : [];
+  if (block.source?.type !== "base64") return [fallbackText(block)];
+  return [block.type === "image" ? imagePart(block) : pdfPart(block)];
 }
 
 /** Ответ инструмента: строкой, если весь текст, иначе списком input_text и input_image. */
