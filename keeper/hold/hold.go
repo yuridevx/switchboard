@@ -390,7 +390,8 @@ func runLock(dir string, r wire.WireProcRecord) (func(), error) {
 			l.Close()
 			err = errLocked
 		}
-		if !errors.Is(err, errLocked) || time.Now().After(end) {
+		// любой отказ, а не только «занят»: пока прежний хозяин убирает файл, Windows открыть его не даёт вовсе
+		if time.Now().After(end) {
 			return nil, err
 		}
 	}
