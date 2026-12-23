@@ -51,8 +51,9 @@ export class FakeCodex extends FakeHeld {
   refuseInterrupt = false;
   /** на turn/steer — ошибка: ход успел кончиться */
   noSteer = false;
-  /** ход взят, а ни ответа на turn/start, ни turn/started ещё нет */
+  /** ход взят, а ни ответа на turn/start, ни turn/started ещё нет; startId — номер этого запроса */
   silentStart = false;
+  startId: number | string = "";
   /** память сжимается перед ходом: ход начат, а сообщение человека в него ещё не легло */
   precompact = false;
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
@@ -227,6 +228,7 @@ export class FakeCodex extends FakeHeld {
       // память треда — с первого хода
       const turn = this.turn;
       this.edit(this.sid, (t) => t.push({ id: turn, status: "inProgress", items: this.precompact ? [] : [this.user(p)] }));
+      this.startId = m.id;
       if (this.silentStart) return;
       this.reply(m.id, { turn: { id: this.turn, status: "inProgress", items: [], error: null } });
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
@@ -268,6 +270,11 @@ export class FakeCodex extends FakeHeld {
     this.reply(id, { data: all.slice(from, to), nextCursor: to < all.length ? String(to) : null, backwardsCursor: null });
   }
 
+  /** Отказ на запрос хода, на который процесс молчал. */
+  refuseStart(why: string): void {
+    this.turn = undefined;
+    this.fail(this.startId, -32000, why);
+  }
   private fail(id: number | string, code: number, message: string): void {
     this.write({ id, error: { code, message } });
   }
