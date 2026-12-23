@@ -7,9 +7,9 @@ import { useLocal } from "../../lib/local.ts";
 import { Markdown } from "../../session/index.ts";
 
 /** Текст службы — строками: перенос строки в нём значим. Markdown склеил бы соседние строки в абзац, поэтому вне блоков кода
- *  каждая строка кончается жёстким переносом. */
+ *  каждая строка кончается жёстким переносом. Шапка записи отрисованной не стоит: ключи и пути кода человеку не текст, а целиком она — в исходнике. */
 export function forShow(md: string): string {
-  return md.split(/(^```[\s\S]*?^```[^\n]*$)/m).map((piece, i) => (i % 2 ? piece : piece
+  return md.replace(/^---\n[\s\S]*?\n---\n+/, "").split(/(^```[\s\S]*?^```[^\n]*$)/m).map((piece, i) => (i % 2 ? piece : piece
     .replace(/([^\n])\n(?=[^\n])/g, "$1  \n"))).join("");
 }
 

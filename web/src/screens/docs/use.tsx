@@ -21,7 +21,8 @@ const Phone = () => <IconDeviceMobile size={13} stroke={1.7} role="img" aria-lab
 
 /** Строка в записи фичи: кто, сколько раз и в скольких днях, где споткнулись. Счёта ещё нет — нет и строки. */
 export function UseLine({ id }: { id: string }) {
-  const { data } = useCall(useGet, {}), all = useAll(), r = data?.rows.find((x) => x.page === id);
+  // без счёта строки просто нет: полосе отказов о нём говорить на каждой записи незачем
+  const { data } = useCall(useGet, {}, { quiet: true }), all = useAll(), r = data?.rows.find((x) => x.page === id);
   if (!data?.of || !r) return null;
   return (
     <div className="tuse" data-use-line={id}>

@@ -46,7 +46,7 @@
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-hot { outline: 2px solid var(--sb-fg) !important; outline-offset: 2px; }
-#sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 system-ui, sans-serif; color: var(--sb-fg); }
+#sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 Onest, system-ui, sans-serif; color: var(--sb-fg); }
 #sb-kit button { font: inherit; cursor: pointer; }
 .sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-pin.sb-sent { background: var(--sb-muted); color: var(--sb-bg); }
