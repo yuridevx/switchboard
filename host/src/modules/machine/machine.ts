@@ -215,7 +215,8 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (stopped) break;
         if (talks.last || b.parts.length) {
           const full = b.parts.filter((p) => p.lines.length), long = b.parts.filter((p) => !p.lines.length);
-          for (const lines of talks.days.values()) await attach(lines);
+          // у строк файлов вложения бывают тоже: хвост разговоров прежней сборки, talk-*.jsonl, уходит журналом
+          for (const lines of [...talks.days.values(), ...full.map((p) => p.lines)]) await attach(lines);
           const files = [...[...talks.days].map(([day, lines]) => ({ file: `talk-${day}.jsonl`, pos: 0, lines })), ...full.map(({ file, pos, lines }) => ({ file, pos, lines }))];
           if (files.length) await asked(within(host.call(logWrite, { files }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
           for (const p of long) host.log.error("log_ship", { word: "line_too_long", why: `${p.file}: строка с места ${p.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });

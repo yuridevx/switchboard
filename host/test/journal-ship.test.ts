@@ -1,9 +1,11 @@
 // Эталоны отправки журнала машины в историю флота (ClickHouse): пачками с места остановки, место сдвигается только после ответа службы.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse», «observability first».
 import { appendFileSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
+import { TALK_BLOBS, TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
@@ -189,6 +191,23 @@ describe("журнал машины → история флота", () => {
     expect(ofFile()).toEqual([after]);
     expect(st.journal().filter((l) => l.msg === "log_ship")).toMatchObject([{ level: "error", word: "line_too_long" }]);
     expect(st.talk()).toEqual([long]);
+  });
+
+  // чьё: слово code-chief, 23 дек. 2026 — «ни одна запись, не дошедшая до истории, не должна пропасть»: прежняя сборка вела разговоры файлами дня
+  it("хвост разговоров прежней сборки уходит вместе с вложением записи, и вложение с диска убрано", async () => {
+    const st = await start(), ch = history(), journal = join(st.home, "journal");
+    const stored: string[] = [], store = createServer((q, r) => void q.resume().on("end", () => (stored.push(q.url!), r.end("{}"))));
+    await new Promise<void>((done) => store.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(store.address() as AddressInfo).port}/`;
+    st.services.handlers["log.write"] = ch.take;
+    st.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).map((x) => [x.hash, url + x.hash])) });
+    const pic = st.kernel.talk.blob(Buffer.from("картинка")), blob = join(journal, TALK_BLOBS, pic.hash);
+    const old = { talk: "t1", seq: 7, at: Date.UTC(2026, 11, 23), session: "site@laptop", kind: "tool", id: "x", text: "", pics: [{ name: "image.png", ...pic }], src: { start: 1, seq: 4, i: 0 } };
+    appendFileSync(join(journal, "talk-2026-12-23.jsonl"), `${JSON.stringify(old)}\n`);
+    await tickShip(st, SHIP_MS);
+    await until(() => ch.rows.has("talk-2026-12-23.jsonl|t1|7"), "запись прежней сборки в истории");
+    store.close();
+    expect([stored, existsSync(blob)]).toEqual([[`/${pic.hash}`], false]);
   });
 
   // чьё: тикет hosta-machine-1 — «конец хода — досылка сразу» шлёт разговор, а не журнал, накопленный перед ним

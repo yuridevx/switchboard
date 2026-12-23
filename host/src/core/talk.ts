@@ -2,7 +2,7 @@
 // после своего дня. Запись, место сессии в разговоре и курсор вывода ложатся одной операцией базы: кусок вывода либо записан целиком, либо придёт снова. Кусок, который держит курсор на месте
 // (вопрос ещё открыт), придёт и записанным: его записи узнаются по источнику.
 import { createHash } from "node:crypto";
-import { mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, TALK_BLOBS, type TalkRecord } from "@sb/protocol";
 import type { CoreRecord, Disk } from "./store.ts";
@@ -17,6 +17,11 @@ const TABLE = `
   create table if not exists record (n integer primary key autoincrement, talk text not null, seq integer not null, day text not null, msg text, src text, value text not null, lost integer, unique (talk, seq));
   create index if not exists record_msg on record (talk, msg) where msg is not null;
   create index if not exists record_src on record (src) where src is not null`;
+/** Указатели на файлы дня прежней сборки. Читаются только ради куска, который она уже записала, а держатель пришлёт снова: у идущего процесса это весь
+ *  вывод с начала незакрытого вопроса или субагента. Снять со следующим выпуском, вместе с читателем в from. */
+const WAS = `
+  create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
+  create index if not exists talk_src on talk (src) where src is not null`;
 type Row = { value: string };
 const parsed = (r: unknown) => (r ? (JSON.parse((r as Row).value) as TalkRecord) : undefined);
 
@@ -24,6 +29,7 @@ export class TalkLog {
   private readonly dir: string;
   private readonly disk: Disk;
   private readonly q;
+  private readonly was;
   private readonly place;
 
   constructor(dir: string, disk: Disk) {
@@ -31,6 +37,7 @@ export class TalkLog {
     this.disk = disk;
     mkdirSync(dir, { recursive: true });
     this.place = disk.section<number>(SENT);
+    this.was = disk.table(WAS, { src: "select file, pos, len from talk where src = ? and talk = ?" });
     this.q = disk.table(TABLE, {
       put: "insert into record (talk, seq, day, msg, src, value) values (?, ?, ?, ?, ?, ?)",
       after: "select value from record where talk = ? and seq > ? order by seq",
@@ -100,7 +107,18 @@ export class TalkLog {
 
   /** Запись разговора с этим источником: кусок вывода её уже дал. */
   from(talk: string, src: string): TalkRecord | undefined {
-    return parsed(this.q.src.get(src, talk));
+    const own = parsed(this.q.src.get(src, talk));
+    if (own) return own;
+    const p = this.was.src.get(src, talk) as { file: string; pos: number; len: number } | undefined, file = p && join(this.dir, p.file);
+    if (!file || !existsSync(file)) return undefined;
+    // файл дня бывает в сотни мегабайт: из него берётся одна строка
+    const fd = openSync(file, "r"), line = Buffer.alloc(p.len);
+    try {
+      readSync(fd, line, 0, p.len, p.pos);
+    } finally {
+      closeSync(fd);
+    }
+    return parsed({ value: line.toString("utf8") });
   }
 
   /** Последняя запись разговора на машине: место и ушла ли она в историю; записей нет — место 0. */
