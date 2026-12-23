@@ -183,6 +183,28 @@ describe("процесс умер посреди хода", () => {
       expect(texts(next.proc(CS))[0]).toMatch(/посреди хода[^]*Продолжи с места/);
     });
 
+    // чьё: приёмка code-triage 23 дек. — сжатие по просьбе у свободной сессии сходило за оборванный ход
+    it.each([["compact", "свободной"], ["clear", "свободной"], ["compact", "идущей"]] as const)("приказ харнесу (%s) у %s сессии, процесс умер за ним: хода не было — новому говорить не о чем", async (order, when) => {
+      const st = await working(), s = st.kernel.sessions.get(CS)!, proc = st.proc(CS);
+      const over = async () => (proc.play("tool", (m) => m.type === "result", {}), until(() => !s.rec.turn, "ход кончен"));
+      if (when === "свободной") {
+        await over();
+        proc.send({ ...running, state: "idle" });
+        await until(() => s.state === "idle", "свободна");
+      }
+      const n = proc.inputs.length;
+      // очистку просят откатом без места
+      const asked = order === "clear" ? st.request("session.rewind", { to: CS }, PULT) : st.request("session.call", { to: CS, method: order, args: [] }, PULT);
+      expect(await asked).toMatchObject({ ok: true });
+      await until(() => proc.inputs.length > n, "приказ у процесса");
+      if (when === "идущей") await over();
+      proc.send(running);
+      await until(() => s.state === "busy", "занята приказом");
+      const next = await killed(st);
+      await st.settle(CS);
+      expect([next.inputs.map((i) => String(i.message.content)).filter((t) => t.includes("прежний процесс")), s.rec.broken, s.rec.ordered]).toEqual([[], undefined, undefined]);
+    });
+
     it("ход кончен, агент ещё работает — сессия занята, но хода нет: новому говорят о работе, а не о ходе", async () => {
       const st = await working(), s = st.kernel.sessions.get(CS)!, proc = st.proc(CS);
       proc.send({ type: "system", subtype: "task_started", task_id: "a-1", description: "агент", task_type: "local_agent" });

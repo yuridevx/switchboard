@@ -968,7 +968,7 @@ export class Session {
     const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.rec.stopped && this.rec.remove === undefined;
     if (down && this.moving) this.regain();
     else if (down && !waits) this.lose(this.messages(), state === "failed" ? "сессия остановилась со сбоем" : "сессию остановили");
-    if (!isBusy(state)) this.rec.service = undefined;
+    if (!isBusy(state)) this.rec.service = this.rec.ordered = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     // подключение к пережившему процессу ход не обрывает
@@ -1052,6 +1052,7 @@ export class Session {
   }
 
   private forEngine(id: string, w: Waiting): Input {
+    if (w.opts?.order) (this.rec.ordered = true), this.save();
     // кто прервал ход, решается в миг отдачи: пока сообщение ждало, его мог остановить и человек
     return { ...w.opts, id, content: w.cut && w.cut.turn !== this.stopped ? w.cut.content : w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
   }

@@ -6,11 +6,11 @@ import type { SessionState } from "@sb/protocol";
  *  хода, — второй сбой подряд. */
 export type Broken = { why: string; turn?: true; works?: number; human?: "stopped" | "asked"; lost?: Array<{ from?: string; text: string }>; moved?: true; told?: true };
 
-type Rec = { turn?: { stopped?: true }; service?: true; state?: SessionState; tasks?: string[] };
+type Rec = { turn?: { stopped?: true }; service?: true; ordered?: true; state?: SessionState; tasks?: string[] };
 /** Оборванное — по записи сессии, какой она была в этот миг; works — счёт работ, когда запись его уже не несёт. Ход назван в записи с первым ответом
- *  модели; занята, а работ нет — он идёт и до ответа: с живой работой сессия занята и между ходами. */
-export function cutOf({ turn, service, state, tasks }: Rec, why: string, works = tasks?.length ?? 0): Broken {
-  const going = !!turn || (state === "busy" && !works), human = turn?.stopped ? "stopped" : state === "waiting" ? "asked" : undefined;
+ *  модели; занята, а работ и приказа нет — он идёт и до ответа: с живой работой и за приказом сессия занята и между ходами. */
+export function cutOf({ turn, service, ordered, state, tasks }: Rec, why: string, works = tasks?.length ?? 0): Broken {
+  const going = !!turn || (state === "busy" && !works && !ordered), human = turn?.stopped ? "stopped" : state === "waiting" ? "asked" : undefined;
   return { why, ...(going && !service ? { turn: true, ...(human ? { human } : {}) } : {}), ...(works ? { works } : {}) };
 }
 
