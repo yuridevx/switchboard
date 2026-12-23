@@ -1,6 +1,6 @@
 // Карта проекта: на какую область и какие фичи ложится тикет. Сам он об этом не говорит: в тексте названы файлы кода и записи (refs), файл держит
-// фича (code в шапке её записи), фича стоит в области. Правило одно, и считает его только страница: службе карта не нужна.
-import type { Ref } from "@sb/protocol";
+// фича (code в шапке её записи, правило — holds договора), фича стоит в области. Правило одно, и считает его только страница: службе карта не нужна.
+import { holds, type Ref } from "@sb/protocol";
 
 /** Фича для карты: запись под корнем карты и пути кода, которые она держит: файл, папка или шаблон со звёздочкой. */
 export type Held = { id: string; place: string; code: string[] };
@@ -14,24 +14,17 @@ export const areaOf = (place: string, root: string): string | undefined => {
 };
 const nameIn = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => void (m.get(k)?.push(v) ?? m.set(k, [v]));
-/** Шаблон пути: * — внутри папки, ** — на любую глубину. */
-const pattern = (glob: string) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*|\*/g, (x) => (x === "**" ? ".*" : "[^/]*"))}$`);
-
 /** Кто держит имя из тикета. Путь — фичи этого файла; имя без пути — когда так зовут один файл из названных фичами; запись — сама фича, а о дизайне —
  *  фичи, которые на него ссылаются. */
 function holders(feats: Held[], links: Pick<Ref, "from" | "to">[]): (ref: string) => Held[] {
-  const byId = new Map(feats.map((f) => [f.id, f])), byPath = new Map<string, Held[]>(), byName = new Map<string, Set<string>>(), wide: Array<[test: (path: string) => boolean, f: Held]> = [], citing = new Map<string, Held[]>();
-  for (const f of feats) for (const c of f.code) {
-    if (c.includes("*")) { const re = pattern(c); wide.push([(p) => re.test(p), f]); }
-    else if (c.endsWith("/") || !nameIn(c).includes(".")) { const dir = c.replace(/\/?$/, "/"); wide.push([(p) => p.startsWith(dir), f]); }
-    else { push(byPath, c, f); byName.set(nameIn(c), (byName.get(nameIn(c)) ?? new Set()).add(c)); }
-  }
+  const byId = new Map(feats.map((f) => [f.id, f])), byName = new Map<string, Set<string>>(), citing = new Map<string, Held[]>();
+  for (const f of feats) for (const c of f.code) if (!c.includes("*") && !c.endsWith("/")) byName.set(nameIn(c), (byName.get(nameIn(c)) ?? new Set()).add(c));
   for (const { from, to } of links) { const f = byId.get(from); if (f && !byId.has(to) && !citing.get(to)?.includes(f)) push(citing, to, f); }
   const seen = new Map<string, Held[]>();
   const find = (ref: string): Held[] => {
     if (ref.startsWith("page/")) { const id = ref.slice(5), own = byId.get(id); return own ? [own] : citing.get(id) ?? []; }
     const named = byName.get(ref), path = ref.includes("/") ? ref : named?.size === 1 ? [...named][0] : undefined;
-    return path === undefined ? [] : [...new Set([...(byPath.get(path) ?? []), ...wide.flatMap(([fits, f]) => (fits(path) ? [f] : []))])];
+    return path === undefined ? [] : feats.filter((f) => holds(f.code, path));
   };
   return (ref) => seen.get(ref) ?? (seen.set(ref, find(ref)), seen.get(ref)!);
 }
