@@ -3,7 +3,7 @@
 // чьё: слово владельца 23 дек. 2026 — «часто у сессий появляется стоп и не понятно почему - все стопы в логи долны быть с причинами чо именно стопнуло»;
 // замер того дня: 78 прерванных ходов, 85 остановок и 66 удалений за сутки, автора и причины нет ни у одной
 import { afterEach, describe, expect, it } from "vitest";
-import { type Halt, haltWord } from "@sb/protocol";
+import { type Halt, haltWord, TalkRecord } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
@@ -80,6 +80,42 @@ describe("прерванный ход", () => {
   it("процесс умер — чем кончился, словами", async () => {
     (await busy()).exit(null, "", "SIGKILL");
     expect(await said()).toEqual(both({ why: "died", by: ME, text: "код null, сигнал SIGKILL" }));
+  });
+
+  // чьё: приёмка code-triage 23 дек. — такую запись конца договор не принимал, и история её теряла; совместимость — только о живом процессе (page/d-nonstop-fleet)
+  it("ход велели прервать при прежней сборке, она писала «да» без автора: новая называет просьбу прервать и пишет конец по договору", async () => {
+    await busy();
+    const { home, holders } = st!, s = session();
+    s.edit(() => (s.rec.turn!.stopped = true as unknown as Halt));
+    await st!.kernel.shutdown("подмена");
+    st = await stand({ modules: [chat()], home, holders });
+    await until(() => session()?.launched === "attach" && session().state !== "starting", "ход подхвачен");
+    aborted(st.proc(CS));
+    expect(await said()).toEqual(both({ why: "asked", by: ME }));
+    expect(TalkRecord.safeParse(await ended()).success).toBe(true);
+  });
+
+  // чьё: приёмка code-triage 23 дек.
+  it("просили прервать, пока ход ничего не взял, и процесс умер: следующий ход прежнего автора не несёт", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site", {}, PULT);
+    proc.noInterrupt = true;
+    await st.request("message", { to: CS, text: "задача" }, PULT);
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    proc.send(running);
+    await until(() => session().state === "busy", "занята");
+    expect((await st.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    proc.exit(null, "", "SIGKILL");
+    await until(() => st!.proc(CS) !== proc && session().state === "idle", "новый процесс готов");
+    await st.request("message", { to: CS, text: "ещё" }, PULT);
+    const next = st.proc(CS);
+    await until(() => next.inputs.length > 0, "ввод у нового процесса");
+    next.send(running);
+    next.send({ type: "assistant", uuid: "22222222-2222-4222-8222-222222222222", user_message_uuids: [next.inputs.at(-1)!.uuid], message: { id: "m-2", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
+    await until(() => !!session().rec.turn, "новый ход идёт");
+    aborted(next);
+    await until(() => logged("turn_stop").length > 0, "прерывание в журнале");
+    expect(logged("turn_stop").at(-1)).toMatchObject({ word: "harness", by: ME });
   });
 });
 

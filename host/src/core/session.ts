@@ -228,6 +228,8 @@ export class Session {
     this.rec = rec;
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
+    // прежняя сборка о прерванном ходе живого процесса писала только «да», и лишь по просьбе прервать; кто просил, она не хранила
+    if (rec.turn && (rec.turn.stopped as unknown) === true) rec.turn.stopped = { why: "asked", by: `@${k.machine}` };
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     // ход, начатый при прежнем Host, ещё идёт: его итог впереди
     this.resulted = !rec.turn;
@@ -835,6 +837,8 @@ export class Session {
   /** Запуск кончился: процесса у сессии нет. */
   private left(run: Run): void {
     if (this.run === run) this.unrun();
+    // прерывали ход этого процесса: следующему ходу та просьба чужая
+    this.early = undefined;
     // процесс ушёл — его работ нет, и зритель узнаёт о каждой; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
     if (!this.k.shutting) for (const id of this.tasks) this.tell({ t: "task", id, end: "gone" });
     this.events.disarm("told");
@@ -1657,13 +1661,15 @@ export class Session {
   /** Процесс ушёл без конца хода: конец ставит ядро. Модули видят его, пока ход ещё назван, — как обычный. */
   private endless(): void {
     if (!this.rec.turn) return;
-    this.cut(this.rec.broken?.why);
-    this.rec.turn = this.early = undefined;
+    const why = this.rec.broken?.why;
+    this.cut(why ? { why: "died", by: `@${this.k.machine}`, text: why } : undefined);
+    this.rec.turn = undefined;
   }
 
-  /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора. */
-  cut(why?: string): void {
-    this.record({ kind: "end", stop: "interrupted", ...(why ? { halt: { why: "died", by: `@${this.k.machine}`, text: why } } : {}) });
+  /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора.
+   *  halt не назван — причину знает запись сессии (haltOf). */
+  cut(halt?: Halt): void {
+    this.record({ kind: "end", stop: "interrupted", ...(halt ? { halt } : {}) });
   }
 
   /** Канал с посредником оборвался: итог вызова мог потеряться — аккаунт следующего ответа не назван. */
