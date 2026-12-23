@@ -778,7 +778,7 @@ describe("суть перед сменой: последний ход прежн
     }
     await until(() => String(proc.inputs.at(-1)?.message.content).startsWith('<fleet kind="gist">'), "просьба о сути у прежней модели");
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
-    await until(() => s.rec.after?.prior === "gist", "прежняя модель пишет");
+    await until(() => s.rec.after?.move?.prior === "gist", "прежняя модель пишет");
     expect((await st!.request("message", { to: CS, text: "И шапку" }, PULT)).ok).toBe(true);
     gistEnds(proc, "СУТЬ: меню и подвал готовы");
     await until(() => st!.agy(CS)?.prompts.length === 1, "первый ход новой модели");
@@ -1173,7 +1173,7 @@ describe("перевод харнеса и очередь сессии (пото
     await swapped();
     const s = st!.kernel.sessions.get(CS)!;
     await until(() => s.state === "busy", "подключение застало ход");
-    expect(s.rec.after).toMatchObject({ op: "move", by: PULT, patch: GEMINI });
+    expect(s.rec.after?.move).toMatchObject({ by: PULT, patch: GEMINI });
     expect((st!.link.of("machine.hello").at(-1)!.sessions as Array<{ later?: string[]; next?: object }>)[0]).toMatchObject({ next: GEMINI });
     expect(s.rec.spec).toMatchObject(CLAUDE);
     p.send(answer("a1", [{ type: "text", text: "Дописал" }]));
@@ -1225,7 +1225,7 @@ describe("перевод харнеса и очередь сессии (пото
     expect(r).toMatchObject({ ok: true, result: { now: [] } });
     await st!.proc(CS).settle();
     expect(checks).toBeLessThanOrEqual(2);
-    expect(s.rec.after).toMatchObject({ op: "move" });
+    expect(s.rec.after?.move).toBeDefined();
     st!.proc(CS).init();
     await starting;
     await until(() => st!.agy(CS) && s.state === "idle" && s.rec.spec.key === "gemini", "перевод после готовности");
