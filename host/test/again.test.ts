@@ -333,6 +333,29 @@ describe("перенос занятой сессии", () => {
     expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
   });
 
+  // чьё: слово code-chief 23 дек. — «одно правило о том, когда ход продолжается сам, в одном месте: на смерть процесса, перезагрузку и переезд»
+  it("ход ждал ответа человека, сессию перенесли: сам не продолжается, весть едет с его следующим сообщением", async () => {
+    const { was, now, s, move } = await busy([]);
+    was.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "requires_action", session_id: "s" });
+    await until(() => s.state === "waiting", "вопрос человеку");
+    expect(await move()).toMatchObject({ ok: true });
+    await now.settle(MOVED_CS);
+    expect([now.proc(MOVED_CS).inputs.length, now.kernel.sessions.get(MOVED_CS)!.rec.broken]).toEqual([0, undefined]);
+    await send(now, "продолжай", MOVED_CS);
+    await until(() => heard(now, MOVED_CS).includes("продолжай"), "сообщение");
+    expect(heard(now, MOVED_CS).split(NOTICE)).toHaveLength(2);
+    expect(heard(now, MOVED_CS)).toContain("ждал ответа человека");
+  });
+
+  it("перенос не вышел, а ход им прерван — прежняя машина говорит об этом сессии, и ход продолжается", async () => {
+    const { was, now, s, move } = await busy([]);
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p", at: 1 }, files: [] }; };
+    expect(await move()).toMatchObject({ ok: false });
+    await until(() => heard(was).includes("перенос не вышел"), "весть у прежней");
+    expect(heard(was)).not.toContain(NOTICE);
+    expect(was.proc(CS).inputs).toHaveLength(1);
+  });
+
   it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
     const { was, now, s, ids, move } = await busy();
     now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p0", at: 1 }, files: [] }; };

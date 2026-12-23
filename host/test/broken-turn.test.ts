@@ -47,7 +47,7 @@ describe("процесс умер посреди хода", () => {
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     const [news] = texts(next);
-    expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс умер посреди хода: код null, сигнал SIGKILL/);
+    expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился посреди хода: код null, сигнал SIGKILL/);
     expect(news).toContain("Продолжи с места");
     expect(news).toContain("могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять");
     expect(news).toContain(`— ${PULT}: и логи посмотри`);
@@ -77,7 +77,7 @@ describe("процесс умер посреди хода", () => {
     await until(() => s.state === "idle", "свободна");
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
-    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс умер: код null[^]*фоновые работы \(1\) остановлены, итога не будет/);
+    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Фоновые работы прежнего процесса \(1\) остановлены, итога не будет/);
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
@@ -97,7 +97,7 @@ describe("процесс умер посреди хода", () => {
     await until(() => s.state === "idle" || s.state === "failed", "подъём кончен");
     expect([s.state, again.holders.spawns.length - spawns]).toEqual(["idle", 2]);
     await until(() => again.proc(CS).inputs.length === 1, "весть сказана снова");
-    expect(texts(again.proc(CS))[0]).toContain("умер посреди хода");
+    expect(texts(again.proc(CS))[0]).toContain("завершился посреди хода");
   });
 
   // чьё: слово code-chief 23 дек. — «ход, который человек остановил или который ждал его ответа, сам не продолжается»
@@ -149,7 +149,7 @@ describe("принятое не пропадает без следа", () => {
     await next.settle(CS);
     const got = texts(next.proc(CS)).join("\n");
     expect(got.match(/после хода/g)).toHaveLength(1);
-    expect(got).toContain("умер посреди хода: остановка ОС");
+    expect(got).toContain("завершился посреди хода: остановка ОС");
     expect(dropped(next)).toEqual([]);
   });
 

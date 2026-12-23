@@ -22,6 +22,7 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
+import { cutOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
@@ -964,11 +965,11 @@ export class Kernel {
   }
 
   /** Сессии с другого компьютера встают на своих строках, все или ни одной. Здешнее — позывной, папка, разговор харнеса; процесса, его хода,
-   *  работ и сбоя здесь не было. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced). */
+   *  работ и сбоя здесь не было: что оборвал переезд, сессия узнаёт от нового процесса. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced). */
   async seat(list: Landing[]): Promise<Session[]> {
     const ready: Array<{ rec: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
-      const { turn: _turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, broken: _broken, fork: _fork, ...was } = rows.session as CoreRecord;
+      const { turn: _turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, broken, fork: _fork, ...was } = rows.session as CoreRecord;
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
@@ -985,7 +986,7 @@ export class Kernel {
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
-        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
     }
