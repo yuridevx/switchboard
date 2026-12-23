@@ -385,8 +385,11 @@ export function make(): Module {
     // сессия этого разговора харнеса стоит на этой машине. Под своим именем это откат на месте; под другим — копия рядом с ней: память точки
     // легла бы поверх её памяти, поэтому копия памяти не берёт — прошлое до места точки даёт ей запуск
     const beside = !!there && !!given.name && given.name !== sessionName(there.callsign), here = beside ? undefined : there;
+    // move поднимает убранную сессию ею самой: пока она стоит, вторая с её документом была бы двойником
+    if (beside && same) throw new Refusal("bad_input", `${there.callsign} уже на этой машине: move поднимает убранную, а рядом со стоящей встаёт копия — source без move`);
     if (beside && !got.point.talk) throw new Refusal("no_history", `${there.callsign} стоит на этой машине, и память точки легла бы поверх её памяти, а места в разговоре флота у точки нет: копию откройте на другой машине`);
-    const extra = here ? Object.entries(given).filter(([k, v]) => k !== "name" && v !== undefined).map(([k]) => k) : [];
+    // родителя ставит ядро, когда просит сессия: просивший его не называл
+    const extra = here ? Object.entries(given).filter(([k, v]) => k !== "name" && k !== "parent" && v !== undefined).map(([k]) => k) : [];
     if (extra.length) throw new Refusal("bad_input", `откат ведёт ту же сессию: ${extra.join(", ")} при нём не меняют — session.update после отката`);
     if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     // не берёт её копия и тогда, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
