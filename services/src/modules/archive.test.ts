@@ -281,12 +281,14 @@ it("кадр страницам: записанная точка и удален
 });
 
 // чьё: pmx6r0757-w965, 23 дек. 2026 — два запроса по номеру записи молчали минуту и полторы, и какая из машин держала ответ, узнать было неоткуда
-it("архив одной машины молчит: запись по номеру ищут по всем — отказ через десять секунд называет эту машину, ничего не удалено", async () => {
+// чьё: разбор code-triage 23 дек. — архив снятой машины дев-флота отказывал больше сорока минут, и всё это время из архива не поднималась ни одна сессия
+it("архив одной машины молчит: запись по позывному отдаёт архив её машины, а по номеру ищут по всем — отказ через десять секунд называет молчащую, ничего не удалено", async () => {
   const s = stand();
   await save(s, "one", "p1", ["а"]);
   let asked = 0;
   const real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/archive/server`).toString();
   s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
+  expect([(await get(s, { session: "site@laptop" })).session, asked]).toMatchObject([{ sid: "one", point: "p1" }, 0]);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const got = remove(s, { sid: "one" });
   // остальные машины ответили: стоят только предел молчащей и предел всего запроса

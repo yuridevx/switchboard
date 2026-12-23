@@ -70,7 +70,9 @@ type Name = Partial<Record<keyof typeof NAMED, string>>;
 async function named(ctx: Ctx, i: Name, which = SAVED): Promise<Found[]> {
   const by = (Object.keys(NAMED) as (keyof typeof NAMED)[]).find((k) => i[k]);
   if (!by) throw new Refusal("bad_input", "запись архива называют sid, talk или session");
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ? AND ${which}`, i[by]!), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
+  // позывной называет машину: его строки — только в её архиве, и чужой молчащий тут не помеха
+  const home = by === "session" ? machineOf(i.session!) : undefined, machines = home === undefined ? ctx.who.machines : ctx.who.machines.filter((m) => m === home);
+  const got = await Promise.all(machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ? AND ${which}`, i[by]!), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.at - a.row.at);
 }
 /** Последняя из них; нет ни одной — отказ с именем. */
