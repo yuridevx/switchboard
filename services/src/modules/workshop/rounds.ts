@@ -3,7 +3,7 @@ import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf,
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { on, set, sync } from "../clock/contract.ts";
-import { applied, asking, checksOf, cut, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shop, shopOf, STAND, type Stored, waiting, watched } from "./base.ts";
+import { applied, asking, checksOf, cut, full, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, waiting, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { ran } from "./links.ts";
 import { nudge } from "./stand.ts";
@@ -116,20 +116,20 @@ on(KNOCK, async (env, fleet, input, w) => {
 });
 
 export const knockHandlers: Bound[] = [
-  handle(roleKnock, async (i, ctx) => {
-    const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
+  handle(roleKnock, async (said, ctx) => {
+    const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
     const { def } = await applied(ctx.env, ctx.fleet, project);
-    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh;
+    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh, row = (await sh.sessions()).find((s) => s.callsign === me);
     // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
     const role = i.role ?? roleOf(def.roles, me);
-    if (!role && (i.in === undefined || !ours(project, (await sh.sessions()).find((s) => s.callsign === me))))
+    if (!role && (i.in === undefined || !ours(project, row)))
       throw new Refusal("bad_input", "назовите роль: role; без неё стук идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
     if (role && !def.roles[role]) throw new Refusal("no_role", `роли ${role} нет в определении мастерской; есть: ${Object.keys(def.roles).join(", ") || "ролей нет"}`);
     if (i.ticket !== undefined) {
       const t = parse(i.ticket);
       if (t.project !== project || !(await d.first("SELECT n FROM tickets WHERE n = ?", t.n))) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
     }
-    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
+    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me, ...(row?.serial ? { serial: row.serial } : {}) } : {}) };
     if (i.in !== undefined) {
       if (i.ticket !== undefined && i.role === undefined) throw new Refusal("bad_input", `срок тикета — в самом тикете: board_do {do: "add", ticket: "${i.ticket}", in, or}`);
       const at = Date.now() + termMs(i.in), k = newId("k");

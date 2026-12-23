@@ -15,7 +15,7 @@ export const WORKSHOP_PROJECT = "arena";
 export const ARENA_WORDS: Dictionary = {
   kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
   places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
-  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
+  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],
   writers: MEMORY_WRITERS,
 };

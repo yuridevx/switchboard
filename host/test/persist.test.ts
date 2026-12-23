@@ -73,11 +73,15 @@ const HARNESS: Record<string, Harness> = {
       await over(n);
     },
     async anew() {
-      const n = ends();
+      const n = ends(), cx = st!.codex(CS);
+      // сжатие Codex ведёт своим ходом, и отметка встаёт раньше его конца: текст режима приходит посреди него
+      cx.longCompact = true;
       await s().act("compact", []);
-      await marked("compact");
-      // сжатие Codex ведёт своим ходом: «свободна» бывает и до его начала
+      await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка compact");
+      await cx.settle();
+      cx.end();
       await over(n);
+      await cx.settle();
     },
   },
 };

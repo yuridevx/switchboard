@@ -41,7 +41,7 @@ export function LogRows({ log, more, own }: { log: LogEntry[]; /** скольк�
           ))}
         </section>
       ))}
-      {more ? <div className="fnone" data-log-more={more}>ещё {more} раньше</div> : null}
+      {more ? <div className="jmore" data-log-more={more}>ещё {more} раньше</div> : null}
     </div>
   );
 }
