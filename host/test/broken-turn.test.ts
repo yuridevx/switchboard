@@ -59,6 +59,34 @@ describe("процесс умер посреди хода", () => {
     expect(next.inputs).toHaveLength(1);
   });
 
+  // чьё: тикет pmx6r0757-w865 — «процесс умер, итога у команды не будет, а лента показывает „идёт 5 ч“»
+  it("у оборванного хода есть конец — раньше вести и один; зрителю названо, что фоновых работ больше нет; остановка и перезагрузка — так же", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!;
+    const ends = (x: Stand) => x.talk().filter((r) => r.kind === "end"), kinds = (x: Stand) => x.talk().map((r) => r.kind).join(" ");
+    expect(await st.request("session.watch", { to: CS }, PULT)).toMatchObject({ ok: true });
+    st.proc(CS).send({ type: "system", subtype: "task_started", task_id: "bg-1", description: "жду CI" });
+    await until(() => !!s.rec.tasks, "работа идёт");
+    const next = await killed(st);
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await busy(st, next);
+    expect(ends(st)).toMatchObject([{ stop: "interrupted", why: expect.stringContaining("SIGKILL") }]);
+    expect(kinds(st)).toMatch(/^in (out )?end in/);
+    st.clock.advance(1000);
+    expect(st.link.of("session.events").flatMap((f) => f.events as Array<{ t?: string }>).filter((e) => e.t === "task")).toMatchObject([{ id: "bg-1" }, { id: "bg-1", end: "gone" }]);
+    // новый ход тоже оборван — компьютером
+    await st.settle(CS);
+    await st.holders.reboot();
+    const again = keep(await crashed(st, { modules: [chat()] }));
+    await until(() => again.holders.procs.has(CS) && again.proc(CS).inputs.length === 1, "весть после перезагрузки");
+    await busy(again, again.proc(CS));
+    expect(ends(again)).toHaveLength(2);
+    // остановка, на которую процесс не ответил концом хода
+    const stopping = again.request("session.stop", { to: CS }, PULT);
+    again.proc(CS).exit(0);
+    await stopping;
+    expect(ends(again)).toHaveLength(3);
+  });
+
   it("умер у свободной сессии, ничего не унеся, — говорить не о чем", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     await st.open("site");

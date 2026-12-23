@@ -818,11 +818,8 @@ export class Session {
   /** Запуск кончился: процесса у сессии нет. */
   private left(run: Run): void {
     if (this.run === run) this.unrun();
-    // процесс ушёл — его агентов нет; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
-    if (!this.k.shutting && this.rec.tasks) {
-      this.work([]);
-      this.save();
-    }
+    // процесс ушёл — его работ нет, и зритель узнаёт о каждой; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
+    if (!this.k.shutting) for (const id of this.tasks) this.tell({ t: "task", id, end: "gone" });
     this.events.disarm("told");
     this.events.disarm("brief");
     this.events.disarm("stage");
@@ -963,8 +960,8 @@ export class Session {
     if (!isBusy(state)) this.rec.service = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
-    // процесс ушёл без конца хода: хода больше нет. Подключение к пережившему процессу ход не обрывает
-    if (state === "stopped" || state === "failed" || (state === "starting" && this.launched !== "attach")) this.rec.turn = undefined;
+    // подключение к пережившему процессу ход не обрывает
+    if (down || (state === "starting" && this.launched !== "attach")) this.endless();
     if (down && !waits && !this.moving) this.rec.broken = undefined;
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
@@ -1339,6 +1336,7 @@ export class Session {
       // сбоем подряд считается смерть при этом Host, а не загрузка: о прежней скажут снова
       if (this.rec.broken) this.rec.broken = { ...this.rec.broken, told: undefined };
       this.breaks("процесс не пережил перезапуск компьютера или Host");
+      this.endless();
     }
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
     return this.rising?.done ?? Promise.resolve();
@@ -1609,6 +1607,18 @@ export class Session {
     const full = { ...r, ...own, ...kept, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
     this.k.talk.append(full, this.listed ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
+  }
+
+  /** Процесс ушёл без конца хода: хода больше нет, а конец ставит ядро. */
+  private endless(): void {
+    if (!this.rec.turn) return;
+    this.rec.turn = undefined;
+    this.cut(this.rec.broken?.why);
+  }
+
+  /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора. */
+  cut(why?: string): void {
+    this.record({ kind: "end", stop: "interrupted", ...(why ? { why } : {}) });
   }
 
   /** Канал с посредником оборвался: итог вызова мог потеряться — аккаунт следующего ответа не назван. */
