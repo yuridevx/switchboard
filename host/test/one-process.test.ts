@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -101,6 +101,26 @@ describe("связь с живым держателем оборвалась", (
     proc.noKill = false;
     expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect([proc.alive, st.holders.spawns.length, s.state]).toEqual([false, 2, "idle"]);
+  });
+});
+
+describe("процесс прежнего харнеса при старте Host", () => {
+  // чьё: приёмка w818, 23 дек. — проба: прежний не снялся, запуск по просьбе поднимал второй рядом с живым
+  it("не снять: второго рядом нет ни при старте, ни по просьбе; снялся — новый встаёт", async () => {
+    const holders = new FakeHolders();
+    const old = await holders.addProcess(CS);
+    Object.assign(old, { program: { name: "agy", version: "1.6.1" }, noKill: true });
+    st = await stand({ holders, sessions: [{ callsign: CS }], start: false });
+    const starting = st.kernel.start();
+    for (let n = 1; n <= 2; n++) {
+      await until(() => logged("orphan_kill").length === n, `снятие ${n}`);
+      await st.clock.due(30_000);
+    }
+    await starting;
+    expect([session().state, holders.spawns.length, old.alive]).toEqual(["failed", 0, true]);
+    old.noKill = false;
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    expect([session().state, holders.spawns.length, old.alive]).toEqual(["idle", 1, false]);
   });
 });
 

@@ -195,8 +195,8 @@ export class Session {
   /** Запись до правки, с которой поднимается процесс (смена харнеса, откат): не встал — она возвращается. Живёт до готовности, остановки
    *  или следующей такой правки. */
   private undo: Memo | null = null;
-  /** выхода прежнего процесса никто не видел: новый встаёт только после его снятия — у разговора один процесс */
-  private loose = false;
+  /** Почему прежний процесс, возможно, жив: новый встаёт только после его снятия — у разговора один процесс. */
+  loose: string | undefined;
   /** сколько ходов кончилось: по счёту прерывание узнаёт конец своего хода */
   private turns = 0;
   private sent = "";
@@ -662,7 +662,7 @@ export class Session {
     /** Процесс вышел. Наше снятие — по желаемому: остановлена, убрана или поднять снова; иначе — остановка ОС или сбой. */
     exited: (ev: Extract<Ev, { t: "exit" }>) => {
       const run = this.run!;
-      this.loose = !!ev.x.lost;
+      this.loose = ev.x.lost && "выхода прежнего процесса не видно, а нужен новый";
       // связь оборвалась, а держатель с процессом, возможно, живы: к нему подключаются, как после смены Host, — ход, работы и вопросы целы.
       // Держателя нет — подключение кончится выходом, и дальше обычная ветка «процесс умер»
       if (ev.x.lost && !ev.x.word && run.phase === "ready" && this.want === "run" && !this.k.shutting) {
@@ -690,7 +690,7 @@ export class Session {
       const { k: { log }, callsign } = this, secs = STEP_MS / 1000;
       if (phase === "kill" || phase === "drop") {
         const why = `процесс не вышел и через ${secs} с после kill`;
-        this.loose = true;
+        this.loose = why;
         this.left(run);
         this.rising?.fail(new Error(`${callsign}: ${why}`));
         return this.fail(why);
@@ -800,8 +800,8 @@ export class Session {
     const talk = this.rec.sessionId;
     const build = async (): Promise<[Parts, Launch]> => {
       if (kind !== "attach" && this.loose) {
-        if (!(await this.k.clear(this.rec.serial))) throw new Error("прежний процесс не снят — рядом с ним новый не поднимается");
-        this.loose = false;
+        if (!(await this.k.clear(this.rec.serial, this.loose))) throw new Error("прежний процесс не снят — рядом с ним новый не поднимается");
+        this.loose = undefined;
       }
       const { start, past } = await this.plan(run);
       const parts = given && this.rec.sessionId === talk ? given : await this.k.parts(this);

@@ -558,7 +558,7 @@ export class Kernel {
         const before = !!held && s.rec.spec.key === CHATGPT && held.programs.some((p) => p.name === this.engines.claude.harness);
         if (before) s.keepOn(this.engines.claude);
         const alien = !!held && !before && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
-        if (alien && !(await this.killOrphan(held, "процесс прежнего харнеса: разговор переведён на другой"))) return s.fail("процесс прежнего харнеса не снят — рядом с ним новый не поднимается");
+        if (alien) s.loose = "процесс прежнего харнеса: разговор переведён на другой";
         const live = held && !alien;
         // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —
         // секрета сессии не взять. Это не сбой сессии: части собираются заново на канале к новому посреднику, процесс под ней не тронут
@@ -595,10 +595,10 @@ export class Kernel {
     return out;
   }
 
-  /** Снять процесс сессии, чьего выхода никто не видел, и дождаться выхода: да — процесса нет. */
-  async clear(serial: string): Promise<boolean> {
+  /** Снять прежний процесс сессии и дождаться его выхода: да — процесса нет. */
+  async clear(serial: string, why: string): Promise<boolean> {
     const f = this.holders.records().find((r) => r.id === serial)?.file;
-    return !f || (await this.killOrphan(f, "выхода прежнего процесса не видно, а нужен новый"));
+    return !f || (await this.killOrphan(f, why));
   }
 
   // ───────────────────────── связь ─────────────────────────
