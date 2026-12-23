@@ -17,9 +17,9 @@ export type Old = { id: string; key?: string; seq?: number; laid?: true };
 
 /** Идущий ход: появляется, когда процесс занялся или модель заговорила, снимается концом хода и уходом процесса. Занятость без него — фоновая работа.
  *  since — место в разговоре, с которого идут его записи (ничего ещё не взято и не сказано — нет); from — отправитель первого взятого сообщения (начал сам процесс — нет);
- *  stopped — ход велено прервать; service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
+ *  stopped — ход прерывают: велел человек или сессия (asked) либо его перебило сообщение, откат или точка (cut); service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
  *  а модель не отвечала. */
-export type Turn = { since?: number; from?: string; stopped?: true; service?: true; order?: true };
+export type Turn = { since?: number; from?: string; stopped?: "asked" | "cut"; service?: true; order?: true };
 /** В ходе есть что обрывать: сообщение взято или модель заговорила. До того его не видят модули, и конца записью он не имеет. */
 export const begun = (t: Turn | undefined): t is Turn & { since: number } => t?.since !== undefined;
 

@@ -92,6 +92,31 @@ describe("процесс умер посреди хода", () => {
     expect(ends(again)).toHaveLength(3);
   });
 
+  // чьё: приёмка d-turn (w977) — «человек написал „сейчас“, процесс умер до конца прерывания: его сообщение доходит, ход не застревает»
+  it("человек перебил ход, и процесс умер, не успев прерваться: сессия идёт дальше сама, и его слова у неё есть", async () => {
+    const st = await working(), was = st.proc(CS);
+    was.noInterrupt = true;
+    expect(await st.request("message", { to: CS, text: "стой, делай другое", priority: "now" }, PULT)).toMatchObject({ ok: true });
+    await until(() => was.inputs.length === 2, "сообщение у процесса");
+    const next = await killed(st);
+    await until(() => next.inputs.length === 1, "ход начат");
+    expect(texts(next)[0]).toMatch(/стой, делай другое/);
+    expect(texts(next)[0]).not.toMatch(/велели прервать/);
+  });
+
+  // чьё: приёмка d-turn (w977) — память отправляет неушедшую правку, только когда хода нет: сжатие модулям ходом не показано
+  it("идёт сжатие: сессия занята, а хода модули не видят; заговорила модель — видят", async () => {
+    let host!: HostApi;
+    const st = keep(await stand({ modules: [{ name: "ear", start: (h) => void (host = h) }, chat()] })), { s, proc } = await st.open("site");
+    expect(await st.request("session.call", { to: CS, method: "compact", args: [] }, PULT)).toMatchObject({ ok: true });
+    await until(() => proc.inputs.length === 1, "приказ у процесса");
+    proc.send(running);
+    await until(() => s.state === "busy", "занята");
+    expect(host.session(CS)!.info.turn).toBeUndefined();
+    proc.send({ type: "assistant", uuid: "33333333-3333-4333-8333-333333333333", message: { id: "m-3", role: "assistant", content: [{ type: "text", text: "иду" }] } });
+    await until(() => !!host.session(CS)!.info.turn, "ход виден");
+  });
+
   // чьё: приёмка w865 — по концу хода память проекта узнаёт, по чьему слову он шёл: у конца от ядра ход ещё назван
   it("модуль, услышав конец оборванного хода, знает слово человека, по которому ход шёл", async () => {
     const heard: unknown[] = [];

@@ -156,8 +156,8 @@ export class Session {
     return (rec.turn = { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) });
   }
   /** Ход прерывают: чужое «сейчас», что ждёт его конца, уходит обычными словами, если прервало не только оно. */
-  private halted(turn: Turn): void {
-    turn.stopped = true;
+  private halted(turn: Turn, why: NonNullable<Turn["stopped"]>): void {
+    turn.stopped = why;
     for (const [id, w] of this.waiting) if (w.alone !== undefined) this.waiting.edit(id, { alone: undefined });
   }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
@@ -1019,7 +1019,7 @@ export class Session {
     // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
     if (rec && !uuid) this.record(rec);
     const { wire } = this, now = o.priority === "now" && !quiet && !!wire && isBusy(this.state), { turn } = this.rec;
-    if (now && turn && cut === undefined) this.halted(turn);
+    if (now && turn && cut === undefined) this.halted(turn, "cut");
     const w: Waiting = { at: this.k.clock.now(), content, opts, ...(now && turn && !turn.stopped ? { alone: cut } : {}), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
     if (w.rec) this.tell(this.queued(id, w));
@@ -1157,7 +1157,7 @@ export class Session {
     const can = this.engine.able.acts[method], { wire } = this;
     if (can !== true) throw unable(can);
     const { turn } = this.rec;
-    if (method === "interrupt" && turn) this.edit(() => this.halted(turn));
+    if (method === "interrupt" && turn) this.edit(() => this.halted(turn, "asked"));
     if (method !== "compact" && method !== "clear") return wire ? able(() => wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     const barred = wire?.barred?.(method);
     if (barred) throw unable(barred);
@@ -1476,7 +1476,7 @@ export class Session {
   async halt(): Promise<boolean> {
     const { run, wire } = this, { turn } = this.rec;
     if (!wire || !turn) return true;
-    this.halted(turn);
+    this.halted(turn, "cut");
     void wire.interrupt().catch(() => {});
     return this.events.when(() => this.rec.turn !== turn || this.run !== run || !isBusy(this.state), STEP_MS);
   }
