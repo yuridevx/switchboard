@@ -30,7 +30,7 @@ describe("«Работа» — экран", () => {
     await waitFor(() => expect(head("Инфра")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Действия с проектом Инфра" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Удалить" }));
-    expect(await screen.findByText(/встанут в «Без проекта»/)).toBeTruthy();
+    expect(await screen.findByText(/встанут в «Без проекта» и аккаунтов получать не будут, пока им не назовут другой проект/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
     await waitFor(() => expect(head("Без проекта")).toBeTruthy());
     expect([head("Инфра"), head("infra")]).toEqual([null, null]);

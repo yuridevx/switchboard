@@ -116,7 +116,7 @@ const Grp = memo(function Grp({ id, self, word, mono, level, n, shut, on, lit, p
                 {menu === "admin" && <Menu.Item onClick={() => on.rename(id, word)}>Переименовать</Menu.Item>}
                 {menu === "admin" && <Menu.Item color="red" onClick={() => confirmDanger({
                   title: `Удалить проект «${word}»?`, confirm: "Удалить",
-                  body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся и встанут в «Без проекта».",
+                  body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся, встанут в «Без проекта» и аккаунтов получать не будут, пока им не назовут другой проект.",
                   onConfirm: async () => (await act(projectRemove, { project: id }, "Проект удалён")),
                 })}>Удалить</Menu.Item>}
               </Menu.Dropdown>
