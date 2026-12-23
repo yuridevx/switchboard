@@ -81,7 +81,7 @@ export const USES = {
   "invite": "people", "revoke": "people", "people.set": "people", "people.remove": "people", "consent": "oauth", "builds.keeper": "keeper-install", "builds.deploy": "deploy", "part.restart": "keeper",
   "hire.order": { page: "hire", long: true }, "hire.release": "hire", "repos.set": "github", "github.setup": "github", "alerts.set": "alerts",
   // человек
-  "prefs.set": "prefs", "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
+  "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
   // без запроса
   "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
@@ -95,7 +95,7 @@ export const USES = {
   "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
   "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.project.book": null,
   "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
-  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prices.get": null, "reach.devices": null,
+  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
   "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
 } as const satisfies Record<string, Use>;
@@ -122,6 +122,7 @@ export const useAdd = request("use.add", {
 });
 /** Один человек и одна фича за период: n — раз, days — в скольких днях, phone — из раз с телефона, last — последний. */
 export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(), phone: z.number(), last: z.number() });
+export type UseBy = z.infer<typeof UseBy>;
 /** Фича и люди. sign: stuck — с запинкой прошёл каждый пятый раз или чаще, и таких раз хотя бы два; none — за период никто; ok — пользуются.
  *  stuck — раз с запинкой; по видам: refused — отказ, again — то же действие ещё раз за полминуты, slow — ждал дольше 3 с, left — открыл и
  *  ничего не сделал; stuckAt — последний. page — имя записи фичи. */
@@ -133,6 +134,7 @@ export type UseRow = z.infer<typeof UseRow>;
 /** Чем пользуются люди: строка на каждую запись из таблицы действий; of — за сколько последних дней есть данные, не больше спрошенного.
  *  Админу — все люди, остальным и их сессиям — только свои действия. */
 export const useGet = request("use.get", {
-  owner: "analytics", target: "service", reads: true,
+  owner: "analytics", target: "service", reads: true, example: { days: 30 },
+  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ, again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
   input: z.object({ days: z.number().int().min(1).max(90).optional() }), output: z.object({ of: z.number(), rows: z.array(UseRow) }),
 });
