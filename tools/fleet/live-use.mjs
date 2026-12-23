@@ -10,6 +10,7 @@ const KINDS = Object.keys(UseRow.shape).filter((k) => ["stuck", "refused", "agai
 const none = Object.fromEntries(KINDS.map((k) => [k, 0]));
 
 await check(async (t) => {
+  // окно — двое суток: «одиннадцать минут назад» сразу после полуночи UTC — это вчера
   const hand = "pc", { person: me } = await t.must("whoami", {});
   /** Строка фичи в счёте, коротко: раз у человека, запинки и знак. */
   const seen = (rows, page, who = me) => {
@@ -22,7 +23,7 @@ await check(async (t) => {
   await t.step("до действий человека счёт пуст: проверки, сессии и сама проверка без метки в него не идут", async () => {
     s = await t.session({ name: "use" });
     await t.must("session.update", { to: s.callsign, patch: { mode: "all" } });
-    const { of, rows } = await t.must("use.get", { days: 1 });
+    const { of, rows } = await t.must("use.get", { days: 2 });
     const busy = rows.filter((r) => r.people.length);
     if (of || busy.length) throw new Failed(`записей за ${of} дней, занятых фич ${busy.length}: ${busy.map((r) => r.page).slice(0, 5).join(", ")}`);
     return `фич ${rows.length}`;
@@ -55,7 +56,7 @@ await check(async (t) => {
     };
     let last = "";
     const rows = await t.wait("счёт сошёлся с заданным", async () => {
-      const got = (await t.must("use.get", { days: 1 })).rows, off = Object.entries(want).filter(([page, w]) => !same(seen(got, page), w));
+      const got = (await t.must("use.get", { days: 2 })).rows, off = Object.entries(want).filter(([page, w]) => !same(seen(got, page), w));
       last = off.map(([page]) => `${page} ${JSON.stringify(seen(got, page))}`).join(" · ");
       return !off.length && got;
     }, () => last);
@@ -75,10 +76,10 @@ await check(async (t) => {
       return r.result;
     };
     await ask("use.add", { rows: [{ action: "screen:work", at: Date.now() }], hand: "phone" });
-    const own = await t.wait("своя строка второго человека", async () => { const { rows } = await ask("use.get", { days: 1 }); return rows.some((r) => r.people.length) && rows; });
+    const own = await t.wait("своя строка второго человека", async () => { const { rows } = await ask("use.get", { days: 2 }); return rows.some((r) => r.people.length) && rows; });
     const names = [...new Set(own.flatMap((r) => r.people.map((p) => p.person)))];
     if (names.join() !== person || own.some((r) => r.stuck)) throw new Failed(`второй человек видит чужое: ${names.join(", ")}, запинок ${own.reduce((n, r) => n + r.stuck, 0)}`);
-    const all = new Set((await t.must("use.get", { days: 1 })).rows.flatMap((r) => r.people.map((p) => p.person)));
+    const all = new Set((await t.must("use.get", { days: 2 })).rows.flatMap((r) => r.people.map((p) => p.person)));
     if (all.size !== 2) throw new Failed(`админ видит людей: ${[...all].join(", ")}`);
   });
 });

@@ -5,6 +5,10 @@ import { USES, type UseBy, type UseKey, type UseRow } from "@sb/protocol";
 export type Deed = { at: number; person: string; use: UseKey; phone: boolean; ok: boolean; word: string; ms: number; to: string };
 
 const DAY = 86_400_000;
+/** Сутки счёта — календарные, UTC: и у дней человека, и у окна, и у «за сколько дней есть записи». Иначе вышло бы «2 дня из 1». */
+const dayOf = (at: number): number => Math.floor(at / DAY);
+/** Начало окна: сегодня и дни до него — столько суток, сколько спросили. */
+export const since = (days: number, now: number): number => (dayOf(now) - days + 1) * DAY;
 /** Второй раз за это время — не увидел, что сработало; отказы ближе друг к другу, чем серия, — одна запинка: авария не должна выглядеть привычкой;
  *  после формы ждут действия её фичи; дольше этого — долгое ожидание. */
 const AGAIN = 30_000, SERIES = 60_000, LEFT = 10 * 60_000, SLOW = 3_000;
@@ -39,7 +43,7 @@ export function countUse(deeds: Deed[], now: number): UseRow[] {
     }
     const by = row.people.get(d.person) ?? { person: d.person, n: 0, days: 0, phone: 0, last: 0, on: new Set<number>() };
     row.people.set(d.person, by);
-    by.n++; by.phone += d.phone ? 1 : 0; by.last = d.at; by.days = by.on.add(Math.floor(d.at / DAY)).size;
+    by.n++; by.phone += d.phone ? 1 : 0; by.last = d.at; by.days = by.on.add(dayOf(d.at)).size;
     if (!seen) row.tries++;
     if (!why.length) continue;
     row.stuck++; row.stuckAt = d.at;
@@ -50,5 +54,5 @@ export function countUse(deeds: Deed[], now: number): UseRow[] {
     people: [...people.values()].map(({ on: _on, ...by }) => by),
   }));
 }
-/** За сколько последних дней есть записи: от самой ранней строки окна до сейчас, начатый день — день. */
-export const daysOf = (deeds: Deed[], now: number): number => (deeds.length ? Math.ceil((now - Math.min(...deeds.map((d) => d.at))) / DAY) || 1 : 0);
+/** За сколько последних суток есть записи: от самой ранней строки окна до сегодня. */
+export const daysOf = (deeds: Deed[], now: number): number => (deeds.length ? dayOf(now) - dayOf(deeds.reduce((m, d) => Math.min(m, d.at), now)) + 1 : 0);
