@@ -11,7 +11,7 @@ import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Held, type Kept as Translated, type Open } from "./translate.ts";
-import { troubles, type Line } from "./troubles.ts";
+import { troubles, unfit, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
 export type ClaudeSdk = {
@@ -390,6 +390,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
         if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
         if (m.type === "result") out.ended = true;
+        const big = unfit(m);
+        if (big) out.unfit = big;
         // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
         const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
         if (taken.length) out.taken = taken;
