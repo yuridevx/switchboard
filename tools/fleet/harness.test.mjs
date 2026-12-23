@@ -351,6 +351,10 @@ test("внешний мир не дал проверить один шаг: «н
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
   assert.equal(await box.finish(box.t.run(body)), 1);
   assert.deepEqual(box.out, ["✗ /spend · утверждение · отказов чтения 1"]);
+  // ядро ОС и в коробке настоящее
+  const kernel = stand({ kit: { lacks: (what) => what === "mind" } });
+  assert.equal(await kernel.finish(kernel.t.run((t) => t.step("предел", async () => { throw new Unproven("снята и сессия", "ядро: сняло и сессию", { real: true }); }))), 0);
+  assert.deepEqual(kernel.lines.map((l) => [l.ok, l.unproven, l.cause]), [[true, true, "окружение (ядро: сняло и сессию)"]]);
 });
 
 test("отказ базы истории по времени на экране: только он один; сломанный запрос, лежащая и неподключённая база, отказ рядом с ним и пустой список — нет", () => {
