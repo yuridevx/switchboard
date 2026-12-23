@@ -118,6 +118,8 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 /** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
+/** Часть памяти движка — строкой с этим началом имени. */
+export const PART = `${KEEP}/`;
 /** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
  *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. later — после неё убрали другую сессию с тем же
  *  именем: по имени поднимают ту. */
@@ -136,7 +138,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -180,6 +182,7 @@ export class Disk {
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
       delSections: this.db.prepare("delete from section where serial = ?"),
+      delParts: this.db.prepare("delete from section where serial = ? and owner like ? || '%'"),
       sections: this.db.prepare("select owner, value from section where serial = ? order by owner"),
       inputs: this.db.prepare("select id, value from input where serial = ? order by n"),
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
@@ -242,6 +245,11 @@ export class Disk {
   /** Разделы сессии у всех хозяев. */
   sections(serial: string): Record<string, unknown> {
     return Object.fromEntries((this.q.sections.all(serial) as Array<{ owner: string; value: string }>).map((r) => [r.owner, JSON.parse(r.value)]));
+  }
+
+  /** Памяти движка у сессии больше нет: ни её самой, ни частей. */
+  dropKept(serial: string): void {
+    this.q.delParts.run(serial, KEEP);
   }
 
   putInput(serial: string, id: string, w: Waiting): void {
