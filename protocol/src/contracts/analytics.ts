@@ -64,7 +64,7 @@ export const UseRow = z.object({
 });
 export type UseRow = z.infer<typeof UseRow>;
 export const useGet = request("use.get", {
-  owner: "analytics", target: "service", tool: "Чем пользуются люди: фичи проекта — кто, сколько раз и в скольких днях, с телефона ли, и где споткнулись: отказ, долгое ожидание, повтор, открыл и бросил. Админу — все люди, остальным — только свои действия.", example: { project: "q7k2", days: 30 }, reads: true,
-  input: z.object({ project: z.string(), days: z.number().int().min(1).max(90).optional() }),
+  owner: "analytics", target: "service", tool: "Чем пользуются люди: фичи проекта — кто, сколько раз и в скольких днях, с телефона ли, и где споткнулись: отказ, долгое ожидание, повтор, открыл и бросил. Админу — все люди, остальным — только свои действия.", example: { days: 30 }, reads: true,
+  input: z.object({ days: z.number().int().min(1).max(90).optional() }),
   output: z.object({ rows: z.array(UseRow) }),
 });

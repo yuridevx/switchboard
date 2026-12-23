@@ -6,7 +6,7 @@ import { ago } from "../../lib/time.ts";
 import { useDocs } from "./shared.tsx";
 
 const DAYS = 30;
-const useRows = () => { const t = useDocs(); return useCall(useGet, { project: t.project, days: DAYS }); };
+const useRows = () => useCall(useGet, { days: DAYS });
 const who = (p: string) => p.slice(1).split("@")[0]!;
 /** «1 раз, 2 раза, 5 раз» и подобное. */
 const many = (n: number, one: string, few: string, lot: string) => `${n.toLocaleString("ru")} ${n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? few : lot}`;
