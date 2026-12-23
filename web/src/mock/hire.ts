@@ -13,7 +13,7 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
   const orders: HireOrder[] = [];
   const put = (o: Partial<HireOrder> & Pick<HireOrder, "name" | "driver" | "keep" | "state">) => {
     orders.push({ size: "small", owner: ME, by: MY_ADDR, since: T - 2 * HOUR, spent: 0, ...o });
-    machines[o.name] = { name: o.name, owner: ME, online: o.state === "up", since: o.since ?? T, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true, kind: "hired" };
+    machines[o.name] = { name: o.name, owner: ME, online: o.state === "up", since: o.since ?? T, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: o.state === "up", kind: "hired" };
   };
   put({ name: "build-32", driver: "aws", size: "large", keep: "sessions", state: "up", since: T - 6 * HOUR, spent: 4.8 });
   put({ name: "night", driver: "aws", keep: "work", state: "asleep", since: T - 5 * HOUR, spent: 1.9 });
@@ -40,14 +40,14 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
       // «не проснётся» в письме — то же для уснувшего; заказали снова — встанет
       if (o.opens?.some((c) => c.startsWith("stuck@")) || (!again.has(name) && waiting.get(name)?.some((x) => /не проснётся/i.test(x.letter?.text ?? "")))) return void (Object.assign(o, { state: "asleep", waits: undefined, opens: undefined, why: "за 10 минут не вышел на связь" }), waiting.delete(name), changed("hire"));
       Object.assign(o, { state: "up", waits: undefined });
-      machines[name] = { ...machines[name], online: true, since: now() };
+      machines[name] = { ...machines[name], online: true, keeper: true, since: now() };
       tell(machines[name]);
       changed("hire");
       // компьютер на связи, а Host ещё открывает сессию
       setTimeout(() => {
         // сессия «denied» — Host отказал: на месте пусто, компьютер убран, причина в заказе
         if (o.opens?.some((c) => c.startsWith("denied@"))) {
-          machines[name] = { ...machines[name], online: false, since: now() };
+          machines[name] = { ...machines[name], online: false, keeper: false, since: now() };
           tell(machines[name]);
           Object.assign(o, { state: "asleep", why: "машина отказала: папку создать нельзя" });
         } else for (const run of waiting.get(name) ?? []) run();
