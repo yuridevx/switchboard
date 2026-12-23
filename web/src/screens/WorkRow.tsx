@@ -117,10 +117,10 @@ export const Row = memo(function Row({ s, st, label, tag, depth: d, says, time, 
           <span className="who"><span className="name">{role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label}</span>{(shows.call || tag) && <span className="tag">{shows.call ? c : tag}</span>}{s.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
           {shows.doing && says && !shut && <span className="said">{says}</span>}
         </span>
-        {/* две клетки и время — у каждой строки одни и те же: тикет и модель либо кто зовёт и кто работает под свёрнутой */}
+        {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
         <span className="end">
-          {under && shut ? <Lit sts={under} /> : <><span className="ic">{shows.ticket && <Ticket s={s} stuck={stuck} holds={holds} />}</span><span className="ic">{shows.model && !folder && <ModelIcon model={s.spec.model} />}</span></>}
-          <span className={`tm${st === "limit" || st === "rest" ? " till" : ""}`}>{under && shut ? under.length : shows.when && !folder ? time : ""}</span>
+          {under && shut ? <Lit sts={under} /> : <>{shows.ticket && <span className="ic"><Ticket s={s} stuck={stuck} holds={holds} /></span>}{shows.model && <span className="ic">{!folder && <ModelIcon model={s.spec.model} />}</span>}</>}
+          {(shows.when || (under && shut)) && <span className={`tm${st === "limit" || st === "rest" ? " till" : ""}`}>{under && shut ? under.length : folder ? "" : time}</span>}
         </span>
         {acts && <RowMenu s={s} label={label} folder={folder} on={on} />}
       </div>
