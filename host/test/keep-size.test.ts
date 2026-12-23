@@ -70,7 +70,7 @@ describe("десятки субагентов читают картинки", ()
     const said = next.talk().filter((r) => r.kind === "out" || r.kind === "tool").map((r) => [r.kind, r.under, r.kind === "tool" ? r.pics?.[0]?.size : undefined]);
     expect(said).toEqual(Array.from({ length: 5 }, (_, n) => [["out", `toolu_agent_${n}`, undefined], ["tool", `toolu_agent_${n}`, PIC]]).flat());
     // новый процесс прежней памяти не держит
-    await next.kernel.sessions.get(CS)!.halt();
+    await next.kernel.sessions.get(CS)!.halt({ why: "asked", by: "@laptop" });
     expect((await next.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
     expect((await next.request("session.start", { to: CS }, PULT)).ok).toBe(true);
     expect(Object.keys(next.kernel.disk.sections(next.kernel.sessions.get(CS)!.rec.serial)).filter((x) => x.startsWith("core.keep"))).toEqual([]);

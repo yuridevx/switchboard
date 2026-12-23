@@ -187,7 +187,7 @@ describe("беды Claude — одна таблица на машине", () => 
     await proc.settle();
     st.clock.advance(WINDOW_MS);
     expect(feed().some((e) => e.kind === "end" && e.stop === "interrupted")).toBe(true);
-    expect(journal("sdk.result")).toMatchObject([{ callsign: CS, level: "info", word: "interrupted" }]);
+    expect(journal("turn_stop")).toMatchObject([{ callsign: CS, level: "info", stop: true, by: expect.any(String), why: expect.any(String) }]);
     expect(logs()).toEqual([]);
   });
 
