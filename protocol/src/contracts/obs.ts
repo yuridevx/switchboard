@@ -19,13 +19,13 @@ export const ObsRow = z.object({
 });
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
-  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"limit":20}, reads: true,
+  owner: "obs", target: "service", reads: true,
   // of — строки одного запроса по его trace; name — имя запроса
   input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), cut: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {
-  owner: "obs", target: "service", tool: "Отказы флота за период: число по именам запросов и по времени.", example: {"since":1794700000000,"until":1794786400000}, reads: true,
+  owner: "obs", target: "service", reads: true,
   input: z.object({ since: z.number(), until: z.number() }),
   output: z.object({ types: z.array(z.object({ type: z.string(), failed: z.number() })), buckets: z.array(z.object({ at: z.number(), failed: z.number() })) }),
 });
@@ -50,7 +50,7 @@ export const obsHealth = request("obs.health", {
 export const obsMetrics = request("obs.metrics", { owner: "obs", target: "service", machineOnly: true, input: HostMetrics, output: Done });
 /** Ряд чисел Host одной машины за период (хранится 7 дней), старые первыми. */
 export const obsSeries = request("obs.series", {
-  owner: "obs", target: "service", tool: "Ряд чисел Host машины по минутам за период: сессии, очередь ввода, время провайдера, сбои процессов. Хранится 7 дней; limit: 1 — последняя минута.", example: {"machine":"laptop"}, reads: true,
+  owner: "obs", target: "service", reads: true,
   input: z.object({ machine: Name, since: z.number().optional(), until: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(HostMetrics) }),
 });
