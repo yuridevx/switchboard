@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fixed, PartState, under } from "./memory.ts";
+import { under } from "./memory.ts";
 
 describe("правила договора памяти", () => {
   it("место лежит в месте: корень держит всё, место — себя и то, что ниже", () => {
@@ -11,8 +11,5 @@ describe("правила договора памяти", () => {
   it("сосед с общим началом имени в место не входит", () => {
     expect(under("at/code", "at/codex")).toBe(false);
     expect(under("at/code", "at/codex/designs")).toBe(false);
-  });
-  it("часть закреплена в любом состоянии, кроме «ждёт слова»", () => {
-    expect(PartState.options.filter((state) => fixed({ state }))).toEqual(["ok", "bad", "work", "none"]);
   });
 });

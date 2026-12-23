@@ -48,7 +48,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   const titleOf = (s: Site, place: string, name: string) => (place ? s.places.find((p) => p.path === place)?.title ?? place : c.projects.find((p) => p.id === name)?.name ?? name);
   const free = (s: Site, row: Entity) => s.said[row.id] ?? freeOf(row);
   const shown = (r: Entity): MemoryDoc => ({
-    id: r.id, place: r.place, kind: r.kind, title: r.title, about: r.about, tags: r.tags, page: r.page, at: r.at, rev: r.rev ?? 1, hash: `${r.id}:${r.rev ?? 1}`, state: "ok",
+    id: r.id, place: r.place, kind: r.kind, title: r.title, about: r.about, tags: r.tags, page: r.page, at: r.at, rev: r.rev ?? 1, hash: `${r.id}:${r.rev ?? 1}`,
   });
 
   /* ===== Журнал: пишется сам — каждая версия записи ===== */
@@ -71,7 +71,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   /** Запись и её новая версия. */
   const put = (s: Site, f: Put, by: string, session?: string) => {
     const row = s.rows.find((r) => r.id === f.doc), made = f.made ?? row?.made;
-    const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, state: "ok", rev: row ? (row.rev ?? 1) + 1 : 1, at: c.now(), ...(row?.tags ? { tags: row.tags } : {}), ...(made ? { made } : {}) };
+    const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, rev: row ? (row.rev ?? 1) + 1 : 1, at: c.now(), ...(row?.tags ? { tags: row.tags } : {}), ...(made ? { made } : {}) };
     if (row) Object.assign(row, next); else s.rows.push(next);
     logged(s, { at: c.now(), doc: f.doc, who: by, what: "drew", text: f.why, ...(session ? { session } : {}) });
   };

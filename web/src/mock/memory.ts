@@ -106,7 +106,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
     ...r.sections.map((s) => `## ${s.title} {#${s.name}}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
   ].join("\n\n") + "\n";
   const docOf = (r: Record_): MemoryDoc => ({
-    id: r.name, place: r.place, kind: r.kind, title: r.name === "direction" ? "Направление" : r.name, about: r.about, tags: r.tags, state: "ok",
+    id: r.name, place: r.place, kind: r.kind, title: r.name === "direction" ? "Направление" : r.name, about: r.about, tags: r.tags,
     // у настоящего сайта записей адрес страницы — «место/имя.html»; в прототипе страницу рисует образец по имени записи
     page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.shared ? { shared: true } : {}),
   });
@@ -134,7 +134,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          agreed: 0, docs: [...g.records.map(docOf), ...more.docs], parts: [],
+          docs: [...g.records.map(docOf), ...more.docs],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },

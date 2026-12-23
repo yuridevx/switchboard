@@ -4,22 +4,24 @@
 // Виды документов и слова их состояний у проектов разные: их называет устав
 // каждого проекта, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
 // Секции документа лежат здесь (Sect); остальной текст: у главных документов он написан (botFree, SB_FREE), у сотен — складывается по виду (freeOf).
-import { type EntityState, type KindDef, type MemoryDoc, type PlaceDef, type Ref, type TagDef, type UseRow } from "@sb/protocol";
+import { type KindDef, type MemoryDoc, type PlaceDef, type Ref, type TagDef, type UseRow } from "@sb/protocol";
 
 /** Виды устава обоих проектов, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
  *  когда сказанное не ложится ни в один документ. Платформа этих имён не знает: это слова устава. */
 export const VIEW = "view";
 export const RULES = "rules";
 
+/** Чем кончилась проверка, которую рисует страница-образец. */
+type Mark = "ok" | "bad" | "work" | "ask" | "none";
 /** Запись в моке: строка реестра памяти; made — откуда она взялась и кем положена: из этого складывается первая строка журнала. */
-export type Entity = Omit<MemoryDoc, "rev" | "hash"> & { rev?: number; made?: { from: string; by: string; commit?: string }; note?: string | null };
+export type Entity = Omit<MemoryDoc, "rev" | "hash"> & { rev?: number; state?: Mark; made?: { from: string; by: string; commit?: string }; note?: string | null };
 /** Секция документа в моке — одна строка; pic — рисунок «нельзя / можно». */
 export type Sect = { id: string; doc: string; text: string; pic?: [no: string, yes: string] };
 /** Правила места — документ о месте, у которого нет другого; pic — картинка его страницы. */
 export const rulesId = (place: string) => (place ? `rules-${place.replaceAll("/", "-")}` : "rules");
 export const rulesRow = (site: string, place: string, title: string, at: number, pic?: string): Entity => {
   const id = rulesId(place), name = place ? `Правила: ${title}` : "Правила проекта";
-  return { id, place, kind: RULES, title: name, about: "Как принято в этом месте", rev: 1, state: "ok", at, page: `../doc.html?${new URLSearchParams({ site, page: id, title: name, ...(pic ? { pic } : {}) })}` };
+  return { id, place, kind: RULES, title: name, about: "Как принято в этом месте", rev: 1, at, page: `../doc.html?${new URLSearchParams({ site, page: id, title: name, ...(pic ? { pic } : {}) })}` };
 };
 /** Что это за документ — одной строкой: из имён и описаний складывается оглавление для агента. У сотен документов строка складывается по виду. */
 const aboutOf = (e: Entity): string =>
@@ -56,7 +58,7 @@ function rng(seed: number) {
   let a = seed >>> 0;
   return () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
-const pickState = (r: () => number, share: Array<[EntityState, number]>): EntityState => {
+const pickState = (r: () => number, share: Array<[Mark, number]>): Mark => {
   let x = r();
   for (const [s, w] of share) if ((x -= w) < 0) return s;
   return share[0]![0];
@@ -137,14 +139,14 @@ export function botRows(T: number): Entity[] {
   ];
   const ASK = new Set(["Бой: фляги", "Движение: застревание"]);
   designs.forEach(([place, t], i) => {
-    const state: EntityState = ASK.has(t) || t === "Эндгейм" ? "none" : pickState(r, [["ok", 0.78], ["work", 0.22]]);
+    const state: Mark = ASK.has(t) || t === "Эндгейм" ? "none" : pickState(r, [["ok", 0.78], ["work", 0.22]]);
     out.push({
       id: `design-${i + 1}`, place, kind: "design", title: t, state, at: T - Math.floor(r() * 20) * DAY, page: page("page.html", { site: "bot", page: `design-${i + 1}`, kind: "Дизайн", title: t, state, place }),
       note: state === "work" ? `срезов ${1 + Math.floor(r() * 4)} из ${5 + Math.floor(r() * 4)}` : null, made: { from: `design/${place.split("/")[0]}.md`, by: "design@server", commit: "083fb20" },
     });
   });
   // эталоны и случаи: размер по местам — как у живого проекта; картинку эталона строит код проекта из записи игры
-  const fill = (kind: string, word: string, per: Record<string, number>, share: Array<[EntityState, number]>, notes: Partial<Record<EntityState, string[]>>) => {
+  const fill = (kind: string, word: string, per: Record<string, number>, share: Array<[Mark, number]>, notes: Partial<Record<Mark, string[]>>) => {
     let n = 0;
     for (const [place, count] of Object.entries(per))
       for (let i = 1; i <= count; i++) {
@@ -173,21 +175,21 @@ export function botRows(T: number): Entity[] {
   const LEGS = ["Берег → город", "Город → Глинистая нора", "Нора → Грязевая яма", "Яма → город", "Город → Гревуд", "Гревуд → Красная долина", "Долина → Мрачная чаща", "Чаща → город", "Город → Кладбище", "Кладбище → Склеп", "Склеп → Особняк", "Особняк → город"];
   LEGS.forEach((t, i) => {
     const q = Math.round((0.35 + r() * 0.65) * 100) / 100;
-    const state: EntityState = i === 9 ? "none" : q < 0.5 ? "bad" : "ok";
+    const state: Mark = i === 9 ? "none" : q < 0.5 ? "bad" : "ok";
     out.push({ id: `leg-${i + 1}`, place: i % 3 === 2 ? "campaign/act1" : "move/path", kind: "leg", title: t, state, at: T - Math.floor(r() * 3) * DAY, page: "../bot-move/index.html", note: state === "none" ? "эталон не записан" : `бот ${Math.round(71 / q)} с · эталон 71 с`, made: { from: "журнал заходов · запись сильного игрока", by: "tools/legs.mjs", commit: "083fb20" } });
   });
   // новые записи боя: ждут слова человека — образец это или нет
   for (const e of [...out.filter((x) => x.kind === "etalon" && x.place === "fight/threat").slice(0, 3), ...out.filter((x) => x.kind === "etalon" && x.place === "fight/dodge/beam").slice(0, 2)]) Object.assign(e, { state: "none", note: "новая запись", at: T - 5 * 3_600_000, page: e.page!.replace(/state=[a-z]+/, "state=ok").replace(/&note=[^&]*/, "") });
   // документы, которых мало: устав, правила, срезы. Страницу рисует агент (.html) или пульт по данным (.json)
   out.push(
-    { id: "charter", place: "", kind: "charter", title: "Устав проекта", state: "ok", at: T - 4 * DAY, page: page("flow.html", { site: "bot", page: "charter", flow: "charter" }), made: { from: "workshop.json · карточки ролей", by: "cto@server", commit: "5b1e0c7" } },
+    { id: "charter", place: "", kind: "charter", title: "Устав проекта", at: T - 4 * DAY, page: page("flow.html", { site: "bot", page: "charter", flow: "charter" }), made: { from: "workshop.json · карточки ролей", by: "cto@server", commit: "5b1e0c7" } },
     rulesRow("bot", "", "", T - 9 * DAY, "layers"),
-    { id: "words-bug", place: "", kind: "source", title: "Как должен идти баг: слова 26 ноя.", state: "ok", at: T - 4 * DAY, page: page("words.html", { site: "bot", page: "words-bug" }), made: { from: "голосовая заметка 26 ноя.", by: "show@server" } },
-    { id: "note-pool", place: "fight/dodge/pool", kind: VIEW, title: "Почему лужи красные", state: "ok", at: T - 20 * 3_600_000, page: page("note.html", { site: "bot", page: "note-pool" }), made: { from: "эталоны луж · журнал заходов", by: "cto@server", commit: "083fb20" } },
-    { id: "flow-bug", place: "", kind: VIEW, title: "Как баг идёт от входа до ревью", state: "ok", at: T - 3 * 3_600_000, page: page("flow.html", { site: "bot", page: "flow-bug", flow: "bug" }), made: { from: "устав проекта · тикеты за 7 дней", by: "show@server", commit: "5b1e0c7" } },
-    { id: "deps-fight", place: "fight", kind: VIEW, title: "Кто зависит от боя", state: "ok", at: T - 26 * 3_600_000, page: page("deps.html", { site: "bot", page: "deps-fight", place: "fight" }), made: { from: "код", by: "show@server", commit: "083fb20" } },
+    { id: "words-bug", place: "", kind: "source", title: "Как должен идти баг: слова 26 ноя.", at: T - 4 * DAY, page: page("words.html", { site: "bot", page: "words-bug" }), made: { from: "голосовая заметка 26 ноя.", by: "show@server" } },
+    { id: "note-pool", place: "fight/dodge/pool", kind: VIEW, title: "Почему лужи красные", at: T - 20 * 3_600_000, page: page("note.html", { site: "bot", page: "note-pool" }), made: { from: "эталоны луж · журнал заходов", by: "cto@server", commit: "083fb20" } },
+    { id: "flow-bug", place: "", kind: VIEW, title: "Как баг идёт от входа до ревью", at: T - 3 * 3_600_000, page: page("flow.html", { site: "bot", page: "flow-bug", flow: "bug" }), made: { from: "устав проекта · тикеты за 7 дней", by: "show@server", commit: "5b1e0c7" } },
+    { id: "deps-fight", place: "fight", kind: VIEW, title: "Кто зависит от боя", at: T - 26 * 3_600_000, page: page("deps.html", { site: "bot", page: "deps-fight", place: "fight" }), made: { from: "код", by: "show@server", commit: "083fb20" } },
     // «О проекте» — обычный документ корня: его получает каждая сессия проекта в системном промпте
-    { id: "about", place: "", kind: RULES, title: "О проекте", state: "ok", rev: 3, at: T - 6 * DAY, page: `../doc.html?${new URLSearchParams({ site: "bot", page: "about", title: "О проекте" })}`, made: { from: "слова человека", by: "cto@server" } },
+    { id: "about", place: "", kind: RULES, title: "О проекте", rev: 3, at: T - 6 * DAY, page: `../doc.html?${new URLSearchParams({ site: "bot", page: "about", title: "О проекте" })}`, made: { from: "слова человека", by: "cto@server" } },
     // скилы — документы вида с пометкой skill: сессии проекта получают их как «docs:имя»
     ...BOT_SKILLS.map(([id, place, title, , , rev], i): Entity => ({ id, place, kind: SKILL, title, state: "ok", rev, at: T - (2 + i * 3) * DAY, page: page("skill.html", { site: "bot", page: id }), made: { from: "слова человека · разборы за ноябрь", by: "cto@server" } })),
   );
@@ -306,7 +308,7 @@ const SB_TREE: Array<[place: string, id: string, title: string, note?: string]> 
   ["platform", "fleet", "объект флота"], ["platform", "machine", "объект машины"],
   ["tools", "gate", "гейт"], ["tools", "box", "коробка"], ["tools", "live", "живой список"], ["tools", "deploy", "выкладка"],
 ];
-const SB_DESIGNS: Array<[string, string, EntityState]> = [
+const SB_DESIGNS: Array<[string, string, Mark]> = [
   ["Мастерская", "services/workshop", "ok"], ["Доски и тикеты", "services/workshop", "ok"], ["Побудки ролей", "services/workshop", "ok"], ["Панель работы", "services/workshop", "ok"], ["Сайты флота", "services/sites", "ok"],
   ["Экран «Мастерская»", "web/screens", "ok"], ["Низ разговора", "web/screens", "ok"], ["Вложенные сессии сворачиваются", "web/screens", "ok"], ["Ошибки на виду", "web", "ok"], ["Документы", "web", "ask"],
   ["Аккаунты и модели", "host/accounts", "ok"], ["Два запаса недели", "host/accounts", "ok"], ["Свободная смена модели", "host/proxy", "ok"], ["Рычаг аккаунта", "host/accounts", "ok"], ["Файлы сессии", "host/files", "ok"], ["Память флота", "host", "ok"],
@@ -317,7 +319,7 @@ const SB_DESIGNS: Array<[string, string, EntityState]> = [
 export const SB_PLACES = places(SB_TREE);
 export function sbRows(T: number): Entity[] {
   const r = rng(23), out: Entity[] = [];
-  SB_DESIGNS.forEach(([t, place, st], i) => { const state: EntityState = st === "ask" ? "none" : st; out.push({ id: `design-${i + 1}`, place, kind: "design", title: t, state, at: T - (27 - i) * DAY, page: page("page.html", { site: "sb", page: `design-${i + 1}`, kind: "Дизайн", title: t, state, place }), note: null, made: { from: "docs/designs", by: "show@laptop", commit: "32a02bc" } }); });
+  SB_DESIGNS.forEach(([t, place, st], i) => { const state: Mark = st === "ask" ? "none" : st; out.push({ id: `design-${i + 1}`, place, kind: "design", title: t, state, at: T - (27 - i) * DAY, page: page("page.html", { site: "sb", page: `design-${i + 1}`, kind: "Дизайн", title: t, state, place }), note: null, made: { from: "docs/designs", by: "show@laptop", commit: "32a02bc" } }); });
   const per: Record<string, number> = {
     "services/workshop": 74, "services/mcp": 31, "services/sites": 38, "services/reach": 29, "services/archive": 36, "services/keys": 28,
     "host/core": 118, "host/chat": 61, "host/work": 44, "host/accounts": 39, "host/files": 23, "host/proxy": 28,
@@ -330,12 +332,12 @@ export function sbRows(T: number): Entity[] {
       out.push({ id: `test-${++n}`, place, kind: "test", title: t, tags: [state === "none" ? "чьё: код" : "слово пользователя", ...(r() < 0.07 ? ["штатная остановка"] : [])], state, page: page("page.html", { site: "sb", kind: "Эталон", title: t, state, place }), note: state === "bad" ? "красный на последнем слиянии" : null, made: { from: `${place.replace("/", "/src/")}`, by: "tools/test/run.mjs", commit: "32a02bc" } });
     }
   out.push(
-    { id: "charter", place: "", kind: "charter", title: "Устав репозитория", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "charter", flow: "sbcharter" }), made: { from: "CLAUDE.md", by: "arch@laptop", commit: "32a02bc" } },
+    { id: "charter", place: "", kind: "charter", title: "Устав репозитория", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "charter", flow: "sbcharter" }), made: { from: "CLAUDE.md", by: "arch@laptop", commit: "32a02bc" } },
     ...[["host", "Host"], ["platform", "Платформа"], ["platform/machine", "объект машины"], ["keeper", "Keeper"], ["services", "Службы"], ["tools", "Инструменты"], ["protocol", "Договор"]].map(([place, title]) => rulesRow("sb", place!, title!, T - 12 * DAY)),
   );
   for (const [id, title, tag] of SB_FEATURES) out.push({ id, place: "system", kind: "feature", title, state: "none", ...(tag ? { tags: [tag] } : {}), at: T - 3 * DAY, page: page("page.html", { site: "sb", page: id, title }) });
-  out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", state: "ok", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
-  out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
+  out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
+  out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
   return dress(out, SB_ABOUT, { charter: ["процесс"], "flow-request": ["зависимости"] });
 }
 /** Фичи: имя записи — из таблицы «действие → фича», слова придуманы. */

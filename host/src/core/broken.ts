@@ -1,6 +1,6 @@
 // Оборванное не по просьбе — смертью процесса, перезагрузкой, переездом: что записать и продолжит ли сессия сама. Правило одно на все три случая.
 import type { Halt, TalkRecord } from "@sb/protocol";
-import type { CoreRecord, Turn, Waiting } from "./store.ts";
+import type { CoreRecord, Task, Turn, Waiting } from "./store.ts";
 
 /** Что оборвалось: почему; шёл ли ход; сколько работ вёл процесс; что было отдано ему и не взято в ход. human — оборванное было за человеком: его велели
  *  прервать или ход ждал ответа. moved — сессия встала на другом компьютере: её перенесли либо прежний погиб. told — весть об этом отдана новому
@@ -14,7 +14,8 @@ type Rec = Pick<CoreRecord, "turn" | "state" | "tasks" | "lone">;
 
 /** Запись, которую могла оставить сборка 137 или раньше: ход она называла с первого ответа модели, а что было до него — отдельными полями. Занята,
  *  а работ и приказа нет — ход уже шёл. Сборка 136 о прерванном ходе писала только «да», и лишь по просьбе прервать; кто просил, не хранила. */
-export function current({ early, service, ordered, ...rec }: CoreRecord & { early?: Halt; service?: true; ordered?: true }, machine: string): CoreRecord {
+export function current({ early, service, ordered, tasks: held, ...was }: Omit<CoreRecord, "tasks"> & { tasks?: Array<Task | string>; early?: Halt; service?: true; ordered?: true }, machine: string): CoreRecord {
+  const rec: CoreRecord = { ...was, ...(held ? { tasks: held.map((x) => (typeof x === "string" ? { t: "task", id: x } : x)) } : {}) };
   const going = rec.turn ?? (rec.state === "busy" && (ordered || !rec.tasks?.length) ? {} : undefined);
   if (!going) return rec;
   const stopped: Halt | undefined = (going.stopped as unknown) === true ? { why: "asked", by: `@${machine}` } : (going.stopped ?? early);
@@ -23,6 +24,8 @@ export function current({ early, service, ordered, ...rec }: CoreRecord & { earl
 
 /** Чем кончился процесс, убитый сигналом SIGKILL, когда Host его не снимал: снаружи — на деле почти всегда за память. Одни слова ленте и сессии. */
 export const KILLED = "убит системой, чаще всего кончилась память";
+/** Программа сессии идёт у держателя, о котором на диске нет записи: подключиться не к чему, второй рядом держатель не поднимает. */
+export const HIDDEN = "процесс этой сессии жив, а записи о нём нет: второй рядом не поднят. Его номер — в последней строке hold этой сессии в журнале машины; снимите его и запустите сессию";
 
 /** Прерванный так ход — за человеком: его прервали не затем, чтобы сессия взялась дальше сама, как срочным сообщением, и не машина. */
 const BY_HAND = new Set<string>(["asked", "clear", "rewind", "save", "stop", "remove"] satisfies Array<Halt["why"]>);

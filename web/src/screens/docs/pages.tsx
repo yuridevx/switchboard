@@ -10,14 +10,13 @@ import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, onKey, parentOf, useDocs } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Partial<Record<LogWhat, string>> = { drew: "нарисовал", gone: "убрал" };
+const WHAT: Record<LogWhat, string> = { drew: "нарисовал", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 
 /** Строки журнала по дням. У строки: кто, что нарисовал или убрал, ссылка на документ и на разговор. own — журнал одного документа: его имя в строках не нужно. */
-export function LogRows({ log: all, more, own }: { log: LogEntry[]; /** сколько строк постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
+export function LogRows({ log, more, own }: { log: LogEntry[]; /** сколько строк постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
   const t = useDocs();
-  const log = all.filter((e) => WHAT[e.what]);
-  if (!log.length && !more) return <div className="hole" data-log-none>В журнале пока ничего нет.</div>;
+  if (!log.length) return <div className="hole" data-log-none>В журнале пока ничего нет.</div>;
   return (
     <div className="jlog" data-log-rows={log.length}>
       {[...new Set(log.map((e) => dayOf(e.at)))].map((d) => (

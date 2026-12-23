@@ -27,18 +27,10 @@ const MODELS_SHOWN = 12;
 
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
 type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
-/** Идущая работа: живые куски о ней, сложенные в один. */
-type Running = Extract<Live, { t: "task" }>;
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
 type Attrs = Omit<Tag, "kind" | "cut">;
-/** Что модуль разговора отдаёт соседям этого Host. */
-export type ChatApi = {
-  /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
-   *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
-  word(callsign: string): { who: string; words: string; id?: string } | null;
-};
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
@@ -78,8 +70,6 @@ export function make(): Module {
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
   const compacting = new Set<string>();
-  /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
-  const running = new Map<string, Map<string, Running>>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
@@ -232,13 +222,8 @@ export function make(): Module {
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
   }
 
-  /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
-  function word(cs: string): { who: string; words: string; id?: string } | null {
-    const s = host.session(cs);
-    const turn = s?.info.turn;
-    if (!turn) return null;
-    return s.tail(turn.since - 1)?.map(wordOf).findLast((w) => w) ?? null;
-  }
+  /** В идущий ход взято слово человека — сообщение или ответ на вопрос сессии: по записям разговора с места начала хода. */
+  const withHuman = (s: SessionApi): boolean => !!s.info.turn && !!s.tail(s.info.turn.since - 1)?.some(wordOf);
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
   function track(s: SessionApi, r: Extract<TalkRecord, { kind: "out" }>): void {
@@ -257,7 +242,6 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { word } satisfies ChatApi,
     start(h) {
       host = h;
     },
@@ -330,7 +314,7 @@ export function make(): Module {
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         const seq = s.info.seq;
-        const live: Live[] = [...s.queue(), ...(running.get(to)?.values() ?? [])];
+        const live: Live[] = [...s.queue(), ...s.info.tasks];
         const base = { seq, ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
@@ -366,7 +350,7 @@ export function make(): Module {
       "turn.end"({ to }: { to: string }) {
         const can = session(to).info.turnEnd;
         if (can !== true) throw new Refusal("not_supported", can);
-        if (word(to)) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
+        if (withHuman(session(to))) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
         return {};
       },
 
@@ -402,11 +386,6 @@ export function make(): Module {
           else compacting.delete(cs);
           s.sync();
         }
-        if (l.t === "task") {
-          const runs = running.get(cs) ?? running.set(cs, new Map()).get(cs)!;
-          if (l.end) runs.delete(l.id);
-          else runs.set(l.id, { ...runs.get(l.id), ...l });
-        }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
@@ -416,12 +395,8 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — идущих работ у него тоже нет
-        if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
-          running.delete(s.callsign);
-          // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
-          if (part(s).ended !== undefined) merge(s, { ended: undefined });
-        }
+        // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
+        if ((!isUp(state) || (state === "starting" && s.info.launch !== "attach")) && part(s).ended !== undefined) merge(s, { ended: undefined });
         if (state === "idle" && isBusy(was)) turnEnd(s);
         const { broken, launch } = s.info;
         if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
@@ -430,7 +405,6 @@ export function make(): Module {
         viewers.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
-        running.delete(cs);
         ask.forget(cs);
       },
     },

@@ -33,12 +33,10 @@ afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 describe("память проекта на экране", () => {
   it("1 · записи папки проекта и общей папки флота — один список: имя, занятое проектом, у общей папки не встаёт; связи — своей записи", () => {
     // чьё: сайт записей — по адресу отвечает запись папки проекта раньше общей; на экране так же
-    const doc = (id: string) => ({ id, place: "", kind: "rules", title: id, state: "ok" as const });
+    const doc = (id: string) => ({ id, place: "", kind: "rules", title: id });
     const got = shownOf({
       docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
-      parts: [],
       refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }],
-      agreed: 0,
     });
     expect(got.rows.map((r) => [r.id, r.shared ?? false])).toEqual([["moved", false], ["rules", false], ["common", true]]);
     expect(got.refs).toEqual([{ from: "moved", to: "page/rules" }]);
@@ -86,10 +84,10 @@ describe("память проекта на экране", () => {
     // строка журнала ведёт в разговор, где запись положена
     expect(one(".pane.list")!.textContent).not.toMatch(/закреп|жд[её]т слова|нарушен/i);
   });
-  // чьё: договор журнала памяти — строки прежних слов о закреплённом страница не показывает, какая бы служба ни ответила
-  it("журнал показывает, что положено и убрано; строк о закреплении в нём нет", async () => {
+  it("строка журнала называет, что положено и убрано, и ведёт в разговор, где это было", async () => {
+    // чьё: договор журнала памяти — drew и gone, у строки сессия, которая положила запись
     const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (what: string, at: number) => ({ id: `c${at}`, at, doc: "d-memory", who: "design@server", what, text: `строка ${what}`, session: "docs@laptop" });
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log: [line("yes", 4), line("gone", 3), line("offer", 2), line("drew", 1)] } : real(def, input))) as never);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log: [line("gone", 2), line("drew", 1)] } : real(def, input))) as never);
     docs("/docs/sb/page/log");
     await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "нарисовалстрока drew"]));
     expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop");

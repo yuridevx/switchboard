@@ -78,6 +78,18 @@ describe("проект тянут за заголовок", () => {
     await waitFor(() => expect(lines()).toBeGreaterThan(0));
     expect([projects(), saves(spy)]).toEqual([was, []]);
   });
+  // источник: Safari на iPhone не слушает подписанного уже во время касания — взятую строку увела бы прокрутка списка
+  it("палец: до удержания список прокручивается, взятая строка его держит — тем слушателем, что стоял до касания", async () => {
+    const late = [window, document, pane(), pane().querySelector(".dragbox")!].map((x) => vi.spyOn(x, "addEventListener"));
+    const moved = () => !fireEvent(head("Инфра"), new Event("touchmove", { bubbles: true, cancelable: true }));
+    fireEvent.pointerDown(head("Инфра"), at(400, "touch"));
+    expect(moved()).toBe(false);
+    await waitFor(() => expect(pane().querySelector(".proj.dragging")).toBeTruthy());
+    expect(moved()).toBe(true);
+    drop("touch");
+    expect(moved()).toBe(false);
+    expect(late.flatMap((x) => x.mock.calls.map((c) => c[0])).filter((x) => x === "touchmove")).toEqual([]);
+  });
   it("«Отменить» возвращает порядок, каким он был записан", async () => {
     const was = projects();
     await lift("Switchboard");

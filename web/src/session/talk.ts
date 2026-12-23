@@ -100,9 +100,10 @@ type Up = { talk: string; before?: number; own?: boolean };
 /** Верх прочитанного: отрезок упёрся в предел — дальше тот же разговор; прочитан с начала, и он копия — разговор-источник до места копии. */
 const upOf = (first: TalkRecord | undefined, cut: boolean, from: Up): Up | undefined => (first && cut ? { ...from, before: first.seq } : copiedFrom(first));
 /** Всё, что страница знает о разговоре. at — докуда лента прочитана подряд от начала прочитанного, нет — история не прочитана; last — место
- *  последней записи у страницы: at меньше last — внутри дыра. lack — чем отказала история, deaf — чем отказала подписка. */
-type Known = { events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
-const NEW: Known = { events: [], past: [], older: "idle", reading: true, unheard: true, lack: null, deaf: null };
+ *  последней записи у страницы: at меньше last — внутри дыра. lack — чем отказала история, deaf — чем отказала подписка. source — копия
+ *  открывается, и прошлое её источников ещё читается. */
+type Known = { events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; source: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
+const NEW: Known = { events: [], past: [], older: "idle", reading: true, source: false, unheard: true, lack: null, deaf: null };
 const holed = (k: Known) => k.at === undefined || k.at < (k.last ?? 0);
 const errorOf = (k: Known): unknown => k.deaf ?? (holed(k) ? k.lack : null);
 const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e) && isRecord(e));
@@ -143,8 +144,12 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       if (!still()) return;
       const page = placed(r.records, r.troubles), { events, past } = now.current.k, same = past[0]?.talk === talk;
       const next = own ? { events: [...page, ...events] } : { past: [{ talk, events: [...page, ...(same ? past[0].events : [])] }, ...(same ? past.slice(1) : past)] };
-      set({ ...next, up: upOf(firstRecord(next.past?.[0].events ?? next.events!), r.cut, up), older: "idle" });
-    }, (e) => still() && set({ older: { failed: sayError(e) } }));
+      const above = upOf(firstRecord(next.past?.[0].events ?? next.events!), r.cut, up);
+      // источник сам копия и короток — выше встанет и его источник: лента ждёт их вместе, иначе прыгнула бы ещё раз
+      const source = now.current.k.source && !!above && !r.cut && (next.past ?? past).reduce((n, x) => n + x.events.length, 0) < HISTORY;
+      set({ ...next, up: above, older: "idle", source });
+      if (source) loadMore();
+    }, (e) => still() && set({ older: { failed: sayError(e) }, source: false }));
   }, [callsign, set]);
 
   useEffect(() => {
@@ -162,12 +167,14 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     setAsides([]);
     Object.assign(now.current, { whose: callsign, open: now.current.open + 1 });
 
-    /** Лента стала такой. Её начало — отметка копии: выше встаёт разговор-источник, первая его страница — сразу. */
+    /** Лента стала такой. Её начало — отметка копии: выше встаёт разговор-источник, первая его страница — сразу. Ленты на экране ещё нет — она
+     *  покажется вместе с ней: показанное раньше уехало бы вниз. */
     const put = (p: Partial<Known>) => {
+      const blank = k().reading || !k().events.length;
       set(p);
       if (!holed(k())) set({ lack: null });
       const from = !k().up && !k().past.length && firstRecord(k().events)?.seq === 1 ? copiedFrom(firstRecord(k().events)) : undefined;
-      if (from) (set({ up: from }), loadMore());
+      if (from) (set({ up: from, source: blank }), loadMore());
     };
     /** История от места at до конца разговора; не прочитана — первый отрезок, с конца. Ответ — прочитана ли. */
     const read = async (): Promise<boolean> => {
@@ -343,7 +350,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
   const busy = useFleet((f) => { const s = f.sessions[callsign]; return !!s && inTurn(s.state); });
   const { events, past, older } = known, error = errorOf(known);
   const view = useMemo(() => behind(past, fold(events, busy)), [past, events, busy]);
-  return { view, events, loading: known.reading || (known.unheard && !events.length && !error), error, reread, more: !!known.up, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
+  return { view, events, loading: known.reading || known.source || (known.unheard && !events.length && !error), error, reread, more: !!known.up, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
 /** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */

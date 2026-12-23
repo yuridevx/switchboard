@@ -1,4 +1,4 @@
-// Эталоны «страница записи и сайт из git». Источник свойств — закреплённые слова дизайна «Память проекта — папка в git»: «Служба читает
+// Эталоны «страница записи и сайт из git». Источник свойств — слова дизайна «Память проекта — папка в git»: «Служба читает
 // файл записи из git в момент запроса и отдаёт страницей. Копии страницы в отдельном хранилище нет»; «Записал файлы — сайт обновился».
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { gitSite } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128]);
-const RECORD = "---\nname: Очередь выкладки\ndescription: Как сборка проходит очередь\ntype: design\ntags: []\n---\nВводное.\n\n## 🔒 Очередь одна {#one}\nнарушена: вторая очередь — check@box\n\nОчередь выкладки одна.\n\n## 🟡 Отказ {#refuse}\n\nОтказ не теряет номер.\n";
+const RECORD = "---\nname: Очередь выкладки\ndescription: Как сборка проходит очередь\ntype: design\ntags: []\n---\nВводное.\n\n## Очередь одна {#one}\n\nОчередь выкладки одна.\n\n## Отказ {#refuse}\n\nОтказ не теряет номер.\n";
 
 /** Флот с проектом «site», папка которого в записи проекта — site репозитория team/roles (определение не применено), и файлами этого репозитория: путь → содержимое.
  *  Файлы тест меняет на месте — так, как их меняет коммит. calls — запросы содержимого к GitHub по порядку; условный запрос, на который
@@ -40,7 +40,7 @@ async function fleet(files: Record<string, string | Uint8Array>): Promise<{ s: S
 let commits = 0;
 /** Сигнал машины о коммите, который тронул папку сайта проекта: ответ — что служба сказала об этом сайте. */
 const pushed = async (s: Stand, name: string, project: string, as: [string, string] = ["klaptop", "a@laptop"]) =>
-  ((await s.ask("memory.pushed", { repo: "team/roles", commit: `site${commits++}`, project, by: as[1], paths: [], records: [], sites: [{ name }], fixed: [], dropped: [], asked: [], broken: [] }, as[0])).result as { sites: { url?: string; why?: string }[] }).sites[0]!;
+  ((await s.ask("memory.pushed", { repo: "team/roles", commit: `site${commits++}`, project, by: as[1], paths: [], records: [], sites: [{ name }] }, as[0])).result as { sites: { url?: string; why?: string }[] }).sites[0]!;
 /** Адрес сайта: сайту записей проекта его даёт запрос, сайту из папки sites/<имя> — сигнал о коммите в неё. */
 const address = async (s: Stand, fields: { name: string; project?: string }) => (fields.project ? (await pushed(s, fields.name, fields.project)).url! : ((await s.ask("site.get", fields)).result as { url: string }).url);
 const get = (s: Stand, url: string, path: string, headers?: Record<string, string>) => s.http(new URL(path, url).href, headers ? { headers } : undefined);
@@ -61,11 +61,11 @@ describe("сайт записей проекта: страница записи 
     expect([page.status, page.headers.get("content-type"), page.headers.get("cache-control")]).toEqual([200, "text/html; charset=utf-8", "no-cache, no-transform"]);
     const html = await page.text();
     expect(html).toContain("<h1>Очередь выкладки</h1>");
-    expect(html).toContain('<section data-block data-part="one" id="one">');
+    expect(html).toContain('<section data-block id="one">');
     expect(html.endsWith(KIT_LINE)).toBe(true);
-    // чьё: код — замер тикета: открытие страницы записи — один запрос к GitHub, сам файл: токен экземпляр уже выпустил (первым
-    // открытием), голову ветки отдельно не спрашивают, части страница несёт в себе
-    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/contents/site/memory/code/d-queue.md"]);
+    // чьё: код — замер тикета: открытие страницы записи — один ряд запросов к GitHub, страница и текст записи разом: токен экземпляр уже выпустил (первым
+    // открытием), голову ветки отдельно не спрашивают
+    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["html", "md"].map((x) => `/repos/team/roles/contents/site/memory/code/d-queue.${x}`));
     // копии нет: коммит сменил файл — страница уже новая
     files["site/memory/code/d-queue.md"] = RECORD.replace("Очередь выкладки одна.", "Очередей выкладки две.");
     expect(await (await get(s, url, "/code/d-queue.html")).text()).toContain("Очередей выкладки две.");
@@ -73,8 +73,23 @@ describe("сайт записей проекта: страница записи 
     files["fleet/memory/rules.md"] = "---\nname: Правила флота\ndescription: Общее\ntype: rules\ntags: []\n---\nОбщее правило.\n";
     calls.length = 0;
     expect(await (await get(s, url, "/rules.html")).text()).toContain("<h1>Правила флота</h1>");
-    expect(calls).toEqual(["site/memory/rules.md", "fleet/memory/rules.md"]);
+    expect(calls).toEqual(["site/memory/rules.html", "site/memory/rules.md", "fleet/memory/rules.html", "fleet/memory/rules.md"]);
     expect((await get(s, url, "/code/nope.html")).status).toBe(404);
+  });
+
+  // чьё: задание code-design-shop 23 дек. — запись в двух формах: текст сессиям, нарисованная страница человеку
+  it("эталон 15 · рядом с записью лежит её страница — отдаётся она как есть, со строкой панели; .md — прежний текст; убрали — снова рисуется из текста", async () => {
+    const drawn = "<!doctype html><h1>Нарисовано</h1>", files: Record<string, string | Uint8Array> = { "site/memory/code/d-queue.md": RECORD, "site/memory/code/d-queue.html": drawn, "fleet/memory/code/d-queue.html": "чужая" };
+    const { s, calls } = await fleet(files), url = await address(s, { name: "docs-site" });
+    const page = await get(s, url, "/code/d-queue.html"), mark = page.headers.get("etag")!;
+    expect([page.status, page.headers.get("content-type"), await page.text()]).toEqual([200, "text/html; charset=utf-8", drawn + KIT_LINE]);
+    expect(await (await get(s, url, "/code/d-queue.md")).text()).toBe(RECORD);
+    calls.length = 0;
+    expect((await get(s, url, "/code/d-queue.html", { "if-none-match": mark })).status).toBe(304);
+    expect(calls).toContain("site/memory/code/d-queue.html = 304");
+    // страницу убрали: в папке проекта остался текст, страница общей папки под его именем не встаёт
+    delete files["site/memory/code/d-queue.html"];
+    expect(await (await get(s, url, "/code/d-queue.html", { "if-none-match": mark })).text()).toContain("<h1>Очередь выкладки</h1>");
   });
 
   it("эталон 2 · тот же путь с .md — сам файл записи текстом", async () => {
@@ -87,35 +102,13 @@ describe("сайт записей проекта: страница записи 
     expect((await get(s, url, "/code/d-queue.html")).headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("эталон 3 · части для панели страница несёт в себе — разбором того же файла: состояние, «нарушена», имя записи; второго запроса за ними нет", async () => {
-    const files: Record<string, string | Uint8Array> = { "site/memory/code/d-queue.md": RECORD };
-    const { s, calls } = await fleet(files);
-    const url = await address(s, { name: "docs-site" });
-    const parts = async () => JSON.parse(/<script type="application\/json" id="sb-parts">(.*)<\/script>/.exec(await (await get(s, url, "/code/d-queue.html")).text())![1]!) as { rows: Record<string, unknown>[]; own: string | null };
-    expect(await parts()).toEqual({
-      own: "d-queue",
-      rows: [
-        { id: "one", title: "Очередь одна", text: "Очередь выкладки одна.", state: "bad", note: "вторая очередь — check@box", doc: "d-queue", docTitle: "Очередь выкладки" },
-        { id: "refuse", title: "Отказ", text: "Отказ не теряет номер.", state: "ask", doc: "d-queue", docTitle: "Очередь выкладки" },
-      ],
-    });
-    // расхождение сняли в файле — часть снова держится: таблицы частей, которая отстала бы, нет
-    files["site/memory/code/d-queue.md"] = RECORD.replace("нарушена: вторая очередь — check@box\n", "");
-    expect((await parts()).rows).toMatchObject([{ id: "one", state: "ok" }, { id: "refuse" }]);
-    // страница с частями — одно чтение файла на открытие
-    expect(calls).toEqual(["site/memory/code/d-queue.md", "site/memory/code/d-queue.md"]);
-    // запись без секций со знаком данных частей не несёт
-    files["site/memory/stand.md"] = "Стенд на первой машине.\n";
-    expect(await (await get(s, url, "/stand.html")).text()).not.toContain("sb-parts");
-  });
-
-  it("эталон 8 · файлы подряд — один выпуск токена на экземпляр: файл стоит один запрос к GitHub", async () => {
+  it("эталон 8 · файлы подряд — один выпуск токена на экземпляр: страница записи стоит два запроса к GitHub — нарисованная и текст разом", async () => {
     const { s, issued } = await fleet({ "site/memory/code/d-queue.md": RECORD, "site/memory/stand.md": "Стенд на первой машине.\n" });
     const url = await address(s, { name: "docs-site" });
     s.seen.net.length = 0;
     expect((await get(s, url, "/code/d-queue.html")).status).toBe(200);
     expect((await get(s, url, "/stand.html")).status).toBe(200);
-    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/installation", "/app/installations/5/access_tokens", "/repos/team/roles/contents/site/memory/code/d-queue.md", "/repos/team/roles/contents/site/memory/stand.md"]);
+    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/installation", "/app/installations/5/access_tokens", ...["code/d-queue", "stand"].flatMap((n) => ["html", "md"].map((x) => `/repos/team/roles/contents/site/memory/${n}.${x}`))]);
     // два файла — токен выпущен один раз, первым из них
     expect(issued()).toBe(1);
   });
@@ -159,7 +152,7 @@ describe("сайт из папки проекта в git", () => {
     const docs = await address(s, { name: "docs-site" });
     calls.length = 0;
     for (const path of ["/secret.txt", "/..%2fsecret.md", "/sites/report/index.html"]) expect([path, (await get(s, docs, path)).status]).toEqual([path, 404]);
-    expect(calls).toEqual(["site/memory/sites/report/index.md", "fleet/memory/sites/report/index.md"]);
+    expect(calls).toEqual(["site", "fleet"].flatMap((f) => ["html", "md"].map((x) => `${f}/memory/sites/report/index.${x}`)));
   });
 
   it("эталон 6 · повторный запрос с отпечатком — условный запрос к GitHub и 304 браузеру без чтения файла; файл сменился — новая страница", async () => {
@@ -173,8 +166,9 @@ describe("сайт из папки проекта в git", () => {
       calls.length = 0;
       const same = await get(s, at, path, { "if-none-match": etag });
       expect([path, same.status, same.headers.get("etag"), await same.text()]).toEqual([path, 304, etag, ""]);
-      // GitHub спрошен условно и ответил «не изменилось»: считаемых в предел запросов — ни одного
-      expect(calls).toEqual([file + " = 304"]);
+      // GitHub спрошен условно и ответил «не изменилось». В предел запросов идёт один вопрос и только у записи: не появилась ли её страница
+      const beside = file.endsWith(".md") ? [file.replace(".md", ".html")] : [];
+      expect(calls).toEqual([...beside, file + " = 304"]);
       // браузер за сжатием называет отпечаток слабым — тот же ответ
       expect((await get(s, at, path, { "if-none-match": "W/" + etag })).status).toBe(304);
       // рисовка сборки другая (версия в отпечатке не та) — страница отдаётся заново, хотя файл тот же
@@ -183,7 +177,7 @@ describe("сайт из папки проекта в git", () => {
       calls.length = 0;
       const fresh = await get(s, at, path, { "if-none-match": etag });
       expect([path, fresh.status, fresh.headers.get("etag") === etag]).toEqual([path, 200, false]);
-      expect(calls).toEqual([file]);
+      expect(calls).toEqual([...beside, file]);
       expect(typeof next === "string" ? await fresh.text() : new Uint8Array(await fresh.arrayBuffer())).toEqual(typeof next === "string" ? expect.stringContaining(next.trim()) : next);
     }
   });
@@ -203,7 +197,7 @@ describe("сайт из папки проекта в git", () => {
     const down = await get(s, url, "/");
     expect([down.status, await down.text()]).toEqual([502, "файл из git не прочитан: GitHub ответил 500\n"]);
   });
-  // Источник свойств — закреплённое: «коммит обновляет сайт» (дизайн «Память проекта — папка в git»); что источник один и выкладка папкой
+  // Источник свойств — слово владельца: «коммит обновляет сайт» (дизайн «Память проекта — папка в git»); что источник один и выкладка папкой
   // такого сайта — отказ: решение тикета pmx6r0757-w507
   it("эталон 13 · сайт выложен папкой, затем его папка появилась в git: коммит переводит его на git — виден файл из git, прежних файлов нет; выложить его папкой снова — отказ с адресом", async () => {
     const files: Record<string, string> = { "site/sites/report/index.html": "<h1>Из git</h1>" };

@@ -9,13 +9,14 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { Disk } from "../src/core/store.ts";
 import { FakeHolders, stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import * as git from "@memory/git";
 import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -40,7 +41,8 @@ const { base, remote, commit, sh } = world([["seed", "начало", {
   "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
   "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
   "site/CLAUDE.md": "Инструкции проекта\n",
-  "site/memory/ports.md": record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799"),
+  "site/memory/ports.md": record("ports", ["ui"], "## Порт стенда {#port}\nпорт 8799"),
+  "site/memory/direction.md": record("direction", ["db"], "Сайт — для мастерских, а не для магазина."),
   "site/memory/base.md": record("base", ["db"], "База на машине db1."),
   "other/memory/secret.md": record("secret", [], "Чужой проект."),
 }]]);
@@ -105,8 +107,9 @@ describe("память сессии: она целиком — вложение�
     // из чего память собрана — в строке журнала о том, что она встала во ввод: живая проверка читает её, а не пересказ модели
     expect(told("start")).toMatchObject([{ instructions: ["fleet/CLAUDE.md", "site/CLAUDE.md"], records: expect.any(Number) }]);
     expect(told("start")[0]!.records).toBeGreaterThan(0);
-    // закреплённое и индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
-    expect(text).toContain("### Порт стенда (запись site/memory/ports.md)\nпорт 8799");
+    // направление — целиком и мимо тегов; индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
+    expect(text).toContain("## Направление (запись site/memory/direction.md)\nСайт — для мастерских, а не для магазина.\n");
+    expect(text).not.toContain("порт 8799");
     expect(text).toContain("- fleet/memory/queue.md — queue: о чём queue");
     expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
     expect(text).not.toContain("base");
@@ -219,7 +222,7 @@ describe("скилы памяти", () => {
     expect(text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Скил изменён: report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)\n- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)\n</fleet>\n${END}`);
   });
 
-  it("«память изменилась» со скилами у Claude Code: новый и изменённый — строкой на ближайшем шаге", async () => {
+  it("«память изменилась» со скилами у Claude Code: новый и изменённый — строкой на ближайшем шаге; изменённые инструкции — новым текстом", async () => {
     await fleet();
     await open(CLAUDE);
     await said("привет");
@@ -230,6 +233,9 @@ describe("скилы памяти", () => {
     await st!.turn(CS);
     await change(2, { "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр и число.\n" });
     expect((await said("и ещё?"))[0]!.text).toContain("- Скил изменён: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)");
+    await st!.turn(CS);
+    await change(3, { "site/CLAUDE.md": "Другие инструкции\n" });
+    expect((await said("правила?"))[0]!.text).toContain("\n- Инструкции изменены (файл site/CLAUDE.md):\nДругие инструкции\n</fleet>");
   });
 });
 
@@ -365,36 +371,22 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
   });
 
-  /** Открытый экран «Документы»: n разных чтений ветки разом; done — сколько из них отвечено. */
-  const screen = (n: number) => {
-    const got = { done: 0, all: Promise.resolve() };
-    got.all = Promise.all(Array.from({ length: n }, async (_, k) => {
-      expect(await st!.request("memory.log", { to: "@laptop", project: "site", place: `p${k}` }, ".memory")).toMatchObject({ ok: true });
-      got.done++;
-    })).then(() => {});
-    return got;
-  };
-
   // чьё: факт 23 дек. 2026, дев-флот — экран прислал два десятка чтений ветки по 1–2 с, десять открытий стояли за ними до 32 с и не уложились
   // в предел вклада в запуск («compose не вернулся за 12 с»)
-  it("десятки чтений экрана в очереди — открытие сессии впереди них: ждёт только идущее; чтения отвечены все", async () => {
+  it("чтение экрана идёт и не кончается — открытие сессии и правка другой его не ждут; кончилось — отвечено", async () => {
     await fleet();
-    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    const reads = screen(24);
-    await until(() => reads.done >= 1, "экран читает ветку");
-    // у открытия в очереди два действия: получение ветки и копия; на каждое — не больше одного идущего чтения впереди. Счёт — до шага копии:
-    // свою папку запуск читает уже мимо очереди, и чтения экрана законно идут рядом
-    const { addCopy } = await vi.importActual<typeof git>("@memory/git");
-    const answered = () => st!.journal().filter((l) => l.msg === "request" && l.type === "memory.log").length;
-    const from = answered();
-    let ahead = -1;
-    vi.mocked(git.addCopy).mockImplementationOnce((...a) => { ahead = answered() - from; return addCopy(...a); });
+    await open(CLAUDE);
+    const { history } = await vi.importActual<typeof git>("@memory/git");
+    let free = () => {};
+    const gate = new Promise<void>((done) => (free = done)), reading = new Promise<void>((begun) => vi.mocked(git.history).mockImplementationOnce(async (...a) => (begun(), await gate, history(...a))));
+    const book = st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    await reading;
     await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    expect(ahead).toBeGreaterThan(-1);
-    expect(ahead).toBeLessThanOrEqual(2);
-    await reads.all;
-    expect(reads.done).toBe(24);
-    expect(answered()).toBe(24);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === tip, "правка дошла мимо чтения");
+    free();
+    expect(await book).toMatchObject({ ok: true });
   });
 
   // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
@@ -443,7 +435,7 @@ describe("после сжатия и когда ветка ушла вперёд
     await until(() => told("changed").filter((l) => l.at === tip).length === 2, "правка дошла до обеих сессий");
   });
 
-  // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись
+  // чьё: код — раздача уступает и экрану: после записи коммит раздаётся каждой копии, а экран перечитывает запись
   it("раздача правок ветки уступает чтению экрана: ответ экрану раньше, чем раздача дошла до последней копии", async () => {
     await fleet();
     const names = ["site", "s1", "s2", "s3", "s4", "s5"];
@@ -451,7 +443,7 @@ describe("после сжатия и когда ветка ушла вперёд
     push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
     changed();
     await until(() => told("changed").length >= 1, "раздача началась");
-    await screen(1).all;
+    expect(await st!.request("memory.log", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true });
     expect(told("changed").length).toBeLessThan(names.length);
     await until(() => told("changed").length === names.length, "раздача дошла до всех копий");
   });
@@ -481,7 +473,7 @@ describe("после сжатия и когда ветка ушла вперёд
     rmSync(trace);
   });
 
-  it("первое получение ветки упало, получение второго сигнала прошло: ждущая раздача берёт последнее — копия на последнем коммите, строки «правки ветки не получены» нет", async () => {
+  it("первое получение ветки упало, получение второго сигнала прошло: копия на последнем коммите, о сбое одна строка", async () => {
     await fleet();
     // вход в git спрашивается у служб на каждое получение: первое получение теста ждёт ответа, который придёт отказом
     let asked = 0, gate: Promise<never> | undefined, fail = (_: Error) => {};
@@ -496,11 +488,11 @@ describe("после сжатия и когда ветка ушла вперёд
     changed();
     fail(new Error("службы не ответили"));
     await until(() => givenTo() === tip, "копия на последнем коммите");
-    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([]);
+    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual(["правки ветки не получены — module_failed: службы не ответили"]);
   });
 
   // чьё: код — отказ получения ветки слышат все, кто его ждёт: экран — ответом, раздача — строкой журнала
-  it("получение ветки отказало: каждое чтение экрана отвечает его словами, раздача пишет их одной строкой на сессию; ветка ответила — работа идёт", async () => {
+  it("получение ветки отказало: каждое чтение экрана отвечает его словами, раздача пишет их одной строкой на получение, сколько бы сессий ни ждало; ветка ответила — работа идёт", async () => {
     await fleet();
     await open(CLAUDE);
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
@@ -516,7 +508,42 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(await book()).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "stand" })]) } });
     changed();
     await until(() => givenTo() === tip, "копия на последнем коммите");
-    expect(warned()).toEqual([[CS, "no_net", "правки ветки не получены — no_net: ветка не отвечает"]]);
+    // сигналов было два: второй мог застать первое получение ещё не начатым
+    expect([...new Set(warned().map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify([undefined, "no_net", "правки ветки не получены — no_net: ветка не отвечает"])]);
+    expect(warned().length).toBeLessThanOrEqual(2);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — три сессии ждали одного получения и давали три строки о его сбое
+  it("сессий три, получение упало один раз — строка о сбое одна; следующий сигнал доводит правку", async () => {
+    await fleet();
+    await open(CLAUDE);
+    for (const name of ["two", "three"]) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    vi.mocked(git.fetch).mockRejectedValueOnce(new Refusal("no_net", "ветка не отвечает"));
+    changed();
+    const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why);
+    await until(() => warned().length > 0, "раздача назвала отказ");
+    changed();
+    await until(() => givenTo() === tip, "копия на последнем коммите");
+    expect(warned()).toEqual(["правки ветки не получены — no_net: ветка не отвечает"]);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — текст записи был от одного коммита, а номер от следующего
+  it("ветка ушла посреди чтения экрана: ответ весь об одном коммите", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const { branch } = await vi.importActual<typeof git>("@memory/git");
+    const was = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === was, "первая правка");
+    vi.mocked(git.branch).mockImplementationOnce(async (...a) => {
+      const got = await branch(...a), next = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s2.") });
+      changed();
+      await until(() => givenTo() === next, "правка дошла посреди чтения");
+      return got;
+    });
+    const r = await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    expect((r.result as { docs: { id: string; hash: string }[] }).docs.find((d) => d.id === "stand")).toMatchObject({ hash: was, rev: 1 });
   });
 
   it("остановка Host: раздача, ждавшая в очереди клона, отпадает молча — строки «правки ветки не получены» в журнале нет", async () => {
@@ -543,9 +570,33 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(content.map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
     expect(told("start")).toHaveLength(1);
   });
+
+  // чьё: слепой архитектор дизайна «Направление» 24 дек. — иначе сессия, пережившая выкладку, до сжатия живёт с правилами прежней памяти
+  it("подмена Host, а целое собрано прежней сборкой из других разделов: процессу — целое вместо разницы, один раз и без хода", async () => {
+    const old = await fleet();
+    await open(CLAUDE);
+    await said("привет");
+    await old.turn(CS);
+    old.kernel.disk.section("host-memory", session().rec.serial).update((g: any) => ({ ...g, full: JSON.stringify(JSON.parse(g.full).with(3, ["instructions", "records", "skills"])) }));
+    await old.kernel.shutdown("подмена");
+    push({ "site/memory/direction.md": record("direction", [], "Сайт — для мастерских.") });
+    await fleet({ home: old.home, holders: old.holders });
+    await until(() => told("parts").length === 1, "целое ушло");
+    expect(session().state).toBe("idle");
+    const content = await said("что нового?");
+    expect(content.map((c) => c.text.split("\n")[1])).toEqual(["# Память проекта «site»", undefined]);
+    expect(content[0]!.text).toContain("## Направление (запись site/memory/direction.md)\nСайт — для мастерских.");
+    await st!.turn(CS);
+    // дальше — разницей
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length === 1, "разница");
+    expect((await said("ещё")).map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
+    expect(told("parts")).toHaveLength(1);
+  });
 });
 
-// чьё: закреплённая секция «Память приходит сообщением на новом шаге» — целиком в начале разговора, после очистки и сжатия; находка
+// чьё: слово владельца «Память приходит сообщением на новом шаге» — целиком в начале разговора, после очистки и сжатия; находка
 // pmx6r0757-w584 — с 12 дек. 98 повторов у 76 сессий, у sbdev около 155 тысяч знаков каждый
 describe("новый процесс прежнего разговора: память целиком в нём уже есть", () => {
   const heads = (content: Array<{ text: string }>) => content.map((c) => c.text.split("\n")[1]);
@@ -719,7 +770,6 @@ describe("ключ, проект и копия", () => {
       await until(() => proc.inputs.length === 1, `сообщение у ${name}`);
       expect(JSON.stringify(proc.inputs[0])).not.toContain("Память проекта");
       expect(st!.stored("host-memory").sessions?.[`${name}@laptop`]).toBeUndefined();
-      expect(await st!.request("memory.word", { to: `${name}@laptop` }, `${name}@laptop`)).toMatchObject({ ok: false, error: "no_memory" });
     }
     expect(existsSync(join(st!.home, "memory", "copies"))).toBe(false);
   });
@@ -780,7 +830,7 @@ describe("ключ, проект и копия", () => {
     await until(() => session().state === "idle", "сессия поднята");
     // разговор прежний, память в нём — перед первым же сообщением
     expect((st!.sdk.of(CS).at(-1)!.options as { resume?: string }).resume).toBe(talk);
-    expect((await said("порт?")).map((c) => c.text).join("\n")).toContain("порт 8799");
+    expect((await said("порт?")).map((c) => c.text.split("\n")[1])).toEqual(["# Память проекта «site»", undefined]);
   });
 
   // чьё: опыт в коробке 23 дек. 2026 — флот висел дольше предела вклада, и после перезагрузки машины все её сессии с памятью встали в failed
@@ -920,6 +970,27 @@ describe("ключ, проект и копия", () => {
     expect(existsSync(dir)).toBe(false);
     // клон машины остаётся: он общий для сессий репозитория
     expect(existsSync(join(st!.home, "memory", "clones", "team__kit", ".git"))).toBe(true);
+  });
+
+  // чьё: проба 23 дек. — модули слышали только об удалении по просьбе, и копия (8 МБ) оставалась на диске навсегда
+  it("сессия кончилась иначе — копии тоже нет: уборку довёл старт нового Host; открытие отказано из-за другого модуля", async () => {
+    const holders = new FakeHolders(), left = () => readdirSync(join(st!.home, "memory", "copies"));
+    await fleet({ holders });
+    await open(CLAUDE);
+    const { home } = st!;
+    expect(left()).toEqual([session().rec.serial]);
+    await st!.kernel.shutdown("обновление");
+    const disk = new Disk(join(home, "store"));
+    disk.saveRecord({ ...disk.records()[0]!, remove: PULT });
+    disk.close();
+    await fleet({ holders, home });
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect([left(), st!.kernel.sessions.has(CS)]).toEqual([[], false]);
+    await st!.stop();
+    await fleet({ modules: [chat(), model(), memory({ url: () => remote }), { name: "bad", compose: () => { throw new Error("не собрался"); } }] });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect(left()).toEqual([]);
   });
 
   // чьё: слово сессии дизайна памяти 10 дек. — «compose(s, signal), гаснет по сроку ядра… по отмене модуль убирает только копию,

@@ -284,7 +284,7 @@ describe("новый компьютер под прежним именем", () 
       const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" }), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
       const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = { ...took("@laptop"), tag: { kind: "news", cut: true as const } }, event = { ...took("@laptop"), tag: { kind: "news" } }, order: TalkRecord = { ...at, kind: "in", id: "i", text: "/compact" };
       it("прервал человек до снимка, а снимок сделала сборка 136: видно по записям до него", () => {
-        const b = cutLater({ state: "idle", tasks: ["bg"] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
+        const b = cutLater({ state: "idle", tasks: [{ t: "task", id: "bg" }] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
         expect(goes(b)).toBe(false);
       });
       it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
@@ -378,7 +378,7 @@ describe("новый компьютер под прежним именем", () 
     await send(was, "убери дубли");
     await was.settle(CS);
     remember(was, CS, "убери дубли");
-    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Направление** — убери дубли\n");
+    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Задача** — убери дубли\n");
     expect((await was.request("session.rest", { to: CS, in: "3h", text: "проверить сборку" }, CS)).ok).toBe(true);
     await was.turn(CS);
     const rest = was.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest;

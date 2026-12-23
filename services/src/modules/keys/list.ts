@@ -3,7 +3,7 @@ import { accountLimits, channelRungs, CLAUDE, keysList, keysRemove, orderAccount
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import { type Op } from "../../records.ts";
 import { seenAll } from "./ladder.ts";
-import { channelsOf, db, kindOf, optsOf, OWNED, poolOf, type PoolRow, type Stored, tailOf, told } from "./store.ts";
+import { channelsOf, db, inPools, kindOf, optsOf, OWNED, type Stored, tailOf, told } from "./store.ts";
 
 /** Токен `claude setup-token` действует год. */
 const TOKEN_MS = 365 * 24 * 3_600_000;
@@ -52,14 +52,7 @@ export const listHandlers: Bound[] = [
   handle(keysRemove, async (i, ctx) => {
     // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
     if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
-    const d = db(ctx.env, ctx.fleet);
-    // имя уходит из пулов
-    const pools = await d.all<PoolRow>("SELECT name, accounts FROM pools");
-    const without = (json: string) => (JSON.parse(json) as string[]).filter((n) => n !== i.name);
-    await d.batch([
-      ...OWNED.map((t): Op => [`DELETE FROM ${t} WHERE name = ?`, i.name]),
-      ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
-    ]);
+    await db(ctx.env, ctx.fleet).batch([...OWNED.map((t): Op => [`DELETE FROM ${t} WHERE name = ?`, i.name]), inPools(i.name)]);
     await told(ctx);
     return {};
   }),

@@ -1,11 +1,12 @@
 // Новая сессия: форма одного уровня, папка.
-import { CallError, keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
+import { CallError, keysList, machineDirs, peopleList, sessionOpen } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
+import { FailedBar } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -96,6 +97,15 @@ describe("форма", () => {
     fireEvent.click(go);
     fireEvent.click(await screen.findByText("Вернуться"));
     expect((await screen.findByLabelText<HTMLInputElement>("Номер к имени")).checked).toBe(true);
+  });
+
+  it("папки прошлой сессии на машине уже нет — у поля одна фраза о ней, без имён запросов; полоса отказов её не повторяет", async () => {
+    // источник: факт — дев-флот 23 дек.: форма трижды говорила «Не найдено: machine.dirs «/tmp/…»: ENOENT»
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: { path?: string }) => ((def as unknown) === machineDirs && input.path === "~/gone" ? Promise.reject(new CallError("not_found", "machine.dirs «~/gone»: ENOENT")) : real(def, input as never))) as never);
+    page(<><FailedBar /><NewForm /></>, "/new?machine=laptop&cwd=" + encodeURIComponent("~/gone/site"));
+    expect(await screen.findByText("Папки ~/gone нет на laptop")).toBeTruthy();
+    expect(screen.queryByText(/machine\.dirs/)).toBeNull();
   });
 
   // чьё: слово code-front 23 дек. (w816) — сессия без аккаунтов встаёт и отказывает на первом ходу; форма говорит это заранее, правилом grantOf
@@ -198,11 +208,17 @@ describe("форма: чужие ходы и ушедшие машины", () =>
     expect(model.textContent).toBe(was);
   });
 
-  it("среди недавних мест нет машин, которых нет во флоте", async () => {
-    const real = apiModule.api.call.bind(apiModule.api), places = [{ machine: "gone", cwd: "/tmp/old" }, { machine: "laptop", cwd: "~/projects/site" }];
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === prefsGet ? Promise.resolve({ values: { places } }) : real(def, input))) as never);
+  // чьё: обход на телефоне 23 дек. — те же папки стояли двумя рядами, с машиной и без, до поля «Папка» девять строк
+  it("папка стоит один раз, под своим полем; машина — та, где человек открывал последним, а папку называет она", async () => {
+    const { state, setRow } = apiModule.mock!, docs = state.sessions["docs@laptop"], real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: { to?: string }) => ((def as unknown) === machineDirs ? Promise.resolve({ path: "~", dirs: [], recent: input.to === "@server" ? ["~/projects/infra", "~/projects/site"] : ["~/projects/docs"] }) : real(def, input as never))) as never);
+    act(() => { for (const [name, since, cwd] of [["fresh", 9e15, "~/gone"], ["prior", 8e15, "~/projects/site"]] as const) setRow(`${name}@server`, { ...structuredClone(docs), callsign: `${name}@server`, since, spec: { ...docs.spec, name, cwd } }); });
     page(<NewForm />);
-    await screen.findByText("laptop · ~/projects/site");
+    const field = await screen.findByLabelText<HTMLInputElement>("Папка");
+    await waitFor(() => expect(field.value).toBe("~/projects/site"));
+    const row = screen.getByLabelText("Недавние папки");
+    expect([...row.querySelectorAll("label")].map((x) => x.textContent)).toEqual(["~/projects/site", "~/projects/infra"]);
+    expect(field.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/gone/)).toBeNull();
   });
 });
