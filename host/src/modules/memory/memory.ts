@@ -458,8 +458,8 @@ export function make(o: { /** адрес репозитория для git; те
     }
     host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git: cost.git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word } : {}), ...(word ? { by: word.who } : {}) });
     if (r.state === "race") return answer(s, `Запись памяти: ${r.why}.`);
-    if (r.state !== "sent") set({ held: { tree: r.held, ...(word ? { word: word.words } : {}) } });
-    if (r.state === "conflict") return set({ torn: MARKED }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
+    if (r.state !== "sent") set({ held: r.held === undefined ? undefined : { tree: r.held, ...(word ? { word: word.words } : {}) } });
+    if (r.state === "conflict") return set({ torn: r.held && MARKED }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
     // отказанная правка остаётся в копии и идёт в ветку одной записью со всем, что сессия положит следом: отказ называет все
     // ждущие файлы и то, как вернуть файлу текст ветки, — иначе запись в другой файл молча ждала бы вместе с ней
     if (r.state === "refused") {

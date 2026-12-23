@@ -257,6 +257,38 @@ it("правки в одном месте: автору сказано, како
   expect(sh(remote, "log", "-1", "--format=%an", "main")).toBe("b");
 });
 
+// видимое · чьё: тикет pmx6r0757-w877 — письмо предлагает оставить файл, а оставленный не уходил никогда, и вместе с ним правка другой записи
+it("удаление спорит с чужой правкой, рядом правка другой записи: письмо её называет; автор файл оставил — следующая запись несёт всё", async () => {
+  const MORE = "memory/code/more.md", kept = PORTS.replace("порт 8080", "порт 7070");
+  put(b, NOTE, kept);
+  await write(b, { message: () => "чужая правка", judge: clean });
+  rmSync(join(a.dir, NOTE));
+  put(a, MORE, record("more", "соседняя правка\n"));
+  const torn = await write(a, { message: () => "запись a", judge: clean });
+  expect(torn).toMatchObject({ state: "conflict", why: expect.stringContaining(`ждут остальные правки копии: ${MORE}`) });
+  expect(torn).not.toHaveProperty("held");
+  expect((await write(a, { message: () => "оставила", judge: clean })).state).toBe("sent");
+  expect([remoteFile(NOTE), remoteFile(MORE).includes("соседняя правка")]).toEqual([kept.trim(), true]);
+});
+
+it("правка спорит с чужим удалением: автор файл оставил — запись снова в ветке с его правкой; убрал — удаление в силе", async () => {
+  const mine = PORTS.replace("порт 8080", "порт 7070");
+  rmSync(join(b.dir, NOTE));
+  await write(b, { message: () => "убрала", judge: clean });
+  put(a, NOTE, mine);
+  expect((await write(a, { message: () => "запись a", judge: clean })).state).toBe("conflict");
+  expect((await write(a, { message: () => "оставила", judge: clean })).state).toBe("sent");
+  expect(remoteFile(NOTE)).toBe(mine.trim());
+  await receive(b);
+  rmSync(join(b.dir, NOTE));
+  await write(b, { message: () => "убрала снова", judge: clean });
+  put(a, NOTE, mine.replace("порт 443", "порт 444"));
+  expect((await write(a, { message: () => "запись a", judge: clean })).state).toBe("conflict");
+  rmSync(join(a.dir, NOTE));
+  expect(await write(a, { message: () => "убрала и я", judge: clean })).toMatchObject({ state: "clean" });
+  expect(() => remoteFile(NOTE)).toThrow();
+});
+
 // видимое · чьё: закреплённая секция «Слово человека — в истории git» — «такая правка не уходит дальше рабочей копии сессии; причина приходит ей
 // сообщением»: слова судьи пакет отдаёт как есть, автору их говорит Host (host/test/memory-write.test.ts)
 it("судья отказал: в ветке ничего нового, правка в копии как была, слова отказа — у вызывающего; чужие правки других записей копия берёт", async () => {

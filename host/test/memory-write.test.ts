@@ -417,6 +417,22 @@ describe("гонка правок и остановка", () => {
     expect(tip()).toBe(theirs);
   });
 
+  // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
+  it("запись убрана автором и поправлена другим, рядом правка другой записи: письмо называет обе, а файл автор оставил — с концом хода уходит всё", async () => {
+    const st = await machine(), a = await open(st, "a"), theirs = PORTS.replace("порт 443", "порт 8443");
+    await a.turn("убери порты");
+    commit(["seed", "чужая правка", { "site/memory/ports.md": theirs }]);
+    rmSync(join(a.dir, "site/memory/ports.md"));
+    a.edit("site/memory/more.md", record("more", ["ui"], "Соседняя правка."));
+    await written(a, "conflict");
+    await until(() => a.letters().length === 1, "письмо о споре");
+    expect(a.letters()[0]).toMatch(/поправлена другой: site\/memory\/ports\.md[^]*ждут остальные правки копии: site\/memory\/more\.md/);
+    await a.end();
+    await written(a, "sent");
+    expect(inBranch("site/memory/more.md")).toContain("Соседняя правка.");
+    expect(inBranch("site/memory/ports.md")).toBe(theirs.trim());
+  });
+
   // чьё: находка pmx6r0757-w583 — 18 дек. сессия простояла так 2 часа 10 минут: 209 строк журнала, автору ни одной
   it("неотправленная правка спорит с чужой: автору сразу — письмо с файлом, одно на спор, а не на каждый коммит; спор кончен — правки идут, новый спор назван снова", async () => {
     const st = await machine();
