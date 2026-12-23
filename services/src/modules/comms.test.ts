@@ -1,8 +1,8 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, RULES, sessionHistory, toolName, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
+import { GUIDES, RULES_OUT } from "./mcp/guide.ts";
 import { lean, toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
