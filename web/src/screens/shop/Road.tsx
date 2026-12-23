@@ -53,22 +53,22 @@ function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number
 }
 
 /** Шапка дней: у сетки она одна, липнет сверху. */
-export const DayHead = ({ now, near, prod, made, say, when }: { now: number; near: number; prod?: number; /** есть ли столбец сделанного */ made?: boolean; say?: string; when?: string }) => (
+export const DayHead = ({ now, near, prod, made, say, when }: { now: number; near: number; prod?: number; /** есть ли столбец сделанного */ made?: boolean; say?: ReactNode; when?: string }) => (
   <div className="rr rr-head"><span className="rr-name">{say}</span>{prod !== undefined && <span className="rr-live">в проде</span>}{made && <span className="rr-done">сделано</span>}<span className="rr-now">сейчас</span>{Array.from({ length: near + 1 }, (_, i) => <span key={i} className={kind(i, near)}>{dayName(i, now, near)}</span>)}<span className="rr-none">без срока</span><span className="rr-when">{near === WIDE && when}</span></div>
 );
 
 /** Дела счётом — столько же, сколько знаков в сетке: части двух дел стоят в обеих строках; дело, у которого части кончились, а своя мера ещё идёт, — тоже остаток. */
 export const sumOf = (s: Shop) => ({ done: s.deeds.reduce((n, d) => n + d.done.length, 0), left: s.deeds.reduce((n, d) => n + (d.open.length || Number(ownWait(d))), 0), last: Math.max(0, ...s.deeds.map((d) => d.deed!.at ?? 0)) });
-const sum = (s: Shop) => { const { left, last } = sumOf(s); return s.deeds.length ? [count(s.deeds.length, "дело", "дела", "дел"), left && `осталось ${count(left, "часть", "части", "частей")}`, last && `не раньше ${dueWord(last, s.now)}`].filter(Boolean).join(" · ") : undefined; };
+function Sum({ s }: { s: Shop }) { const { left, last } = sumOf(s); return <><b>{count(s.deeds.length, "дело", "дела", "дел")}</b>{left > 0 && ` · осталось ${count(left, "часть", "части", "частей")}`}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</>; }
 
-export function Road({ s, home, deedsOnly, say }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean; /** сказать в углу, сколько осталось: над сеткой этого нет */ say?: boolean }) {
+/** Доски — первыми: у них видно всё, что в руках сейчас, — и то, что ни в какое дело не входит. Под ними дела. */
+export function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean }) {
   const near = useNear(), boards = deedsOnly ? [] : s.boards.filter((b) => b.open.length || b.done.length), most = Math.max(1, ...s.boards.map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
-  const heads = [...s.deeds, ...boards].map((l) => nameParts(l.title)[0]), twice = new Set(heads.filter((h, i) => heads.indexOf(h) !== i)), total = say ? sum(s) : undefined;
+  const heads = [...s.deeds, ...boards].map((l) => nameParts(l.title)[0]), twice = new Set(heads.filter((h, i) => heads.indexOf(h) !== i));
   return (
     <div className={`road${s.prod === undefined ? "" : " has-live"}`} aria-label="Роадмап">
-      {total && <div className="rr-sum">{total}</div>}
-      <DayHead now={s.now} near={near} prod={s.prod} made say={total} when="не раньше" />
-      {([["", s.deeds], ["Доски", boards]] as const).map(([word, list]) => list.length > 0 && <Fragment key={word}>{word && s.deeds.length > 0 && <div className="rr-sep">{word}</div>}{list.map((l) => <Row key={l.id} l={l} s={s} near={near} most={most} home={home} whole={twice.has(nameParts(l.title)[0])} />)}</Fragment>)}
+      <DayHead now={s.now} near={near} prod={s.prod} made say={deedsOnly ? <Sum s={s} /> : boards.length > 0 && "Доски"} when="не раньше" />
+      {[boards, s.deeds].map((list, i) => list.length > 0 && <Fragment key={i}>{i > 0 && !deedsOnly && <div className="rr-sep"><Sum s={s} /></div>}{list.map((l) => <Row key={l.id} l={l} s={s} near={near} most={most} home={home} whole={twice.has(nameParts(l.title)[0])} />)}</Fragment>)}
     </div>
   );
 }

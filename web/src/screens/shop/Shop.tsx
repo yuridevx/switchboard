@@ -63,7 +63,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
               <You list={s.you} now={s.now} home={home} />
               <Look project={project} now={s.now} />
               <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-              <Road s={s} home={home} say={numbers.some((x) => x.main)} />
+              <Road s={s} home={home} />
             </>
           )}
         </div>

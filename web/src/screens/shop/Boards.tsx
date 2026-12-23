@@ -58,7 +58,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
         <>
           <header className="bd-one"><Link to="?" aria-label="Все доски"><IconArrowLeft size={18} stroke={2} /></Link><h2>{one.title}</h2><span>{one.about}</span></header>
           <div className="pulse"><Crew hands={here} owner={one.owner} s={of} home={home} /><Speed s={of} /><Goals list={numbers.filter((n) => n.owner === one.owner || n.board === board)} points={points} home={home} /><Holds s={of} home={home} hands={here} def={def} /></div>
-          {of.deeds.length > 0 && <Road s={of} home={home} deedsOnly say />}
+          {of.deeds.length > 0 && <Road s={of} home={home} deedsOnly />}
         </>
       )}
       <div className="bd-bar">
