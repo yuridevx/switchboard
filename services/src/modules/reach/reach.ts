@@ -1,7 +1,7 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
@@ -163,7 +163,7 @@ const hookSecret = (token: string) => sha256hex(`webhook|${token}`);
 
 const SEEN = "👀"; // дошло до машины
 const NOBODY = "🤷"; // машина не на связи, сессии нет или код не принят
-const REFUSED = "👎"; // отправитель не привязан к флоту
+const REFUSED = "👎"; // отправитель не привязан к флоту или до машины сессии не достаёт
 /** Реакцию сразу после сообщения Telegram принимает, но не показывает: ставится через секунду. */
 const REACT_MS = 1000;
 
@@ -209,6 +209,11 @@ async function senderOf(d: Db, platform: Platform, fleet: string, chat: number, 
   return `telegram${person}`;
 }
 
+/** Право человека на сессию — то же, что у запроса со страницы: привязка чата даёт место для разговора, а не доступ к машине. Нет — причина. */
+async function barred(platform: Platform, fleet: string, from: string, name: "message" | "answer", callsign: string): Promise<string | undefined> {
+  return (await within(platform.gate(fleet, personOf(from)!, name, machineOf(callsign)!), CALL_MS, "платформа не сверила право запроса"))?.why;
+}
+
 /** Вебхук Telegram флота: код привязки делает чат устройством человека; сообщение в теме сессии уходит сессии кадром message; кнопка вопроса — кадром answer. */
 export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps, fleet: string): Promise<Response> {
   const wire: Wire = { fetch: deps.fetch ?? outbound, env };
@@ -234,6 +239,12 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
       if (!m || !callsign || !from) {
         refuse("not_linked", `кнопка от ${q.from.id}: нет привязки или сессии`);
         await ack("Нет привязки к флоту");
+        return done;
+      }
+      const no = await barred(platform, fleet, from, "answer", callsign);
+      if (no) {
+        refuse("forbidden", `кнопка от ${from}: ${no}`);
+        await ack(no);
         return done;
       }
       const ask = /^\d+:(.+)$/.exec(q.data ?? "")?.[1];
@@ -295,6 +306,13 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
     if (!from) {
       refuse("not_linked", `${m.from?.id} не привязан к флоту`);
       mark(chat, m.message_id, REFUSED);
+      return done;
+    }
+    const no = await barred(platform, fleet, from, "message", callsign);
+    if (no) {
+      refuse("forbidden", `сообщение от ${from}: ${no}`);
+      mark(chat, m.message_id, REFUSED);
+      await bot(wire, token, "sendMessage", { chat_id: chat, text: `Сессия ${callsign}: ${no}`, reply_parameters: { message_id: m.message_id }, ...(m.message_thread_id === undefined ? {} : { message_thread_id: m.message_thread_id }) });
       return done;
     }
     const text = m.text ?? (m.caption ? `${m.caption}\n(вложение не передано)` : undefined);

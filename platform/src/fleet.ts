@@ -91,13 +91,14 @@ export class FleetObject extends DurableObject<Env> {
     return this.q<MachineRec>(MACHINES + " WHERE m.name = ?", name)[0];
   }
 
-  /** Право запроса на машину сверх «достаёт» — по договору запроса и записи машины. Считается только здесь: спрашивают вход служб
+  /** Право человека на запрос к машине — по правилу «достаёт», договору запроса и записи машины. Считается только здесь: спрашивают вход служб
    *  и путь кадра между машинами. Годится — null; нет — слово отказа и причина:
    *  scripts_only — запрос сессии или Host, а машина — для скриптов: на ней один Keeper;
-   *  forbidden — пометка ownerOnly: запрос только владельцу машины или админу флота. */
+   *  forbidden — до машины он не достаёт, либо пометка ownerOnly: запрос только владельцу машины или админу флота. */
   gate(person: string, name: string, machine: string): { word: "scripts_only" | "forbidden"; why: string } | null {
     const def = contract.request(name);
     const m = this.machine(machine);
+    if (!this.reaches(person, machine)) return { word: "forbidden", why: `до машины ${machine} вы не достаёте` };
     if ((def?.target === "session" || def?.target === "machine") && m?.kind === "scripts") return { word: "scripts_only", why: `машина ${machine} — для скриптов: сессий не держит` };
     if (def?.ownerOnly && m?.owner !== person && !this.isAdmin(person)) return { word: "forbidden", why: `${name} — только владельцу машины ${machine} или админу флота` };
     return null;

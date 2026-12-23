@@ -105,10 +105,11 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
-    // двойник права объекта флота: вид машины против цели запроса и пометка ownerOnly
+    // двойник права объекта флота: достаёт ли человек, вид машины против цели запроса и пометка ownerOnly
     gate: async (_f, person, name, machine) => {
       seen.gates.push({ name, machine });
       const def = contract.request(name), m = machines.find((x) => x.name === machine);
+      if (![...whos.values()].some((w) => w.person === person && w.machines.includes(machine))) return { word: "forbidden" as const, why: `до машины ${machine} вы не достаёте` };
       if ((def?.target === "session" || def?.target === "machine") && m?.kind === "scripts") return { word: "scripts_only" as const, why: `машина ${machine} — для скриптов: сессий не держит` };
       if (def?.ownerOnly && m?.owner !== person && ![...whos.values()].some((w) => w.person === person && w.admin)) return { word: "forbidden" as const, why: `${name} — только владельцу машины ${machine} или админу флота` };
       return null;

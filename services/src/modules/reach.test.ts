@@ -358,6 +358,39 @@ describe("связь с людьми: Telegram", () => {
     expect(calls(s)).toEqual([]);
   });
 
+  // чьё: правило флота «достаёт до машины» — в чате оно то же, что на странице: место для разговора доступа к машине не даёт
+  it("группа: кто до машины не достаёт — отказ словами на текст и на кнопку, сессии ничего не ушло; кто достаёт — отвечает", async () => {
+    const s = await withBot(), group = { id: -800, type: "supergroup", is_forum: true };
+    await link(s, group, 9);
+    await link(s, { id: 601 }, 10, "koleg1");
+    await s.ask("reach.send", { ...NOTE, ask: "q-9", options: ["main"] }, "klaptop");
+    const message = { message_id: 101, chat: { id: -800 }, message_thread_id: 77, reply_markup: { inline_keyboard: [[{ text: "main", callback_data: "0:q-9" }]] } };
+    s.seen.net.length = 0;
+    await hook(s, { message: { message_id: 3, chat: { id: -800 }, message_thread_id: 77, from: { id: 10, first_name: "Олег" }, text: "выкладывай" } });
+    await hook(s, { callback_query: { id: "cb1", from: { id: 10 }, data: "0:q-9", message } });
+    expect(s.seen.delivered).toHaveLength(0);
+    expect(calls(s)).toEqual(expect.arrayContaining([
+      ["sendMessage", { chat_id: -800, message_thread_id: 77, reply_parameters: { message_id: 3 }, text: "Сессия site@laptop: до машины laptop вы не достаёте" }],
+      ["answerCallbackQuery", { callback_query_id: "cb1", text: "До машины laptop вы не достаёте" }],
+    ]));
+    // кнопки остаются тому, кто достаёт
+    expect(calls(s).some(([method]) => method === "editMessageReplyMarkup")).toBe(false);
+    await hook(s, { callback_query: { id: "cb2", from: { id: 9 }, data: "0:q-9", message } });
+    await hook(s, { message: { message_id: 4, chat: { id: -800 }, message_thread_id: 77, from: { id: 9, first_name: "Аня" }, text: "main" } });
+    expect(s.seen.delivered.map((f) => [f.type, f.from])).toEqual([["answer", "telegram~anya@example.com"], ["message", "telegram~anya@example.com"]]);
+  });
+
+  it("личный чат: доступ к машине отняли — прежнее сообщение ответа не принимает, причина словами", async () => {
+    const s = await withBot();
+    await link(s, { id: 500 }, 9);
+    await s.ask("reach.send", NOTE, "klaptop");
+    for (const w of s.whos.values()) if (w.person === "~anya@example.com") w.machines = ["anya-pc"];
+    s.seen.net.length = 0;
+    await hook(s, { message: { message_id: 3, chat: { id: 500 }, message_thread_id: 77, from: { id: 9 }, text: "main" } });
+    expect(s.seen.delivered).toHaveLength(0);
+    expect(calls(s)).toContainEqual(["sendMessage", expect.objectContaining({ chat_id: 500, text: "Сессия site@laptop: до машины laptop вы не достаёте" })]);
+  });
+
   it("вебхук без секрета — 401; пропуск отозван — чат больше не говорит с флотом", async () => {
     const s = await withBot();
     expect((await hook(s, { message: { message_id: 1, chat: { id: 1 }, text: "x" } }, "wrong")).status).toBe(401);
