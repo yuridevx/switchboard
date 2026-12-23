@@ -88,6 +88,8 @@ export type DocsCtx = {
   refs: Ref[];
   /** журнал проекта: что рисовали, предлагали и закрепляли */
   log: LogEntry[];
+  /** комментарий к документу ещё не дошёл до рабочей сессии */
+  unsent: (doc: string) => boolean;
   /** слово человека о секции или о документе целиком — применяется сразу */
   say: (says: Said[]) => void;
   toPlace: (place: string) => void;

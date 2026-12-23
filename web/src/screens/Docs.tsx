@@ -80,7 +80,7 @@ export function Docs() {
   const talks = useMemo(() => Object.keys(sessions), [sessions]);
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
-  const ctx = useMemo<DocsCtx>(() => {
+  const known = useMemo<Omit<DocsCtx, "unsent">>(() => {
     const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
     // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
     const bare = [...new Set(rows.flatMap((r) => pathUp(r.place)))].filter((p) => !named.some((g) => g.path === p)).sort();
@@ -106,7 +106,8 @@ export function Docs() {
     };
   }, [pick, rows, said, refs, log, words, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useNotes(has ? siteName : null, chat, rows, ctx.pathOf, page.tell);
+  const unsent = useNotes(has ? siteName : null, chat, rows, known.pathOf, page.tell);
+  const ctx = useMemo<DocsCtx>(() => ({ ...known, unsent }), [known, unsent]);
   useDrawn(pick, journal, rows, said, chat, ctx.toPage);
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;

@@ -198,7 +198,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
             <header className="dkhead">
               <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0].id)}>{t.pathOf(doc.place)} / {doc.title}</button>
               <span className="grow" />
-              {ready ? null : cur.parts.some((s) => s.state === "ask") ? <span className="schip work">у агента</span> : <span className={`schip ${cur.parts[0].state}`}>{PART_WORD[cur.parts[0].state]}</span>}
+              {ready ? null : cur.parts.some((s) => s.state === "ask") ? (t.unsent(cur.doc) ? <span className="schip ask">не отправлено</span> : <span className="schip work">у агента</span>) : <span className={`schip ${cur.parts[0].state}`}>{PART_WORD[cur.parts[0].state]}</span>}
             </header>
             {(doc.about || words.length > 0) && (
               <div className="dkabout" data-about>
