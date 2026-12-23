@@ -47,6 +47,14 @@ export function codexMemory(dir: string) {
   const pieces = (): Piece[] =>
     existsSync(sessions) ? readdirSync(sessions, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).flatMap((e) => pieceOf(relative(dir, join(e.parentPath, e.name)).split("\\").join("/"))) : [];
 
+  /** чей субагент разговор этого куска: первая строка файла не меняется, читается один раз */
+  const parents = new Map<string, string | undefined>();
+  /** Субагенты разговора: отдельные разговоры, которые называют его в первой строке (опыт 23 дек. 2026, Codex 0.179.0). */
+  const kidsOf = (talk: string): string[] => [...new Set(pieces().filter((p) => {
+    if (!parents.has(p.path)) parents.set(p.path, (JSON.parse(firstLine(join(dir, p.path))) as { payload?: { source?: { subagent?: { thread_spawn?: { parent_thread_id?: string } } } } }).payload?.source?.subagent?.thread_spawn?.parent_thread_id);
+    return parents.get(p.path) === talk;
+  }).map((p) => p.talk))];
+
   /** Цепочка разговора от головы к началу: у оснований — только относящееся к нему начало. lost — кусок, которого на диске нет. */
   function chain(talk: string): { files: MemoryFile[]; talks: Set<string>; lost?: string } {
     const all = pieces(), files: MemoryFile[] = [], talks = new Set<string>();
@@ -65,8 +73,9 @@ export function codexMemory(dir: string) {
 
   return {
     has: (talk: string) => pieces().some((p) => p.talk === talk),
-    files(talk: string): MemoryFile[] {
+    files(talk: string, kids = false): MemoryFile[] {
       const { files, lost } = chain(talk);
+      if (kids) for (const kid of kidsOf(talk)) files.push(...this.files(kid, true).filter((f) => !files.some((x) => x.path === f.path)));
       if (lost) throw new Error(`память разговора ${talk} не целая: куска ${lost}, на котором она стоит, на диске нет`);
       return files;
     },
