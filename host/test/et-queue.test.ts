@@ -567,7 +567,7 @@ describe("очередь сессии: отпечаток запуска", () =>
       await until(() => !s.rec.tasks, "работ нет");
       if (other) {
         await proc.settle();
-        expect([st.holders.spawns.length, s.rec.after?.op]).toEqual([1, "restart"]);
+        expect([st.holders.spawns.length, s.rec.after?.restart && "restart"]).toEqual([1, "restart"]);
         await busy(st);
         endTurn(st);
       }
