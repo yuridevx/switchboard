@@ -838,8 +838,9 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
     expect(wakes(s).filter((x) => x.to === "coder@laptop")).toEqual([]);
   });
+  // чьё: просьба хозяина уборки 23 дек. — «таким — сразу, как сейчас, и тест на это»
   it("такта у роли нет или держатель вне ролей — слова соседа будят его сразу: ждать им нечего", async () => {
-    const { s, repo } = await shop();
+    const { s, repo } = await shop(DEF, [...WORKERS, session("helper@laptop", 4)]);
     const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, { wake?: { every?: string } }> };
     delete def.roles.coder!.wake!.every;
     repo.files[FILE] = JSON.stringify(def);
@@ -849,6 +850,30 @@ describe("мастерская: будильники роли", () => {
     wakes(s);
     await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "посмотри и журнал" });
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("посмотри и журнал")] }]);
+    const side = await post(s, "coder@laptop", "Разобрать замер");
+    await act(s, "helper@laptop", { do: "take", ticket: side });
+    wakes(s);
+    await act(s, "coder@laptop", { do: "add", ticket: side, line: "замер лежит в архиве" });
+    expect(wakes(s)).toEqual([{ to: "helper@laptop", lines: [expect.stringContaining("замер лежит в архиве")] }]);
+  });
+  // чьё: просьба хозяина уборки 23 дек. — «тоже не должны ждать полчаса»
+  it("слов этой сессии держатель ждёт — будят сразу: она дала ему поручение или держит тикет из его ссылок; тикет отдала — ждут такта", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const errand = await post(s, "move-owner@laptop", "Проверь правку двери", { ready: "дверь открыта", to: "coder@laptop" });
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: errand, line: "и Валы тоже" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("и Валы тоже")] }]);
+    const piece = await post(s, "coder@laptop", "Снять замер"), id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder-2@laptop", { do: "take", ticket: piece });
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [piece] });
+    wakes(s);
+    await act(s, "coder-2@laptop", { do: "add", ticket: id, line: "замер будет к вечеру" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("замер будет к вечеру")] }]);
+    await act(s, "coder-2@laptop", { do: "give", ticket: piece, line: "не успеваю" });
+    wakes(s);
+    await act(s, "coder-2@laptop", { do: "add", ticket: id, line: "журнал лежит в архиве" });
+    expect(wakes(s)).toEqual([]);
   });
 
   // чьё: закреплённое «Роль будят будильники и её условия» — «десять срабатываний — одна побудка»; находка 11 дек.: повтор по ключу будил каждый раз
