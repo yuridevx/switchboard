@@ -6,16 +6,17 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, type Store, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
-import type { Exit, Hold } from "./holders.ts";
+import type { Exit, Group, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import { CURSOR, KEEP, type After, type CoreRecord, type Cursor, type Kept, type Old, type Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
+const GB = 2 ** 30;
 /** предел ожидания «после хода»: считается от времени постановки операции */
 const AFTER_MS = 6 * 3_600_000;
 /** Сколько прежняя модель пишет суть перед сменой: замер 22 дек. — 7–14 с. */
@@ -526,6 +527,8 @@ export class Session {
       const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
         const h = kind === "attach" ? k.holders.attach(rec.serial, this.cursor.get()) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
         run.held = h;
+        // предел памяти — новому процессу, как только держатель назвал себя; подхваченный живёт с тем, с каким рождён
+        if (kind !== "attach") void h.hello.then(() => this.run === run && this.confine());
         // выход — от держателя, дочитать остаток — не дольше ступени
         void h.exited.then(async (x) => (await waitOr(k.clock, run.read ?? Promise.resolve(), STEP_MS, () => undefined), this.post({ t: "exit", run, x, yes: () => this.exitSaved(run, x) })));
         return h;
@@ -1145,6 +1148,31 @@ export class Session {
     if (no.length) throw unable(no.join("; "));
     if (!Object.keys(asked).length) return true;
     return this.wire ? this.wire.tune(asked) : true;
+  }
+
+  /** Группа ОС процесса со счётом памяти. Процесса нет или он старше счёта — её нет. */
+  private get group(): Group | undefined {
+    const greet = this.run?.held?.greet;
+    return greet && this.k.holders.group(this.rec.serial, greet.start);
+  }
+  /** Предел памяти сессии из её документа — её процессу; false — у процесса нет счёта: предел встанет с новым. Держатель ещё не назвал себя —
+   *  предел поставит его приветствие. */
+  confine(): boolean {
+    const { group } = this;
+    if (!group) return !this.run?.held?.greet;
+    const gb = this.rec.spec.ram ?? RAM;
+    try {
+      group.limit(Math.round(gb * GB));
+    } catch (e) {
+      this.k.log.warn("ram", { callsign: this.callsign, why: `предел памяти ${gb} ГБ не поставлен: ${(e as Error).message}` });
+      return false;
+    }
+    return true;
+  }
+  /** Предел ниже занятого убил бы программу сессии сразу: отказ с числом. */
+  fits(gb: number): void {
+    const used = (this.group?.used() ?? 0) / GB;
+    if (used > gb) throw new Refusal("bad_spec", `ram — ${gb} ГБ, а сессия уже занимает ${used.toFixed(1)} ГБ: ОС убила бы её программу сразу`);
   }
 
   get live(): boolean {

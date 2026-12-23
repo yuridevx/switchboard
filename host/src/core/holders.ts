@@ -4,11 +4,11 @@
 // подключении и подтверждает только то, что ядро назвало обработанным (ack) — либо то, что обработал прежний Host, когда оно пришло снова.
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { HOLD, HoldExit, HoldGreet, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor } from "@sb/protocol";
+import { HOLD, HoldExit, HoldGreet, PROC_FILES, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
 /** Запись о процессе procs/<id>.json; id — постоянный номер сессии. */
@@ -18,7 +18,11 @@ export type HoldFile = ProcRecord;
 export type HoldSeen = { id: string; pid?: number; file?: HoldFile; off?: { word: "stale" | "foreign"; why: string } };
 /** program — программа сессии: имя и версия; её файл — command. Держатель кладёт их в запись о процессе: по ней Keeper не удаляет папку программы. */
 export type HoldSpec = { id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
-export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[] };
+/** Группа ОС программы: сколько памяти программа со всем потомством занимает сейчас и её предел, байты. */
+export type Group = { used(): number; limit(bytes: number): void };
+/** counts — у программ этой машины идёт счёт памяти, предел возможен; group — группа программы, рождённой держателем start: нет — она
+ *  старше счёта. */
+export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[]; counts(): boolean; group(id: string, start: number): Group | undefined };
 /** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
  *  осталось в группе ОС после снятия; seq — номер выхода у держателя: ядро подтверждает его (ack), когда сохранило выход. */
 export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number; seq?: number };
@@ -272,6 +276,8 @@ export class Holders {
   }
 
   records = (): HoldSeen[] => this.api.records();
+  counts = (): boolean => this.api.counts();
+  group = (id: string, start: number): Group | undefined => this.api.group(id, start);
 
   private keep(id: string, file: Promise<HoldFile>, cursor?: HoldCursor, reap = false): Hold {
     const h = new Hold(id, file, this.clock, cursor, reap);
@@ -297,9 +303,23 @@ export class Holders {
   }
 }
 
-/** Настоящие держатели: программа держателя (SB_HOLDER), записи — procs/ папки флота; boot — метка загрузки ОС от Keeper; предел запуска — по часам ядра. */
-export function realHolders(home: string, bin: string | undefined, boot: string | undefined, clock: Clock): HolderApi {
+/** Настоящие держатели: программа держателя (SB_HOLDER), записи — procs/ папки флота; places — группа мест программ (SB_CGROUP) и boot — метка загрузки ОС от Keeper; предел запуска — по часам ядра. */
+export function realHolders(home: string, bin: string | undefined, boot: string | undefined, clock: Clock, places: string | undefined): HolderApi {
+  const text = (...file: string[]) => { try { return readFileSync(join(places!, ...file), "utf8"); } catch { return ""; } };
   return {
+    counts: () => !!places && text("p", "cgroup.subtree_control").split(/\s/).includes("memory"),
+    group(id, start) {
+      const dir = PROC_FILES.group.replace("{id}", id).replace("{start}", String(start));
+      if (!places || !existsSync(join(places, dir, "memory.max"))) return undefined;
+      return {
+        used: () => Number(/^anon (\d+)/m.exec(text(dir, "memory.stat"))?.[1] ?? 0),
+        limit(bytes) {
+          // подкачки у группы нет: программа сверх предела гибнет, а не уходит на диск вместе с машиной
+          writeFileSync(join(places, dir, "memory.swap.max"), "0");
+          writeFileSync(join(places, dir, "memory.max"), String(bytes));
+        },
+      };
+    },
     records() {
       const dir = join(home, "procs");
       if (!existsSync(dir)) return [];

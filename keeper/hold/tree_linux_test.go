@@ -23,7 +23,7 @@ func TestStartInRemovedGroupRefused(t *testing.T) {
 	}
 	defer os.Remove(base)
 	defer os.Remove(filepath.Join(base, "p"))
-	tree, err := NewTree(base, "gone.1", false)
+	tree, err := NewTree(base, "p/gone.1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestExitRightAfterKillingChildLeavesNone(t *testing.T) {
 	// потомок в своей группе процессов (setsid); программа ждёт, пока он в неё встал, снимает его и выходит
 	const prog = `setsid sleep 100 & c=$!; while read -r _ _ _ _ g _ < /proc/$c/stat; [ "$g" != "$c" ]; do :; done; kill -9 $c; exit 1`
 	for i := range 300 {
-		tree, err := NewTree(base, "dying."+strconv.Itoa(i), false)
+		tree, err := NewTree(base, "p/dying."+strconv.Itoa(i), false)
 		if err != nil {
 			t.Fatal(err)
 		}

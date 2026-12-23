@@ -15,6 +15,7 @@ import { TaskOutput } from "./Dock.tsx";
 import { Diff, TodoList } from "./Feed.tsx";
 import { HtmlFrame } from "./html.tsx";
 import { Inspector } from "./Inspector.tsx";
+import { useFleet } from "../store/fleet.ts";
 import type { Talk } from "./talk.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -146,6 +147,24 @@ describe("разговор и инспектор", () => {
       await waitFor(() => expect(session("docs@laptop").spec).not.toHaveProperty(key));
     }
     expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ title: null }, { style: null }]);
+  });
+  // чьё: договор «Машины и места», раздел 3 — предел ставит группа ОС, у Windows её нет
+  it("«Обзор»: предел памяти — поле у машины на Linux, пишется числом ГБ, пустое снимает его; на Windows поля нет", async () => {
+    const calls = vi.spyOn(apiModule.api, "call"), os = (v: string) => flush(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, os: v } } })));
+    os("linux");
+    for (const [value, ram] of [["12,5", 12.5], ["", undefined]] as const) {
+      page(<Inspector s={session("docs@laptop")} tab="doc" />);
+      const input = await screen.findByLabelText("Предел памяти, ГБ");
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+      await waitFor(() => expect(session("docs@laptop").spec.ram).toBe(ram));
+      cleanup();
+    }
+    expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ ram: 12.5 }, { ram: null }]);
+    os("win32");
+    page(<Inspector s={session("docs@laptop")} tab="doc" />);
+    await screen.findByLabelText("Папка");
+    expect(screen.queryByLabelText("Предел памяти, ГБ")).toBeNull();
   });
   // чьё: тикет «session.call: форма ответа по методу» — страница читает поля договора, строки готовы для показа
   it("вкладка «Контекст» инспектора на полях договора: занятость и части, серверы, правила, хуки, субагенты, состояние", async () => {

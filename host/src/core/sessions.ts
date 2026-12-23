@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -40,6 +40,11 @@ export function coreModule(k: Kernel): CoreModule {
     text(v);
     const { projects } = await within(k.call(peopleList, {}), READ_MS, `проект ${String(v)} не проверен: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     if (!projects.some((p) => p.id === v)) throw new Refusal("no_project", `проекта ${String(v)} нет; есть: ${projects.map((p) => `${p.id} — ${p.name}`).join(", ") || "ни одного"}`);
+  }
+
+  /** Предел памяти назван там, где его нечем держать. Документ, приехавший с другой машины, не отказ: предела у сессии здесь просто нет. */
+  function countsRam(): void {
+    if (!k.holders.counts()) throw new Refusal("not_supported", `предел памяти сессии (ram) на ${k.machine} не поставить: счёта памяти у программ здесь нет — он есть на Linux, у службы systemd`);
   }
 
   /** Документ сессии-родителя: у себя — из записи, а если она на другой машине — полной строкой картины флота. */
@@ -151,6 +156,8 @@ export function coreModule(k: Kernel): CoreModule {
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
     await k.checkSpec(patch, s, dropped);
+    if (patch.ram !== undefined) countsRam();
+    if (keys.includes("ram")) s.fits(patch.ram ?? RAM);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
     // провайдер другого харнеса — смена: прежний харнес снимается, разговор продолжает новый.
     // Она ждёт конца хода и фоновых работ, как перезапуск: до неё документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
@@ -230,6 +237,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (!applied) for (const key of tuned) later.add(key);
     }
     if (!moving && (alive || rising)) {
+      if (keys.includes("ram") && !s.confine()) later.add("ram");
       if (patch.cwd !== undefined) later.add("cwd");
       // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
       if (dropped.includes("style") && before.spec.style) later.add("style");
@@ -311,6 +319,7 @@ export function coreModule(k: Kernel): CoreModule {
     async "session.open"({ spec, prompt, mkdir, number, source }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource }, ctx) {
       // сессия, открытая сессией, — её дочь. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, теги — память; выдумывать проект модели не приходится
+      if (spec.ram !== undefined) countsRam();
       const bySession = kindOf(ctx.from) === "session";
       // parent: null — без родителя: ключа в документе нет; проект и теги всё равно ставятся по документу открывшей
       const { parent: named, ...rest } = spec;
@@ -410,6 +419,7 @@ export function coreModule(k: Kernel): CoreModule {
     style: text,
     thinking: () => {},
     title: text,
+    ram() {},
     parent: () => {},
     project,
   };

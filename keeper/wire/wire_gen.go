@@ -69,6 +69,11 @@ func WireProcFileLock(r WireProcRecord) string {
 	return r.Id + "." + strconv.FormatInt(r.Start, 10) + ".lock"
 }
 
+// WireProcFileGroup — имя файла в договоре: p/{id}.{start}
+func WireProcFileGroup(r WireProcRecord) string {
+	return "p/" + r.Id + "." + strconv.FormatInt(r.Start, 10)
+}
+
 type WireMachinePart = string
 
 const (

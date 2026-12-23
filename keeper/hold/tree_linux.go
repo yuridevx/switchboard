@@ -51,12 +51,12 @@ func put(file, text string) error {
 	return nil
 }
 
-// NewTree — группа name под группой службы base для ещё не запущенной программы.
+// NewTree — группа name (папка под группой мест base) для ещё не запущенной программы.
 func NewTree(base, name string, _ bool) (*Tree, error) {
 	if base == "" {
 		return nil, noGroup("нет SB_CGROUP — папки группы службы")
 	}
-	dir := filepath.Join(base, "p", name)
+	dir := filepath.Join(base, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, noGroup(err)
 	}
