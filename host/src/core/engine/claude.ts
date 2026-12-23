@@ -488,9 +488,10 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, log: Pick<Logger, 
     has: (id) => hasConversation(sdk.functions, id),
     memory: { files: (id) => memoryFiles(id), place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
 
-    ask(name, id, cwd, args, upto) {
-      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
-      const options = { dir: cwd, ...(args[0] as Record<string, unknown> | undefined) };
+    // папки вопрос не называет: файл разговора лежит в памяти той, где он начат, а сессия могла перейти в другую; SDK ищет его во всех
+    ask(name, id, args, upto) {
+      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
+      const options = { ...(args[0] as Record<string, unknown> | undefined) };
       if (name === "getSessionInfo") return sdk.functions.getSessionInfo!(id, options);
       if (name !== "getSessionMessages") return undefined;
       // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером
