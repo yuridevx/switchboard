@@ -13,6 +13,7 @@ import { type InputOpts, type Module, type SessionApi, unseen } from "./contract
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import { Events } from "./events.ts";
 import type { Exit, Group, Hold } from "./holders.ts";
+import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
 import type { After, CoreRecord, Old, Waiting } from "./store.ts";
 
@@ -200,7 +201,7 @@ export class Session {
   private said: Set<string>;
   /** очередь ввода по порядку приёма — строки базы, целиком: принятое лежит в них, пока ход его не взял (команда — пока не отдана).
    *  Записью входящее становится, когда ход его взял, — в том числе при новом Host */
-  private waiting: Map<string, Waiting>;
+  private readonly waiting: Inputs;
   /** аккаунт ответа модели. calls — итоги удачных вызовов с прошлой записи ответа: аккаунт каждого; null — канал с посредником рвался,
    *  итог мог потеряться. account — аккаунт, доказуемо связанный с идущим ответом: итоги между двумя записями ответа назвали один и тот же */
   private calls: Array<string | null> = [];
@@ -225,7 +226,7 @@ export class Session {
     // ход, начатый при прежнем Host, ещё идёт: его итог впереди
     this.resulted = !rec.turn;
     this.boundary = new Boundary(k.disk, rec.serial);
-    this.waiting = new Map(k.disk.inputs(rec.serial));
+    this.waiting = new Inputs(k.disk, rec.serial);
     this.said = new Set(this.waiting.keys());
     // операция «после хода» пережила подмену Host: её предел считается от времени постановки
     if (rec.after) this.events.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", what: "after" });
@@ -997,7 +998,6 @@ export class Session {
     if (cuts && cut === undefined) this.stopped = this.turns;
     const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
-    this.k.disk.putInput(this.rec.serial, id, w);
     if (w.rec) this.tell(this.queued(id, w));
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
@@ -1050,18 +1050,12 @@ export class Session {
       const [id, w] = next;
       // вложения сливаются в строку сообщения одной операцией базы: дальше у них его судьба — отметка «отдаётся», суд после смены Host, «ход взял»
       if (w.rec && quiet.length) this.k.disk.tx(() => {
-        w.carry = [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content) }))];
-        for (const [aid] of quiet) {
-          this.waiting.delete(aid);
-          this.k.disk.dropInput(this.rec.serial, aid);
-        }
-        this.k.disk.putInput(this.rec.serial, id, w);
+        for (const [aid] of quiet) this.waiting.delete(aid);
+        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content) }))] });
       });
       // команда снимается в момент отдачи: «ход взял» на неё не придёт
-      if (w.cmd) {
-        this.waiting.delete(id);
-        this.k.disk.dropInput(this.rec.serial, id);
-      } else run.handed.add(id);
+      if (w.cmd) this.waiting.delete(id);
+      else run.handed.add(id);
       yield this.forEngine(id, w);
     }
   }
@@ -1077,42 +1071,31 @@ export class Session {
   private async recall(): Promise<void> {
     this.pause("away", true);
     const given = [...this.waiting].filter(([id, w]) => !w.opts?.attach && !this.ours(id, w));
-    await waitOr(this.k.clock, Promise.all(given.map(async ([id, w]) => {
+    await waitOr(this.k.clock, Promise.all(given.map(async ([id]) => {
       if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.waiting.has(id)) return;
-      w.given = undefined;
+      this.waiting.edit(id, { given: undefined });
       this.run?.handed.delete(id);
-      this.k.disk.putInput(this.rec.serial, id, w);
     })), STEP_MS, () => undefined);
   }
 
   /** Процесс снят по просьбе и назвал всё, что взял: отданное ему и не взятое снова ничьё. */
   private regain(): void {
-    for (const [id, w] of this.waiting) {
-      if (!w.given) continue;
-      w.given = undefined;
-      this.k.disk.putInput(this.rec.serial, id, w);
-    }
+    for (const [id, w] of this.waiting) if (w.given) this.waiting.edit(id, { given: undefined });
   }
 
   /** Вид разговора, который ход ещё не взял, снят с очереди — и с сообщения, которое успело его подобрать. */
   private unremember(): void {
-    for (const [id, w] of this.waiting) {
-      if (!w.carry?.some((a) => a.name === HISTORY)) continue;
-      w.carry = w.carry.filter((a) => a.name !== HISTORY);
-      this.k.disk.putInput(this.rec.serial, id, w);
-    }
+    for (const [id, w] of this.waiting) if (w.carry?.some((a) => a.name === HISTORY)) this.waiting.edit(id, { carry: w.carry.filter((a) => a.name !== HISTORY) });
     this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
   }
 
   /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
    *  Строки уже нет (движок назвал сообщение взятым раньше) — отмечать нечего. */
   private given(run: Run, id: string, seq: number): void {
-    const w = this.waiting.get(id);
-    if (!w) return;
+    if (!this.waiting.has(id)) return;
     // строки ввода идут только после приветствия: без него отметку поставить нечем — и молча это не проходит
     if (!run.held?.greet) return void this.k.log.error("input_mark", { callsign: this.callsign, message: id, why: `сообщение ${id} уходит держателю до его приветствия: отметки «отдаётся» нет` });
-    w.given = { start: run.held?.greet.start, seq };
-    this.k.disk.putInput(this.rec.serial, id, w);
+    this.waiting.edit(id, { given: { start: run.held.greet.start, seq } });
   }
 
   /** Процесс готов: что стало с сообщениями, отмеченными до него, судит договор держателя. Держатель тот же и строку не принял (Host
@@ -1126,8 +1109,7 @@ export class Session {
       if (is === "sent") continue;
       // вложение, отданное одно: вышедший процесс его в ход не взял — оно снова у ядра и уйдёт со следующим сообщением; повтор его не вредит
       if (is === "send" || w.opts?.attach) {
-        w.given = undefined;
-        this.k.disk.putInput(this.rec.serial, id, w);
+        this.waiting.edit(id, { given: undefined });
         continue;
       }
       const why = "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется";
@@ -1309,7 +1291,6 @@ export class Session {
       if (w.rec) this.rec.service = undefined;
       this.save();
       this.waiting.delete(id);
-      this.k.disk.dropInput(this.rec.serial, id);
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает
       if (!this.rec.turn && !step.ended && !w.opts?.attach) {
         this.resulted = false;
@@ -1530,13 +1511,8 @@ export class Session {
       for (const id of gone) {
         const { carry = [] } = this.waiting.get(id)!;
         this.waiting.delete(id);
-        this.k.disk.dropInput(this.rec.serial, id);
         // сообщение до хода не дошло: его вложения — снова строки очереди, уйдут со следующим
-        for (const a of carry) {
-          const back: Waiting = { at: a.at, content: a.text, opts: { attach: a.name } };
-          this.waiting.set(a.id, back);
-          this.k.disk.putInput(this.rec.serial, a.id, back);
-        }
+        for (const a of carry) this.waiting.set(a.id, { at: a.at, content: a.text, opts: { attach: a.name } });
       }
     });
     for (const id of seen) this.tell({ t: "queue", id, status: "cancelled" });
