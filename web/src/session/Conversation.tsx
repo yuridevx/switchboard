@@ -13,6 +13,7 @@ import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, unableProps, useCall, useNow, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
+import { haltSays } from "../lib/names.tsx";
 import { isFolder, nameOfRow } from "../lib/work.ts";
 import { isPlace, machineOfCall, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -279,6 +280,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
           <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
+      {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
       {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
       {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>

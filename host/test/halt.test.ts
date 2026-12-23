@@ -1,0 +1,121 @@
+// Эталоны «у каждой остановки есть кто и почему»: прерванный ход, остановленная и убранная сессия, снятый процесс. Причина — слово из закрытого списка,
+// одно и то же в записи конца хода, в строке сессии и в журнале.
+// чьё: слово владельца 23 дек. 2026 — «часто у сессий появляется стоп и не понятно почему - все стопы в логи долны быть с причинами чо именно стопнуло»;
+// замер того дня: 78 прерванных ходов, 85 остановок и 66 удалений за сутки, автора и причины нет ни у одной
+import { afterEach, describe, expect, it } from "vitest";
+import { type Halt, haltWord } from "@sb/protocol";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+
+let st: Stand | undefined;
+afterEach(async () => {
+  await st?.stop();
+  st = undefined;
+});
+
+const CS = "site@laptop", PULT = "pult~yuri@example.com", BOSS = "boss@desk", ME = "@laptop";
+const session = () => st!.kernel.sessions.get(CS)!;
+const logged = (msg: string) => st!.journal().filter((l) => l.msg === msg);
+const running = { type: "system", subtype: "session_state_changed", state: "running" };
+/** Ход человека идёт. */
+async function busy(): Promise<FakeProc> {
+  st = await stand({ modules: [chat()] });
+  const { proc } = await st.open("site", {}, PULT);
+  await st.request("message", { to: CS, text: "задача" }, PULT);
+  await until(() => proc.inputs.length === 1, "задача у процесса");
+  proc.send(running);
+  proc.send({ type: "assistant", uuid: "11111111-1111-4111-8111-111111111111", user_message_uuids: [proc.inputs[0]!.uuid], message: { id: "m-1", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
+  await until(() => !!session().rec.turn, "ход идёт");
+  return proc;
+}
+/** Процесс снял ход сам. Прерванный по просьбе поддельный процесс кончает сам, как Claude. */
+const aborted = (proc: FakeProc) => {
+  proc.send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", session_id: "s" });
+  proc.send({ ...running, state: "idle" });
+};
+const ended = () => until(() => st!.talk().find((r) => r.kind === "end"), "конец хода записан");
+/** Что об остановке хода сказали запись конца и строки журнала. */
+const said = async () => {
+  const end = await ended();
+  return [end.kind === "end" && [end.stop, end.halt], logged("turn_stop").map((l) => [l.callsign, l.stop, l.word, l.by, l.why])];
+};
+/** Оба говорят одно. */
+const both = (halt: Halt) => [["interrupted", halt], [[CS, true, halt.why, halt.by, haltWord(halt)]]];
+
+describe("прерванный ход", () => {
+  it.each([["человек", PULT], ["другая сессия", BOSS]])("просили прервать — %s", async (_who, by) => {
+    await busy();
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, by)).ok).toBe(true);
+    expect(await said()).toEqual(both({ why: "asked", by }));
+  });
+
+  it.each([["соседа", BOSS], ["человека", PULT]])("срочное сообщение %s", async (_who, by) => {
+    await busy();
+    expect((await st!.request("message", { to: CS, text: "стой", priority: "now" }, by)).ok).toBe(true);
+    expect(await said()).toEqual(both({ why: "message", by }));
+  });
+
+  it("прервал сосед, следом человек — и обратно: назван человек", async () => {
+    for (const order of [[BOSS, PULT], [PULT, BOSS]]) {
+      await busy();
+      for (const from of order) from === PULT ? await st!.request("session.call", { to: CS, method: "interrupt" }, PULT) : await st!.request("message", { to: CS, text: "стой", priority: "now" }, BOSS);
+      expect(await said()).toEqual(both({ why: "asked", by: PULT }));
+      await st!.stop();
+    }
+  });
+
+  it("откат разговора", async () => {
+    const proc = await busy(), id = String(proc.inputs[0]!.uuid);
+    (st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? [{ type: "user", uuid: id, message: { role: "user", content: "задача" } }] : {}) });
+    const asked = st!.request("session.rewind", { to: CS, upto: id }, PULT);
+    expect(await said()).toEqual(both({ why: "rewind", by: PULT }));
+    await asked;
+  });
+
+  it("не просил никто — сняла сама программа модели", async () => {
+    aborted(await busy());
+    expect(await said()).toEqual(both({ why: "harness", by: ME }));
+  });
+
+  it("процесс умер — чем кончился, словами", async () => {
+    (await busy()).exit(null, "", "SIGKILL");
+    expect(await said()).toEqual(both({ why: "died", by: ME, text: "код null, сигнал SIGKILL" }));
+  });
+});
+
+describe("остановленная сессия", () => {
+  const stopped = () => until(() => session()?.state === "stopped", "остановлена");
+  const row = () => st!.link.rows(CS).at(-1)!.row as { state?: string; halt?: Halt } | null;
+
+  it("просили остановить посреди хода: одно и то же у хода, в строке сессии и в журнале; запуск причину снимает", async () => {
+    const halt: Halt = { why: "stop", by: BOSS };
+    await busy();
+    expect((await st!.request("session.stop", { to: CS }, BOSS)).ok).toBe(true);
+    await stopped();
+    expect(await said()).toEqual(both(halt));
+    expect(row()).toMatchObject({ state: "stopped", halt });
+    expect(logged("stop")).toMatchObject([{ callsign: CS, stop: true, word: "stop", by: BOSS, why: haltWord(halt) }]);
+    await st!.request("session.start", { to: CS }, PULT);
+    await until(() => session().state === "idle", "запущена");
+    expect(row()).not.toHaveProperty("halt");
+  });
+
+  it("убрали: кто — в строке об остановке и в строке об удалении", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site", {}, PULT);
+    expect((await st.request("session.remove", { to: CS }, BOSS)).ok).toBe(true);
+    for (const msg of ["stop", "remove"]) expect(logged(msg)).toMatchObject([{ callsign: CS, stop: true, word: "remove", by: BOSS, why: haltWord({ why: "remove" }) }]);
+  });
+
+  it("открыта без запуска; остановлена выключением компьютера", async () => {
+    st = await stand({ modules: [chat()] });
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir }, stopped: true }, PULT)).ok).toBe(true);
+    expect(row()).toMatchObject({ state: "stopped", halt: { why: "folder", by: PULT } });
+    await st.stop();
+    const proc = await busy();
+    proc.exit(0, "", null, true);
+    await stopped();
+    expect(row()).toMatchObject({ state: "stopped", halt: { why: "system", by: ME } });
+    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME }]);
+  });
+});

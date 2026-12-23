@@ -68,9 +68,24 @@ export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
   denied: z.literal(true).optional(), why: z.string().optional(),
 }).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
-/** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
+/** Почему остановлено — хода, сессии и процесса одним закрытым списком: слово записи и журнала и его слова человеку. */
+export const HALT_WORD = {
+  asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора", save: "сохранение точки",
+  stop: "просьба остановить", remove: "просьба убрать", move: "перенос на другую машину", folder: "открыта без запуска",
+  late: "не уложилось в срок", died: "процесс умер", system: "компьютер выключается", update: "новая сборка или остановка службы",
+  harness: "прервала сама программа модели",
+} as const;
+/** Остановка: почему и кто просил. by — адрес человека, сессии или службы; остановила сама машина — её адрес. text — подробность: чем кончился
+ *  процесс, какого срока не выдержал. */
+export const Halt = z.object({ why: z.enum(Object.keys(HALT_WORD) as [keyof typeof HALT_WORD, ...Array<keyof typeof HALT_WORD>]), by: z.string(), text: z.string().optional() });
+export type Halt = z.infer<typeof Halt>;
+/** Причина словами; кто просил, стоит рядом — в by. */
+export const haltWord = ({ why, text }: Pick<Halt, "why" | "text">): string => HALT_WORD[why] + (text ? `: ${text}` : "");
+/** Остановка — в поля строки журнала. */
+export const haltFields = (h: Halt): { stop: true; word: string; by: string; why: string } => ({ stop: true, word: h.why, by: h.by, why: haltWord(h) });
+/** Конец хода. stop: done — ответил; interrupted — прерван, кем и почему — halt; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
-export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
+export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional(), halt: Halt.optional() });
 /** Событие разговора — не реплика. У каждого вида what своя форма: поля чужого вида в отметке не стоят. */
 export const MARKS = ["compact", "open", "clear", "answer", "dropped"] as const;
 const Mark = { ...Base, kind: z.literal("mark") };

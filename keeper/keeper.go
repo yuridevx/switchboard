@@ -486,7 +486,7 @@ func (k *Keeper) drop(p plan) bool {
 	slices.Sort(gone)
 	all := true
 	for _, name := range gone {
-		err := k.stop(name)
+		err := k.stop(name, "части больше нет в плане")
 		if err == nil {
 			err = k.clear(name)
 		}
@@ -629,7 +629,7 @@ func (k *Keeper) chain(by, name string, t target) bool {
 		}
 	}
 	if err == nil {
-		err = k.stop(name)
+		err = k.stop(name, map[string]string{byPlan: fmt.Sprintf("новая сборка %d", build), byAsk: "перезапуск по запросу", byFall: "перезапуск после падения"}[by])
 	}
 	if err == nil {
 		err = k.clear(name)
@@ -678,9 +678,9 @@ func (k *Keeper) wait(h *held) bool {
 
 var errStuck = fmt.Errorf("часть не вышла")
 
-// stop — выход процесса части: закрыть ввод, не вышел за предел — убить, не вышел и тогда — failed. Связь с держателем оборвалась без
+// stop — выход процесса части, why — почему его снимают: закрыть ввод, не вышел за предел — убить, не вышел и тогда — failed. Связь с держателем оборвалась без
 // кадра выхода — вышел ли процесс, решает clear.
-func (k *Keeper) stop(name string) error {
+func (k *Keeper) stop(name, why string) error {
 	k.mu.Lock()
 	var h *held
 	build := 0
@@ -692,7 +692,7 @@ func (k *Keeper) stop(name string) error {
 	if h == nil {
 		return nil
 	}
-	k.note(name+"_stop", "build", build, "pid", h.pid)
+	k.note(name+"_stop", "stop", true, "by", ".keeper", "why", why, "build", build, "pid", h.pid)
 	h.closeInput()
 	if k.wait(h) {
 		return nil
