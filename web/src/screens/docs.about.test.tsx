@@ -11,7 +11,6 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
-import "../session/Markdown.tsx";
 import { all, at, called, docs, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
