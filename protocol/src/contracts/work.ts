@@ -29,7 +29,9 @@ export const Dictionary = z.object({ kinds: z.array(KindDef), places: z.array(Pl
   /** кто пишет память проекта — строки-семейства из определения мастерской; не названы — список флота */
   writers: z.array(z.string()).default(MEMORY_WRITERS),
   /** текст непрерывного режима проекта; своего нет — поля нет: действует текст флота */
-  persist: z.string().optional() });
+  persist: z.string().optional(),
+  /** окно, по которому сжимаются разговоры сессий Claude Code проекта, токены; не названо — окно модели */
+  compact: z.number().optional() });
 export type Dictionary = z.infer<typeof Dictionary>;
 
 /** Словарь документов проекта для машины и страницы — из применённого определения мастерской.
