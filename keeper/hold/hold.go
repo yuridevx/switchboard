@@ -261,7 +261,7 @@ func (h *holder) serve() error {
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		return err
 	}
-	run, err := runLock(h.dir, h.rec)
+	run, err := runLock(h.dir, h.rec, RunWait)
 	if err != nil {
 		return err
 	}
@@ -369,10 +369,10 @@ func (h *holder) unlock() {
 var RunWait = 2 * time.Second
 
 // runLock — замок запуска id: под ним живёт программа, пишут и убирают запись. Возврат — отпустить: файл уходит вместе с замком. Файл сменился, пока
-// его брали, — прежний хозяин уже убрал его, и замок на нём никого не держит: берётся заново.
-func runLock(dir string, r wire.WireProcRecord) (func(), error) {
+// его брали, — прежний хозяин уже убрал его, и замок на нём никого не держит: берётся заново. wait — сколько ждать занятого.
+func runLock(dir string, r wire.WireProcRecord, wait time.Duration) (func(), error) {
 	path := filepath.Join(dir, wire.WireProcFileRun(r))
-	for end := time.Now().Add(RunWait); ; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(wait); ; time.Sleep(5 * time.Millisecond) {
 		l, err := lockFile(path)
 		if err == nil {
 			mine, e1 := l.Stat()
@@ -398,23 +398,17 @@ func runLock(dir string, r wire.WireProcRecord) (func(), error) {
 }
 
 // removeRecord — убрать запись держателя r: только если в файле всё ещё он — под тем же id мог встать новый. Удаление — под замком запуска: новый
-// пишет о себе под ним же. Замок занят — новый уже жив, и файл его.
+// пишет о себе под ним же. Замок занят — новый уже жив, и файл его: ни ждать, ни читать незачем — открытый на чтение файл Windows не даст ему заменить.
 func removeRecord(dir string, r wire.WireProcRecord) bool {
-	file := filepath.Join(dir, wire.WireProcFileRecord(r))
-	mine := func() bool {
-		var now wire.WireProcRecord
-		b, err := os.ReadFile(file)
-		return err == nil && json.Unmarshal(b, &now) == nil && now.Holder == r.Holder && now.Start == r.Start
-	}
-	if !mine() {
-		return false
-	}
-	free, err := runLock(dir, r)
+	free, err := runLock(dir, r, 0)
 	if err != nil {
 		return false
 	}
 	defer free()
-	return mine() && os.Remove(file) == nil
+	file := filepath.Join(dir, wire.WireProcFileRecord(r))
+	var now wire.WireProcRecord
+	b, err := os.ReadFile(file)
+	return err == nil && json.Unmarshal(b, &now) == nil && now.Holder == r.Holder && now.Start == r.Start && os.Remove(file) == nil
 }
 
 // Check — сверка записи: жив ли её держатель. Жив — метка загрузки нынешняя и замок записи занят: его держит сам держатель. Ни pid, ни

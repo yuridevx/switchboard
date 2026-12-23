@@ -21,14 +21,18 @@ func TestLeavingHolderKeepsTheRecordOfTheNextOne(t *testing.T) {
 		file := filepath.Join(dir, wire.WireProcFileRecord(old))
 		a, _ := json.Marshal(old)
 		b, _ := json.Marshal(now)
-		files.Write(file, a)
+		if err := files.Write(file, a); err != nil {
+			t.Fatalf("круг %d: запись прежнего не легла: %v", i, err)
+		}
 		done := make(chan struct{})
 		go func() { removeRecord(dir, old); close(done) }()
-		free, err := runLock(dir, now)
+		free, err := runLock(dir, now, RunWait)
 		if err != nil {
 			t.Fatalf("круг %d: новый держатель замка не взял: %v", i, err)
 		}
-		files.Write(file, b)
+		if err := files.Write(file, b); err != nil {
+			t.Fatalf("круг %d: новый держатель о себе не записал: %v", i, err)
+		}
 		free()
 		<-done
 		if got, err := os.ReadFile(file); err != nil || string(got) != string(b) {
