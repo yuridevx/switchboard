@@ -576,6 +576,21 @@ describe("рядом с ресурсами", () => {
     expect([...document.querySelectorAll('[data-card="moves"] .move')].map((x) => x.textContent)).toEqual([expect.stringMatching(/ответ 4033 раза$/), expect.stringContaining("docs: work → opslaptop")]);
   });
 
+  // чьё: решение code-front 23 дек. (w862) — имя ресурса одно на всех экранах; удачный обмен токена человеку не событие, отказ — событие
+  it("22в · имена ресурсов — как на «Ресурсах», у удалённого тоже без ключа; удачного обмена токена нет, отказ есть", async () => {
+    const at = Date.now(), row = (n: number, x: object) => ({ at: at - n * 60_000, machine: "", part: "services", level: "info", ...x });
+    const swap = (n: number, status: number) => row(n, { msg: "account.out", account: G, kind: "exchange", text: `${G}: обмен токена — напрямую, ответ ${status}`, data: { via: "direct", status } });
+    stub("log.query", () => ({ cut: false, lines: [
+      swap(1, 200), swap(2, 400), row(3, { msg: "account.moved", session: "docs@laptop", account: GPT, text: `docs@laptop: ${E("yuri")} → ${GPT} · сменилась модель` }),
+      row(4, { msg: "account.limits", account: GPT, text: "yuri: неделя GPT 58 %" }), row(5, { msg: "account.closed", account: "claude/gone@example.com", text: "claude/gone@example.com: неделя — закрыто" }),
+      row(6, { msg: "account.use", account: E("work"), kind: "first", text: `work · обычные: первым · ~${E("yuri")}` }),
+    ] }));
+    page(<Accounts part="history" />);
+    await waitFor(() => expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => x.textContent)).toEqual([
+      "yuri.g: обмен токена — напрямую, ответ 400", "docs@laptop: yuri · Claude → yuri · ChatGPT · сменилась модель", "yuri · ChatGPT: неделя GPT 58 %", "gone: неделя — закрыто", `work · обычные: первым · ~${E("yuri")}`,
+    ]));
+  });
+
   it("22б · история не прочиталась — сказано почему, а не пустая рамка; событий нет — так и сказано", async () => {
     // чьё: факт — дев-флот 23 дек.: пока база отвечала, экран был пустой рамкой; отказ выглядел бы так же
     stub("log.query", () => { throw new CallError("analytics_unavailable", "ClickHouse не ответил"); });
