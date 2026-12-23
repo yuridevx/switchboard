@@ -5,7 +5,7 @@ import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, S
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconCornerDownRight, IconFilter, IconFolderPlus, IconHome, IconMessagePlus, IconPencil, IconSearch, IconTicket, IconTrash, IconX } from "@tabler/icons-react";
-import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
@@ -20,7 +20,7 @@ import { bySeat, rootOf, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ticketLines, ticketsSay } from "../lib/tickets.ts";
 import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, nameOfRow, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
-import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/worklist.ts";
+import { branchId, folded, type Hands, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
@@ -105,6 +105,7 @@ function RowItems({ s, flush, hands, on, admin }: { s: SessionRow; /** стои�
     </>
   );
 }
+const setQ = (q: string) => useList.setState({ q, ...(q.trim() ? {} : /* следующий поиск начинается снова внутри фильтра */ { past: false }) });
 /** Открытый разговор на картину подписан сам: список вокруг рисуется — он стоит. */
 const Talk = memo(Conversation);
 
@@ -160,12 +161,8 @@ export function Work() {
   // «Вид списка»: что стоит в строке — помнит устройство
   const [view] = useView();
   // поиск по названию и позывному: по сессиям выбранного фильтра, мимо свёрнутого
-  const [q, setQ] = useState("");
+  const q = useList((l) => l.q), past = useList((l) => l.past), asked = q.trim();
   const find = useRef<HTMLInputElement>(null);
-  const asked = q.trim();
-  // этот поиск человек вывел за фильтр; следующий начинается снова внутри него
-  const [past, setPast] = useState(false);
-  if (past && !asked) setPast(false);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
   const [last, setLast] = useLocal<string>("work.last", "");
   const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
@@ -215,8 +212,13 @@ export function Work() {
   };
   useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => find.current?.focus(), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
-  const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
-  useEffect(() => showHeld(), [held, callsign]);
+  useEffect(() => {
+    if (held && held !== useList.getState().held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    useList.setState({ held });
+  }, [held]);
+  // вернулись к списку — из раздела или, на телефоне, из разговора: он там, где его оставили
+  const seen = settled && (wide || !callsign);
+  useLayoutEffect(() => { if (seen) box.current!.scrollTop = useList.getState().top; }, [seen]);
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
@@ -268,7 +270,7 @@ export function Work() {
   const acts = {
     open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), lift: lift.grab, order: lift.shift, rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession, crown: (c: string) => void crown(c),
     shift: (c: string, d: -1 | 1) => { const seen = new Set(rows.map((s) => s.callsign)); shift(c, d, (s) => seen.has(s.callsign)); },
-    filter: (id: string) => (setPast(false), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
+    filter: (id: string) => (useList.setState({ past: false }), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
   };
   const latest = useRef(acts);
   latest.current = acts;
@@ -300,7 +302,7 @@ export function Work() {
     <div ref={split.box} className={`panes${callsign || pick ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
-        <div className="scroll dragbox" ref={box} {...watch}>
+        <div className="scroll dragbox" ref={box} {...watch} onScroll={(e) => (watch.onScroll(), useList.setState({ top: e.currentTarget.scrollTop }))}>
           {settled && !rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
           {lift.line !== null && <div className="dragline whole" style={{ top: lift.line }} />}
@@ -310,7 +312,7 @@ export function Work() {
               {!lift.lifted && b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
-          {settled && beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
+          {settled && beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => useList.setState({ past: true })}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
       {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={ownerOf(carded, me)} at={card} />}
