@@ -108,11 +108,11 @@ function Panel({ workers, def }: { workers: PanelRow[]; def?: WorkshopDef }) {
           <span className="wnow" data-now>{w.now && <>{w.now.text}<span className="fnote"> · {ago(w.now.at)}</span></>}</span>
           <span className="wheld">
             {w.tickets.map((t) => (
-              <Fragment key={t.id}>
+              <span key={t.id} className="wtk">
                 <Link className="chip mono" to={ticketPath(t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
                 {t.asker && <span className="fnote" data-asker>{t.asker === t.holder ? "принимает" : `от ${callName(t.asker)}`}</span>}
-                {pileOf(t) === "wait" && <span className="fnote" data-waits>{waitWord(t)}</span>}
-              </Fragment>
+                {pileOf(t) === "wait" && <span className="fnote" title={waitWord(t)} data-waits>{waitWord(t)}</span>}
+              </span>
             ))}
           </span>
           <span className="fwhen">{w.state ? STATE_WORD[w.state] : ""}</span>

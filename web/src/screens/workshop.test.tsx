@@ -394,6 +394,8 @@ describe("«Мастерская»", () => {
     const row = await worker("move-owner@server", "Хозяин движения");
     expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w52", "/workshop/arena/t/arena-w52"]]);
     expect(row.querySelector("[data-waits]")!.textContent).toBe("ждёт: example/arena#612");
+    // строка ожидания одна и обрезается: целиком она — в подсказке
+    expect(row.querySelector("[data-waits]")!.getAttribute("title")).toBe("ждёт: example/arena#612");
     expect(row.querySelector("a[data-holder]")!.getAttribute("href")).toBe("/work/move-owner@server");
     expect(row.querySelector(".wwho b")!.textContent).toBe("Хозяин движения");
     expect(row.querySelector("[data-now]")!.textContent).toBe("жду проверок запроса #612 по двери арены · 46 мин");
