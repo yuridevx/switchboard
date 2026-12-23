@@ -54,7 +54,7 @@ const HARNESS = {
   codex: {
     doc: { key: "chatgpt", model: "gpt-6-luna" },
     read: bytes,
-    lay: (s: Stand, id: string) => put(join(s.home, "codex", "sessions", "2026", "12", "22", `rollout-1-${id}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id } }) + "\n"),
+    lay: (s: Stand, id: string) => put(join(s.home, "codex", "sessions", "2026", "12", "16", `rollout-1-${id}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id } }) + "\n"),
   },
 } as const;
 
@@ -81,7 +81,7 @@ async function scene(h: keyof typeof HARNESS) {
   s.rec.seq = 1;
   s.save();
   const file = HARNESS[h].lay(st, id), text = HARNESS[h].read(file);
-  put(join(st.home, "codex", "delete.js"), `const fs = require("fs"); for (const f of fs.readdirSync("sessions/2026/12/22")) if (f.includes(process.argv[3])) fs.rmSync("sessions/2026/12/22/" + f)`);
+  put(join(st.home, "codex", "delete.js"), `const fs = require("fs"); for (const f of fs.readdirSync("sessions/2026/12/16")) if (f.includes(process.argv[3])) fs.rmSync("sessions/2026/12/16/" + f)`);
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
   st.services.handlers["points.get"] = () => ({
     session: { sid: id, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1, spec: point.spec }, point: { point: point.point, at: 1, talk: "t-old", seq: 1 },
@@ -122,9 +122,14 @@ describe.each(["claude", "agy", "codex"] as const)("открытие из арх
     await x.turns(() => up);
     expect(up).toBe(false);
     x.drop.open();
-    expect(await opened).toMatchObject({ ok: true, result: { callsign: "back@laptop" } });
+    // сессия встала: сбой запуска открытие называет в том же ответе
+    expect((await opened).result).toEqual({ callsign: "back@laptop" });
     await wiped(x.id);
     expect(x.whole()).toBe(true);
+    // и новый процесс поднимается на ней же
+    (st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? [] : {}) });
+    expect((await st!.request("session.stop", { to: "back@laptop" }, PULT)).ok).toBe(true);
+    expect(await st!.request("session.start", { to: "back@laptop" }, PULT)).toMatchObject({ ok: true });
   });
 
   // чьё: разбор code-4, 23 дек. — перенос на машину, где эту сессию раньше убрали: память уже положена, запись сессии появится после сверок
