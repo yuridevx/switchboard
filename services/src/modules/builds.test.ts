@@ -61,7 +61,7 @@ describe("выпуски", () => {
     const m = (name: string, build: number, more = {}) => ({ name, owner: "~yuri@example.com", online: true, since: 1, build, ...more });
     s.state.fleetAnswer = (f) => ({ type: "reply", id: f.id!, ok: true, result: { machines: [m("laptop", 412), m("server", 412), m("anya-pc", 413), m("oleg-mac", 412, { online: false })], sessions: [], people: [] } });
     const late = async () => ((await s.ask("fleet.list")).result as { machines: { name: string; late?: string }[] }).machines.map((x) => [x.name, x.late]);
-    expect(await late()).toEqual([["laptop", "на связи, но на сборке 412: назначенную 414 не поставила"], ["server", undefined], ["anya-pc", undefined], ["oleg-mac", undefined]]);
+    expect(await late()).toEqual([["laptop", "на связи, но стоит сборка 412, назначена 414"], ["server", undefined], ["anya-pc", undefined], ["oleg-mac", undefined]]);
   });
 
   it("план машины: её закрепление важнее сборки флота; снятие закрепления возвращает сборку флота; файл Keeper — по ОС", async () => {

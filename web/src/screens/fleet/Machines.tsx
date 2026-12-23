@@ -96,7 +96,7 @@ function MachineCard({ m }: { m: MachineRow }) {
         <NameLink onClick={() => go(`/machine/${m.name}`)}>{m.name}</NameLink>
       </Group>
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>{down ? "Host не на связи" : "без связи"} {ago(m.since)}</Text>}
-      {late && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>{late}</Text>}
+      {late && <Text size="sm" c="orange" style={{ overflowWrap: "anywhere" }}>{late}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {hostWord(m, keeper.data)}</Text>}

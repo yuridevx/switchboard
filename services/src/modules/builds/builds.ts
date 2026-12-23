@@ -34,7 +34,7 @@ const filesOf = (b: Stored) => JSON.parse(b.files) as BuildFile[];
 /** Ссылка на скачивание файла по отпечатку содержимого. */
 const getLink = (ctx: Pick<Ctx, "env" | "fleet">, sha256: string) => link(ctx.env, "GET", contentKey(ctx.fleet, sha256));
 
-/** Строки машин со словами о тех, кто на связи, а назначенной сборки не поставил. */
+/** Строки машин со словами о тех, кто на связи, но стоит не на назначенной сборке. */
 export async function withLate(env: Env, fleet: string, machines: MachineRow[]): Promise<MachineRow[]> {
   const d = db(env, fleet), row = (await d.first<FleetRow>("SELECT stable, pins FROM fleet WHERE one = 1"))!, at = { stable: row.stable, pins: JSON.parse(row.pins) as Record<string, number> };
   const due = [...new Set(machines.map((m) => dueOf(at, m.name)))];

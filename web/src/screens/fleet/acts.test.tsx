@@ -32,8 +32,8 @@ const asked = (title: string) => waitFor(() => expect(step()?.textContent).toCon
 // чьё: слово code-chief 23 дек. — «„на связи, но сборка старая“ видно словами»; в моке отстала anya-pc, base2 без связи
 it("список машин называет ту, что на связи и не на назначенной сборке, — только её", async () => {
   page(<Machines />, "/fleet/machines");
-  await screen.findByText("на связи, но на сборке 411: назначенную 412 не поставила");
-  const said = screen.getAllByText(/назначенную .* не поставила/);
+  await screen.findByText("на связи, но стоит сборка 411, назначена 412");
+  const said = screen.getAllByText(/, назначена \d+$/);
   expect(said.map((x) => within(x.closest(".card") as HTMLElement).getByText("anya-pc").textContent)).toEqual(["anya-pc"]);
 });
 

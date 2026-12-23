@@ -47,13 +47,13 @@ export function behind(state: KeeperState | null, row: Pick<MachineRow, "online"
 }
 /** Сборка, назначенная машине: своя, если закреплена, иначе — флота. */
 export const dueOf = (c: { stable: number | null; pins: Record<string, number> } | undefined, machine: string): number | null => c?.pins[machine] ?? c?.stable ?? null;
-/** Машина на связи, а её Host не той сборки, что ей назначена, — словами; встала, без связи или сверить нечем — undefined. В выкладку так говорит
- *  каждая машина, пока не встанет; осталась такой — плана она не исполнила. Файл части, чей код не менялся, сборка называет прежним номером:
+/** Машина на связи, а её Host не той сборки, что ей назначена, — словами; встала, без связи или сверить нечем — undefined. Слова верны и пока
+ *  машина ставит сборку, и когда плана не исполнила: что из двух, видно по времени. Файл части, чей код не менялся, сборка называет прежним номером:
  *  сверяется он, а не номер сборки. */
 export function lateHost(m: Pick<MachineRow, "name" | "online" | "build" | "kind">, c: { stable: number | null; pins: Record<string, number>; builds: { build: number; parts: BuildFile[] }[] } | undefined): string | undefined {
   const due = dueOf(c, m.name), want = buildParts(c?.builds.find((b) => b.build === due)?.parts ?? []).host?.build;
   if (!m.online || m.kind === "scripts" || m.build === undefined || want === undefined || m.build === want) return undefined;
-  return `на связи, но на сборке ${m.build}: назначенную ${due} не поставила`;
+  return `на связи, но стоит сборка ${m.build}, назначена ${due}`;
 }
 /** Слово сбоя части в журнале флота: его пишет машина с причиной, по нему зовут админов и кончают ожидание выкладки. */
 export const failWord = (part: string): string => part + ".failed";
