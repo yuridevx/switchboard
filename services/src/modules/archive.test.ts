@@ -1,214 +1,270 @@
-import { describe, expect, it } from "vitest";
+// Архив: одна последняя точка у памяти харнеса. Свойства: у записи все её блоки лежат в хранилище; лишних блоков не остаётся; каталог говорит, чья это
+// сессия и идёт ли она; отказ — словом, и ничего не изменилось.
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchSession, sha256hex } from "@sb/protocol";
-import { blockKey } from "./archive/archive.ts";
 import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
-const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: 7 };
-const LINES = [
-  { type: "user", uuid: "u1", timestamp: "2026-11-09T10:00:00Z", message: { role: "user", content: "выложи сайт" } },
-  { type: "assistant", uuid: "a1", timestamp: "2026-11-09T10:00:05Z", message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [{ type: "text", text: "Начинаю" }] } },
-  { type: "assistant", uuid: "a2", timestamp: "2026-11-09T10:00:05Z", message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [{ type: "tool_use", name: "Bash" }] } },
-  { type: "user", uuid: "u2", timestamp: "2026-11-09T10:00:09Z", message: { role: "user", content: [{ type: "tool_result" }] } },
-  { type: "assistant", uuid: "a3", timestamp: "2026-11-09T10:00:12Z", message: { id: "msg_2", model: "claude-fable-5-2", usage, content: [{ type: "text", text: "Готово" }] } },
-];
+const A = "s-00000000-0000-4000-8000-00000000000a", B = "s-00000000-0000-4000-8000-00000000000b";
+/** Час записи задаёт тест. */
+const at = (ms: number) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(ms);
+};
+afterEach(() => void vi.useRealTimers());
 
-const SERIAL_A = "s-00000000-0000-4000-8000-00000000000a", SERIAL_B = "s-00000000-0000-4000-8000-00000000000b";
-const row = (serial?: string) => ({ ...(serial ? { serial } : {}), callsign: "site@laptop", state: "idle", spec: { name: "site", cwd: "~/site", key: "claude", model: "claude-fable-5-2" }, by: "~yuri@example.com", since: 1 }) as never;
-
-/** Память харнеса двумя блоками и запрос точки. */
-async function pointOf(sid: string, lines: object[] = LINES) {
-  const text = lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
-  const parts = [text.slice(0, 200), text.slice(200)];
-  const hashes = await Promise.all(parts.map(sha256hex));
-  const put = {
-    sid, callsign: "site@laptop", serial: SERIAL_A, point: "p1", cwd: "~/site", project: "site",
-    files: [{ path: `projects/site/${sid}.jsonl`, blocks: hashes, size: text.length }],
-  };
-  return { put, parts, hashes };
+/** Просьба записать точку: блоки памяти — строки blocks. */
+async function ask(s: Stand, sid: string, point: string, blocks: string[], more: Record<string, unknown> = {}, as = "klaptop") {
+  const files = [{ path: `projects/site/${sid}.jsonl`, blocks: await Promise.all(blocks.map(sha256hex)), size: blocks.join("").length }];
+  return s.ask("points.put", { sid, callsign: "site@laptop", serial: A, point, files, ...more }, as);
 }
-
-/** Сохранить точку от имени машины: загрузить недостающие блоки и записать. */
-async function save(s: Stand, sid: string, as = "klaptop", point = "p1") {
-  const p = await pointOf(sid);
-  const first = (await s.ask("points.put", { ...p.put, point }, as)).result as { upload: Record<string, string>; done: boolean };
-  const machine = s.whos.get(s.key(as))!.addr.slice(1);
-  for (const [i, h] of p.hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), p.parts[i]!);
-  if (!first.done) expect(await s.ask("points.put", { ...p.put, point, commit: true }, as)).toMatchObject({ result: { done: true } });
-  return p;
+const upload = (r: Awaited<ReturnType<typeof ask>>) => (r.result as { upload: Record<string, string> }).upload;
+/** Ключ хранилища из подписанной ссылки. */
+const keyOf = (url: string) => decodeURIComponent(new URL(url).pathname).split("/").slice(2).join("/");
+/** Загрузить по ссылкам то, что просили. */
+async function lay(s: Stand, links: Record<string, string>, blocks: string[]) {
+  for (const b of blocks) if (links[await sha256hex(b)]) await s.env.FILES.put(keyOf(links[await sha256hex(b)]!), b);
 }
+/** Точка записана целиком; ответ — сколько блоков пришлось загрузить. */
+async function save(s: Stand, sid: string, point: string, blocks: string[], more: Record<string, unknown> = {}, as = "klaptop") {
+  const links = upload(await ask(s, sid, point, blocks, more, as));
+  await lay(s, links, blocks);
+  if (Object.keys(links).length) expect(await ask(s, sid, point, blocks, { ...more, commit: true }, as)).toMatchObject({ result: { done: true, upload: {} } });
+  return Object.keys(links).length;
+}
+const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; cut: boolean };
+type Got = { session: ArchSession; files: { path: string; blocks: { hash: string; url: string }[] }[]; gone?: true };
+const get = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.get", f, as)).result as Got;
+/** Что скачает взявший память по её ссылкам: содержимое блоков; блока нет — null. */
+const read = (s: Stand, got: Got) => Promise.all(got.files.flatMap((f) => f.blocks).map(async (b) => (await (await s.env.FILES.get(keyOf(b.url)))?.text()) ?? null));
+const stored = async (s: Stand) => (await Promise.all((await s.env.FILES.list({ prefix: `memory/${s.fleet}/` })).objects.map(async (o) => (await s.env.FILES.get(o.key))!.text()))).sort();
+const remove = (s: Stand, f: Record<string, unknown>, as?: string) => s.ask("points.delete", f, as);
 
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: { point: string }[]; cut: boolean };
-
-describe("архив сессий", () => {
-  it("точка в два шага: ссылки на недостающие блоки, затем запись; недогруженная точка не записывается", async () => {
+describe("архив: запись точки", () => {
+  it("два шага: ссылки на недостающие блоки, затем запись; недогруженная точка не записывается; тот же блок второй раз не грузится", async () => {
     const s = stand();
-    const p = await pointOf("sid1");
-    const first = (await s.ask("points.put", p.put, "klaptop")).result as { upload: Record<string, string>; done: boolean };
-    expect(first.done).toBe(false);
-    expect(Object.keys(first.upload).sort()).toEqual([...p.hashes].sort());
-    expect(first.upload[p.hashes[0]!]).toContain(`/blocks/${s.fleet}/laptop/${p.hashes[0]}.gz?`);
-    await s.env.FILES.put(blockKey(s.fleet, "laptop", p.hashes[0]!), p.parts[0]!);
-    expect(await s.ask("points.put", { ...p.put, commit: true }, "klaptop")).toMatchObject({ ok: false, error: "blocks_missing" });
-    expect((await list(s, {})).sessions).toHaveLength(0);
-    await s.env.FILES.put(blockKey(s.fleet, "laptop", p.hashes[1]!), p.parts[1]!);
-    expect(await s.ask("points.put", { ...p.put, commit: true }, "klaptop")).toMatchObject({ result: { done: true, upload: {} } });
-    expect((await list(s, {})).sessions).toMatchObject([{ sid: "sid1", machine: "laptop", callsign: "site@laptop", points: 1, project: "site" }]);
-    // вторая точка с теми же блоками записывается сразу: загружать нечего
-    expect(await s.ask("points.put", { ...p.put, point: "p2" }, "klaptop")).toMatchObject({ result: { done: true } });
-    const one = await list(s, { sid: "sid1" });
-    expect(one.sessions[0]!.points).toBe(2);
-    expect(one.points!.map((x) => x.point).sort()).toEqual(["p1", "p2"]);
+    const first = await ask(s, "one", "p1", ["а", "б"]);
+    expect([(first.result as { done: boolean }).done, Object.keys(upload(first)).length]).toEqual([false, 2]);
+    await lay(s, upload(first), ["а"]);
+    expect(await ask(s, "one", "p1", ["а", "б"], { commit: true })).toMatchObject({ ok: false, error: "blocks_missing" });
+    expect((await list(s)).sessions).toEqual([]);
+    await lay(s, upload(first), ["б"]);
+    expect(await ask(s, "one", "p1", ["а", "б"], { commit: true })).toMatchObject({ result: { done: true } });
+    expect(await save(s, "one", "p2", ["а", "б"])).toBe(0);
+    expect((await list(s)).sessions).toMatchObject([{ sid: "one", point: "p2", machine: "laptop", callsign: "site@laptop" }]);
   });
 
-  // тикет svcb-archive-5: позывной — имя, его занимает другая сессия; «идёт сейчас» — по постоянному номеру сессии
-  it("пометка «идёт сейчас» — по постоянному номеру сессии: тот же позывной с другим номером не помечает; строка без номера не помечена", async () => {
-    const s = await stand();
-    await save(s, "s1");
-    const live = async () => [(await list(s, {})).sessions[0]!.live, (await list(s, { sid: "s1" })).sessions[0]!.live];
-    s.state.sessions = [row(SERIAL_B)];
-    expect(await live()).toEqual([undefined, undefined]);
-    s.state.sessions = [row(SERIAL_A)];
-    expect(await live()).toEqual([true, true]);
-    s.state.sessions = [{ ...(row(SERIAL_A) as object), state: "stopped" } as never];
-    expect(await live()).toEqual([undefined, undefined]);
-    // номер сессии, клавшей точку, — в строке архива и у остановленной: по нему страница находит её строку в картине
-    expect([(await list(s, {})).sessions[0]!.serial, (await list(s, { sid: "s1" })).sessions[0]!.serial]).toEqual([SERIAL_A, SERIAL_A]);
-    // строка архива без номера (точки до правки) и живая сессия без номера в картине: не совпадают
-    await records(s.env, s.fleet, "archive", [], "laptop").run("DELETE FROM serials WHERE sid = ?", "s1");
-    s.state.sessions = [row(SERIAL_A), row()];
-    expect(await live()).toEqual([undefined, undefined]);
-    expect((await list(s, {})).sessions[0]).not.toHaveProperty("serial");
-  });
-
-  it("точка без постоянного номера сессии не проходит договор", async () => {
-    const s = await stand();
-    const { serial: _serial, ...put } = (await pointOf("s1")).put;
-    expect(await s.ask("points.put", put, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
-    expect(await s.ask("points.put", { ...put, serial: "site@laptop" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
-  });
-
-  it("точку сохраняет только машина; блок с именем не хэша не принимается", async () => {
+  it("новая точка заменяет прежнюю: загружается только новое; выпавший блок лежит ещё одну точку — его качает взявший прежнюю, — затем стёрт", async () => {
     const s = stand();
-    const p = await pointOf("sid1");
-    expect(await s.ask("points.put", p.put, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
-    expect(await s.ask("points.put", { ...p.put, files: [{ path: "a", blocks: ["не-хэш"], size: 1 }] }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    await save(s, "one", "p1", ["а", "х1"]);
+    const prior = await get(s, { sid: "one" });
+    expect(await save(s, "one", "p2", ["а", "х2"])).toBe(1);
+    expect(await read(s, prior)).toEqual(["а", "х1"]);
+    expect(await save(s, "one", "p3", ["а", "х3"])).toBe(1);
+    expect([await stored(s), await read(s, await get(s, { sid: "one" }))]).toEqual([["а", "х2", "х3"], ["а", "х3"]]);
+    // память вернулась к прежнему месту: выпавший, но ещё не стёртый блок грузить не нужно, и он не стирается
+    expect(await save(s, "one", "p4", ["а", "х2"])).toBe(0);
+    expect(await save(s, "one", "p5", ["а", "х2"])).toBe(0);
+    expect([await stored(s), await read(s, await get(s, { sid: "one" }))]).toEqual([["а", "х2"], ["а", "х2"]]);
   });
 
-  it("ссылки на блоки точки; удаление точки и сессии", async () => {
+  // чьё: случайный опыт w884, 23 дек. 2026 — часы машины ушли назад
+  it("точка названа раньше записанной — отказ словом с её именем, прежняя цела", async () => {
     const s = stand();
-    const p = await save(s, "sid1");
-    const got = (await s.ask("points.get", { sid: "sid1" })).result as { files: { path: string; blocks: { hash: string; url: string }[] }[]; point: { point: string } };
-    expect(got.point.point).toBe("p1");
-    expect(got.files[0]!.blocks.map((b) => b.hash)).toEqual(p.hashes);
-    expect(got.files[0]!.blocks[0]!.url).toContain("X-Amz-Signature=");
-    await save(s, "sid1", "klaptop", "p2");
-    await s.ask("points.delete", { sid: "sid1", point: "p1" });
-    expect((await list(s, { sid: "sid1" })).sessions[0]!.points).toBe(1);
-    await s.ask("points.delete", { sid: "sid1" });
-    expect((await list(s, {})).sessions).toHaveLength(0);
+    await save(s, "one", "p5", ["а"]);
+    expect(await ask(s, "one", "p3", ["а"])).toMatchObject({ ok: false, error: "out_of_order", why: expect.stringContaining("p5") });
+    expect((await get(s, { sid: "one" })).session.point).toBe("p5");
+  });
+
+  it("пока точка писалась, запись удалили: отказ, и повтор начинает с новой папки — ни одного блока мимо", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а"]);
+    const links = upload(await ask(s, "one", "p2", ["а", "б"]));
+    await lay(s, links, ["б"]);
+    const real = s.env.FILES;
+    s.env.FILES = new Proxy(real, { get: (t, p) => (p === "head" ? async (k: string) => (await remove({ ...s, env: { ...s.env, FILES: real } } as Stand, { sid: "one" }), t.head(k)) : (Reflect.get(t, p) as () => unknown).bind(t)) });
+    const got = await ask(s, "one", "p2", ["а", "б"], { commit: true });
+    s.env.FILES = real;
+    expect(got).toMatchObject({ ok: false });
+    expect((await list(s)).sessions).toEqual([]);
+    expect(await save(s, "one", "p2", ["а", "б"])).toBe(2);
+    expect([await read(s, await get(s, { sid: "one" })), await stored(s)]).toEqual([["а", "б"], ["а", "б"]]);
+  });
+
+  it("хранилище отказало стирать выпавшее: точка не записана, повтор проходит", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["х1"]);
+    await save(s, "one", "p2", ["х2"]);
+    const real = s.env.FILES;
+    s.env.FILES = new Proxy(real, { get: (t, p) => (p === "delete" ? () => Promise.reject(new Error("хранилище ответило 503")) : (Reflect.get(t, p) as () => unknown).bind(t)) });
+    expect((await ask(s, "one", "p3", ["х2"])).ok).toBe(false);
+    expect((await get(s, { sid: "one" })).session.point).toBe("p2");
+    s.env.FILES = real;
+    await save(s, "one", "p3", ["х2"]);
+    expect(await stored(s)).toEqual(["х2"]);
+  });
+
+  it("точку сохраняет только машина, с постоянным номером сессии и блоками по хэшу", async () => {
+    const s = stand();
+    expect(await ask(s, "one", "p1", ["а"], {}, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+    for (const bad of [{ serial: undefined }, { serial: "site@laptop" }, { files: [{ path: "a", blocks: ["не-хэш"], size: 1 }] }]) expect(await ask(s, "one", "p1", ["а"], bad)).toMatchObject({ ok: false, error: "bad_input" });
+  });
+
+  it("записи архива — строка на память: ни текста разговора, ни строки на блок", async () => {
+    const s = stand();
+    for (const p of ["p1", "p2", "p3"]) await save(s, "one", p, ["а", p]);
+    const d = records(s.env, s.fleet, "archive", [], "laptop");
+    const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
+    expect([tables, (await d.first<{ n: number }>("SELECT count(*) AS n FROM memory"))!.n]).toEqual([["memory"], 1]);
   });
 });
 
-describe("история в стороне", () => {
-  it("ClickHouse не подключён: точка сохранена и видна в каталоге, отчёт отвечает analytics_unavailable", async () => {
+describe("архив: удаление", () => {
+  it("уходит запись и вся её папка — и загруженное, но не записанное; те же блоки соседней записи и другой машины целы", async () => {
     const s = stand();
-    await save(s, "sid1");
-    expect((await list(s, {})).sessions).toHaveLength(1);
+    await save(s, "one", "p1", ["общий", "свой"]);
+    await save(s, "two", "p1", ["общий"]);
+    await save(s, "his", "p1", ["общий"], { callsign: "site@oleg-mac" }, "kolegm");
+    await lay(s, upload(await ask(s, "one", "p2", ["недописанный"])), ["недописанный"]);
+    expect((await remove(s, { sid: "one", expect: "p1" })).ok).toBe(true);
+    expect(await stored(s)).toEqual(["общий", "общий"]);
+    expect((await list(s)).sessions.map((x) => [x.sid, x.machine]).sort()).toEqual([["his", "oleg-mac"], ["two", "laptop"]]);
+  });
+
+  it("удаляет хозяин машины и админ; точка уже другая — отказ; записи нет — not_found; отказ ничего не меняет", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а"]);
+    await save(s, "one", "p2", ["а"]);
+    // Аня достаёт до laptop, но машина Юры
+    expect(await remove(s, { sid: "one" }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await remove(s, { sid: "one", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
+    expect(await remove(s, { sid: "нет" })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await read(s, await get(s, { sid: "one" }))).toEqual(["а"]);
+    await save(s, "his", "p1", ["а"], { callsign: "site@oleg-mac" }, "kolegm");
+    expect((await remove(s, { sid: "his" }, "koleg1")).ok).toBe(true);
+  });
+
+  // чьё: тикет pmx6r0757-w516 — у одной сессии бывает несколько памятей, у одного позывного — несколько сессий
+  it("по постоянному номеру сессии: все её записи и ни одной чужой с тем же позывным; записей нет — не отказ", async () => {
+    const s = stand();
+    for (const [n, [sid, serial]] of ([["own1", A], ["own2", A], ["was", B]] as const).entries()) {
+      at((n + 1) * 1_000_000);
+      await save(s, sid, "p1", ["а"], { serial });
+    }
+    expect((await list(s, { serial: A })).sessions.map((x) => x.sid)).toEqual(["own2", "own1"]);
+    expect((await list(s, { serial: A, machine: "oleg-mac" })).sessions).toEqual([]);
+    for (const bad of [{}, { sid: "own1", serial: A }, { serial: A, expect: "p1" }]) expect(await remove(s, bad)).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await remove(s, { serial: A }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await remove(s, { serial: A })).ok).toBe(true);
+    expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["was"]);
+    expect((await remove(s, { serial: A })).ok).toBe(true);
+  });
+});
+
+describe("архив: взять память", () => {
+  it("по номеру памяти, разговору флота и позывному — последняя запись с этим именем, с местом в разговоре и документом сессии; не своя — not_found с именем", async () => {
+    const s = stand(), spec = { name: "site", cwd: "~/p", key: "deepseek", tags: ["base"], model: "m" };
+    at(1_000_000);
+    await save(s, "s1", "p1", ["а"], { talk: "t-a", seq: 4 });
+    at(2_000_000);
+    await save(s, "s2", "p1", ["б"], { talk: "t-a", seq: 9, spec });
+    for (const f of [{ sid: "s2" }, { talk: "t-a" }, { session: "site@laptop" }]) {
+      const got = await get(s, f);
+      expect(got.session).toMatchObject({ sid: "s2", talk: "t-a", seq: 9, spec, serial: A });
+      expect([got.files.map((x) => x.path), await read(s, got)]).toEqual([["projects/site/s2.jsonl"], ["б"]]);
+      const [why] = Object.values(f);
+      expect(await s.ask("points.get", f, "koleg1")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining(why!) });
+    }
+    at(3_000_000);
+    await save(s, "s1", "p2", ["а"], { talk: "t-a", seq: 12 });
+    expect((await get(s, { talk: "t-a" })).session).toMatchObject({ sid: "s1", seq: 12 });
+  });
+
+  it("перенос забирает сессию у машины: начал не владелец и не админ — not_owner; копию берёт любой, кто достаёт", async () => {
+    const s = stand();
+    await save(s, "s1", "p1", ["а"]);
+    expect(await s.ask("points.get", { sid: "s1", move: true, by: "pult~anya@example.com" }, "klaptop")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await s.ask("points.get", { sid: "s1", by: "pult~anya@example.com" }, "klaptop")).ok).toBe(true);
+    // машина во флоте, пусть и без связи, — не ушедшая: её сессия ждёт её
+    s.machines.find((m) => m.name === "laptop")!.online = false;
+    expect("gone" in (await get(s, { sid: "s1", move: true, by: "pult~yuri@example.com" }, "klaptop"))).toBe(false);
+  });
+
+  // чьё: тикет pmx6r0757-w690 — прошлое убранной машины остаётся за её владельцем
+  it("машину убрали из флота: у её сессий прежний хозяин; переносит и удаляет их он, не будучи админом", async () => {
+    const s = stand();
+    await save(s, "s1", "p1", ["а"], { callsign: "site@oleg-mac" }, "kolegm");
+    s.machines.splice(s.machines.findIndex((m) => m.name === "oleg-mac"), 1);
+    s.state.gone = { "oleg-mac": "~oleg@example.com" };
+    expect((await list(s, {}, "koleg1")).sessions).toMatchObject([{ sid: "s1", owner: "~oleg@example.com" }]);
+    expect(await get(s, { sid: "s1", move: true, by: "pult~oleg@example.com" }, "kolegm")).toMatchObject({ gone: true });
+    expect((await remove(s, { sid: "s1" }, "koleg1")).ok).toBe(true);
+  });
+});
+
+describe("архив: каталог", () => {
+  it("машина, не старше, раньше, предел с признаком «есть ещё»; чужих машин нет, названная чужая — forbidden", async () => {
+    const s = stand();
+    for (const [n, [sid, as]] of ([["a", "klaptop"], ["b", "klaptop"], ["o", "kolegm"]] as const).entries()) {
+      at((n + 1) * 1000);
+      await save(s, sid, "p1", ["а"], {}, as);
+    }
+    const sids = async (f: Record<string, unknown>, as?: string) => (await list(s, f, as)).sessions.map((x) => x.sid).join("");
+    expect([await sids({}), await sids({ machine: "laptop" }), await sids({ since: 2000 }), await sids({ before: 2000 }), await sids({}, "kanya1")]).toEqual(["oba", "ba", "ob", "a", "ba"]);
+    expect(await list(s, { limit: 1 })).toMatchObject({ sessions: [{ sid: "o" }], cut: true });
+    for (const type of ["points.list", "points.stats"]) expect(await s.ask(type, { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("oleg-mac") });
+  });
+
+  it("названная запись: памяти нет или она на другой машине — not_found с номером; разговора нет — пустой ответ", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а"], { talk: "t-a", seq: 1 });
+    for (const f of [{ sid: "нет" }, { sid: "one", machine: "server" }]) expect(await s.ask("points.list", f)).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining(f.sid) });
+    expect((await list(s, { talk: "t-a" })).sessions).toMatchObject([{ sid: "one", talk: "t-a", seq: 1 }]);
+    expect((await list(s, { talk: "t-нет" })).sessions).toEqual([]);
+  });
+
+  // чьё: тикет svcb-archive-5 — позывной занимает и другая сессия; факт переноса 15 нояб. — у прежних точек нет документа
+  it("строка: «идёт сейчас» — по постоянному номеру не остановленной сессии; хозяин машины; провайдер и модель — из документа, нет его — их нет", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а"], { spec: { name: "site", cwd: "~", key: "orca", model: "glm-5.3" } });
+    await save(s, "two", "p1", ["а"], { serial: B });
+    const row = (state: string) => ({ serial: A, callsign: "site@laptop", state, spec: { name: "site", cwd: "~" }, by: "~yuri@example.com", since: 1 }) as never;
+    const rows = async () => Object.fromEntries((await list(s)).sessions.map((x) => [x.sid, x]));
+    s.state.sessions = [row("busy")];
+    const { one, two } = await rows();
+    expect([one!.live, one!.owner, one!.key, one!.model]).toEqual([true, "~yuri@example.com", "orca", "glm-5.3"]);
+    expect([two!.live, two!.key]).toEqual([undefined, undefined]);
+    s.state.sessions = [row("stopped")];
+    expect((await rows()).one!.live).toBeUndefined();
+  });
+
+  it("обзор: сколько сессий и байт, всего и по машинам — только своим", async () => {
+    const s = stand();
+    await save(s, "a", "p1", ["12345"]);
+    await save(s, "o", "p1", ["123"], {}, "kolegm");
+    expect((await s.ask("points.stats", {})).result).toEqual({ sessions: 2, bytes: 8, machines: [{ machine: "laptop", sessions: 1, bytes: 5 }, { machine: "oleg-mac", sessions: 1, bytes: 3 }] });
+    expect((await s.ask("points.stats", {}, "kanya1")).result).toMatchObject({ sessions: 1, bytes: 5 });
+  });
+
+  it("история не подключена: точка сохранена и видна, отчёт отвечает analytics_unavailable", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а"]);
+    expect((await list(s)).sessions).toHaveLength(1);
     expect(await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-10" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
   });
 });
 
-describe("архив: документ сессии", () => {
-  it("документ, с которым сессия сохранялась, отдаётся с точкой — с ним её поднимают", async () => {
-    const s = await stand();
-    const spec = { name: "site", cwd: "~/p", key: "deepseek", tags: ["base"], model: "m" };
-    const p = await pointOf("s-spec");
-    const first = (await s.ask("points.put", { ...p.put, spec }, "klaptop")).result as { upload: Record<string, string>; done: boolean };
-    for (const [i, h] of p.hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, "laptop", h), p.parts[i]!);
-    if (!first.done) expect(await s.ask("points.put", { ...p.put, spec, commit: true }, "klaptop")).toMatchObject({ result: { done: true } });
-    const got = (await s.ask("points.get", { sid: "s-spec" }, "kyura1")).result as { session: { spec?: unknown } };
-    expect(got.session.spec).toEqual(spec);
-  });
-});
-
-// Отказы архива словом — устав: «система ловит»: отказать, назвать причину, ничего не менять.
-describe("архив: отказы словом", () => {
-  it("удаление: сессии нет или точки нет — not_found; точки и блоки на месте", async () => {
-    const s = stand();
-    const p = await save(s, "sid1");
-    expect(await s.ask("points.delete", { sid: "nosuch" })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await s.ask("points.delete", { sid: "sid1", point: "p9" })).toMatchObject({ ok: false, error: "not_found" });
-    expect((await list(s, { sid: "sid1" })).sessions[0]!.points).toBe(1);
-    for (const h of p.hashes) expect(await s.env.FILES.head(blockKey(s.fleet, "laptop", h))).not.toBeNull();
-  });
-
-  it("ссылки на блоки: сессии нет среди своих машин или нет названной точки — not_found с её номером, ссылок нет", async () => {
-    const s = stand();
-    await save(s, "sid1");
-    const foreign = await s.ask("points.get", { sid: "sid1" }, "koleg1");
-    expect(foreign).toMatchObject({ ok: false, error: "not_found" });
-    expect(String(foreign.why)).toContain("sid1");
-    const noPoint = await s.ask("points.get", { sid: "sid1", point: "p9" });
-    expect(noPoint).toMatchObject({ ok: false, error: "not_found" });
-    expect(String(noPoint.why)).toContain("p9");
-    expect(noPoint.result).toBeUndefined();
-  });
-
-  // чьё: факт переноса 15 нояб. — у точек прежней системы нет провайдера и точной модели; устав — поле формы не прячется и заполнено тем, что есть
-  it("каталог несёт провайдера и точную модель из документа точки: окно подъёма открывается заполненным; у точки без документа провайдера нет", async () => {
-    const s = stand();
-    const p = await pointOf("sid1");
-    const first = (await s.ask("points.put", { ...p.put, spec: { name: "site", cwd: "~/site", key: "orca", model: "glm-5.3" } }, "klaptop")).result as { upload: Record<string, string> };
-    for (const [i, h] of p.hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, "laptop", h), p.parts[i]!);
-    await s.ask("points.put", { ...p.put, spec: { name: "site", cwd: "~/site", key: "orca", model: "glm-5.3" }, commit: true }, "klaptop");
-    await save(s, "sid2");
-    const rows = Object.fromEntries((await list(s, {})).sessions.map((x) => [x.sid, x]));
-    expect(rows.sid1).toMatchObject({ key: "orca", model: "glm-5.3" });
-    expect(rows.sid2!.key).toBeUndefined();
-    expect((await list(s, { sid: "sid1" })).sessions[0]).toMatchObject({ key: "orca", model: "glm-5.3" });
-  });
-
-  it("каталог по номеру сессии: сессии в архиве нет — not_found с причиной словами", async () => {
-    const s = stand();
-    await save(s, "sid1");
-    const r = await s.ask("points.list", { sid: "nosuch" });
-    expect(r).toMatchObject({ ok: false, error: "not_found" });
-    expect(String(r.why)).toContain("nosuch");
-    // названная машина, на которой этой сессии нет, — тот же отказ
-    expect(await s.ask("points.list", { sid: "sid1", machine: "server" })).toMatchObject({ ok: false, error: "not_found" });
-  });
-
-  it("каталог по чужой машине — forbidden с её именем", async () => {
-    const s = stand();
-    const r = await s.ask("points.list", { machine: "laptop" }, "koleg1");
-    expect(r).toMatchObject({ ok: false, error: "forbidden" });
-    expect(String(r.why)).toContain("laptop");
-  });
-
-  it("обзор архива по чужой машине — forbidden с её именем", async () => {
-    const s = stand();
-    const r = await s.ask("points.stats", { machine: "laptop" }, "koleg1");
-    expect(r).toMatchObject({ ok: false, error: "forbidden" });
-    expect(String(r.why)).toContain("laptop");
-  });
-});
-
 // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
-describe("архив: кадр страницам", () => {
-  it("шаг «каких блоков не хватает» кадра не даёт; записанная точка и удаление — по одному кадру от .archive; чтение и отказ — ни одного", async () => {
-    const s = stand();
-    const p = await pointOf("sid1");
-    const first = (await s.ask("points.put", p.put, "klaptop")).result as { upload: Record<string, string>; done: boolean };
-    expect(first.done).toBe(false);
-    expect(s.pages()).toEqual([]);
-    for (const [i, h] of p.hashes.entries()) await s.env.FILES.put(blockKey(s.fleet, "laptop", h), p.parts[i]!);
-    expect(await s.ask("points.put", { ...p.put, commit: true }, "klaptop")).toMatchObject({ result: { done: true } });
-    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
-    await list(s, { sid: "sid1" });
-    expect(await s.ask("points.delete", { sid: "нет" })).toMatchObject({ ok: false });
-    expect(s.pages()).toEqual([]);
-    expect(await s.ask("points.delete", { sid: "sid1" })).toMatchObject({ ok: true });
-    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
-  });
+it("кадр страницам: записанная точка и удаление — по одному; шаг загрузки, чтение и отказ — ни одного", async () => {
+  const s = stand(), one = [{ type: "changed", from: ".archive" }];
+  const links = upload(await ask(s, "one", "p1", ["а"]));
+  expect(s.pages()).toEqual([]);
+  await lay(s, links, ["а"]);
+  await ask(s, "one", "p1", ["а"], { commit: true });
+  expect(s.pages()).toEqual(one);
+  await list(s, { sid: "one" });
+  await remove(s, { sid: "нет" });
+  expect(s.pages()).toEqual([]);
+  await remove(s, { sid: "one" });
+  expect(s.pages()).toEqual(one);
 });

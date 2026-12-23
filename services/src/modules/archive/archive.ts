@@ -19,12 +19,20 @@ const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAM
 
 const HASH = /^[0-9a-f]{64}$/;
 /** Столько ключей R2 удаляется одним вызовом. */
-const DELETE_AT_ONCE = 500;
+const DELETE_AT_ONCE = 1000;
 
 /** Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
-export const blockKey = (dir: string, hash: string) => `${dir}/${hash}.gz`;
-async function erase(env: Env, dir: string, hashes: string[]): Promise<void> {
-  for (let i = 0; i < hashes.length; i += DELETE_AT_ONCE) await env.FILES.delete(hashes.slice(i, i + DELETE_AT_ONCE).map((h) => blockKey(dir, h)));
+const blockKey = (dir: string, hash: string) => `${dir}/${hash}.gz`;
+async function erase(env: Env, keys: string[]): Promise<void> {
+  for (let i = 0; i < keys.length; i += DELETE_AT_ONCE) await env.FILES.delete(keys.slice(i, i + DELETE_AT_ONCE));
+}
+/** Стереть папку записи целиком — вместе с тем, что загрузили и не записали. */
+async function eraseDir(env: Env, dir: string): Promise<void> {
+  for (let more = true; more; ) {
+    const page = await env.FILES.list({ prefix: `${dir}/` });
+    await erase(env, page.objects.map((o) => o.key));
+    more = page.truncated;
+  }
 }
 
 type FileIn = { path: string; blocks: string[]; size: number };
@@ -93,7 +101,7 @@ export const archive: Module = {
       if (need) return { upload, done: false };
       // выпавшее на прошлом шаге уходит раньше записи: хранилище отказало — точки нет, машина пришлёт её снова, и лишнего не осталось. Вернувшийся в
       // точку блок остаётся
-      if (was) await erase(ctx.env, dir, (JSON.parse(was.gone) as string[]).filter((h) => !hashes.includes(h)));
+      if (was) await erase(ctx.env, (JSON.parse(was.gone) as string[]).filter((h) => !hashes.includes(h)).map((h) => blockKey(dir, h)));
       const row: Whole = {
         sid: i.sid, point: i.point, at: Date.now(), callsign: i.callsign, serial: i.serial, cwd: i.cwd ?? null, project: i.project ?? null, talk: i.talk ?? null, seq: i.seq ?? null,
         spec: i.spec ? JSON.stringify(i.spec) : null, bytes: i.files.reduce((n, f) => n + f.size, 0), dir, files: JSON.stringify(i.files), gone: JSON.stringify([...had].filter((h) => !hashes.includes(h))),
@@ -153,9 +161,9 @@ export const archive: Module = {
       const owners = await ctx.platform.owners(ctx.fleet);
       for (const { machine } of hits) if (!ctx.who.admin && ctx.who.person !== owners[machine]) throw new Refusal("not_owner", `хозяин сессии — ${owners[machine] ?? "владелец машины " + machine}`);
       for (const { machine, row: { sid } } of hits) {
-        const [was] = await db(ctx.env, ctx.fleet, machine).all<Whole>("DELETE FROM memory WHERE sid = ?1 AND (?2 IS NULL OR point = ?2) RETURNING *", sid, i.expect ?? null);
+        const [was] = await db(ctx.env, ctx.fleet, machine).all<{ dir: string }>("DELETE FROM memory WHERE sid = ?1 AND (?2 IS NULL OR point = ?2) RETURNING dir", sid, i.expect ?? null);
         if (!was) throw new Refusal("changed", `в архиве уже другая точка сессии ${sid}, а не ${i.expect}`);
-        await erase(ctx.env, was.dir, [...blocksOf(was.files), ...(JSON.parse(was.gone) as string[])]);
+        await eraseDir(ctx.env, was.dir);
         ctx.log.info("архив: удалено", { machine, sid });
       }
       if (hits.length) await changed(ctx, NAME);
