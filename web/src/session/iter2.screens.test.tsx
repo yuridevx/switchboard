@@ -2,12 +2,10 @@
 import { pointsList, sessionOpen, sessionRemove, sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
-import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { Work } from "../screens/Work.tsx";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -30,7 +28,7 @@ let mock: Mock;
 beforeEach(async () => {
   mock = await fleetUp("sample");
   // настройки устройства — как у нового человека
-  for (const [k, v] of [["work.filter", "mine"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "mine"], ["work.closed", []]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
@@ -183,17 +181,6 @@ describe("разговор и инспектор", () => {
     page(<TaskOutput callsign="site@laptop" id="big-1" />);
     await waitFor(() => expect(document.querySelector(".bg-out")!.textContent).toContain("конец вывода, всего 47 КБ"));
     expect(document.querySelector(".bg-out pre")!.textContent).toContain("localhost:5173");
-  });
-  it("в «Работе» дочерняя — своей строкой под родителем; строка объясняет, почему она моя", async () => {
-    setLocal("work.filter", "all");
-    page(<Routes><Route path="*" element={<Work />} /></Routes>, "/work");
-    const list = within(await screen.findByLabelText("Работа"));
-    await waitFor(() => expect(list.getByText("Замена клиента оплаты")).toBeTruthy());
-    const lead = document.querySelector('[aria-label="Работа"] [data-call="lead@laptop"]')!;
-    const kid = document.querySelector('[aria-label="Работа"] [data-call="wing@laptop"]')!;
-    expect(kid.textContent).toContain("Поиск вызовов старого клиента");
-    expect(lead.compareDocumentPosition(kid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(lead.getAttribute("title")).toBe("вы открыли");
   });
 });
 

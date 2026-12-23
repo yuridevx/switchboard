@@ -3,7 +3,6 @@ import type { Frame } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createMock } from "../mock/fleet.ts";
 import type { SessionRow } from "@sb/protocol";
-import { litOf } from "../lib/work.ts";
 import { applyFrame, byUrgency, emptyPicture, groupOf, isMine, lampOf, waitsYou, type Picture } from "./fleet.ts";
 
 const T = 1_800_000_000_000;
@@ -37,12 +36,11 @@ describe("картина флота", () => {
     expect([groupOf(daughter, me), groupOf({ ...daughter, ask: { ...daughter.ask!, to: me } }, me)]).toEqual(["run", "wait"]);
   });
   // чьё: слово хозяйки доски 22 дек. — «работает» на доске, в фильтре и в порядке списка значит то же, что у лампы
-  it("ход кончен, а фон идёт — работает: колонка доски, фильтр и порядок; отдыхающая — среди свободных, но лампа у неё своя", () => {
+  it("ход кончен, а фон идёт — работает: фильтр и порядок; отдыхающая — среди свободных, но лампа у неё своя", () => {
     const row = (name: string, o: object = {}) => ({ callsign: `${name}@m`, state: "idle", by: "x", since: 1, last: 1, spec: { name, cwd: "~" }, ...o }) as unknown as SessionRow;
     const bg = row("bg", { background: true }), rest = row("rest", { rest: { until: 9, text: "x" } }), free = row("free", { last: 5 });
     expect([bg, rest, free].map((s) => [groupOf(s, "~me"), lampOf(s)])).toEqual([["run", "busy"], ["idle", "rest"], ["idle", "idle"]]);
     expect([free, rest, bg].sort(byUrgency("~me")).map((s) => s.spec.name)).toEqual(["bg", "free", "rest"]);
-    expect(litOf([bg, rest, free])).toEqual([bg]);
   });
   it("моя сессия: открыл я или сессия, которую открыл я", async () => {
     const p = await snap();

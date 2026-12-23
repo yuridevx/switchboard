@@ -126,6 +126,14 @@ describe("план v2: вопросы и разрешения", () => {
     expect(await d).toMatchObject({ behavior: "deny" });
   });
 
+  // чьё: факт 23 дек. (тикет pmx6r0757-w907) — лента зовёт команду, читающую скил, «Скилом»; решая о ней, человек видел бы пересказ вместо команды
+  it("разрешение на команду, которая заодно читает скил, спрашивает о команде — её словом и целиком", async () => {
+    st = await stand({ modules: [chat()] });
+    const command = "cat ~/memory/fleet/skills/owner-word/SKILL.md; rm -rf dist";
+    await ask("a", "Bash", { command }, "p-a");
+    expect(row("a@laptop").ask).toMatchObject({ kind: "permission", title: "Команда", text: command });
+  });
+
   // чьё: факт 22 дек. (тикет pmx6r0757-w515) — кнопка «main» первого вопроса уходила ответом и на второй
   it("два вопроса разом: зов — без кнопок; слово и список — отказ bad_input, вопрос открыт; ответ не на все — отказ с названием вопроса; {answers} на каждый — принят", async () => {
     st = await stand({ modules: [chat()] });

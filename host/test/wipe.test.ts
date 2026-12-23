@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { visible } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -73,6 +73,8 @@ const ALL = ["claude", "agy", "codex"] as const;
 
 /** Флот с архивом: answer — принимает он точки, отказывает или молчит; saved — принятые, новые последними. */
 class Fleet {
+  /** файлы с диска удаляются: код удаления держат эти эталоны, а в сборке оно выключено — группа «файлы не удаляются» */
+  erasing = true;
   /** сколько байт несёт пачка отправки журнала */
   batch: number | undefined;
   answer: "принимает" | "отказывает" | "молчит" = "принимает";
@@ -103,6 +105,7 @@ class Fleet {
   }
   wire(st: Stand): Stand {
     stands.push(st);
+    st.kernel.removed.erasing = this.erasing;
     const on = st.services.handlers;
     on["log.write"] = (f: any) => { for (const l of f.lines ?? f.files.flatMap((x: any) => x.lines)) { const r = JSON.parse(l); if (r.talk && r.seq) (this.talks.get(r.talk) ?? this.talks.set(r.talk, new Map()).get(r.talk)!).set(r.seq, r); } return {}; };
     on["session.history"] = (f: any) => {
@@ -272,6 +275,21 @@ describe.each(ALL)("память убранной сессии и архив · 
     expect(existsSync(file)).toBe(true);
     f.free();
   });
+});
+
+// чьё: случайный опыт w884, 23 дек. 2026 — архив держит блоки отрезками по именам точек: имя назад, и уборка прежней точки портит новую
+it("часы компьютера ушли назад на час: имя следующей точки всё равно позже прежнего", async () => {
+  const f = new Fleet(), st = await f.up(), { s } = await st.open("site"), file = HARNESS.claude.talk(st, s.rec.sessionId, "начало");
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const now = Date.now(), clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
+  try {
+    HARNESS.claude.add(file, "ещё слова");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+  const [was, next] = f.saved.filter((p) => p.sid === s.rec.sessionId).slice(-2);
+  expect(next.point > was.point).toBe(true);
 });
 
 // чьё: код — память убранной сессии бывает в сотни мегабайт, а на остановку у Host 30 секунд: недописанное начнёт следующий
@@ -641,4 +659,51 @@ it.each(ALL)("сессия молчала пять суток, файла её �
   await remove(f, st);
   await gone(st, id);
   expect(existsSync(file)).toBe(false);
+});
+
+// чьё: решение code-chief и находки совета (Gemini Neon, code-dev), 23 дек. 2026 — первая выкладка память с диска не удаляет, а сверки и последняя точка идут
+describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
+  const M = HARNESS[h];
+  const open = async (said: string) => {
+    const f = new Fleet();
+    f.erasing = false;
+    const st = await f.up(), { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    M.add(file, said);
+    return { f, st, id, file, early: f.saved.at(-1).point as string };
+  };
+
+  it("сессию убрали, архив принял: последняя точка дописана, строк убранной нет, а файлы и её, и субагента лежат", async () => {
+    const { f, st, id, file } = await open("последние слова"), kid = M.kid(st, id);
+    f.answer = "отказывает";
+    await remove(f, st);
+    await stayed(st, id);
+    f.answer = "принимает";
+    f.bin = CODEX_BIN;
+    const { s: near } = await st.open("near", M.doc);
+    await remove(f, st, near.callsign);
+    await gone(st, id);
+    await until(() => st.kernel.disk.removedAll().length === 0, "список пуст");
+    expect([file, ...kid].map(existsSync)).toEqual([file, ...kid].map(() => true));
+    expect(words(file)).toContain("последние слова");
+    expect(f.saved.filter((p) => p.sid === id)).toHaveLength(2);
+    expect(logged(st).find((l) => l.why.includes(id) && l.level === "info").why).toContain("файлы на диске оставлены");
+  });
+
+  // прохода между удалением и копией не было: запись убранной ещё стоит
+  it.each([[false], [true]])("убрана → копия из ранней точки → подъём убранной: последней в архиве стоит прежняя точка, и сессия встаёт с последними словами (удаление включено: %s)", async (erasing) => {
+    const { f, st, id, file, early } = await open("последние слова");
+    st.kernel.removed.erasing = erasing;
+    await remove(f, st);
+    await until(() => logged(st, "point").length > 1, "последняя точка записана");
+    const last = f.saved.filter((p) => p.sid === id).at(-1).point;
+    expect(last).not.toBe(early);
+    f.bin = CODEX_BIN;
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: early } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
+    // файл разговора Codex только растёт: ранняя точка его не укорачивает
+    if (h !== "codex") expect(words(file)).not.toContain("последние слова");
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "back@laptop" });
+    expect(f.saved.filter((p) => p.sid === id).at(-1).point).toBe(last);
+    expect(words(file)).toContain("последние слова");
+  });
 });

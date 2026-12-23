@@ -114,9 +114,12 @@ export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || 
 /** То же посреди процесса — отметкой разговора: сжатие или очистка. */
 export const wiped = (r: TalkRecord): r is Extract<TalkRecord, { kind: "mark" }> => r.kind === "mark" && (r.what === "compact" || r.what === "clear");
 
-/** Документ сессии без того, что дано ей самой: родителя, отметки «с человеком» и срока непрерывного режима. Берёт его копия; та же сессия на
+/** Документ сессии без того, что дано ей самой: места в дереве, отметки «с человеком» и срока непрерывного режима. Берёт его копия; та же сессия на
  *  другой машине оставляет себе всё. */
-export const shared = <T extends Partial<Spec>>({ parent: _parent, human: _human, persist: _persist, ...same }: T) => same;
+export const shared = <T extends Partial<Spec>>({ under: _under, at: _at, human: _human, persist: _persist, ...same }: T) => same;
+
+/** «Своя» сессии mother: она её открыла, и та стоит под ней. Одно правило: своей задача при открытии уходит поручением, и со своими за плечами не уходят. */
+export const ownKid = (kid: { by: string; under?: string }, mother: { callsign: string; serial?: string }): boolean => kid.by === mother.callsign && !!kid.under && kid.under === mother.serial;
 
 /** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. row — запись сессии. */
 export const unseen = (row: { view?: { msg?: string } }): boolean => !!row.view && row.view.msg === undefined;
@@ -152,9 +155,9 @@ export interface Module {
   /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом.
    *  Проверка ничего не пишет: правку ещё могут отклонить */
   doc?(spec: Spec, keys: string[]): void | Promise<void>;
-  /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; parent — документ сессии, которая её открывает
+  /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; opener — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
-  fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
+  fill?: Record<string, (doc: Spec, opener: Spec | undefined) => unknown | Promise<unknown>>;
   /** ключ документа изменён: применить на ходу. Чего живой процесс на ходу не берёт — ответом: ключи, которые ждут нового процесса;
    *  перезапуска правка не ставит */
   applied?(s: SessionApi, keys: string[]): void | string[] | Promise<void | string[]>;
@@ -215,10 +218,12 @@ export type OpenOpts = {
    *  и место, до которого он взят */
   opened?: { way: "own" | "memory" | "history"; from?: string; upto?: number; /** место читается в момент отметки, перед самым запуском процесса: копия памяти харнеса берёт разговор источника, какой он в этот миг */ at?: () => number | undefined; was?: string };
   /** документ сессии, которая открывает эту: по нему хозяева ставят неназванные ключи. Читается один раз и только когда такой ключ есть */
-  parent?: () => Promise<Spec | undefined>;
+  opener?: () => Promise<Spec | undefined>;
+  /** открыть остановленной: процесса нет, пока её не запустят */
+  stopped?: boolean;
 };
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
-export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
+export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; /** место названо просившим, а не поставлено ядром */ placed?: boolean; mkdir?: boolean; number?: boolean; title?: string; opener?: () => Promise<Spec | undefined> };
 
 /** Сессия, снятая на другом компьютере: её строки (SessionApi.rows) и то, что здесь у неё своё. memory — номер разговора харнеса, под которым
  *  встала её память; at — место снимка в разговоре флота; spec — правки документа; moved — прежняя машина её отпустила, а не умерла. */

@@ -9,11 +9,11 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках или ждущее событие.
-import { CALL_MS, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { bySerial, CALL_MS, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { bySerial, cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine } from "./base.ts";
+import { cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;

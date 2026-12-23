@@ -1,17 +1,20 @@
 // Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
 // хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { b64url as b64u, type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex, READ_MS } from "@sb/protocol";
 import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { costOf } from "./analytics/analytics.ts";
-import { blockKey, expiries } from "./archive/archive.ts";
+import { blockKey, erasing, expiries } from "./archive/archive.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
 import { serve } from "../index.ts";
 import { MIN } from "./obs/obs.ts";
 
 const DAY = 86_400_000;
+// стирание блоков в сборке выключено, его код держат эти эталоны
+beforeEach(() => void (erasing.on = true));
+afterEach(() => void (erasing.on = false));
 afterEach(() => vi.useRealTimers());
 
 /* ===== Сервер MCP и вход OAuth ===== */

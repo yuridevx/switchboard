@@ -3,7 +3,7 @@
 // и «метки несведённой правки» — чьё: дизайн «память проекта — папка в git», раздел «Запись сессии».
 import { describe, expect, test } from "vitest";
 import { figure } from "./figure.ts";
-import { check, home, layout, type Entry, type Verdict, type Write } from "./index.ts";
+import { check, home, layout, type Entry, undoes, type Verdict, type Write } from "./index.ts";
 
 const PIC = `<svg viewBox="0 0 360 200"><g data-tip="Удар идёт первым кадром боя."><text>удар</text></g></svg>`;
 const pic = (w: number, h = 200) => `<svg viewBox="0 0 ${w} ${h}"><rect width="10" height="10"/></svg>`;
@@ -401,4 +401,18 @@ describe("замечания к странице сайта (чьё: код — 
     expect(v.notes.map((n) => [n.sign, n.path])).toEqual([["раскладка", "pages/x.html"], ["таблица", "sites/board/index.html"]]);
     expect(ok(put([], [at("sites/board/index.html", bad)], { writes: false })).notes.map((n) => n.sign)).toEqual(["таблица"]);
   });
+});
+
+// чьё: тикет pmx6r0757-w876 — старый текст поверх свежей правки стирал её молча; осознанная правка той же строки отменой не считается
+describe("запись отменяет чужую правку целиком", () => {
+  const A = "раз\nдва\nтри\n", edit = { was: A, text: "раз\nдва новое\nтри\n" };
+  test.each([
+    ["старый текст вернулся вместе со своей строкой", edit, edit.text, `${A}четыре\n`, true],
+    ["добавленное стёрто", { was: A, text: `${A}четыре\n` }, `${A}четыре\n`, A, true],
+    ["убранное вернулось", { was: A, text: "раз\nтри\n" }, "раз\nтри\n", A, true],
+    ["строка переписана иначе", edit, edit.text, "раз\nдва иначе\nтри\n", false],
+    ["правка другого места", edit, edit.text, `${edit.text}четыре\n`, false],
+    ["правка уже заменена раньше", edit, "раз\nдва иначе\nтри\n", A, false],
+    ["правка только пустых строк", { was: A, text: `${A}\n` }, `${A}\n`, A, false],
+  ] as const)("%s", (_, e, base, now, is) => expect(undoes(e, base, now)).toBe(is));
 });

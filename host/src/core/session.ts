@@ -331,7 +331,7 @@ export class Session {
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
-      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(this.rec.fresh ? { fresh: true as const } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
@@ -486,6 +486,7 @@ export class Session {
         rec.applied = parts.print;
         // новый процесс взял нынешний набор и версию: ждать больше нечего
         rec.waits = undefined;
+        rec.fresh = undefined;
         // фоновые работы — прежнего процесса: он ушёл, пока Host не было, и об их конце уже никто не скажет
         this.work([]);
       }
@@ -695,6 +696,14 @@ export class Session {
 
   // ───────────────────────── действия над процессом ─────────────────────────
 
+  /** Есть ли у харнеса память этого разговора. Предел вышел — это «не знаю», а не «памяти нет»: идём, как просили; разговор без памяти харнес
+   *  откажется продолжать сам, словом. */
+  async remembers(): Promise<boolean> {
+    const has = await waitOr<boolean | undefined>(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => undefined);
+    if (has === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — считаю, что она есть` });
+    return has !== false;
+  }
+
   /** Как начать разговор — одно правило на любой запуск: своя память есть, и место её не откачено, — продолжить её и дать записи после места;
    *  нет — новый разговор харнеса и вид с начала. Место не отмечено — память дошла до последней записи, давать нечего. past — записи вида:
    *  текст из них строит show, когда известно окно модели. История не ответила — запуск отказывает словом, а не встаёт пустым. */
@@ -702,12 +711,7 @@ export class Session {
     const { k, rec } = this, { kind } = run;
     if (kind === "attach") return { start: kind };
     let start = kind;
-    if (kind === "resume") {
-      // предел вышел — это «не знаю», а не «памяти нет»: идём, как просили; разговор без памяти claude откажется продолжать сам, словом
-      const has = await waitOr<boolean | undefined>(k.clock, this.engine.has(rec.sessionId), STEP_MS, () => undefined);
-      if (has === undefined) k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — запуск ${kind}, как просили` });
-      if (has === false) start = rec.fork ? "fork" : "spawn";
-    }
+    if (kind === "resume" && !(await this.remembers())) start = rec.fork ? "fork" : "spawn";
     const pending = unseen(rec) ? rec.view : undefined;
     const after = start === "spawn" ? 0 : start === "resume" ? pending?.after : undefined;
     if (after === undefined) return { start };

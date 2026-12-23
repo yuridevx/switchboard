@@ -158,6 +158,7 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 		// живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
 		if err == nil && string(b) == "pong" {
 			heard.Store(true)
+			k.retryPlan()
 		}
 		if err != nil {
 			select {
@@ -291,6 +292,26 @@ func (k *Keeper) wantPlan() {
 	}()
 }
 
+// retryPlan — связь жива, а последний вопрос о плане остался без ответа: спросить снова. Иначе машина на связи стояла бы на прежней сборке до
+// следующей вести о плане — на проде до 9,5 часа.
+func (k *Keeper) retryPlan() {
+	k.mu.Lock()
+	ask := k.missed && !k.asking
+	k.mu.Unlock()
+	if ask {
+		k.wantPlan()
+	}
+}
+
+// unanswered — слово отказа говорит, что ответа о сборке не вышло; прочие отказы — ответ каталога: он сменится вестью о плане.
+func unanswered(word string) bool {
+	switch word {
+	case wire.WireWordNotFound, wire.WireWordBadInput, wire.WireWordForbidden, wire.WireWordUnknownRequest:
+		return false
+	}
+	return !stops(word)
+}
+
 // askPlan — вопрос флоту о плане: ответ — план, null (сборка не назначена), отказ словом или молчание за предел; соединение не трогается.
 // Возврат — план (nil — исполнять нечего) и trace вопроса.
 func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
@@ -299,13 +320,28 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	var r reply
 	trace := "t" + newID()
 	err := k.post(pctx, map[string]any{"type": "builds.plan", "trace": trace, "os": planOS(), "arch": runtime.GOARCH, "parts": true}, &r)
+	k.mu.Lock()
+	again := k.missed
+	k.missed = false
+	k.mu.Unlock()
+	// ряд вопросов без ответа — одна строка журнала: первая называет причину, конец ряда виден строкой плана
+	miss := func(word, why string) {
+		k.mu.Lock()
+		k.missed = true
+		k.mu.Unlock()
+		if !again {
+			k.warn("plan_refused", "word", word, "why", why+" — спрошу снова, пока связь жива", "trace", trace)
+		}
+	}
 	var p *plan
 	switch {
 	case ctx.Err() != nil:
 	case pctx.Err() == context.DeadlineExceeded:
-		k.warn("plan_refused", "word", wire.WireWordTimeout, "why", fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait), "trace", trace)
+		miss(wire.WireWordTimeout, fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait))
 	case err != nil:
-		k.warn("plan_refused", "word", wire.WireWordOffline, "why", "builds.plan не ответил: "+err.Error(), "trace", trace)
+		miss(wire.WireWordOffline, "builds.plan не ответил: "+err.Error())
+	case !r.OK && unanswered(r.Error):
+		miss(r.Error, "builds.plan: "+r.Error+" "+r.Why)
 	case !r.OK:
 		k.warn("plan_refused", "word", r.Error, "why", "builds.plan: "+r.Error+" "+r.Why, "trace", trace)
 		if stops(r.Error) {

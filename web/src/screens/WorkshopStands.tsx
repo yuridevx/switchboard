@@ -31,8 +31,10 @@ export function Marks({ t }: { t: WsRow }) {
     </>
   );
 }
+/** Какой это круг: сколько раз правка не удержала беду; кругов не было — слова нет. */
+export const Round = ({ t }: { t?: WsRow }) => (t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null);
 const today = (t: number) => new Date(t).toDateString() === new Date().toDateString();
-export function Stands({ rows, says }: { rows: ReturnType<typeof standing>; /** кто ведёт и что он сейчас делает */ says: (t: WsRow) => ReactNode }) {
+export function Stands({ rows, says }: { rows: ReturnType<typeof standing>; /** чего ждёт, кто ведёт и что он сейчас делает */ says: (t: WsRow) => ReactNode }) {
   if (!rows.length) return null;
   // «стоит» значит одно на всех экранах: в счёт идут только стоящие, те, кто лишь держит других, — рядом
   const still = rows.filter((x) => x.since !== undefined).length, hold = rows.filter((x) => x.t.behind).length, word = still ? "Стоит" : "Держат других";
@@ -44,6 +46,7 @@ export function Stands({ rows, says }: { rows: ReturnType<typeof standing>; /** 
           <span className="wwall-h">
             <b>{t.title}</b>
             <Marks t={t} />
+            <Round t={t} />
           </span>
           {says(t)}
         </Link>

@@ -2,10 +2,10 @@
 // standing.ts; здесь — кому и когда сказать. Каждому — один раз, пока тикет не тронут, человеку — раз в сутки; кончается очередь всегда
 // человеком. Кто услышать не может — остановлен, без связи, занят человеком, — пропущен сразу, и строка ждать его не кладётся: она
 // копилась бы каждый проход.
-import { errFields, HUMAN } from "@sb/protocol";
+import { bySerial, errFields, HUMAN } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
-import { bySerial, history, holderName, idOf, NAME, peopleOf, said, type Shop, type Stored } from "./base.ts";
+import { history, holderName, idOf, NAME, peopleOf, said, type Shop, type Stored } from "./base.ts";
 import type { Step } from "./standing.ts";
 import { poke, readyOf, type Worker, workerOf } from "./wake.ts";
 

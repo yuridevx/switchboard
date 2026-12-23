@@ -104,10 +104,11 @@ export const memoryPushed = request("memory.pushed", {
   output: z.object({ sites: z.array(z.object({ name: z.string(), url: z.string().optional(), fresh: z.boolean().optional(), why: z.string().optional() })) }),
 });
 
-/** Сессии by больше нет, а её правка памяти в ветку не ушла: копия отложена на машине — dir, files — файлы правки. Событие проекту: тикет на доске событий. */
+/** Правка памяти сессии by в ветку не ушла, а отправить её некому: сессии больше нет, и копия отложена на машине, или она остановлена (stands) и
+ *  копия на месте. dir — копия, files — файлы правки. Событие проекту: тикет на доске событий. */
 export const memoryUnsent = request("memory.unsent", {
   owner: "memory", target: "service", machineOnly: true,
-  input: z.object({ project: z.string().min(1), by: Callsign, dir: z.string().min(1), files: z.array(z.string()).min(1) }),
+  input: z.object({ project: z.string().min(1), by: Callsign, dir: z.string().min(1), files: z.array(z.string()).min(1), stands: z.literal(true).optional() }),
   output: Empty,
 });
 

@@ -31,7 +31,7 @@ await check(async (t: any) => {
   let parent: any, child: any;
   await t.step("родитель пишет дочери — сообщение приходит, и дочь доводит ход", async () => {
     parent = await t.session({ name: "cm-lead" });
-    child = await t.session({ name: "cm-kid", cwd: parent.cwd, parent: parent.callsign });
+    child = await t.session({ name: "cm-kid", cwd: parent.cwd, place: { under: parent.callsign } });
     await parent.turn(give(child.callsign, script(say("принято"))));
     const tasks = await more(child, parent.callsign, "message", 0);
     await child.after("принято");
@@ -54,6 +54,28 @@ await check(async (t: any) => {
     const line = await t.wait("строка журнала о вызове message родителем", async () =>
       (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => (typeof l.data === "string" ? JSON.parse(l.data || "{}") : l.data ?? {}).tool === "message"));
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
+  });
+
+  // чьё: слова владельца 23 дек. («управлять папками и сессиями изнутри мсп самой сессией»), page/d-session-tree — порядок, шаг 4
+  await stepTalk("сессия инструментом ставит другую под третью и перед соседом, папку открывает остановленной: картина флота — ветка и порядок; под нижнюю — отказ, место прежнее", async () => {
+    const [top, a, b] = [await t.session({ name: "cm-top" }), await t.session({ name: "cm-a" }), await t.session({ name: "cm-b" })];
+    const put = (to: string, place: object) => parent.turn(script(TOOLS.fleet("session_update", { to, place }), say("поставлено")));
+    const branch = async (): Promise<string[]> => (await t.must("fleet.list", { under: top.callsign })).sessions.map((x: any) => `${x.callsign} под ${x.under}`);
+    const stands = (want: any[]) => t.wait(`под ${top.callsign}: ${want.map((x) => x.callsign).join(", ")}`, async () => String(await branch()) === String(want.map((x) => `${x.callsign} под ${top.callsign}`)));
+    await put(a.callsign, { under: top.callsign });
+    await stands([a]);
+    await put(b.callsign, { before: a.callsign });
+    await stands([b, a]);
+    const no = await t.call("session.update", { to: top.callsign, place: { under: a.callsign } });
+    if (no.ok || no.error !== "bad_input") throw new Failed(`под нижнюю встала или отказ другой: ${JSON.stringify(no).slice(0, 200)}`);
+    await stands([b, a]);
+    const folded = ((await t.must("fleet.list", { fold: true })).sessions as any[]), row = folded.find((x) => x.callsign === top.callsign);
+    if (row?.below?.sessions !== 2 || folded.some((x) => x.callsign === a.callsign)) throw new Failed(`свёрнутая картина: ${JSON.stringify(row).slice(0, 200)}`);
+    const name = "cm-folder" + t.tag, made = t.own(`${name}@${t.machine}`, parent.cwd), { key, model } = (await parent.row()).spec;
+    await parent.turn(script(TOOLS.fleet("session_open", { to: "@" + t.machine, spec: { name, cwd: parent.cwd, key, model }, stopped: true, place: { under: top.callsign } }), say("заведена")));
+    await stands([b, a, made]);
+    if ((await made.row()).state !== "stopped") throw new Failed(`папка не остановлена: ${(await made.row()).state}`);
+    return `${b.callsign}, ${a.callsign} под ${top.callsign} · папка ${name} · кольцо — ${no.error} · под верхней ${row.below.sessions}`;
   });
 
   // чьё: стык дизайнов — инструмент session_call держали только пары, которых больше нет: другую сессию сжимают и очищают им

@@ -1,6 +1,7 @@
 // Перевод разговора между харнесами: провайдер другого харнеса в документе сессии или открытие разговора другим харнесом. Новый харнес начинает
 // свой разговор, история прежнего идёт вложением в его первый ход; разговор флота тот же, в нём отметка «открыт историей».
 // На стенде — настоящее ядро, модуль «модель сессии» и чат, посредник стенда, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -398,6 +399,24 @@ describe("перевод разговора между харнесами", () =
     expect(T[3]).toMatchObject({ what: "open", way: "history", harness: "agy", was: "claude", by: PULT });
     expect(s.rec.spec).toMatchObject(GEMINI);
     expect(st!.agy(CS).of("session/new")).toHaveLength(1);
+  });
+
+  // чьё: приёмка места 23 дек. (code-triage: «правка места не ждёт хода») — смена харнеса той же правкой ждёт, место нет
+  it("ход идёт, одной правкой меняют харнес и место: место встало сразу и названо в now, харнес ждёт; сменился — место прежнее", async () => {
+    await fleet();
+    const top = await st!.open("top", CLAUDE), { s, proc } = await st!.open("site", CLAUDE);
+    st!.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [] });
+    await told("Допиши");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI, place: { under: top.s.callsign } }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: ["place"] } });
+    expect([...(r.result as { later: string[] }).later].sort()).toEqual(["key", "model"]);
+    const { under, at } = s.rec.spec;
+    expect([under, s.rec.spec.key, proc.alive]).toEqual([top.s.rec.serial, CLAUDE.key, true]);
+    await st!.turn(CS, [answer("a1", [{ type: "text", text: "Дописал" }])]);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод после хода");
+    expect(s.rec.spec).toMatchObject({ ...GEMINI, under, at });
   });
 
   // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины» («ждёт конца хода и фоновых работ»); факт дев-флота 22 дек. — смена
@@ -978,6 +997,30 @@ describe("своя память до места, остальное — из р�
     await told("Назови оба");
     const got = JSON.stringify(first());
     expect([got.includes(VIEW_HEAD), got.includes("Слово: ГРАНАТ"), got.includes("БЕРЁЗА")]).toEqual([true, true, true]);
+  });
+
+  // чьё: договор смены, «Правило» — одно на копию и на пропавшие файлы памяти; случай рабочего флота — сессия на ChatGPT, память которой от Claude Code
+  it.each([["Claude Code", CLAUDE], ["Antigravity", GEMINI], ["Codex", GPT]] as const)("копия остановленной сессии на %s, памяти которой у программы нет: свой разговор, вид с начала", async (_name, doc) => {
+    const { s } = await start();
+    if (doc === GEMINI) {
+      await to(doc);
+      await toldAgy("Слово два: БЕРЁЗА", 1);
+      st!.agy(CS).end();
+    } else if (doc === GPT) {
+      await to(doc);
+      await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    }
+    await until(() => s.state === "idle" && recordsOf(s.rec.talk).at(-1)?.kind === "end", "ход кончен");
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    s.edit(() => (s.rec.sessionId = randomUUID()));
+    (st!.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = "copy@laptop", rec = st!.kernel.sessions.get(copy)!.rec;
+    expect(marksOf(rec.talk)).toMatchObject([{ seq: 1, way: "history", from: s.rec.talk, upto: s.rec.seq }]);
+    const heard = () => JSON.stringify(doc === CLAUDE ? st!.proc(copy).inputs : doc === GEMINI ? st!.agy(copy).prompts : st!.codex(copy).turns);
+    expect((await st!.request("message", { to: copy, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => heard().includes("Какое слово?"), "сообщение у копии");
+    expect(heard()).toContain("Слово: ГРАНАТ");
   });
 
   // чьё: приёмка 22 дек. — очистка, нажатая, пока прежняя модель пишет суть, терялась: новая получала весь прежний разговор

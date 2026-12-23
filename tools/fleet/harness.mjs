@@ -474,12 +474,12 @@ export function kit(o) {
   }
 
   /** Своя сессия: имя с меткой проверки, папка — своя; уборка — обвязки. spec — поля документа сессии и:
-   *  machine; prompt — первая задача; source — открыть с прошлым другого разговора (копия, перенос, точка архива). */
+   *  machine; prompt — первая задача; source — открыть с прошлым другого разговора (копия, перенос, точка архива); place — место в дереве. */
   async function session(spec = {}) {
-    const { machine = o.machine, name = slug, cwd: given, prompt, source, ...extra } = spec;
+    const { machine = o.machine, name = slug, cwd: given, prompt, source, place, ...extra } = spec;
     const full = `${name}-${tag}`;
     const cwd = given ?? `${await tmp(machine)}/${full}`;
-    const more = { ...(prompt ? { prompt } : {}), ...(source ? { source } : {}) };
+    const more = { ...(prompt ? { prompt } : {}), ...(source ? { source } : {}), ...(place ? { place } : {}) };
     const seated = extra.key && extra.model ? {} : await doc();
     // сессия встаёт в проект проверок, на каком бы ключе ни открылась: аккаунт дают только сессии проекта, а проверка переводит её на аккаунт и после открытия
     const r = await must("session.open", { to: "@" + machine, spec: { name: full, cwd, ...seated, project: LIVE_PROJECT, ...extra }, mkdir: true, ...more });

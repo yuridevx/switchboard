@@ -14,7 +14,7 @@ await check(async (t) => {
 
   await t.step("приглашение принято, картина пришла", async () => {
     page = await t.page({ console: true });
-    await t.wait("раздел «Работа» на странице", () => page.getByText("Работа", { exact: true }).first().isVisible());
+    await t.wait("раздел «Работа» на странице", () => page.getByRole("region", { name: "Работа" }).isVisible());
     await shot("1-home");
   });
   await t.step("сессия открыта из «Работы»", async () => {
