@@ -127,7 +127,7 @@ describe("движок Codex", () => {
       approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } },
     });
     expect(opened.config.bypass_hook_trust).toBe(true);
-    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-answer-budget": "39000" } });
+    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-tools-lack": "turn_end", "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
@@ -1155,7 +1155,7 @@ describe("движок Codex: действия над разговором", () 
     cx.end();
     await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился, команда идёт");
     expect(lives).toMatchObject([{ t: "task", id: "c1", call: "c1", title: "npm run dev", bg: false }, { t: "task", id: "c1", bg: true }]);
-    expect([s.rec.tasks, st!.talk().map((r) => r.kind)]).toEqual([["c1"], ["in", "out", "out", "end"]]);
+    expect([s.rec.tasks?.map((t) => t.id), st!.talk().map((r) => r.kind)]).toEqual([["c1"], ["in", "out", "out", "end"]]);
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: true, result: { text: "ready\n", total: 6 } });
     expect(await call("taskStop", ["нет такой"])).toMatchObject({ ok: false, error: "not_found" });
     expect(await call("taskStop", ["c1"])).toMatchObject({ ok: true });
@@ -1232,7 +1232,7 @@ describe("движок Codex: действия над разговором", () 
     await until(() => st!.talk().filter((r) => r.kind === "tool").length === 2, "итоги снятых команд");
     expect(cx.of("thread/backgroundTerminals/terminate").map((p) => p.processId)).toEqual(["p-test", "p-lint"]);
     expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ stop: "interrupted" });
-    expect(st!.kernel.sessions.get(CS)!.rec.tasks).toEqual(["dev"]);
+    expect(st!.kernel.sessions.get(CS)!.rec.tasks).toMatchObject([{ id: "dev" }]);
   });
 
   // чьё: закреплённая секция «Обновление флота процесс не трогает» — то, что Host помнит о живом процессе, новая сборка читает у прежней
@@ -1248,12 +1248,45 @@ describe("движок Codex: действия над разговором", () 
     await swap();
     const again = st!.kernel.sessions.get(CS)!;
     await until(() => again.launched === "attach", "подключение к процессу Codex");
-    expect(again.rec.tasks).toEqual(["c1"]);
+    expect(again.rec.tasks).toMatchObject([{ id: "c1" }]);
     cx.ran("c1", "npm run dev", "bye\n");
     await until(() => !again.rec.tasks, "работа кончена");
     const got = st!.talk();
     expect(got.map((r) => r.kind)).toEqual(["in", "out", "out", "end", "tool"]);
     expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
+  });
+
+  // чьё: прототип code-think 23 дек. (pmx6r0757-w1105) — ответ на запрос хода прежнего Host уходил в никуда: сессия оставалась занятой навсегда
+  it("Host сменился раньше ответа на запрос хода, и Codex в ходе отказал: ход кончен ошибкой с его словами, сессия берёт следующее", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    cx.silentStart = true;
+    await say("работай", 1);
+    await cx.settle();
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && again.state === "busy", "ход подхвачен");
+    cx.silentStart = false;
+    cx.refuseStart("модель недоступна");
+    await until(() => again.state === "idle", "ход кончен");
+    expect(st!.talk().filter((r) => r.kind === "end")).toMatchObject([{ stop: "error", why: "модель недоступна" }]);
+    await say("ещё раз", 2);
+  });
+
+  it("процесс Codex умер посреди хода: слова, ещё не ставшие записью, — в разговоре, идущая команда сосчитана", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    cx.say("сервер поднят");
+    await until(() => s.rec.tasks?.length === 1, "работа идёт");
+    await cx.settle();
+    cx.exit(null, "", "SIGKILL");
+    await until(() => st!.codex(CS) !== cx && st!.codex(CS)?.turns.length === 1, "весть у нового процесса");
+    expect(JSON.stringify(st!.codex(CS).turns[0]!.input)).toContain("Итога фоновых работ прежнего процесса (1) не будет");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : []))).toEqual(["сервер поднят"]);
   });
 
   // чьё: закреплено «Одно действие — три харнеса» — работа субагента записями разговора; факт — проба 22 дек., 0.179.0-2

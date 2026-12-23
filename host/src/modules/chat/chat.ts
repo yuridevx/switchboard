@@ -27,12 +27,10 @@ const MODELS_SHOWN = 12;
 
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
 type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
-/** Идущая работа: живые куски о ней, сложенные в один. */
-type Running = Extract<Live, { t: "task" }>;
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
-type Attrs = Omit<Tag, "kind">;
+type Attrs = Omit<Tag, "kind" | "cut">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
@@ -57,11 +55,7 @@ async function files(cwd: string, q: string, signal: AbortSignal, now: () => num
   if (listed) return listed.filter(fit).slice(0, FILES_MAX);
   const until = now() + FILES_MS;
   const found: string[] = [];
-  // папки сессии нет или она не читается — отказ словом: это вход запроса, а не ошибка модуля
-  const entries = await opendir(cwd, { recursive: true }).catch((e: unknown) => {
-    throw new Refusal("bad_dir", `папка сессии не читается: ${(e as Error).message}`);
-  });
-  for await (const e of entries) {
+  for await (const e of await opendir(cwd, { recursive: true })) {
     if (signal.aborted) throw new Refusal("shutting_down", "обход папки остановлен");
     if (now() > until) throw new Refusal("timeout", `список файлов не собран за ${FILES_MS} мс`);
     if (!e.isFile()) continue;
@@ -82,15 +76,11 @@ export function make(): Module {
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
   const compacting = new Set<string>();
-  /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
-  const running = new Map<string, Map<string, Running>>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
   function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[]; uuid?: string } = {}): { queued: boolean; uuid: string } {
-    const to = s.callsign;
-    if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = o.uuid ?? randomUUID();
     const attrs = o.ticket ? { ticket: o.ticket } : {};
     if (kind === "task") merge(s, { asker: from });
@@ -120,6 +110,13 @@ export function make(): Module {
     if (!was) return undefined;
     if ((personOf(was.from) ?? was.from) !== (personOf(from) ?? from)) throw new Refusal("not_owner", `${s.callsign}: номер ${uuid} уже у сообщения от ${was.from}`);
     return { queued: was.waits && s.state !== "idle", uuid: uuid! };
+  }
+
+  /** Принимает ли сессия сообщение сейчас: повтор прежнего — ответ на прежнее, не работает — отказ. */
+  function admit(s: SessionApi, from: string, uuid?: string): { queued: boolean; uuid: string } | undefined {
+    const was = again(s, from, uuid);
+    if (!was && !takesMessages(s.state)) throw new Refusal("stopped", `${s.callsign}: сессия ${s.state} — запускает session.start`);
+    return was;
   }
 
   /** Кто дал задачу: последний писавший, иначе открывший. */
@@ -156,7 +153,7 @@ export function make(): Module {
       ...(works ? [`Итога фоновых работ прежнего процесса (${works}) не будет: ещё нужны — проверь, идут ли они и что успели, и только потом запускай снова.`] : []),
       ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
     ].join("\n");
-    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news", ...(moved === "asked" ? {} : { cut: true as const }) } });
     else s.input(words, { attach: "revived", uuid: randomUUID() });
   }
 
@@ -173,9 +170,11 @@ export function make(): Module {
   function turnEnd(s: SessionApi): void {
     const cs = s.callsign;
     const watching = new Set([...(viewers.get(cs) ?? [])].map((a) => personOf(a)));
-    const { people = [], unread = [], ended: whole = "" } = part(s);
-    const result = whole.slice(0, RESULT_MAX);
-    if (part(s).ended !== undefined) merge(s, { ended: undefined });
+    const { people = [], unread = [], ended } = part(s);
+    // ход прерван по просьбе: дела он не кончил, и просивший об этом знает
+    if (ended === undefined) return;
+    const result = ended.slice(0, RESULT_MAX);
+    merge(s, { ended: undefined });
     // ход без ответа модели (сжатие, очистка, команда) и просьба о сути перед сменой модели: непрочитанного нет, человека не зовём —
     // работу сессия не заканчивала
     if (!s.info.answered) return;
@@ -183,7 +182,7 @@ export function make(): Module {
     // харнес посреди хода их не взял: позовёт следующий ход, который подведёт итог. Побудкой от имени машины пишет только режим; прочие её
     // сообщения (память, сервер инструментов) ответа не заменяют
     const goes = s.spec.persist !== undefined || s.queue().some((q) => q.t === "queue" && q.from === `@${host.machine}` && q.tag?.kind === "wake");
-    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), ...(result ? { result } : {}) });
+    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), result: result || undefined });
     if (!goes) done(s, result);
     // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
     // имя снято из документа — заголовок снова отсюда
@@ -275,14 +274,13 @@ export function make(): Module {
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
         const from = ctx.from;
-        const was = again(s, from, uuid);
+        const was = admit(s, from, uuid);
         if (was) return was;
-        if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
-        // пока вставали файлы, пришёл повтор и лёг первым
-        const now = attached?.length ? again(s, from, uuid) : undefined;
+        // пока вставали файлы, повтор мог лечь первым, а сессию — остановить
+        const now = attached?.length ? admit(s, from, uuid) : undefined;
         if (now) return now;
         // от сессии или службы — тегом: вид ставит эта машина, у инструмента поля вида нет
         if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files, uuid });
@@ -298,7 +296,9 @@ export function make(): Module {
 
       /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — поручение, с которым они пришли. */
       notice({ to, kind, text, ticket }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string }, ctx: Ctx) {
-        return accept(session(to), ctx.from, kind, text, { ticket });
+        const s = session(to);
+        admit(s, ctx.from);
+        return accept(s, ctx.from, kind, text, { ticket });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */
@@ -326,7 +326,7 @@ export function make(): Module {
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         const seq = s.info.seq;
-        const live: Live[] = [...s.queue(), ...(running.get(to)?.values() ?? [])];
+        const live: Live[] = [...s.queue(), ...s.info.tasks];
         const base = { seq, ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
@@ -350,13 +350,20 @@ export function make(): Module {
       },
 
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
-      "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
+      "session.now"({ to, text }: { to: string; text: string }) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();
         return { at, ...(text.length > NOW_LONG ? { note: `длинно: ${text.length} знаков — панель работы читает человек, уложись в ${NOW_LONG}` } : {}) };
+      },
+
+      /** Сессия кончает ход тем же шагом: кончит его движок. Человек, чьё слово взято в этот ход, ждёт ответа словами. */
+      "turn.end"({ to }: { to: string }) {
+        const can = session(to).info.turnEnd;
+        if (can !== true) throw new Refusal("not_supported", can);
+        if (word(to)) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
+        return {};
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
@@ -380,7 +387,7 @@ export function make(): Module {
         if (r.under) return;
         if (r.kind === "in") taken(s, r);
         if (r.kind === "out") track(s, r);
-        if (r.kind === "end") merge(s, { ended: r.text ?? "" });
+        if (r.kind === "end") merge(s, { ended: r.stop === "interrupted" && r.halt?.why !== "harness" ? undefined : (r.text ?? "") });
       },
       live(s, l) {
         const cs = s.callsign;
@@ -391,11 +398,6 @@ export function make(): Module {
           else compacting.delete(cs);
           s.sync();
         }
-        if (l.t === "task") {
-          const runs = running.get(cs) ?? running.set(cs, new Map()).get(cs)!;
-          if (l.end) runs.delete(l.id);
-          else runs.set(l.id, { ...runs.get(l.id), ...l });
-        }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
@@ -405,12 +407,8 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — идущих работ у него тоже нет
-        if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
-          running.delete(s.callsign);
-          // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
-          if (part(s).ended !== undefined) merge(s, { ended: undefined });
-        }
+        // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
+        if ((!isUp(state) || (state === "starting" && s.info.launch !== "attach")) && part(s).ended !== undefined) merge(s, { ended: undefined });
         if (state === "idle" && isBusy(was)) turnEnd(s);
         const { broken, launch } = s.info;
         if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
@@ -419,7 +417,6 @@ export function make(): Module {
         viewers.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
-        running.delete(cs);
         ask.forget(cs);
       },
     },

@@ -1,9 +1,11 @@
 // Эталоны отправки журнала машины в историю флота (ClickHouse): пачками с места остановки, место сдвигается только после ответа службы.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse», «observability first».
 import { appendFileSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE, type Frame, type LogLine } from "@sb/protocol";
+import { TALK_BLOBS, TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
@@ -17,20 +19,16 @@ const start = async (o: Parameters<typeof stand>[0] = {}) => {
   return st;
 };
 
-/** Строки всех файлов журнала машины, какими они уходят в историю: как лежат на диске, запись разговора — без src (он живёт только на машине). */
+/** Всё, что должно уйти в историю: строки файлов журнала машины и записи разговоров. */
 const onDisk = (st: Stand): string[] => {
   const dir = join(st.home, "journal");
-  const sent = (l: string) => {
-    const { src: _, ...r } = JSON.parse(l) as { src?: unknown };
-    return JSON.stringify(r);
-  };
-  return readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map((l) => (TALK_FILE.test(f) ? sent(l) : l)));
+  return [...readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean)), ...(st.kernel.disk as any).db.prepare("select value from record").all().map((r: { value: string }) => r.value)];
 };
 /** Подделка истории флота: строки складываются по ключу таблицы — файл, начало пачки, номер строки; повтор пачки строк не добавляет. */
 const history = () => {
   const rows = new Map<string, string>();
   const take = (f: Frame) => {
-    for (const p of f.files as Part[]) p.lines.forEach((text, n) => rows.set(`${p.file}|${p.pos}|${n}`, text));
+    for (const p of f.files as Part[]) p.lines.forEach((text, n) => rows.set(TALK_FILE.test(p.file) ? `${p.file}|${JSON.parse(text).talk}|${JSON.parse(text).seq}` : `${p.file}|${p.pos}|${n}`, text));
     return {};
   };
   return { rows, take };
@@ -127,8 +125,9 @@ describe("журнал машины → история флота", () => {
   it("такт — один вызов на все файлы, разговор первым; дописанное, пока он шёл, ждёт следующего такта", async () => {
     const st = await start();
     const ch = history(), dir = join(st.home, "journal"), day = new Date(st.clock.now()).toISOString().slice(0, 10);
-    const talk = join(dir, `talk-${day}.jsonl`), proxy = join(dir, `proxy-${day}.jsonl`);
-    const record = () => appendFileSync(talk, `${JSON.stringify({ talk: "t", seq: 1, at: 1, session: "site@laptop", kind: "out" })}\n`);
+    const proxy = join(dir, `proxy-${day}.jsonl`);
+    let seq = 0;
+    const record = () => st.kernel.talk.append({ talk: "t", seq: ++seq, at: st.clock.now(), session: "site@laptop", kind: "end", stop: "done" });
     record();
     writeFileSync(proxy, `${JSON.stringify({ t: 1, msg: "call" })}\n`);
     st.services.handlers["log.write"] = (f) => (record(), ch.take(f));
@@ -175,25 +174,40 @@ describe("журнал машины → история флота", () => {
   });
 
   // чьё: тикет «качество по модулям» hosta-machine-2 — место отправки не уходит в середину строки, несданная запись не считается доставленной
-  it("строка разговора длиной в три пачки: обрывка в истории нет, запись за ней пришла целой, файл с несданной строкой остался на диске", async () => {
+  it("запись разговора длиной в три пачки: в истории её нет, запись за ней пришла целой, несданная осталась на машине", async () => {
     const st = await stand({ modules: [machine({ batch: 600 })] });
     stands.push(st);
     const ch = history();
     st.services.handlers["log.write"] = ch.take;
-    // файл давнего дня: пройденный целиком, он был бы убран
-    const file = "talk-2000-01-01.jsonl";
-    const long = JSON.stringify({ kind: "tool", talk: "t1", seq: 1, out: "x".repeat(1500), pics: [{ name: "a.png", hash: "0".repeat(64), size: 1 }] });
-    const after = JSON.stringify({ kind: "end", talk: "t1", seq: 2, stop: "done" });
-    writeFileSync(join(st.home, "journal", file), `${long}\n${after}\n`);
+    // записи давнего дня: принятые, они были бы убраны
+    const base = { talk: "t1", at: Date.UTC(2000, 0, 1), session: "site@laptop" }, file = "talk-2000-01-01.jsonl";
+    const long = { ...base, kind: "tool", seq: 1, id: "x", text: "x".repeat(1500) } as TalkRecord, after = { ...base, kind: "end", seq: 2, stop: "done" } as TalkRecord;
+    for (const r of [long, after]) st.kernel.talk.append(r);
     await tickShip(st, SHIP_MS);
-    const ofFile = () => [...ch.rows].filter(([key]) => key.startsWith(`${file}|`)).map(([, text]) => text);
-    await until(() => ofFile().length > 0, "запись за длинной строкой дошла до истории");
+    const ofFile = () => [...ch.rows].filter(([key]) => key.startsWith(`${file}|`)).map(([, text]) => JSON.parse(text));
+    await until(() => ofFile().length > 0, "запись за длинной дошла до истории");
     // проход кончился уборкой: следующий такт взведён
     await until(() => st.clock.pending().includes(SHIP_MS), "проход отправки закончен");
     expect(ofFile()).toEqual([after]);
-    for (const text of ch.rows.values()) expect(() => JSON.parse(text)).not.toThrow();
     expect(st.journal().filter((l) => l.msg === "log_ship")).toMatchObject([{ level: "error", word: "line_too_long" }]);
-    expect(readFileSync(join(st.home, "journal", file), "utf8")).toBe(`${long}\n${after}\n`);
+    expect(st.talk()).toEqual([long]);
+  });
+
+  // чьё: слово code-chief, 23 дек. 2026 — «ни одна запись, не дошедшая до истории, не должна пропасть»: прежняя сборка вела разговоры файлами дня
+  it("хвост разговоров прежней сборки уходит вместе с вложением записи, и вложение с диска убрано", async () => {
+    const st = await start(), ch = history(), journal = join(st.home, "journal");
+    const stored: string[] = [], store = createServer((q, r) => void q.resume().on("end", () => (stored.push(q.url!), r.end("{}"))));
+    await new Promise<void>((done) => store.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(store.address() as AddressInfo).port}/`;
+    st.services.handlers["log.write"] = ch.take;
+    st.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).map((x) => [x.hash, url + x.hash])) });
+    const pic = st.kernel.talk.blob(Buffer.from("картинка")), blob = join(journal, TALK_BLOBS, pic.hash);
+    const old = { talk: "t1", seq: 7, at: Date.UTC(2026, 11, 23), session: "site@laptop", kind: "tool", id: "x", text: "", pics: [{ name: "image.png", ...pic }], src: { start: 1, seq: 4, i: 0 } };
+    appendFileSync(join(journal, "talk-2026-12-23.jsonl"), `${JSON.stringify(old)}\n`);
+    await tickShip(st, SHIP_MS);
+    await until(() => ch.rows.has("talk-2026-12-23.jsonl|t1|7"), "запись прежней сборки в истории");
+    store.close();
+    expect([stored, existsSync(blob)]).toEqual([[`/${pic.hash}`], false]);
   });
 
   // чьё: тикет hosta-machine-1 — «конец хода — досылка сразу» шлёт разговор, а не журнал, накопленный перед ним
@@ -213,23 +227,6 @@ describe("журнал машины → история флота", () => {
     expect(sent.filter((p) => !TALK_FILE.test(p.file)).length).toBeGreaterThan(3);
     expect(ended).toBe(0);
     expect(journal).toBeGreaterThan(ended);
-  });
-
-  // чьё: договор записи разговора — src живёт только в файле разговора машины, в историю флота не едет
-  it("запись из куска вывода держателя: в файле разговора машины — с src, в историю флота ушла без него, остальные поля те же", async () => {
-    const st = await stand({ modules: [machine()] });
-    stands.push(st);
-    const ch = history();
-    st.services.handlers["log.write"] = ch.take;
-    await st.open("site", { model: "claude-fable-5-2" });
-    await st.turn("site@laptop");
-    await caughtUp(st, ch.rows);
-    const dir = join(st.home, "journal");
-    const onDisk = readdirSync(dir).filter((f) => TALK_FILE.test(f)).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { src?: unknown }));
-    const sent = writes(st).flatMap(partsOf).filter((p) => TALK_FILE.test(p.file)).flatMap((p) => p.lines.map((l) => JSON.parse(l) as { src?: unknown }));
-    expect(onDisk.filter((r) => r.src).length).toBeGreaterThan(0);
-    expect(sent.filter((r) => r.src)).toEqual([]);
-    expect(sent).toEqual(onDisk.map(({ src: _, ...r }) => r));
   });
 
   // чьё: тикет hosta-machine-9 — свой сбой назван своей строкой журнала. Файл, которого нет к чтению, — ссылка в никуда: в списке папки она есть

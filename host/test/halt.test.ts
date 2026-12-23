@@ -27,7 +27,7 @@ async function busy(before?: (x: Stand) => void): Promise<FakeProc> {
   await until(() => proc.inputs.length === 1, "задача у процесса");
   proc.send(running);
   proc.send({ type: "assistant", uuid: "11111111-1111-4111-8111-111111111111", user_message_uuids: [proc.inputs[0]!.uuid], message: { id: "m-1", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-  await until(() => !!session().rec.turn, "ход идёт");
+  await until(() => !!session().rec.turn?.since, "ход идёт");
   return proc;
 }
 /** Процесс снял ход сам. Прерванный по просьбе поддельный процесс кончает сам, как Claude. */
@@ -77,6 +77,20 @@ describe("прерванный ход", () => {
   it("не просил никто — сняла сама программа модели", async () => {
     aborted(await busy());
     expect(await said()).toEqual(both({ why: "harness", by: ME }));
+  });
+
+  // чьё: факт — разбор 23 дек. 2026 (pmx6r0757-w1147): человеку приходило «закончила» с пустым текстом о ходе, который он сам и прервал
+  it.each([
+    ["прервал человек", () => st!.request("session.call", { to: CS, method: "interrupt" }, PULT), 0],
+    ["срочно написал сосед", () => st!.request("message", { to: CS, text: "стой", priority: "now" }, BOSS), 0],
+    ["сняла сама программа модели", (proc: FakeProc) => aborted(proc), 1],
+  ] as const)("%s: зовут ли человека, что сессия закончила", async (_how, stop, calls) => {
+    const proc = await busy();
+    await stop(proc);
+    await ended();
+    await until(() => session().state === "idle", "сессия свободна");
+    await proc.settle();
+    expect([st!.services.of("reach.send").length, (st!.link.rows(CS).at(-1)!.row as { unread: string[] }).unread.length]).toEqual([calls, calls]);
   });
 
   it("процесс умер — чем кончился, словами", async () => {
@@ -139,7 +153,7 @@ describe("прерванный ход", () => {
     await until(() => next.inputs.length > 0, "ввод у нового процесса");
     next.send(running);
     next.send({ type: "assistant", uuid: "22222222-2222-4222-8222-222222222222", user_message_uuids: [next.inputs.at(-1)!.uuid], message: { id: "m-2", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-    await until(() => !!session().rec.turn, "новый ход идёт");
+    await until(() => !!session().rec.turn?.since, "новый ход идёт");
     aborted(next);
     await until(() => logged("turn_stop").length > 0, "прерывание в журнале");
     expect(logged("turn_stop").at(-1)).toMatchObject({ word: "harness", by: ME });
@@ -178,7 +192,10 @@ describe("остановленная сессия", () => {
     const proc = await busy();
     proc.exit(0, "", null, true);
     await stopped();
-    expect(row()).toMatchObject({ state: "stopped", halt: { why: "system", by: ME } });
-    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME }]);
+    // чьё: проба 23 дек. на дев-флоте — сессия говорила «компьютер выключается», а её ход рядом «процесс умер»
+    const halt: Halt = { why: "system", by: ME };
+    expect(row()).toMatchObject({ state: "stopped", halt });
+    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME, why: haltWord(halt), exit: "код 0" }]);
+    expect(await said()).toEqual(both(halt));
   });
 });

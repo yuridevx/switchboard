@@ -97,7 +97,7 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
     expect(next.kernel.holders.records().map((r) => r.id)).toEqual([s.rec.serial]);
   });
 
-  it("обрыв посреди записей разговора: копия снята сразу после названной записи — у нового Host их ровно столько, прежнее ядро дописывает своё", async () => {
+  it("обрыв посреди куска вывода: копия снята сразу после его второй записи — у нового Host нет ни одной, кусок придёт заново; прежнее ядро дописывает своё", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     await st.open("site");
     // новый Host не запущен: запущенный получил бы от держателя неподтверждённый итог хода заново и дописал бы свою запись
@@ -107,7 +107,7 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
     await st.turn(CS, [said("ответ")]);
     const next = keep(await crash);
     expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "end"]);
-    expect(next.talk()).toEqual(st.talk().slice(0, 2));
+    expect(next.talk()).toEqual([]);
   });
 });
 

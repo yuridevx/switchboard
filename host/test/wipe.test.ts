@@ -393,7 +393,7 @@ describe.each(ALL)("сессия сменила программу и убран
   });
 
   // чьё: условие code-chief, 23 дек. — последняя запись дошла, а запись перед ней нет: разговор в истории не весь. Так бывает со строкой длиннее пачки
-  it("строка посреди разговора длиннее пачки: последняя запись в истории есть, а этой нет — прежняя память на месте, причина называет файл", async () => {
+  it("строка посреди разговора длиннее пачки: последняя запись в истории есть, а этой нет — прежняя память на месте, причина называет запись", async () => {
     const f = new Fleet();
     f.batch = 16_000;
     const { st, s, was, old } = await moved(f, "ы".repeat(20_000));
@@ -401,7 +401,7 @@ describe.each(ALL)("сессия сменила программу и убран
     await stayed(st, was);
     expect(existsSync(old)).toBe(true);
     expect(logged(st, "log_ship")).toMatchObject([{ word: "line_too_long" }]);
-    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(/приняла не весь разговор: строка в файле talk-\d{4}-\d\d-\d\d\.jsonl не ушла/);
+    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(/приняла не весь разговор: запись \d+ длиннее пачки и не ушла/);
     // последний ушёл: его подтвердил архив
     await gone(st, s.rec.sessionId);
   });
@@ -726,20 +726,17 @@ it.each(["agy", "codex"] as const)("перенос сессии с субаге�
   expect([kid.filter(existsSync), f.saved.length]).toEqual([[], n]);
 });
 
-// чьё: проба code-3, 23 дек. 2026 — файл дня убран через трое суток, а указатель на запись жив до старта Host: проход считал её неотправленной вечно
-it.each(ALL)("сессия молчала пять суток, файла её последней записи на машине уже нет, и её убрали: память уходит · %s", async (h: H) => {
+// чьё: проба code-3, 23 дек. 2026 — принятые записи убраны через трое суток, а проход считал последнюю неотправленной вечно
+it.each(ALL)("сессия молчала пять суток, её записей на машине уже нет, и её убрали: память уходит · %s", async (h: H) => {
   const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
   s.record({ kind: "in", from: PULT, text: "привет" });
   s.record({ kind: "end", stop: "done" });
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
-  const { s: near } = await st.open("near", M.doc), day = st.kernel.disk.ptrs(s.rec.talk!, 0).at(-1)!.file, path = join(st.kernel.journalDir, day);
+  const { s: near } = await st.open("near", M.doc);
   const tick = (what: () => boolean, name: string) => until(() => what() || (st.clock.advance(SHIP_MS), false), name);
   st.clock.advance(5 * 86_400_000);
   near.record({ kind: "end", stop: "done" });
-  await tick(() => !existsSync(path), "файл дня убран");
-  // место отправки убранного файла уходит со следующей пачкой
-  near.record({ kind: "end", stop: "done" });
-  await tick(() => !((st.kernel.disk.section("host-machine").get() as any)?.sent ?? {})[day], "места убранного файла нет");
+  await tick(() => st.kernel.talk.end(s.rec.talk!).seq === 0, "записи убраны с машины");
   await remove(f, st);
   await gone(st, id);
   expect(existsSync(file)).toBe(false);

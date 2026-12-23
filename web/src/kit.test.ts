@@ -127,6 +127,18 @@ describe("панель сайта: комментарии", () => {
     expect(again.$(".sb-go").hidden).toBe(true);
   });
 
+  it("«Отправить» нажато дважды подряд — отправка одна; дошла — кнопка снова работает", async () => {
+    const { $, click, settle, base } = await site({ comments: true, marks: false }, PAGE, { comments: [{ id: 1, block: "queue", el: "", label: "Шаг", quote: null, text: "Почему?", ticket: null, reply: null }] });
+    click($(".sb-go"));
+    click($(".sb-go"));
+    await settle();
+    expect(base.sent).toBe(1);
+    base.comments.push({ id: 2, block: "queue", el: "", label: "Шаг", quote: null, text: "И ещё", ticket: null, reply: null });
+    click($(".sb-go"));
+    await settle();
+    expect(base.sent).toBe(2);
+  });
+
   it("пишут комментарий — пульт знает: поле открыто → {sb: write, on: true}; закрыли — false; отправили — false, когда слова уже в базе", async () => {
     // чьё: тикет pmx6r0757-w805 — по этому слову пульт держит прежнюю версию страницы
     const s = await site({ comments: true }, DOC, {}, { frame: "sb-doc", parts: PARTS });

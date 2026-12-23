@@ -39,6 +39,8 @@ export type Sub = Omit<Bill, "account"> & { at: number };
 export type Route = { all?: true; pools?: string[] };
 export type PoolRow = { name: string; accounts: string };
 export const poolOf = (p: PoolRow): Pool => ({ name: p.name, accounts: JSON.parse(p.accounts) as string[] });
+/** Имя аккаунта в пулах: переезжает на новое; нового нет — уходит. */
+export const inPools = (name: string, to?: string): Op => ["UPDATE pools SET accounts = (SELECT json_group_array(iif(value = ?1, ?2, value)) FROM json_each(accounts) WHERE value <> ?1 OR ?2 IS NOT NULL) WHERE EXISTS (SELECT 1 FROM json_each(accounts) WHERE value = ?1)", name, to ?? null];
 export type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
 export type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
 export type Zero = Pick<Seen, "name" | "win" | "at">;

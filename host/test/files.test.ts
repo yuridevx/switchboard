@@ -1,7 +1,7 @@
 // Эталоны машины (дизайн «Файлы сессии», 5–14, 23, 24): номер эталона — номер теста. Хранилище — локальный сервер, служба файлов — подделка стенда.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -136,6 +136,15 @@ describe("файлы: человек загружает файл", () => {
     expect(proc.inputs).toHaveLength(1);
   });
 
+  // чьё: факт — разбор 23 дек. 2026 (pmx6r0757-w1149): сессию остановили, пока файл вставал, а отправителю сказано «принято»
+  it.each([["остановлена", "session.stop"], ["убрана", "session.remove"]])("сессия %s, пока файл вставал в папку: отправителю отказ, а не «принято»", async (_how, type) => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st), f = uploaded(store, "maket.png", "PNG-байты макета"), link = st.services.handlers["files.get"]!;
+    await st.open("site");
+    st.services.handlers["files.get"] = async (x) => (expect(await st!.request(type, { to: CS }, PULT)).toMatchObject({ ok: true }), link(x));
+    expect(await st.request("message", { to: CS, text: "вот", files: [f] }, PULT)).toMatchObject({ ok: false, error: "stopped" });
+  });
+
   it("эталон 8 · сообщение человека с файлом: файл в uploads/ папки сессии, хэш сверен; сессии — текст и строка: путь, размер, хэш", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
@@ -248,6 +257,20 @@ describe("файлы: сессия поднимает сайт", () => {
     write(dir, "out/site/.env", "секрет");
     write(dir, "out/site/node_modules/x/index.js", "чужое");
   };
+
+  // чьё: журнал прода 5 дек. 2026 — site.publish из папки, где файл исчез посреди выкладки: модуль файлов в сессии выключен до перезапуска Host
+  it("файл сайта исчез, пока шла выкладка: отказ и строка в журнале, а следующая выкладка проходит", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    site(st.dir);
+    const links = st.services.handlers["files.put"]!, publish = () => st!.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS);
+    st.services.handlers["files.put"] = (f) => (rmSync(join(st!.dir, "out/site/js/app.js"), { force: true }), links(f));
+    expect(await publish()).toMatchObject({ ok: false, error: "bad_dir" });
+    expect(journal("os_refused")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
+    expect(row(CS).modulesFailed).toBeUndefined();
+    expect(await publish()).toMatchObject({ ok: true });
+  });
 
   it("эталон 11 · сайт из папки out/site: список «путь → хэш» записан у службы сайтов под именем; ответ — адрес", async () => {
     st = await stand({ modules: [chat(), files()] });

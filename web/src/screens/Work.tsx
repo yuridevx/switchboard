@@ -302,7 +302,7 @@ export function Work() {
   };
 
   return (
-    <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
+    <div ref={split.box} className={`panes${callsign || pick ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
         <div className="scroll dragbox" ref={box} {...watch}>
@@ -322,9 +322,10 @@ export function Work() {
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
-      {callsign && (
+      {/* сессия вот-вот откроется — место разговора уже занято: список не встаёт на миг посреди экрана */}
+      {(callsign || pick) && (
         <section className="pane detail">
-          <Talk callsign={callsign} onBack={on.back} />
+          {callsign && <Talk callsign={callsign} onBack={on.back} />}
         </section>
       )}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>

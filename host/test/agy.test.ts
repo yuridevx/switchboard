@@ -83,8 +83,10 @@ describe("движок agy", () => {
     expect(opened.cwd).toBe(s.rec.cwd);
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-answer-budget", value: "10000" }],
+      // чего харнес не умеет, модели не объявляют: сервер инструментов узнаёт об этом заголовком
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-lack", value: "turn_end" }, { name: "x-sb-answer-budget", value: "10000" }],
     });
+    expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
@@ -1439,11 +1441,11 @@ describe("движок agy: точки хода хуками agy", () => {
     agy.say("фон пущен");
     await agy.settle();
     await hook({ hookEventName: "Stop", continuationActive: false });
-    await until(() => (s.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    await until(() => !!s.rec.tasks?.some((t) => t.id === "bg"), "фоновая работа у сессии");
     void s.restart(PULT).catch(() => {});
     await say("тут?", 2);
     await until(() => st!.talk().filter((r) => r.kind === "end").length === 1, "прежний ход кончился");
-    expect([st!.holders.spawns.length, st!.agy(CS), s.rec.after?.op, s.rec.tasks]).toEqual([1, agy, "restart", ["bg"]]);
+    expect([st!.holders.spawns.length, st!.agy(CS), s.rec.after?.restart && "restart", s.rec.tasks?.map((t) => t.id)]).toEqual([1, agy, "restart", ["bg"]]);
     expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "тут?" }]);
     agy.result("bg", "фон готов");
     agy.say("здесь");
@@ -1468,7 +1470,7 @@ describe("движок agy: точки хода хуками agy", () => {
     await swap();
     const again = st!.kernel.sessions.get(CS)!;
     await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "idle", "подключение к процессу agy");
-    expect(again.rec.tasks).toEqual(["bg"]);
+    expect(again.rec.tasks).toMatchObject([{ id: "bg" }]);
     void again.restart(PULT).catch(() => {});
     agy.result("bg", "фон готов");
     await until(() => !again.rec.tasks, "фон кончился — счёт снят");
@@ -1493,7 +1495,7 @@ describe("движок agy: точки хода хуками agy", () => {
     await say("тут?", 2);
     await until(() => st!.talk().some((r) => r.kind === "end"), "прежний ход кончился");
     expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ stop: "done", text: "фон пущен" });
-    expect(again.rec.tasks).toEqual(["bg"]);
+    expect(again.rec.tasks).toMatchObject([{ id: "bg" }]);
     agy.result("bg", "фон готов");
     agy.say("здесь");
     agy.end();
@@ -1509,7 +1511,7 @@ describe("движок agy: точки хода хуками agy", () => {
     agy.say("пущен");
     await agy.settle();
     await hook({ hookEventName: "Stop", continuationActive: false });
-    await until(() => (s.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    await until(() => !!s.rec.tasks?.some((t) => t.id === "bg"), "фоновая работа у сессии");
     agy.noCancel = true;
     expect(await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).toMatchObject({ ok: true });
     agy.result("bg", "");
@@ -1533,7 +1535,7 @@ describe("движок agy: точки хода хуками agy", () => {
     await agy.settle();
     await hook({ hookEventName: "Stop", continuationActive: false });
     agy.end();
-    await until(() => s.state === "idle" && (s.rec.tasks ?? []).includes("bg"), "ход кончился, фон идёт");
+    await until(() => s.state === "idle" && !!s.rec.tasks?.some((t) => t.id === "bg"), "ход кончился, фон идёт");
     const was = agy.sid;
     await s.act("clear", []);
     await until(() => agy.sid !== was && st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "разговор начат заново");
@@ -1592,10 +1594,26 @@ describe("движок agy: точки хода хуками agy", () => {
     agy.say("фон пущен");
     await agy.settle();
     await hook({ hookEventName: "Stop", continuationActive: false });
-    await until(() => (again.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    await until(() => !!again.rec.tasks?.some((t) => t.id === "bg"), "фоновая работа у сессии");
     agy.result("bg", "фон готов");
     agy.end();
     await until(() => !again.rec.tasks && again.state === "idle", "фон кончился");
+  });
+
+  // чьё: прототип code-think 23 дек. (pmx6r0757-w1105) — работы гасил движок раньше, чем их сосчитает ядро: новому процессу говорили об одной
+  it("процесс умер с тремя фоновыми работами: новый узнаёт о трёх, слова модели до смерти — в разговоре", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    for (const id of ["b1", "b2", "b3"]) agy.call(id, "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("всё пущено");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await until(() => (st!.kernel.sessions.get(CS)!.rec.tasks ?? []).length === 3, "три работы у сессии");
+    agy.exit(null, "", "SIGKILL");
+    await until(() => st!.agy(CS) !== agy && st!.agy(CS)?.prompts.length === 1, "весть у нового процесса");
+    expect(JSON.stringify(st!.agy(CS).prompts[0]!.prompt)).toContain("Итога фоновых работ прежнего процесса (3) не будет");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : []))).toEqual(["всё пущено"]);
+    expect(st!.talk().filter((r) => r.kind === "end")).toMatchObject([{ stop: "interrupted", halt: { why: "died" } }]);
   });
 
   // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)

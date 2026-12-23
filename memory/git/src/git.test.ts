@@ -21,6 +21,7 @@ const NOTE = "memory/code/ports.md";
 const record = (name: string, body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: []\n---\n${body}`;
 const PORTS = record("ports", "## Стенд\nпорт 8080\n\n## Прод\nпорт 443\n");
 const yes = () => ({ ok: true });
+const recv = async (c: Copy) => (await fetch(c), receive(c));
 const MARKS = /^<{7} /m;
 /** Проверка, какой её ставит Host: текст с метками несведённой правки в ветку не идёт. */
 const clean = (w: Writing) => ({ ok: !w.folders.some((f) => f.now.some((e) => MARKS.test(e.text))) });
@@ -87,10 +88,10 @@ it("ветку в клон получил вызывающий: копии эт�
   expect(tip).toBe(remoteTip());
   // адрес репозитория больше не отвечает: копии берут то, что уже в клоне
   const off = { url: join(root, "нет"), env: { ...ENV, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(root, "нет")}.insteadOf`, GIT_CONFIG_VALUE_0: remote } };
-  expect(await receive({ ...b, ...off }, undefined, { fetched: true })).toEqual({ at: tip });
-  expect(await receive({ ...b2, ...off }, undefined, { fetched: true })).toEqual({ at: tip });
+  expect(await receive({ ...b, ...off }, undefined)).toEqual({ at: tip });
+  expect(await receive({ ...b2, ...off }, undefined)).toEqual({ at: tip });
   expect(get(b2, "memory/code/stand.md")).toContain("адрес стенда");
-  await expect(receive({ ...b, ...off })).rejects.toThrow("git fetch");
+  await expect(recv({ ...b, ...off })).rejects.toThrow("git fetch");
 });
 
 // видимое · чьё: факт — история флота 12–16 дек.: 6 раз «запись копии в ветку не прошла — git rebase: error: cannot rebase: You have unstaged changes»
@@ -119,7 +120,7 @@ it("запись копии A после получения видна в коп
   expect(remoteTip()).toBe((sent as { commit: string }).commit);
   expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("a: запись a");
 
-  const got = await receive(b);
+  const got = await recv(b);
   expect(got).toEqual({ at: remoteTip() });
   expect(get(b, "memory/code/stand.md")).toContain("адрес стенда");
   const [f] = await readCopy(b);
@@ -303,7 +304,7 @@ it("правка спорит с чужим удалением: автор фа�
   expect((await write(a, { message: () => "запись a", judge: clean })).state).toBe("conflict");
   expect((await write(a, { message: () => "оставила", judge: clean })).state).toBe("sent");
   expect(remoteFile(NOTE)).toBe(mine.trim());
-  await receive(b);
+  await recv(b);
   rmSync(join(b.dir, NOTE));
   await write(b, { message: () => "убрала снова", judge: clean });
   put(a, NOTE, mine.replace("порт 443", "порт 444"));
@@ -334,7 +335,7 @@ it("судья отказал: в ветке ничего нового, прав
   expect(get(a, NOTE)).toBe(text);
   put(b, "memory/code/new.md", record("new", "новое\n"));
   await write(b, { message: () => "запись b", judge: yes });
-  await receive(a);
+  await recv(a);
   expect(get(a, "memory/code/new.md")).toContain("новое");
   expect(get(a, NOTE)).toBe(text);
 });
@@ -466,7 +467,7 @@ it("после отказа сессия правит файл дальше, в�
   put(a, NOTE, fixed);
   put(b, "memory/code/new.md", record("new", "новое\n"));
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
-  expect(await receive(a)).toEqual({ at: remoteTip(), unsent: true });
+  expect(await recv(a)).toMatchObject({ at: remoteTip(), unsent: {} });
   expect(get(a, "memory/code/new.md")).toContain("новое");
   expect(get(a, NOTE)).toBe(fixed);
   expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
@@ -487,7 +488,7 @@ it("замок от прежнего процесса git: запись и по�
   put(b, "memory/code/stand.md", record("stand", "адрес стенда\n"));
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
   put(a, NOTE, PORTS);
-  const got = await receive(a).catch((e: unknown) => e);
+  const got = await recv(a).catch((e: unknown) => e);
   expect(got).toBeInstanceOf(GitError);
   expect((got as GitError).message).toMatch(/^git \S+: [\s\S]*index\.lock': File exists/);
   rmSync(lock);
@@ -594,7 +595,7 @@ it("удаление против чужой правки: получение ф
   put(b, NOTE, PORTS.replace("8080", "9090"));
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
   // незаписанное удаление — такая же правка шага, как текст: получение его не отменяет и сбоем не зовёт
-  expect(await receive(a)).toEqual({ files: [NOTE] });
+  expect(await recv(a)).toMatchObject({ unsent: {} });
   expect(existsSync(join(a.dir, NOTE))).toBe(false);
   // запись шага сводит: одна сторона запись убрала, другая поправила — отказ называет файл и оба выхода, меток в файле нет
   const first = await write(a, { message: () => "запись a", judge: yes });
@@ -627,7 +628,7 @@ it("отказанная правка спорит с чужой: получен
   expect((await write(a, { message: () => "запись a", judge: () => ({ ok: false }) })).state).toBe("refused");
   put(b, NOTE, PORTS.replace("8080", "9090"));
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
-  await receive(a);
+  await recv(a);
   expect(get(a, NOTE)).toBe(PORTS.replace("8080", "7070"));
 });
 
@@ -641,6 +642,17 @@ describe("устройство записи: копия своих коммит�
     expect(get(a, FIRST)).toContain("правка посреди записи");
     expect((await write(a, { message: () => "запись второй", judge: yes })).state).toBe("sent");
     expect(sh(remote, "log", "-2", "--format=%s", "main").split("\n")).toEqual(["запись второй", "запись первой"]);
+  });
+
+  // чьё: раздача пропускает копию, чьи папки ветка не меняла (pmx6r0757-w1108): «дано» не должно обгонять файлы копии
+  it("чужая правка файла, который автор правит в миг отправки: запись ушла, файлы на новую ветку не встали — base не назван", async () => {
+    const OTHER = "memory/code/other.md";
+    put(b, OTHER, record("other", "чужое\n"));
+    expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+    put(a, NOTE, PORTS.replace("порт 443", "порт 1"));
+    const out = await write(a, { message: () => "запись a", judge: () => (put(a, OTHER, record("other", "своё\n")), { ok: true }) });
+    expect(out).toMatchObject({ state: "sent", base: undefined });
+    expect(get(a, OTHER)).toContain("своё");
   });
 
   it("спор, пока автор правит тот же файл: его текст цел, меток нет; запись этой правки сводит", async () => {
@@ -677,10 +689,10 @@ describe("устройство записи: копия своих коммит�
     expect(judged.calls).toBe(1);
     put(b, "memory/code/new.md", record("new", "новое\n"));
     await write(b, { message: () => "запись b", judge: yes });
-    expect(await receive(a)).toEqual({ at: remoteTip(), unsent: true });
+    expect(await recv(a)).toMatchObject({ at: remoteTip(), unsent: {} });
     put(b, NOTE, PORTS.replace("порт 8080", "порт 3"));
     await write(b, { message: () => "запись b", judge: yes });
-    expect(await receive(a)).toEqual({ files: [NOTE] });
+    expect(await recv(a)).toMatchObject({ unsent: {} });
     expect(get(a, NOTE)).toBe(text);
   });
 
@@ -700,7 +712,7 @@ describe("устройство записи: копия своих коммит�
     expect(remoteFile(NOTE)).toContain("порт 8443");
     expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("b: слово");
     // то же место тем временем поправила копия другого клона: этот о ней ещё не знает
-    await receive(a);
+    await recv(a);
     put(a, NOTE, get(a, NOTE).replace("порт 1", "порт 2"));
     expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
     expect(await say("порт 3")).toMatchObject({ state: "conflict", why: expect.stringContaining(NOTE) });
@@ -733,4 +745,23 @@ it("чьи строки ушли между коммитами: автор, пр
   // файл убран целиком: его строки ушли, взамен ничего
   const gone = at("z", () => rmSync(join(seed, "sbdev/memory/renamed.md")));
   expect(await replaced(r, ["sbdev"], moved, gone)).toEqual([{ author: "seed", path: "sbdev/memory/renamed.md", was: expect.arrayContaining(["правило sbdev"]), now: [], by: ["z"] }]);
+});
+
+// чьё: прототип code-think 23 дек. (pmx6r0757-w1107) — снимок отказанной правки менялся от чужого файла, и та же правка судилась заново
+it("отказанная правка, ветка ушла вперёд другим файлом: она та же и второй раз не судится; чужие правки в копии, своя — поверх них", async () => {
+  const judged = { calls: 0 }, judge = () => (judged.calls++, { ok: false });
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 1"));
+  let out = await write(a, { message: () => "запись a", judge }) as { held: string; state: string };
+  const log = [judged.calls];
+  for (const n of [1, 2, 3]) {
+    put(b, `memory/code/n${n}.md`, record(`n${n}`, "новое\n"));
+    await write(b, { message: () => "запись b", judge: yes });
+    const got = await fetch(a).then(() => receive(a, undefined, { held: out.held }));
+    if (got.unsent?.held) out.held = got.unsent.tree;
+    const r = await write(a, { message: () => "запись a", judge, held: out.held }) as typeof out;
+    if (r.held) out = r;
+    log.push(judged.calls);
+  }
+  expect(log).toEqual([1, 1, 1, 1]);
+  expect([get(a, "memory/code/n3.md").includes("новое"), get(a, NOTE).includes("порт 1")]).toEqual([true, true]);
 });

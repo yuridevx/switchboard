@@ -322,7 +322,7 @@ describe("смена на меньшее окно", () => {
     if (order.startsWith("перезапуск")) expect(await restart()).toMatchObject({ ok: true });
     expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
     if (order.startsWith("смена")) expect(await restart()).toMatchObject({ ok: true });
-    await until(() => s.rec.after?.op === "move" && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
+    await until(() => !!s.rec.after?.move && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
     expect([row().later, row().next]).toEqual([["restart"], { key: "claude", model: HAIKU }]);
     await st!.turn(CS, []);
     await until(() => compacts() === 1, "/compact во вводе");

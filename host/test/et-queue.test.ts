@@ -106,7 +106,7 @@ describe("очередь сессии: остановка и запуск", () =
     await helped(st, false);
     expect((await st.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
     await until(() => logged(st, "turn_stop").length === 1, "ход кончен");
-    expect(s.rec.tasks).toEqual(["a1"]);
+    expect(s.rec.tasks).toMatchObject([{ id: "a1" }]);
     expect((await st.request("session.call", { to: CS, method: "taskStop", args: ["a1"] }, PULT)).ok).toBe(true);
     expect(q.calls.at(-1)).toMatchObject({ name: "stopTask", args: ["a1"] });
   });
@@ -333,7 +333,7 @@ describe("очередь сессии: «после хода» — в запис
     const { s } = await first.open("site");
     await busy(first);
     void s.restart(ASKER).catch(() => {});
-    expect(s.rec.after).toMatchObject({ op: "restart" });
+    expect(s.rec.after?.restart).toBeDefined();
     await first.kernel.shutdown("подмена");
     endTurn(first);
     const st = keep(await stand({ holders, home: first.home }));
@@ -399,10 +399,10 @@ describe("очередь сессии: «после хода» — в запис
     await busy(st);
     void s.restart(ASKER).catch(() => {});
     await st.request("session.remove", { to: CS, after_turn: true }, PULT);
-    expect(s.rec.after).toMatchObject({ op: "remove", by: PULT });
-    // младшая старшую не вытесняет
+    expect(s.rec.after?.remove).toMatchObject({ by: PULT });
+    // перезапуск просьбы убрать не стирает
     void s.restart(ASKER).catch(() => {});
-    expect(s.rec.after).toMatchObject({ op: "remove" });
+    expect(s.rec.after?.remove).toBeDefined();
     endTurn(st);
     await until(() => !st.kernel.sessions.has(CS), "сессия убрана");
     expect(st.holders.spawns).toHaveLength(1);
@@ -468,7 +468,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => !!s.rec.turn, "новый ход идёт");
     st.clock.advance(30_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart"]).toEqual([1, true, "restart"]);
     endTurn(st);
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца нового хода");
   });
@@ -483,13 +483,13 @@ describe("очередь сессии: отпечаток запуска", () =>
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart"]).toEqual([1, true, "restart"]);
     // агент кончил: процесс отдаёт его итог модели новым ходом — перезапуск ждёт и его
     proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
     await busy(st);
     st.clock.advance(30_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart"]).toEqual([1, true, "restart"]);
     endTurn(st);
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после ответа на итог агента");
     expect(restarts(st)).toHaveLength(1);
@@ -527,7 +527,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     // ступень после итога хода вышла, ступень ответа на итог агента ещё идёт
     st.clock.advance(10_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart"]).toEqual([1, true, "restart"]);
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     await until(() => s.state === "idle", "«свободна» названа");
     await busy(st);
@@ -550,6 +550,31 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
   });
 
+  // чьё: факт — pmx6r0757-w1109, дев-флот 23 дек.: человек нажал «сейчас», работу сняли, а новый процесс встал через 30 секунд
+  // об агенте — проба на настоящем Claude Code 2.1.353 в коробке: о снятом он говорит модели новым ходом, о снятой команде молчит
+  it("последней сняли команду: ждать нечего — перезапуск сразу; сняли агента или рядом кончила другая — сначала ответ модели", async () => {
+    for (const other of [null, "команда рядом", "агент"]) {
+      const st = keep(await stand());
+      const { s, proc } = await st.open("site");
+      await busy(st);
+      const ids = other === "команда рядом" ? ["b0", "b1"] : ["b1"], end = (id: string, status: string) => proc.send({ type: "system", subtype: "task_notification", task_id: id, status, summary: "" });
+      for (const id of ids) proc.send({ type: "system", subtype: "task_started", task_id: id, description: "разбор", is_backgrounded: true, ...(other === "агент" ? { task_type: "local_agent" } : {}) });
+      void s.restart(ASKER).catch(() => {});
+      endTurn(st);
+      await until(() => s.state === "idle", "ход кончился");
+      if (ids.length > 1) end("b0", "completed");
+      end("b1", "stopped");
+      await until(() => !s.rec.tasks, "работ нет");
+      if (other) {
+        await proc.settle();
+        expect([st.holders.spawns.length, s.rec.after?.restart && "restart"]).toEqual([1, "restart"]);
+        await busy(st);
+        endTurn(st);
+      }
+      await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс");
+    }
+  });
+
   // чьё: замечание совета о сборке прода 100 (11 дек.) — ступень ответа на итог работы срабатывала «как есть» посреди хода, который
   // процесс начал сам и не назвал «свободна» между ходами
   it("ход с итога работы без «свободна» между ходами: перезапуск ждёт конца этого хода, посреди него новых процессов 0", async () => {
@@ -567,7 +592,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     await proc.settle();
     st.clock.advance(60_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart"]).toEqual([1, true, "restart"]);
     endTurn(st);
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс после конца хода");
     expect(restarts(st)).toHaveLength(1);
@@ -598,7 +623,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     await proc.settle();
     st.clock.advance(60_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op, s.rec.tasks]).toEqual([1, true, "restart", ["c1"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart", s.rec.tasks?.map((t) => t.id)]).toEqual([1, true, "restart", ["c1"]]);
     proc.send({ type: "system", subtype: "task_notification", task_id: "c1", status: "completed", summary: "готово" });
     await until(() => !s.rec.tasks, "конец команды принят");
     // модель на итог команды не ответила за ступень: просьба срабатывает
@@ -656,11 +681,11 @@ describe("перезапуск — просьба по имени", () => {
     proc.send(AGENT);
     expect(await ask(st, CS)).toMatchObject({ ok: true, result: {} });
     expect(await ask(st, PULT)).toMatchObject({ ok: true });
-    expect([s.rec.after, row(st).later]).toMatchObject([{ op: "restart", by: CS }, ["restart"]]);
+    expect([s.rec.after, row(st).later]).toMatchObject([{ restart: { by: CS } }, ["restart"]]);
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.tasks]).toEqual([1, true, ["b1"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.tasks?.map((t) => t.id)]).toEqual([1, true, ["b1"]]);
     proc.send(DONE);
     await busy(st);
     endTurn(st);
@@ -684,7 +709,7 @@ describe("перезапуск — просьба по имени", () => {
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle" && s.launched === "attach", "подключение");
     await st.proc(CS).settle();
-    expect([holders.spawns.length, s.rec.after?.op, s.rec.tasks, row(st).later]).toEqual([1, "restart", ["b1"], ["restart"]]);
+    expect([holders.spawns.length, s.rec.after?.restart && "restart", s.rec.tasks?.map((t) => t.id), row(st).later]).toEqual([1, "restart", ["b1"], ["restart"]]);
     st.proc(CS).send(DONE);
     // модель на итог агента не ответила за ступень: просьба срабатывает
     await until(() => !s.rec.tasks, "конец агента принят");
@@ -721,7 +746,7 @@ describe("счёт фоновых работ и подмена Host", () => {
     const st = keep(await stand({ holders, home: first.home }));
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.launched === "attach" && !s.rec.tasks, "подключение: конец агента принят");
-    expect([holders.spawns.length, s.rec.after?.op]).toEqual([1, "restart"]);
+    expect([holders.spawns.length, s.rec.after?.restart && "restart"]).toEqual([1, "restart"]);
     st.clock.advance(30_000);
     await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
     expect(restarts(st)).toHaveLength(1);
@@ -738,7 +763,7 @@ describe("счёт фоновых работ и подмена Host", () => {
     await busy(first);
     proc.send(AGENT);
     void was.restart(ASKER).catch(() => {});
-    await until(() => !!was.rec.turn && was.rec.tasks?.length === 1 && was.rec.after?.op === "restart", "ход идёт, агент работает, перезапуск ждёт");
+    await until(() => !!was.rec.turn && was.rec.tasks?.length === 1 && !!was.rec.after?.restart, "ход идёт, агент работает, перезапуск ждёт");
     await proc.settle();
     await first.kernel.shutdown("подмена");
     const st = keep(await stand({ holders, home: first.home }));
