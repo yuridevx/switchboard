@@ -1,6 +1,6 @@
 // Заказанные компьютеры на странице: список с тратой, отдельное место в форме, подъём и его неудача. Спящая машина — не потерянная.
 // чьё: договор «Контроллер машин», раздел 4, и слово code-front 22 дек. о раскладке
-import { CallError, hireGet, hireOrder, hireRelease, lost, message, prefsSet, sessionOpen } from "@sb/protocol";
+import { CallError, hireGet, hireOrder, hireRelease, lost, message, sessionOpen } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -146,12 +146,6 @@ describe("спящая машина", () => {
 });
 
 describe("новая сессия на отдельном месте", () => {
-  /** Недавнее место: своя машина с папкой, готовая к открытию. */
-  const been = async () => {
-    let saved = false;
-    void apiModule.api.call(prefsSet, { name: "places", value: [{ machine: "laptop", cwd: "~/projects/site" }] }).then(() => (saved = true));
-    await waitFor(() => expect(saved).toBe(true));
-  };
   const pick = async (driver: string) => fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${driver}`) }));
   const sent = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as Record<string, any>);
   async function open(name: string, prompt = "Разбери прайс") {
@@ -341,14 +335,14 @@ describe("новая сессия на отдельном месте", () => {
     expect(screen.queryByText(/служба не ответила/)).toBeNull();
   });
 
-  it("недавнее место снимает отдельное: выбрано одно, заказа нет", async () => {
-    await been();
+  it("своя машина снимает отдельное место: выбрано одно, заказа нет", async () => {
     at("/new?project=site");
     await pick("aws");
     fireEvent.change(screen.getByLabelText("Репозиторий", { selector: "input" }), { target: { value: "acme/site" } });
-    const recent = await screen.findByLabelText<HTMLInputElement>("laptop · ~/projects/site");
-    expect(recent.checked).toBe(false);
-    fireEvent.click(recent);
+    const own = await screen.findByRole<HTMLInputElement>("radio", { name: /^laptop/ });
+    expect(own.checked).toBe(false);
+    fireEvent.click(own);
+    fireEvent.click(await screen.findByRole("radio", { name: "~/projects/site" }));
     expect([screen.getByRole<HTMLInputElement>("radio", { name: /^aws/ }).checked, screen.queryByLabelText("Репозиторий"), screen.getByLabelText<HTMLInputElement>("Папка").value, screen.getByLabelText<HTMLTextAreaElement>("Первое сообщение").value]).toEqual([false, null, "~/projects/site", ""]);
     const spy = vi.spyOn(apiModule.api, "call"), go = await screen.findByRole<HTMLButtonElement>("button", { name: /^Открыть/ });
     await waitFor(() => expect(go.disabled).toBe(false));
@@ -374,11 +368,10 @@ describe("новая сессия на отдельном месте", () => {
   });
 
   it("место выбрано, а провайдеры не прочитаны — открыть нельзя: на своей машине эту сессию не просили", async () => {
-    await been();
     const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === hireGet ? new Promise(() => {}) : real(def, input))) as never);
     page(<Routes><Route path="/new" element={<NewForm />} /></Routes>, { pathname: "/new", state: { form: { seat: "aws", size: null, repo: "acme/site", name: "price", prompt: "Собери", tags: [], chosen: null, effort: null, mode: "all", term: null, fast: false, thinking: true, style: "", project: "site" } } } as never);
     const task = await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение");
-    await screen.findByLabelText("laptop · ~/projects/site");
+    await screen.findByRole("radio", { name: /^laptop/ });
     // модель формы пришла: кроме места, ждать нечего
     expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
     expect([screen.getByRole<HTMLButtonElement>("button", { name: /^Открыть/ }).disabled, screen.queryByLabelText("Папка")]).toEqual([true, null]);

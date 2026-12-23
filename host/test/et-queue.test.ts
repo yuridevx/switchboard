@@ -106,7 +106,7 @@ describe("очередь сессии: остановка и запуск", () =
     await helped(st, false);
     expect((await st.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
     await until(() => logged(st, "turn_stop").length === 1, "ход кончен");
-    expect(s.rec.tasks).toEqual(["a1"]);
+    expect(s.rec.tasks).toMatchObject([{ id: "a1" }]);
     expect((await st.request("session.call", { to: CS, method: "taskStop", args: ["a1"] }, PULT)).ok).toBe(true);
     expect(q.calls.at(-1)).toMatchObject({ name: "stopTask", args: ["a1"] });
   });
@@ -623,7 +623,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     await proc.settle();
     st.clock.advance(60_000);
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart", s.rec.tasks]).toEqual([1, true, "restart", ["c1"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.restart && "restart", s.rec.tasks?.map((t) => t.id)]).toEqual([1, true, "restart", ["c1"]]);
     proc.send({ type: "system", subtype: "task_notification", task_id: "c1", status: "completed", summary: "готово" });
     await until(() => !s.rec.tasks, "конец команды принят");
     // модель на итог команды не ответила за ступень: просьба срабатывает
@@ -685,7 +685,7 @@ describe("перезапуск — просьба по имени", () => {
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.tasks]).toEqual([1, true, ["b1"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.tasks?.map((t) => t.id)]).toEqual([1, true, ["b1"]]);
     proc.send(DONE);
     await busy(st);
     endTurn(st);
@@ -709,7 +709,7 @@ describe("перезапуск — просьба по имени", () => {
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle" && s.launched === "attach", "подключение");
     await st.proc(CS).settle();
-    expect([holders.spawns.length, s.rec.after?.restart && "restart", s.rec.tasks, row(st).later]).toEqual([1, "restart", ["b1"], ["restart"]]);
+    expect([holders.spawns.length, s.rec.after?.restart && "restart", s.rec.tasks?.map((t) => t.id), row(st).later]).toEqual([1, "restart", ["b1"], ["restart"]]);
     st.proc(CS).send(DONE);
     // модель на итог агента не ответила за ступень: просьба срабатывает
     await until(() => !s.rec.tasks, "конец агента принят");

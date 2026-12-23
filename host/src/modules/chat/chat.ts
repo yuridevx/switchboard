@@ -27,8 +27,6 @@ const MODELS_SHOWN = 12;
 
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
 type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
-/** Идущая работа: живые куски о ней, сложенные в один. */
-type Running = Extract<Live, { t: "task" }>;
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
@@ -78,8 +76,6 @@ export function make(): Module {
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
   const compacting = new Set<string>();
-  /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
-  const running = new Map<string, Map<string, Running>>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
@@ -331,7 +327,7 @@ export function make(): Module {
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         const seq = s.info.seq;
-        const live: Live[] = [...s.queue(), ...(running.get(to)?.values() ?? [])];
+        const live: Live[] = [...s.queue(), ...s.info.tasks];
         const base = { seq, ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
@@ -403,11 +399,6 @@ export function make(): Module {
           else compacting.delete(cs);
           s.sync();
         }
-        if (l.t === "task") {
-          const runs = running.get(cs) ?? running.set(cs, new Map()).get(cs)!;
-          if (l.end) runs.delete(l.id);
-          else runs.set(l.id, { ...runs.get(l.id), ...l });
-        }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
@@ -417,12 +408,8 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — идущих работ у него тоже нет
-        if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
-          running.delete(s.callsign);
-          // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
-          if (part(s).ended !== undefined) merge(s, { ended: undefined });
-        }
+        // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
+        if ((!isUp(state) || (state === "starting" && s.info.launch !== "attach")) && part(s).ended !== undefined) merge(s, { ended: undefined });
         if (state === "idle" && isBusy(was)) turnEnd(s);
         const { broken, launch } = s.info;
         if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
@@ -431,7 +418,6 @@ export function make(): Module {
         viewers.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
-        running.delete(cs);
         ask.forget(cs);
       },
     },

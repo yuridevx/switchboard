@@ -748,6 +748,26 @@ describe("история отказала", () => {
     expect(result.current.error).toBeNull();
   });
 
+  // источник: w1157, дев-флот 23 дек. — «Копия разговора» вставала первой и уезжала вниз на 380 точек; у копии копии — дважды
+  it("копия копии открывается сразу целиком: пока источники читаются — загрузка, верх показанной ленты больше не меняется", async () => {
+    const copy = async (session: string) => ((await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session } }))) as { callsign: string }).callsign;
+    const callsign = await copy(await copy(C)), tops = new Set<string>();
+    calls.length = 0;
+    const { result } = renderHook(() => { const t = useTalk(callsign); if (!t.loading) tops.add(t.view.rows[0]?.key ?? ""); return t; });
+    await waitFor(() => expect(result.current.more).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.view.rows.length).toBeGreaterThan(3);
+    expect([...tops]).toHaveLength(1);
+    expect(asked("session.history").filter((i) => i.talk)).toHaveLength(2);
+  });
+  it("источник не прочитался — копия видна без него, со словами отказа", async () => {
+    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session: C } }))) as { callsign: string };
+    stub = (name, input, real) => (name === "session.history" && input.talk ? Promise.reject(new Error("история молчит")) : real());
+    const { result } = renderHook(() => useTalk(callsign));
+    await waitFor(() => expect(result.current.older).toEqual({ failed: "история молчит" }));
+    expect([result.current.loading, result.current.view.rows.length]).toEqual([false, 1]);
+  });
+
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
     const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
