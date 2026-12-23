@@ -1,18 +1,22 @@
 // Разделы проекта из его мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство. Чтения на весь экран одни (useShop).
 import { bookHistory, peopleList, shopPath, sitesFresh } from "@sb/protocol";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
+import { docsPath } from "../../session/index.ts";
+import { Areas } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
 import { ProjectHead, useLastProject } from "./Head.tsx";
 import { Look } from "./Look.tsx";
+import { News } from "./News.tsx";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
+import { useMap } from "./useMap.ts";
 import { useShop } from "./useShop.ts";
 import "./shop.css";
 
@@ -35,18 +39,22 @@ function usePlace(at: string) {
 
 function Screen({ project, tab }: { project: string; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
+  // карту включает определение; у остальных первым стоят «Дела»
+  const has = def?.map !== undefined, map = useMap(project, s, def);
   const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`);
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
-    if (!s || !def || !boards) return <div className="sh-wait" />;
+    if (!s || !def || !boards || (!tab && map.wait)) return <div className="sh-wait" />;
     if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />;
     if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
     if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />
-        <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        <Road s={s} home={home} />
+        {!tab && map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}
+        {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
+        {/* над картой — только сами числа: подробности на своих разделах */}
+        <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
+        {!tab && has ? map.atlas ? <><Areas s={s} map={map.atlas} home={home} project={project} /><News map={map.atlas} project={project} /></> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;

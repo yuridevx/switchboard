@@ -121,8 +121,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
-  /** место, чьи части — области карты проекта; не названо — области — верхние места */
-  map: z.string().min(1).optional(),
+  /** место, чьи части — области карты проекта; пусто — верхние места; поля нет — карты у проекта нет */
+  map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной

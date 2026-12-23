@@ -1,3 +1,4 @@
+import { thumbOf } from "../../lib/thumb.ts";
 // «Документы» — общее для экрана и его страниц: контекст экрана, строка документа в списке, обзоры и разговор со страницей в рамке.
 import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
 import { IconPhoto } from "@tabler/icons-react";
@@ -22,8 +23,6 @@ export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
 /** Значок документа в структуре. */
 export const Glyph = () => <IconPhoto size={15} stroke={1.6} className="tglyph" />;
 
-/** Адрес миниатюры страницы: та же страница с thumb=1 — панель сайта показывает её без кнопок. */
-export const thumbOf = (url: string | undefined) => { if (!url) return undefined; const u = new URL(url); u.searchParams.set("thumb", "1"); return u.href; };
 
 /** Документ в любом списке — строкой с превью своей страницы: слева превью (грузится, когда строка на виду; новая версия записи — новое), имя и
  *  одна строка «что это», справа — что о нём важно. Так стоят документы места и найденные по тегу. */

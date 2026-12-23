@@ -306,7 +306,7 @@ describe("словарь проекта — общим запросом рабо
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Правила: Движение", "Сундуки по дороге", "Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
     // вид документа назван словом словаря мастерской
     expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
@@ -323,7 +323,7 @@ describe("словарь проекта — общим запросом рабо
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
     expect(all(".vkind").map((x) => x.textContent)).not.toContain("rules");
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();
   });

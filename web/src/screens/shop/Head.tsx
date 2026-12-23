@@ -7,7 +7,7 @@ import { Link, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../../api.ts";
 import { NONE, useCall, useMyPrefs } from "../../common.tsx";
-import { humanOf, useProjectBoards } from "../../lib/boards.ts";
+import { useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { byHand } from "../../lib/work.ts";
@@ -33,7 +33,7 @@ const pathOf = (project: string, tab: string) => (tab === DOCS ? `/docs/${projec
 const tabsOf = (map: boolean): Array<readonly [id: string, word: string]> => [...(map ? [["", "Карта"] as const] : []), [DOCS, "Документы"], [map ? "deeds" : "", "Дела"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]];
 
 const tickets = (boards: WsBoard[] = []) => boards.some((b) => b.tickets.length > 0);
-/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. С тикетами на досках — первыми, внутри обеих половин порядок тот, что
+/** Меню проектов — они же одним взглядом: идёт, стоит и за чем. С тикетами на досках — первыми, внутри обеих половин порядок тот, что
  *  человек поставил на «Работе». Доски — та же общая копия, что у её списка; читаются до нажатия, и в открытом меню строки не переставляются. */
 function Projects({ project, tab, word, children }: { project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict; children?: ReactNode }) {
   const projects = useCall(peopleList, {}).data?.projects ?? NONE, { boards, ready } = useProjectBoards(projects), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => tickets(boards.get(p.id));
@@ -49,26 +49,26 @@ function Projects({ project, tab, word, children }: { project: string; tab: stri
   );
 }
 type At = { p: Project; tab: string; boards?: WsBoard[]; /** тикетов на досках нет */ bare: boolean };
-function Pick({ p, tab, on, boards, bare, word }: At & { on?: boolean; word?: Verdict }) {
-  const go = useNavigate(), asks = humanOf(boards).length;
-  return <Menu.Item onClick={() => go(pathOf(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
+function Pick({ p, tab, on, bare, word }: At & { on?: boolean; word?: Verdict }) {
+  const go = useNavigate();
+  return <Menu.Item onClick={() => go(pathOf(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}</Menu.Item>;
 }
 /** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
 function Other({ boards = NONE, ...at }: At) {
   const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === at.p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
   const word = useMemo(() => { const s = shopOf(boards, f, Date.now()); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c])))) : undefined; }, [boards, f, own]);
-  return <Pick {...at} boards={boards} word={word} />;
+  return <Pick {...at} word={word} />;
 }
 
 export function ProjectHead({ project, tab, shop, working }: { project: string; tab: string; shop: ReturnType<typeof useShop>; /** работает ли сейчас хоть одна его сессия */ working: boolean }) {
-  const { s, applied } = shop, paused = applied?.paused, word = s && verdict(s, working, paused), pause = () => void act(workshopPause, { project, on: !paused }), nav = useRef<HTMLElement>(null);
+  const { s, def, applied } = shop, paused = applied?.paused, word = s && verdict(s, working, paused), pause = () => void act(workshopPause, { project, on: !paused }), nav = useRef<HTMLElement>(null);
   // на телефоне разделы не помещаются в строку: открытый — на виду
-  useEffect(() => { nav.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [tab]);
+  useEffect(() => { nav.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [tab, def]);
   return (
     <header className={`sh-head${paused ? " paused" : ""}`}>
       <Projects project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
       {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
-      <nav ref={nav} role="tablist" aria-label="Разделы проекта">{tabsOf(applied?.def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
+      <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
       {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")}</Link>}
       {/* без досок ролей завести задачу некуда */}

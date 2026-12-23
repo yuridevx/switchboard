@@ -14,7 +14,7 @@ export const WORKSHOP_PROJECT = "arena";
 /** Словарь документов «Арены» — часть определения мастерской: по нему кладутся её документы и строится структура на экране «Документы». */
 export const ARENA_WORDS: Dictionary = {
   kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
-  places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
+  places: [{ path: "fight", title: "Бой", about: "Как бот бьётся и чем бьёт" }, { path: "move", title: "Движение", about: "Как бот ходит по карте" }, { path: "farm", title: "Ферма", about: "Окна, сборка и числа" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
   tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],
   writers: MEMORY_WRITERS,
@@ -43,7 +43,7 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(95), by: `move-owner${M}`, text: "вопрос владельцу: добор опыта держит акт; число «в акт 2 дошли» — 35 из 50" }],
       machine: "Запрос меры: numbers/route-xp.sql\nВыборка: 50 героев, 24 ч до 13:30 UTC\nВарианты: оставить (+39 мин на попытку), снять (смертей у Геонора +9 %), цель «уровень зоны +2».",
     }),
-    t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, {
+    t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, { refs: ["bot/Falcon.Move/Doors.cs","page/work-list"],
       pieces: { done: 3, work: 2, wait: 2, ready: 1 },
       holder: `move-owner${M}`,
       gist: "За сутки бот 14 раз стоял у закрытой двери арены дольше минуты.",
@@ -58,22 +58,22 @@ export function workshopHandlers(c: MockCtx): H {
       links: ["запрос на слияние #612", "число «остановки у двери»"],
       machine: "Журнал: route_seg_w, zone G1_8, 14 строк stuck>60s\nПуть: дверь арены помечена непроходимой до события arena_open — событие приходит раньше смены клетки.\nПравка: bot/Falcon.Move/Doors.cs, сцена door-sealed-01.",
     }),
-    t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, {
+    t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, { refs: ["fight/shot-wall.sql","page/fork"],
       pieces: { work: 1, ready: 1 },
       behind: 1,
       by: `judge-crowd${M}`, holder: `coder-2${M}`, gist: "2,2 % выстрелов уходят в стену: линия огня считается без дверей арены.", ready: "выстрелов сквозь стену — около 0",
       lines: [{ at: at(70), by: `judge-crowd${M}`, text: "нашёл: ≈140 выстрелов в стену за полчаса" }, { at: at(22), by: `coder-2${M}`, text: "взял", sys: true }],
       machine: "verify/journal/fight/shot-wall.sql — 2,18 %",
     }),
-    t(58, "problems", "Пёс Ферм не падает: бой дольше четырёх минут", "free", 12, 12, {
+    t(58, "problems", "Пёс Ферм не падает: бой дольше четырёх минут", "free", 12, 12, { refs: ["page/rewind"],
       by: `judge-boss${M}`, urgent: true, gist: "Четыре боя из семи с псом Ферм идут дольше четырёх минут; героиня умирает в двух.", ready: "побед над псом — 90 % на 10 боях",
       lines: [{ at: at(12), by: `judge-boss${M}`, text: "нашёл: 7 боёв, 2 смерти, урон 26–55 в секунду" }], machine: "boss_fight: Vargir, 7 строк",
     }),
-    t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
+    t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, { refs: ["bot/Falcon.Move/Chest.cs"],
       by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
       lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "example/arena#618"],
     }),
-    t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
+    t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, { refs: ["bot/Falcon.Fight/Target.cs"],
       pieces: { done: 5, work: 1 },
       by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
       gist: "Смертей в час в худшей зоне — 8,6 при пороге 7,7 (Деревня Огама).", ready: "смертей в час ≤ 7,7",
@@ -91,14 +91,14 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(74), by: "книга метрик", text: "число ушло от цели: 97 % → 81 %", sys: true }, { at: at(44), by: "книга метрик", text: "81 % → 68 %", sys: true }],
     }),
     // цепочка: двое ждут по очереди, а корень лежит свободным и стоит дольше предела
-    t(62, "problems", "Таблицы опасностей собраны на прошлой версии игры", "free", 1090, 1060, {
+    t(62, "problems", "Таблицы опасностей собраны на прошлой версии игры", "free", 1090, 1060, { refs: ["bot/Falcon.Fight/Hazards.cs"],
       by: `move-owner${M}`, gist: "Таблицы собраны на прошлой версии: части атак боссов в них нет.", ready: "таблицы собраны на версии игры", stands: at(1060), behind: 2,
       lines: [{ at: at(1090), by: `move-owner${M}`, text: "нашёл: 24 умения Зверя без программы" }],
     }),
-    t(63, "problems", "Карточки боссов: перевод на новые таблицы", "taken", 1080, 1000, { by: `move-owner${M}`, holder: `fight-owner${M}`, links: [`${WORKSHOP_PROJECT}-w62`], root: `${WORKSHOP_PROJECT}-w62`, behind: 1 }),
+    t(63, "problems", "Карточки боссов: перевод на новые таблицы", "taken", 1080, 1000, { refs: ["page/rewind"], by: `move-owner${M}`, holder: `fight-owner${M}`, links: [`${WORKSHOP_PROJECT}-w62`], root: `${WORKSHOP_PROJECT}-w62`, behind: 1 }),
     t(64, "problems", "Прогон десяти боссов на новых карточках", "taken", 1070, 980, { by: `move-owner${M}`, holder: `boss-run${M}`, links: [`${WORKSHOP_PROJECT}-w63`], root: `${WORKSHOP_PROJECT}-w62`, pieces: { done: 1, wait: 2, ready: 1 } }),
     // поручения: у держателя, на приёмке у поручившей, на доске человека. Поля поручения стоят только здесь
-    t(65, "problems", "Проверь правку двери: бот не стоит после смерти героя", "taken", 64, 9, {
+    t(65, "problems", "Проверь правку двери: бот не стоит после смерти героя", "taken", 64, 9, { refs: ["Doors.cs"],
       by: `move-owner${M}`, asker: `move-owner${M}`, holder: `coder-2${M}`, passes: 3,
       gist: "Правка двери готова второй раз: первая не держала Валы поместья.", ready: "на 10 смертях у двери ни одной остановки дольше минуты",
       lines: [
@@ -116,7 +116,7 @@ export function workshopHandlers(c: MockCtx): H {
       by: `move-owner${M}`, asker: `move-owner${M}`, holder: `coder${M}`, passes: 1, gist: "Три варианта с числами: оставить, снять, цель +2 уровня.", ready: "по каждому варианту — время акта и смерти",
       lines: [{ at: at(30), by: `move-owner${M}`, text: "поручил coder", sys: true }],
     }),
-    t(49, "problems", "Кувырок в стену у Лахланна", "closed", 410, 160, {
+    t(49, "problems", "Кувырок в стену у Лахланна", "closed", 410, 160, { refs: ["page/fork"],
       by: `judge-boss${M}`, outcome: "done", fact: "число: попаданий при кувырке 38 → 9 из 44", gist: "Кувырок «вдоль навстречу» ведёт в стену арены.", ready: "попаданий при кувырке — вдвое меньше",
       lines: [
         { at: at(410), by: `judge-boss${M}`, text: "нашёл: 38 из 44 попаданий — при кувырке" },
@@ -127,7 +127,7 @@ export function workshopHandlers(c: MockCtx): H {
     }),
     t(50, "problems", "Мельник: урона нет", "closed", 330, 300, { outcome: "dup", lines: [{ at: at(300), by: `fight-owner${M}`, text: `слил с ${WORKSHOP_PROJECT}-w44: та же причина`, sys: true }] }),
     t(51, "problems", "Тревога: сборка не дошла до окна 3", "closed", 290, 280, { by: `build${M}`, outcome: "false", lines: [{ at: at(280), by: `build${M}`, text: "ложная тревога: окно взяло сборку следующим тактом" }] }),
-    t(48, "problems", "Клетка двери меняется вместе с событием арены", "closed", 700, 420, { by: `move-owner${M}`, outcome: "done", fact: "запрос на слияние слит", lines: [{ at: at(420), by: "система", text: "запрос на слияние #601 слит", sys: true }] }),
+    t(48, "problems", "Клетка двери меняется вместе с событием арены", "closed", 700, 420, { refs: ["bot/Falcon.Move/Doors.cs"], by: `move-owner${M}`, outcome: "done", fact: "запрос на слияние слит", lines: [{ at: at(420), by: "система", text: "запрос на слияние #601 слит", sys: true }] }),
     t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
   ];
   const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, at: M, cwd: "~/poe2", key: "claude", model: "claude-opus-5-5", ...more });
@@ -142,10 +142,11 @@ export function workshopHandlers(c: MockCtx): H {
     },
     boards: {
       problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" },
-      perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
+      perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner", place: "farm" },
       human: { title: "Вопросы владельцу", about: "Вопросы и решения человеку", owner: HUMAN },
     },
     persist: "persist.md",
+    map: "",
     numbers: {
       "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },

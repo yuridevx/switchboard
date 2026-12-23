@@ -26,6 +26,11 @@ const chain = (nodes: Array<[label: string, tip: string]>) => {
   return `<svg viewBox="0 0 ${W} ${8 + nodes.length * (BH + GAP) - GAP + 8}" role="img"><defs><marker id="mem-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${body}</svg>`;
 };
 
+/** «Направление» «Арены». */
+const ARENA_DIRECTION = {
+  vision: "Герой проходит игру сам, а человек только смотрит, где стало лучше.",
+  to: [{ place: "fight", text: "бой без смертей на любой карте" }, { place: "move", text: "ни одной остановки дольше минуты" }],
+};
 export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи больших проектов */ shelf: (project: string) => Shelf | null }): { handlers: H; text: (url: string) => string; setDown: (v: boolean) => void } {
   // машина проекта не на связи: реестр памяти отказывает — рычаг снимков и тестов (адрес страницы: ?nomemory)
   let down = !!o.down;
@@ -134,7 +139,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          docs: [...g.records.map(docOf), ...more.docs],
+          ...(f.project === "arena" ? { direction: ARENA_DIRECTION } : {}), docs: [...g.records.map(docOf), ...more.docs],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },
