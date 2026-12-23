@@ -15,7 +15,7 @@ import { Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -319,11 +319,11 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
   });
 
-  /** Открытый экран «Документы»: n чтений ветки разом; done — сколько из них отвечено. */
+  /** Открытый экран «Документы»: n разных чтений ветки разом; done — сколько из них отвечено. */
   const screen = (n: number) => {
     const got = { done: 0, all: Promise.resolve() };
-    got.all = Promise.all(Array.from({ length: n }, async () => {
-      expect(await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true });
+    got.all = Promise.all(Array.from({ length: n }, async (_, k) => {
+      expect(await st!.request("memory.log", { to: "@laptop", project: "site", place: `p${k}` }, ".memory")).toMatchObject({ ok: true });
       got.done++;
     })).then(() => {});
     return got;
@@ -342,6 +342,22 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(reads.done - from).toBeLessThanOrEqual(3);
     await reads.all;
     expect(reads.done).toBe(24);
+  });
+
+  // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
+  it("одинаковые чтения сходятся: идущее и одно ждущее на всех; спросивший после коммита получает его", async () => {
+    await fleet();
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    vi.mocked(git.history).mockClear();
+    const book = () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    const first = book();
+    await until(() => vi.mocked(git.history).mock.calls.length === 1, "первое чтение идёт");
+    const early = Array.from({ length: 10 }, book);
+    push({ "site/memory/late.md": record("late", ["ui"], "Пришла посреди чтений.") });
+    const late = Array.from({ length: 10 }, book);
+    await first;
+    for (const r of await Promise.all([...early, ...late])) expect(r).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "late" })]) } });
+    expect(git.history).toHaveBeenCalledTimes(2);
   });
 
   // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись
