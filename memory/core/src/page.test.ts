@@ -1,7 +1,10 @@
 // Эталоны страницы записи: файл .md → HTML для человека. Источник свойств — закреплённые слова дизайна «Память проекта — папка в git»:
 // «Служба читает файл из git и рисует страницу: заголовок, рисунок, короткие строки, пояснение над узлом по нажатию, выноски закреплённого».
 import { describe, expect, it } from "vitest";
-import { page } from "./index.ts";
+import { page as drawn } from "./index.ts";
+
+/** Адрес стиля называет тот, кто страницу отдаёт. */
+const page = (text: string, name: string) => drawn(text, name, "/style.css");
 
 const HEAD = "---\nname: Очередь выкладки\ndescription: Как сборка проходит очередь\ntype: design\ntags: [код]\n---\n";
 const FIGURE = `<svg viewBox="0 0 360 120" role="img">
@@ -23,32 +26,20 @@ describe("страница записи", () => {
     const lead = '<div class="lead">\n<h1>Очередь</h1>\n<p>Вводный абзац.</p>\n</div>';
     expect(p.html).toContain(`</header>\n${lead}\n<section data-block data-part="path"`);
     expect(work).not.toContain("Вводный абзац");
-    // в карточке одной секции и в миниатюре начала не видно
-    expect(p.html).toContain(".sb-thumb .lead, .sb-only .lead { display: none; }");
+    // своего стиля у страницы нет: вид — у того, кто её отдаёт
+    expect(p.html).toContain('<link rel="stylesheet" href="/style.css">');
+    expect(p.html).not.toContain("<style");
     expect(work).toContain('<h2 id="notes">Заметки</h2>\n<p>Черновик.</p>');
     expect(p.html).not.toMatch(/🟡|held=code|\{#/);
     // часть для панели: текст без разметки рисунка — пояснение узла строкой, подпись строкой
     expect(p.parts).toEqual([{ id: "path", title: "Путь сборки", state: "ask", text: "· Сборку ставит кодер; знак > подпись не ломает.\nпостановка\n\nСборка идёт **по одной**." }]);
   });
 
-  // чьё: решение сессии дизайна 11 дек. — рисунки документов несут смысл цветом («должно», «сейчас», акцент); цвет числом в тёмной теме теряется
-  it("страница даёт рисунку три цвета со смыслом — хорошо, плохо, акцент — для светлой и тёмной темы; рисунок, назвавший цвет по имени, стоит на странице как в файле", () => {
-    const style = page(`${HEAD}Текст.\n`, "d").html;
-    const [light, dark] = [/:root \{([^}]*)\}/.exec(style)![1]!, /prefers-color-scheme: dark\) \{ :root \{([^}]*)\}/.exec(style)![1]!];
-    for (const name of ["--go", "--bad", "--blue"]) {
-      const of = (css: string) => new RegExp(`${name}: (#[0-9a-f]{6});`).exec(css)?.[1];
-      expect(of(light), name).toBeTruthy();
-      expect(of(dark), name).toBeTruthy();
-      expect(of(dark), name).not.toBe(of(light));
-    }
-    const figure = '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="none" stroke="var(--go)"/><text fill="var(--bad)">сейчас</text></svg>';
-    expect(page(`${HEAD}## 🟡 Часть {#part}\n\n${figure}\n`, "d").html).toContain(figure);
-  });
-
   it("эталон 2 · запись без рисунка и без секций со знаком: рабочий текст и есть страница — развёрнут, частей нет", () => {
     const p = page("---\nname: Порт стенда\ndescription: Порт <первого> стенда\ntype: fact\ntags: []\n---\nСтенд слушает порт `8799`.\n\n## Откуда\n\n- из журнала\n", "stand");
     expect(p.parts).toEqual([]);
     expect(p.html).not.toContain("<details");
+    expect(p.html).toContain("<section>\n<p>Стенд слушает");
     expect(p.html).not.toContain("data-part");
     expect(p.html).toContain("<p>Порт &lt;первого&gt; стенда</p>");
     expect(p.html).toContain("<p>Стенд слушает порт <code>8799</code>.</p>");
