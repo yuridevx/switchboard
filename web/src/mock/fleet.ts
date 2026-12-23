@@ -276,7 +276,7 @@ export function createMock(o: MockOptions = {}) {
   // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const REJECTED = "вызов модели отклонён (400): xai rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
   emit("cipher@server", [
-    trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
+    trouble("error", "sdk.init", "серверы инструментов не поднялись: fleet", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
     // модели Meta из флота ушли, а прошлые разговоры с ними читаются и называют модель
     reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),

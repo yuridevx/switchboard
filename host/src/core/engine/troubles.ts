@@ -43,10 +43,11 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
     if (i.status !== "rejected") return [];
     return [{ level: "error", msg: "sdk.rate_limit", word: "rate_limit", why: `лимит аккаунта${i.rateLimitType ? ` (${LIMIT_WORD[i.rateLimitType] ?? i.rateLimitType})` : ""}: отказ${i.resetsAt ? ` до ${utcWord(i.resetsAt * 1000)}` : ""}` }];
   },
-  /** init процесса: серверы инструментов, которые не поднялись. */
+  /** init процесса: серверы инструментов, которые не поднялись. Без сервера флота сессия глуха — беда; чужие заводит и гасит их хозяин. */
   "system:init"(m) {
-    const mcp = ((m.mcp_servers ?? []) as Msg[]).filter((x) => x.status === "failed").map((x) => x.name as string);
-    return mcp.length ? [{ level: "error", msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : [];
+    const down = ((m.mcp_servers ?? []) as Msg[]).filter((x) => x.status === "failed").map((x) => x.name as string);
+    const line = (level: Line["level"], mcp: string[]): Line[] => (mcp.length ? [{ level, msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : []);
+    return [...line("error", down.filter((x) => x === "fleet")), ...line("info", down.filter((x) => x !== "fleet"))];
   },
   "system:session_writes_lost": (m) => [{ level: "error", msg: "sdk.writes_lost", word: m.error_code, why: `записи потеряны — ${DISK[m.error_code] ?? m.error_code}: не сохранено ${((m.lost ?? []) as string[]).map((x) => LOST[x] ?? x).join(", ")}` }],
   "system:permission_denied": (m) => [{ level: "warn", msg: "sdk.permission_denied", word: "permission_denied", why: `отклонено правилами: ${m.tool_name} — ${first(m.decision_reason ?? m.message)}` }],
@@ -73,6 +74,8 @@ const CALM = new Set([
   "system:session_title_changed",
   // команда в shell изменила репозиторий (commit, push, merge, rebase): знак «перечитай» без данных; сам вызов уже в ленте
   "system:vcs_state_changed",
+  // SDK 0.3.348 и новее: отправка в git опубликована; проверка разрешения началась или кончилась — её отказ приходит своим сообщением
+  "system:code_change_published", "system:permission_check_status",
 ]);
 
 /** У вида сообщения есть место: таблица бед или «не беда». */
