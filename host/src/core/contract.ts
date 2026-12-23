@@ -239,9 +239,6 @@ export type Left = { id: string; serial: string; root: string; files: MemoryFile
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
-/** Места отправки журнала: файл → сколько его байт пройдено. skipped — файлы, где пройденное в историю флота ушло не всё: строка длиннее пачки. */
-export type Shipped = { sent: Record<string, number>; skipped?: string[] };
-
 /** Host глазами модуля. */
 export interface HostApi {
   readonly machine: string;
@@ -289,7 +286,9 @@ export interface HostApi {
     /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
     left<T>(serial: string): Store<T>;
     /** пачки журнала ушли: память убранных сессий — с диска. Чьей последней записи история ещё не видела, судят по местам отправки */
-    clean(shipped: Shipped): void };
+    clean(): void };
+  /** записи разговоров машины: каких история флота ещё не приняла; по какую приняла (lost — кроме них: длиннее пачки, не примет никогда); уборка принятых раньше дня */
+  readonly talk: { unsent(): Iterable<{ n: number; day: string; value: string }>; sent(n: number, lost: number[]): void; drop(day: string): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

@@ -43,12 +43,9 @@ export type Usage = z.infer<typeof Usage>;
 export const contextOf = (u: Usage): number => u.size ?? u.in + (u.cached ?? 0) + (u.written ?? 0);
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
- *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер
- *  куска, i — номер записи внутри куска); ставит ядро Host, живёт только в файле разговора машины — в историю флота не едет. По нему ядро
- *  не пишет запись второй раз, когда кусок пришёл повторно. */
+ *  under — номер вызова субагента, под которым запись идёт. */
 const Base = {
   talk: z.string(), seq: z.number().int().positive(), at: z.number(), session: z.string(), under: z.string().optional(),
-  src: z.object({ start: z.number().int(), seq: z.number().int(), i: z.number().int() }).optional(),
 };
 
 /** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. Записью входящее становится,
@@ -141,17 +138,17 @@ export function wordOf(r: TalkRecord): { who: string; words: string; id?: string
   return words.length ? { who: r.by, words: words.join("\n"), id: r.id } : null;
 }
 
-/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
+/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
-export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness", "src"] as const;
+export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness"] as const;
 /** Запись для модели: запись разговора без служебных полей. Запись узнаётся по виду (kind, seq, talk); что не запись — возвращается как есть. */
 export function forModel(v: Record<string, unknown>): Record<string, unknown> {
   if (typeof v.kind !== "string" || typeof v.seq !== "number" || typeof v.talk !== "string") return v;
   return Object.fromEntries(Object.entries(v).filter(([k]) => !(RECORD_SERVICE as readonly string[]).includes(k)));
 }
 
-/** Запись, как её отдаёт движок: без разговора, места, времени, позывного и источника — их ставит ядро Host. */
-type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session" | "src"> : never;
+/** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
+type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
 /** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер;
  *  запись, которую движок держит до конца ответа, несёт уже их. */
 export type EnginePic = { name: string; data: string };

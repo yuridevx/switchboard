@@ -4,9 +4,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { type FileHandle, open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
-import type { Ctx, HostApi, Module, Shipped } from "../../core/contract.ts";
+import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
 import { storePut } from "../files/contract.ts";
 
@@ -36,8 +36,7 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
   for (const day of days) {
     if (found.length > limit || day < firstDay) break;
     const lines: LogLine[] = [];
-    // файл разговора — записи истории разговоров, не строки журнала
-    for (const n of names.filter((x) => dayOf(x) === day && !TALK_FILE.test(x) && (!q.part || x.startsWith(`${q.part}-`)))) {
+    for (const n of names.filter((x) => dayOf(x) === day && (!q.part || x.startsWith(`${q.part}-`)))) {
       for (const text of (await readFile(join(dir, n), { encoding: "utf8", signal })).split("\n")) {
         if (!text) continue;
         try {
@@ -64,8 +63,8 @@ export const SHIP_MS = 5_000;
 export const SHIP_RETRY_MS = 60_000;
 /** Срок одной пачки: служба пишет её в ClickHouse внутри запроса. */
 const SHIP_CALL_MS = 60_000;
-/** Сколько суток после своего дня файл разговора лежит на машине, хотя ушёл в историю целиком: база истории поднимается из ночной копии, а записи
- *  новее копии досылаются из этих файлов. */
+/** Сколько суток после своего дня запись разговора лежит на машине, хотя история её приняла: база истории поднимается из ночной копии, а записи
+ *  новее копии досылаются отсюда. */
 const TALK_KEEP_DAYS = 3;
 /** Пачка строк, байты файла: в кадр она идёт строками JSON (экранирование удлиняет), служба держит её в памяти Worker'а несколько раз. */
 const BATCH = MAX_FRAME / 8;
@@ -83,11 +82,9 @@ class Declined {
 const asked = <T>(call: Promise<T>): Promise<T> => call.catch((e: unknown) => { throw new Declined(e); });
 
 /** Следующая пачка: по куску от каждого файла, дописанного после своего места, — целые строки, вместе не больше предела; more — остаток не влез или
- *  за длинной строкой есть ещё. Файлы разговоров — раньше файлов журнала: запись конца хода ждут читатель истории и перевод на другой харнес.
- *  Строка длиннее пачки — кусок без строк с местом за концом этой строки. unread — файл не прочитан: он держит только себя. */
-async function nextBatch(dir: string, sent: Record<string, number>, limit: number): Promise<{ parts: Part[]; more: boolean; unread?: string }> {
-  const talkFirst = (n: string) => (TALK_FILE.test(n) ? 0 : 1);
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n)).sort((a, b) => talkFirst(a) - talkFirst(b) || (a < b ? -1 : 1));
+ *  за длинной строкой есть ещё; taken — в пачке уже есть записи разговоров. Строка длиннее пачки — кусок без строк с местом за концом этой строки. unread — файл не прочитан: он держит только себя. */
+async function nextBatch(dir: string, sent: Record<string, number>, limit: number, taken: boolean): Promise<{ parts: Part[]; more: boolean; unread?: string }> {
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n)).sort();
   const parts: Part[] = [];
   let left = limit, more = false, unread: string | undefined;
   for (const file of names) {
@@ -108,7 +105,7 @@ async function nextBatch(dir: string, sent: Record<string, number>, limit: numbe
         if (pos + bytesRead >= size) continue;
         more = true;
         // не влезло: остаток — следующей пачкой
-        if (parts.length) break;
+        if (parts.length || taken) break;
         // строка длиннее пачки: место встаёт за её конец, а не в её середину. Конца ещё нет — строка дописывается, файл ждёт
         const next = await lineEnd(fd, pos + bytesRead, limit);
         if (next) {
@@ -168,16 +165,19 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let unread = false;
   /** отправка идёт: такт не ждёт; again — за это время кончился ход: после прохода нужен ещё один */
   let shipping = false, again = false;
-  /** Файл разговора старше TALK_KEEP_DAYS, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
-   *  их читает журнал машины. Файл с пропущенной строкой остаётся тоже: эта запись есть только в нём. */
-  const sweep = async ({ sent, skipped = [] }: Shipped) => {
-    const oldest = new Date(host.clock.now() - TALK_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
-    for (const [file, pos] of Object.entries(sent)) {
-      const day = TALK_FILE.exec(file)?.[1];
-      if (!day || day >= oldest || skipped.includes(file)) continue;
-      const path = join(host.journalDir, file);
-      if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
+  /** Записи разговоров, которых истории ещё нет, — раньше строк журнала: запись конца хода ждут читатель истории и перевод на другой харнес.
+   *  Вместе не больше пачки; запись длиннее неё остаётся на машине. */
+  const waiting = () => {
+    const days = new Map<string, string[]>(), lost: number[] = [];
+    let size = 0, more = false, last = 0;
+    for (const { n, day, value } of host.talk.unsent()) {
+      const bytes = Buffer.byteLength(value) + 1;
+      if (bytes <= batch && (more = size + bytes > batch)) break;
+      last = n;
+      if (bytes > batch) lost.push(n);
+      else (size += bytes), (days.get(day) ?? days.set(day, []).get(day)!).push(value);
     }
+    return { days, last, lost, size, more };
   };
   /** Вложения записей пачки — в хранилище файлов флота раньше самих записей: читатель истории находит файл по хэшу из записи.
    *  Файл вложения лежит рядом с файлами разговора, пока не ушёл; хранилище просит только то содержимое, которого у него ещё нет. */
@@ -201,47 +201,40 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     }
     for (const hash of waiting) await unlink(join(dir, hash));
   };
-  /** Запись разговора для истории флота: без src — источник записи у держателя нужен только ядру Host и живёт в файле разговора машины. */
-  const abroad = (line: string): string => {
-    if (!line.includes('"src"')) return line;
-    const { src: _, ...r } = JSON.parse(line) as TalkRecord;
-    return JSON.stringify(r);
-  };
   /** Отправка журнала: пачка на все файлы разом, в полёте одна, места файлов сдвигаются только после ответа службы. Отказ — строки ждут в файлах, та же
    *  пачка уйдёт снова через минуту. Дописанное, пока шёл запрос, ждёт такта: иначе занятая машина слала бы без остановки, по строке в запросе. */
   const ship = async () => {
-    const places = host.store<Shipped>();
+    const places = host.store<{ sent: Record<string, number> }>();
     shipping = true;
     again = false;
     unread = false;
     try {
       for (;;) {
-        const { sent, skipped = [] } = places.get() ?? { sent: {} };
-        const b = await nextBatch(host.journalDir, sent, batch);
+        const { sent } = places.get() ?? { sent: {} }, talks = waiting();
+        const b = talks.more ? { parts: [], more: true } : await nextBatch(host.journalDir, sent, batch - talks.size, talks.size > 0);
         if (stopped) break;
-        if (b.parts.length) {
+        if (talks.last || b.parts.length) {
           const full = b.parts.filter((p) => p.lines.length), long = b.parts.filter((p) => !p.lines.length);
-          for (const p of full) if (TALK_FILE.test(p.file)) await attach(p.lines).catch((e: unknown) => { throw e instanceof Declined ? e : new Error(`${p.file}: ${(e as Error).message}`); });
-          const files = full.map(({ file, pos, lines }) => ({ file, pos, lines: TALK_FILE.test(file) ? lines.map(abroad) : lines }));
+          // у строк файлов вложения бывают тоже: хвост разговоров прежней сборки, talk-*.jsonl, уходит журналом
+          for (const lines of [...talks.days.values(), ...full.map((p) => p.lines)]) await attach(lines);
+          const files = [...[...talks.days].map(([day, lines]) => ({ file: `talk-${day}.jsonl`, pos: 0, lines })), ...full.map(({ file, pos, lines }) => ({ file, pos, lines }))];
           if (files.length) await asked(within(host.call(logWrite, { files }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
           for (const p of long) host.log.error("log_ship", { word: "line_too_long", why: `${p.file}: строка с места ${p.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });
           // остановка оборвала запрос: места прежние, новая машина пришлёт пачку снова
           if (stopped) break;
+          if (talks.lost.length) host.log.error("log_ship", { word: "line_too_long", why: `записи разговоров длиннее пачки ${batch} байт: ${talks.lost.length} — в историю флота не ушли, остались на машине` });
+          if (talks.last) host.talk.sent(talks.last, talks.lost);
           // мест удалённых файлов журнала в записи нет
           const live = new Set(await readdir(host.journalDir).catch(() => [] as string[]));
-          places.set({
-            sent: { ...Object.fromEntries(Object.entries(sent).filter(([f]) => live.has(f))), ...Object.fromEntries(b.parts.map((p) => [p.file, p.next])) },
-            skipped: [...new Set([...skipped, ...long.map((p) => p.file)])].filter((f) => live.has(f)),
-          });
+          places.set({ sent: { ...Object.fromEntries(Object.entries(sent).filter(([f]) => live.has(f))), ...Object.fromEntries(b.parts.map((p) => [p.file, p.next])) } });
           if (behind) host.log.info("log_ship", { why: "история флота снова принимает журнал: отправка продолжилась с места остановки" });
           behind = false;
         }
         if (b.more) continue;
         if (b.unread) throw new Error(b.unread);
         // отправлено всё — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
-        const done = places.get() ?? { sent };
-        await sweep(done);
-        host.memory.clean(done);
+        host.talk.drop(new Date(host.clock.now() - TALK_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10));
+        host.memory.clean();
         if (!again) break;
         again = false;
       }
