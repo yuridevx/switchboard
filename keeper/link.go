@@ -298,7 +298,7 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	defer cancel()
 	var r reply
 	trace := "t" + newID()
-	err := k.post(pctx, map[string]any{"type": "builds.plan", "id": "r" + newID(), "trace": trace, "os": planOS(), "arch": runtime.GOARCH, "parts": true}, &r)
+	err := k.post(pctx, map[string]any{"type": "builds.plan", "trace": trace, "os": planOS(), "arch": runtime.GOARCH, "parts": true}, &r)
 	var p *plan
 	switch {
 	case ctx.Err() != nil:
@@ -326,24 +326,29 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	return nil, trace
 }
 
-// ledger — запись журнала флота своей горутиной: актор её не ждёт; не дошла — строкой в журнале машины. Остановка ждёт её до предела
-// запроса: последняя запись перед выходом (подмена себя) доходит.
+// ledger — запись журнала флота: актор её не ждёт; не дошла — строкой в журнале машины.
 func (k *Keeper) ledger(what, text string, data map[string]any) {
 	if k.c.Base == "" || k.key == "" || k.isBarred() {
 		k.note("ledger", "what", what, "why", "нет связи с флотом: "+text)
 		return
 	}
+	k.tell(map[string]any{"type": "ledger.add", "what": what, "machine": k.machine, "text": text, "data": data}, func(why string) {
+		k.note("ledger", "what", what, "why", why+": "+text)
+	})
+}
+
+// tell — запрос флоту своей горутиной: его никто не ждёт; не дошёл или отказан — причина уходит в lost. Остановка ждёт его до предела запроса.
+func (k *Keeper) tell(f map[string]any, lost func(why string)) {
 	k.links.Add(1)
 	go func() {
 		defer k.links.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), callWait)
 		defer cancel()
 		var r reply
-		f := map[string]any{"type": "ledger.add", "id": "r" + newID(), "trace": "t" + newID(), "what": what, "machine": k.machine, "text": text, "data": data}
 		if err := k.post(ctx, f, &r); err != nil {
-			k.note("ledger", "what", what, "why", "offline: "+text+": "+err.Error())
+			lost("offline: " + err.Error())
 		} else if !r.OK {
-			k.note("ledger", "what", what, "why", r.Error+": "+text)
+			lost(strings.TrimSpace(r.Error + " " + r.Why))
 		}
 	}()
 }
@@ -363,6 +368,10 @@ func (k *Keeper) post(ctx context.Context, f map[string]any, out *reply) error {
 
 // postCall — кадр на <адрес>/call; key пуст — без пропуска (приём приглашения). Ответ входа — кадр reply и при коде ошибки.
 func postCall(ctx context.Context, base, key string, f map[string]any, out *reply) error {
+	f["id"] = "r" + newID()
+	if f["trace"] == nil {
+		f["trace"] = "t" + newID()
+	}
 	b, _ := json.Marshal(f)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+"/call", bytes.NewReader(b))
 	if err != nil {

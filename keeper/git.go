@@ -53,7 +53,7 @@ func gitToken(home string, ask map[string]string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
 	defer cancel()
 	var r reply
-	if err := postCall(ctx, c.Base, key, map[string]any{"type": "github.token", "id": "r" + newID(), "trace": "t" + newID(), "repo": repo}, &r); err != nil {
+	if err := postCall(ctx, c.Base, key, map[string]any{"type": "github.token", "repo": repo}, &r); err != nil {
 		return "", fmt.Errorf("токен к %s: флот не ответил: %w", repo, err)
 	}
 	if !r.OK {

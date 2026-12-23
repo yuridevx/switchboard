@@ -58,8 +58,7 @@ export const KeeperState = z.object({
   build: z.int(),
   host: z.object({ build: z.int(), state: z.enum(["running", "stopped", "failed", "updating"]), why: z.string().optional(), since: z.int().optional(), pid: z.int().optional() }),
   os: z.string(),
-  /** сборка последнего исполненного плана и pid самого Keeper */
-  plan: z.int().optional(),
+  /** pid самого Keeper */
   pid: z.int().optional(),
   parts: z.array(MachinePartStatus).optional(),
   /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
@@ -95,7 +94,7 @@ export const ShellRunIn = z.object({
 });
 /** Запуск по номеру: дождаться (wait — секунды) или снять. */
 export const ShellRunRef = z.object({ run: z.string(), wait: z.number().optional() });
-export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), node: z.string().optional(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
+export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
 
 /* ===== Запись о процессе =====
    Запись procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС. Имена файлов — PROC_FILES.
