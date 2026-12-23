@@ -13,6 +13,7 @@ const placeKey = (callsign: string, column: boolean): string => (column ? `colum
 /** Вид и место ленты разговора. box — её окно, rows — столбец строк; leave — запомнить место перед уходом: по нажатой ссылке или по верху окна.
  *  ask — вопрос, которого ждёт сессия. */
 export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: string) {
+  const { view, loading, asides, older, more, loadMore } = talk;
   const box = useRef<HTMLDivElement>(null);
   // у низа ли лента: stick — для расчётов между отрисовками, stuck — его же для кнопки «К последнему»
   const stick = useRef(true), [stuck, setStuck] = useState(true), pin = (on: boolean) => setStuck((stick.current = on));
@@ -36,7 +37,7 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
-  const wants = talk.more && talk.older === "idle" && !talk.loading;
+  const wants = more && older === "idle" && !loading;
   /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
   const put = useRef(-1);
   const settle = useRef((_scrolled?: boolean) => {});
@@ -50,10 +51,10 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
     else if (anchor.current) hold(el, anchor.current);
     anchor.current = mark(el, rows.current!);
-    if (wants && wantsOlder(el, stick.current)) talk.loadMore();
+    if (wants && wantsOlder(el, stick.current)) loadMore();
   };
   // talk.view меняется и со страницей прошлого копии: её записи стоят выше своего разговора
-  useLayoutEffect(() => settle.current(), [talk.view, talk.loading, talk.asides, talk.older, focus]);
+  useLayoutEffect(() => settle.current(), [view, loading, asides, older, focus]);
   useEffect(() => {
     const seen = new ResizeObserver(() => settle.current());
     seen.observe(rows.current!);
@@ -71,17 +72,17 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     pin(atEnd(el));
   };
   useEffect(() => {
-    const card = talk.loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
+    const card = loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
     if (card) stand(card, 12);
-  }, [ask, talk.loading]);
+  }, [ask, loading]);
   // место старше прочитанного — лента дочитывает до него страницами, как прокрутка. Дальше, чем человек уже дочитывал сам, она не идёт
   useEffect(() => {
     const left = back.current;
-    if (!left?.row || talk.loading || talk.older === "loading") return;
+    if (!left?.row || loading || older === "loading") return;
     const row = rowAt(rows.current!, left.row);
     if (row) stand(row, left.off);
-    else if (row === undefined && talk.more && talk.older === "idle") talk.loadMore(true);
+    else if (row === undefined && more && older === "idle") loadMore(true);
     else back.current = undefined;
-  }, [talk.loading, talk.older, talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, older, view, more, loadMore]);
   return { box, rows, stuck, focus, setFocus, scrolled: () => settle.current(true), toLast, leave };
 }
