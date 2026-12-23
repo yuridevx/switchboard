@@ -67,7 +67,8 @@ await check(async (t) => {
     const open = await Promise.all(all.map(async (id) => ((await ticketOf(id)).state === "closed" ? [] : [id]))), ids = open.flat();
     if (!ids.length) return;
     const { records } = await s.turn(script(...ids.map((ticket) => do_({ do: "close", ticket, outcome: "done", line: `accepted-${tag}` })), say("принято")));
-    answers(records, "board_do", ids.length);
+    // настоящая модель могла принять их сама тем же временем: тогда просьба получит отказ «закрыт», а судит всё равно тикет
+    if (t.lacks("mind")) answers(records, "board_do", ids.length);
     for (const id of ids) await ticket(id, "закрыт поручившей", (x) => x.state === "closed" && x.outcome === "done");
   };
 
@@ -83,6 +84,10 @@ await check(async (t) => {
   });
 
   await child("не готово — назад той же дочери; она вернула снова, поручившая закрыла", async () => {
+    // настоящая модель вправе принять ответ сама, как только он пришёл: возвращать тогда нечего — случай держит коробка
+    await parent.idle();
+    const now = await ticketOf(id);
+    if (!t.lacks("mind") && now.state === "closed") return `не проверено: поручившая приняла ответ сама — «${String(now.fact).slice(0, 80)}»`;
     // тикет приходит целиком: просьба в нём та же, и дочь исполняет её снова
     const { records } = await parent.turn(script(do_({ do: "give", ticket: id, to: kid.callsign, line: `redo-${tag}` }), say("вернула на доработку")));
     answers(records, "board_do");
