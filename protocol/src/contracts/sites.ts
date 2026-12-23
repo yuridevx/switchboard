@@ -34,14 +34,6 @@ export const siteGet = request("site.get", {
   input: z.object({ name: SiteName }),
   output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
 });
-/** Сайты флота, чьи комментарии человека идут на адрес to (сессии или посту): исполнитель назван сайту (feedback), а не назван —
- *  выложившая сессия. Сайт из папки проекта в git и сайт документов проекта сюда не входят: исполнителя их комментариев выкладка не называет, перевести их нечем.
- *  Спрашивает машина, когда сессия убирает себя: за ушедшей сессией комментарии не дошли бы никому. */
-export const siteList = request("site.list", {
-  owner: "sites", target: "service", reads: true,
-  input: z.object({ to: z.string().min(1) }),
-  output: z.object({ sites: z.array(z.object({ name: SiteName })) }),
-});
 /** Что сессии проекта выложили за последние дни: свежее первым, по строке на сайт. Удалённого сайта здесь нет. */
 export const sitesFresh = request("sites.fresh", {
   owner: "sites", target: "service", reads: true,
