@@ -4,7 +4,7 @@
 // Память разговора — файл <папка данных>/antigravity-cli/conversations/<номер>.db: появляется с первым ходом, по ней session/resume
 // продолжает разговор — как у настоящего, неизвестный разговор — ошибка JSON-RPC.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeHeld } from "./held.ts";
 import { signal, until } from "./signal.ts";
@@ -104,7 +104,7 @@ export class FakeAgy extends FakeHeld {
       // копия: новый разговор с памятью исходного; исходный жив
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to fork session ${p.sessionId}: conversation not found`);
       this.sid = randomUUID();
-      writeFileSync(this.conversation(this.sid), "");
+      copyFileSync(this.conversation(String(p.sessionId)), this.conversation(this.sid));
       this.reply(m.id, { sessionId: this.sid });
     } else if (m.method === "session/load") {
       // перечитывание: прошлое разговора — событиями, как у настоящего agy; ответ — после них
@@ -136,7 +136,7 @@ export class FakeAgy extends FakeHeld {
       this.turn = m.id;
       // память разговора — с первого хода
       mkdirSync(join(this.dir, "antigravity-cli", "conversations"), { recursive: true });
-      writeFileSync(this.conversation(String(p.sessionId)), "");
+      if (!existsSync(this.conversation(String(p.sessionId)))) writeFileSync(this.conversation(String(p.sessionId)), "");
     } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
   }
 
