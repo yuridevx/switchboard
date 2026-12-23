@@ -67,5 +67,10 @@ export const NOT_MODEL: Partial<Record<Protocol, string>> = { [DATABASE]: "па�
 export const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 export const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
+/** Отметка «вход не принят»: провайдер отказал этой версии входа. */
+export type Mark = { name: string; tail: string; why: string | null; at: number };
+export const marksOf = (d: Db): Promise<Mark[]> => d.all<Mark>("SELECT name, tail, why, at FROM refused");
+/** Отметка о нынешнем входе аккаунта; отметка прежнего входа о нём ничего не говорит. */
+export const markOf = (marks: Mark[], s: Stored): Mark | undefined => marks.find((m) => m.name === s.name && m.tail === tailOf(s));
 /** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
 export const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));

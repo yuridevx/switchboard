@@ -5,7 +5,7 @@ import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { serviceEvent } from "../workshop/contract.ts";
 import { refuse, renewed } from "./login.ts";
-import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
+import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, markOf, marksOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
 
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -29,14 +29,14 @@ export async function seenAll(d: Db, foreign?: true): Promise<{ rows: Stored[]; 
   const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
-    d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
+    marksOf(d), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
     d.all<Zero>("SELECT name, win, at FROM zeros"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
     const kind = kindOf(s.provider);
     if (!kind || (foreign && !egress(s).proxy)) continue;
-    const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
+    const o = optsOf(s), tail = tailOf(s), mark = markOf(dead, s), ok = !mark;
     accounts[s.name] = {
       ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => {
@@ -62,8 +62,8 @@ export const ladderHandlers: Bound[] = [
     // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
     // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
     // отметка новой версии остаётся
-    const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
-    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
+    const marks = await marksOf(d);
+    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && markOf(marks, x))) {
       try {
         const tail = tailOf(s);
         await renewed(ctx, s);
