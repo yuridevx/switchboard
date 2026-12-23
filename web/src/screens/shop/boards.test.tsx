@@ -100,18 +100,45 @@ describe("отбор и поиск", () => {
     await line("w49");
     expect(screen.getByRole("radio", { name: /^Все/ }).getAttribute("aria-checked")).toBe("true");
   });
-  it("Enter из поля — к первому найденному, а нет его — к «Завести»", async () => {
+  it("Enter: нашлось — открывает первый; не нашлось — встаёт на кнопку доски, ничего не заводя; ответа ещё нет — ничего", async () => {
     open("/workshop/arena/boards");
     await line("w41");
-    const field = screen.getByLabelText("Найти или завести");
-    find("кувырок");
-    await waitFor(() => expect(ids()).toEqual(["w49"]));
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect((document.activeElement as HTMLElement).dataset.ticket).toBe("arena-w49");
+    const spy = vi.spyOn(apiModule.api, "call"), field = screen.getByLabelText("Найти или завести");
     find("такого нет нигде");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(path()).toBe("/workshop/arena/boards");
     await screen.findByText("Такого нет");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(document.activeElement!.textContent).toBe("Проблемы");
+    expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.do")).toEqual([]);
+    find("кувырок");
+    await waitFor(() => expect(ids()).toEqual(["w49"]));
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w49"));
+  });
+  // чьё: приёмка code-design-shop 24 дек. — поле брало значение из адреса, а тот отставал: быстрый набор терял буквы
+  it("набранное держит поле, а не адрес; адрес сменили мимо поля — поле берёт его", async () => {
+    open("/workshop/arena/boards?b=problems");
+    const field = await screen.findByLabelText<HTMLInputElement>("Найти или завести");
+    for (const v of ["кув", "кувыр", "кувырок"]) { find(v); expect(field.value).toBe(v); }
+    await waitFor(() => expect(ids()).toEqual(["w49"]));
+    fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
+    await waitFor(() => expect([field.value, ids().length]).toEqual(["", 13]));
+  });
+  it("«Задача» в шапке — с любого раздела к доскам с курсором в поле; нажали ещё раз — курсор снова там", async () => {
+    open("/workshop/arena/numbers");
+    const link = await screen.findByRole("link", { name: "Задача" });
+    fireEvent.click(link);
+    const field = await screen.findByLabelText("Найти или завести");
+    expect([path(), document.activeElement === field]).toEqual(["/workshop/arena/boards", true]);
+    field.blur();
+    fireEvent.click(link);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+  });
+  it("досок ролей у проекта нет — завести некуда, «Задачи» в шапке нет", async () => {
+    open("/workshop/sb");
+    await seen(".road");
+    expect(screen.queryByRole("link", { name: "Задача" })).toBeNull();
   });
   it("не нашлось — так и сказано; служба отказала — причина и «Повторить»", async () => {
     let down = false;

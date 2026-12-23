@@ -3,7 +3,8 @@
 import { boardDo, boardGet, type BookNumber, HUMAN, type OutputOf, type WorkshopDef, type WsBoard } from "@sb/protocol";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconPlus, IconSearch } from "@tabler/icons-react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { daysTo, lasts } from "../../lib/time.ts";
@@ -44,15 +45,23 @@ function Post({ text, boards, project }: { text: string; boards: WsBoard[]; proj
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string };
 export function Boards({ s, boards, def, hands, numbers, points, home, project }: Given) {
-  const [q, setQ] = useSearchParams(), pick = q.get("p") ?? "", board = q.get("b") ?? "", text = q.get("q") ?? "", [find] = useDebouncedValue(text.trim(), 250);
-  // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку. Адрес сменился тем же тактом: поле не отстаёт от набора
-  const put = (key: "p" | "q", v: string) => setQ((x) => { x.delete(key === "p" ? "q" : "p"); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true, flushSync: true });
+  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
+  // набранное живёт в поле, а в адрес уходит, когда рука остановилась: адрес догоняет не сразу, и поле, привязанное к нему, теряло буквы.
+  // Адрес сменили мимо поля — «Назад», «Все доски», отбор — поле берёт его
+  if (said !== seen) (see(said), said !== find && type(said));
+  // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку
+  const put = (key: "p" | "q", v: string) => setQ((x) => { x.delete("new"); x.delete(key === "p" ? "q" : "p"); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
+  useEffect(() => { if (find !== said) put("q", find); }, [find]); // eslint-disable-line react-hooks/exhaustive-deps -- пишет только остановившаяся рука
+  // «Задача» из шапки ведёт сюда с любого раздела, и отсюда же — ещё раз
+  useEffect(() => { if (q.has("new")) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
   const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => !board || x.t.board === board), chosen = PICKS.find(([p]) => p === pick);
   const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : mine.filter((x) => (chosen ? chosen[3](x, s.now) : x.t.state !== "closed"));
   const sort = (a: Item, b: Item) => Number(!!b.t.urgent) - Number(!!a.t.urgent) || RANK.indexOf(a.fate) - RANK.indexOf(b.fate) || (a.t.state === "closed" ? b.at! - a.at! : (a.at ?? Infinity) - (b.at ?? Infinity)) || (b.t.behind ?? 0) - (a.t.behind ?? 0) || a.t.since - b.t.since;
   const roles = boards.filter((b) => b.owner !== HUMAN), one = !find && roles.find((b) => b.name === board), of = one && s.of(board), whole = !!find || !!chosen || !!board, link = (b: string, p = "") => `?${new URLSearchParams({ b, ...(p ? { p } : {}) })}`, here = hands.filter((h) => boardOf(h, def) === board);
   const groups = [...boards.filter((b) => b.owner === HUMAN), ...roles].map((b) => ({ b, list: list.filter((x) => x.t.board === b.name).sort(sort) })).filter((g) => g.list.length);
+  /** Нашлось — открыть первое; не нашлось — на кнопку первой доски: заводит второе нажатие. Ответа на набранное ещё нет — ничего. */
+  const enter = () => { if (!find || find !== text.trim() || !got || on.isPlaceholderData) return; const hit = groups[0]?.list[0]; if (hit) return void go(ticketPath(hit.t.id)); document.querySelector<HTMLElement>(".bd-post button")?.focus(); };
   return (
     <div className="bd">
       {one && of && (
@@ -63,7 +72,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
         </>
       )}
       <div className="bd-bar">
-        <label className="bd-find"><IconSearch size={16} stroke={2} /><input value={text} onChange={(e) => put("q", e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (document.querySelector<HTMLElement>(".bd section .tr") ?? document.querySelector<HTMLElement>(".bd-post button"))?.focus(); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
+        <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
         <div className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
           <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{mine.filter((x) => x.t.state !== "closed").length}</b></button>
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
