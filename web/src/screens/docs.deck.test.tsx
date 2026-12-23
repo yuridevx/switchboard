@@ -5,7 +5,7 @@
 // проекта вглубь; карточка называется именем документа.
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
-import { message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
+import { CallError, message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -161,6 +161,24 @@ describe("эталоны «Разбор карточками» — слово о
     expect(shown()).toMatch(/.+/);
     expect(shown()).not.toBe("charter");
     expect(called(spy, projectSay)).toEqual([]);
+  });
+
+  // чьё: факт — 23 дек. 2026: база отказала участнику, комментарий остался в ней, а карточка говорила «у агента»
+  it.each([
+    ["база комментариев отказала", "site.db"],
+    ["сессия сообщение не приняла", "message"],
+  ])("%s: карточка говорит «не отправлено», а не «у агента»", async (_what, type) => {
+    const charter = (await book()).docs.find((d) => d.id === "charter")!, real = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: { name: string }, input: never) =>
+      def.name === type ? Promise.reject(new CallError("forbidden", "база сайта — не ваша")) : real(def as never, input)) as never);
+    const c = await open("charter");
+    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Баг", null, "перерисуй", 1] } } }));
+    await waitFor(() => expect(spy.mock.calls.some(([d]) => (d as { name: string }).name === type)).toBe(true));
+    // сказано о карточке целиком: разбор уходит дальше, плитка возвращает к ней
+    await c.post({ sb: "notes", new: true });
+    fireEvent.click(tile("charter")!);
+    await card("charter");
+    await waitFor(() => expect(one(".dkhead .schip")!.textContent).toBe("не отправлено"));
   });
 
   it("эталон 48 · новая версия документа возвращает секцию «у агента» в разбор: плитка снова ждёт слова", async () => {

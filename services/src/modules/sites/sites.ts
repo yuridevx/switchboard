@@ -74,13 +74,18 @@ async function labelOf(ctx: Ctx, name: string): Promise<string> {
 /** Сайт по имени — только хозяину: имя в адресе, по которому идут удаление и запрос к базе. Хозяева — сессия, которая сайт выложила,
  *  и сессии его проекта; админ флота со своего устройства — хозяин любого сайта. Сессия идёт с пропуском машины и несёт признак админа
  *  её владельца: хозяином он её не делает. Проект сессии читается из картины флота в момент запроса. sessions: false — хозяин один,
- *  админ: так удаляется адрес записей проекта, его ведёт служба памяти. */
+ *  админ: так удаляется адрес записей проекта, его ведёт служба памяти. База этого адреса открыта и участникам проекта: страницы записей
+ *  они читают и комментируют, и комментарий отсюда уходит сессии их запросом. */
 async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   const label = await labelOf(ctx, name);
   const { addr, admin } = ctx.who;
   if (admin && kindOf(addr) === "device") return label;
   const s = await siteOf(ctx.env, label);
   if (s && sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, addr))) return label;
+  if (s?.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
+    await member(ctx, s.project);
+    return label;
+  }
   throw foreign(ctx, name, label, s, addr, !sessions ? "админ флота со своего устройства: адрес ведёт служба памяти проекта" : undefined);
 }
 /** Хозяин ли сессия: сайт выложила она или сессия её проекта. Правило одно — у выкладки под тем же именем, удаления и базы. */

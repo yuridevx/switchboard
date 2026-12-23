@@ -267,6 +267,21 @@ describe("сайты: хозяин", () => {
     expect((await db(CODER, "SELECT count(*) AS n FROM sb_comments", "docs-site")).result).toEqual({ rows: [{ n: 0 }] });
     expect(await db(ALIEN, "DELETE FROM sb_comments", "docs-site")).toMatchObject({ ok: false, error: "not_owner" });
   });
+
+  // чьё: факт — 23 дек. 2026: комментарий участника не-админа к записи проекта оставался в базе, хотя писать его он может
+  it("база записей проекта — и участнику не-админу: комментарий читает и помечает отправленным; чужому проекту — отказ, удалить адрес — отказ", async () => {
+    const s = await fleet();
+    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
+    const url = (await published(s.env, s.fleet, "docs-site"))!.url;
+    await sql(s, url, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('p.md', 'a', '0/1', 'Шаг', 'Почему так?', 1)");
+    const db = (q: string) => s.ask("site.db", { name: "docs-site", sql: q }, "kanya1");
+    expect((await db("SELECT text FROM sb_comments WHERE ticket IS NULL")).result).toEqual({ rows: [{ text: "Почему так?" }] });
+    expect(await db("UPDATE sb_comments SET ticket = 'design@laptop'")).toMatchObject({ ok: true });
+    expect((await db("SELECT ticket FROM sb_comments")).result).toEqual({ rows: [{ ticket: CS }] });
+    expect(await s.ask("site.remove", { name: "docs-site" }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
+    s.state.projects[0]!.members = ["~yuri@example.com"];
+    expect(await db("SELECT text FROM sb_comments")).toMatchObject({ ok: false, error: "forbidden" });
+  });
 });
 
 describe("сайты: база и панель", () => {

@@ -2,7 +2,7 @@
 import { Menu } from "@mantine/core";
 import { isUp, type MemoryDoc, type MemoryPart, message, type SessionRow, siteDb } from "@sb/protocol";
 import { IconChevronDown } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act } from "../../api.ts";
 import { Lamp, useCall } from "../../common.tsx";
 import { lampOf, useFleet } from "../../store/fleet.ts";
@@ -37,12 +37,15 @@ export function SessionPick({ value, project, onPick }: { value: string; project
 const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id";
 
 /** Комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
- *  сайта её именем. Сессии нет — комментарий ждёт, пока её выберут. site — сайт документов проекта; tell — вход открытой страницы. */
-export function useNotes(site: string | null, chat: string | undefined, rows: MemoryDoc[], pathOf: (place: string) => string, tell: (m: object) => void): void {
+ *  сайта её именем. Сессии нет — комментарий ждёт, пока её выберут. site — сайт документов проекта; tell — вход открытой страницы.
+ *  Ответ — сказанное о документе до сессии не дошло: сессии нет, она не приняла сообщение или база
+ *  комментариев не ответила. */
+export function useNotes(site: string | null, chat: string | undefined, rows: MemoryDoc[], pathOf: (place: string) => string, tell: (m: object) => void): (doc: string) => boolean {
   const drafts = useCall(siteDb, site ? { name: site, sql: NOTES_SQL } : null);
   // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
   const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
   const sending = useRef(false);
+  const [refused, setRefused] = useState(false);
   useEffect(() => {
     if (!site || !chat || !notes.length || sending.current) return;
     sending.current = true;
@@ -56,9 +59,11 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
       }
       if (sent) await act(siteDb, { name: site, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
       sending.current = false;
+      setRefused(!sent);
       tell({ sb: "fresh" });
     })();
   }, [chat, notes]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useCallback((doc) => !!drafts.error || ((!chat || refused) && notes.some((n) => n.page === doc)), [drafts.error, chat, refused, notes]);
 }
 
 /** Документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
