@@ -408,6 +408,7 @@ export function coreModule(k: Kernel): CoreModule {
       return inLine(to, async () => {
         // смена модели ждёт конца хода, сути прежней модели или сжатия, а с ней и проект: место в нём заняла бы сессия, которой там ещё нет
         const turned = (["key", "model"] as const).some((x) => patch[x] !== undefined && patch[x] !== s.rec.spec[x]);
+        if (patch.project !== undefined && (patch.project ?? undefined) !== s.rec.spec.project) await k.roots.keep(s, "увести в другой проект");
         if (place && patch.project !== undefined && turned) throw new Refusal("bad_input", "смена ждёт конца хода: место назови отдельным вызовом после неё");
         // место проверено до правки и ложится с ней одной записью; рядом со сменой модели — своей, следом: ждать её месту незачем. Сменили проект без места — under остаётся: ветка переезжает по одной, и в новом проекте
         // она складывается снова, когда доедет верхняя; до того нижние видны в корне (правило overOf)
@@ -428,6 +429,7 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     async "session.stop"({ to }: { to: string }, ctx) {
+      await k.roots.keep(session(to), "остановить");
       await session(to).stop({ why: "stop", by: ctx.from });
       return {};
     },
@@ -443,6 +445,7 @@ export function coreModule(k: Kernel): CoreModule {
 
     async "session.remove"({ to, after_turn: afterTurn }: { to: string; after_turn?: boolean }, ctx) {
       const s = session(to);
+      await k.roots.keep(s, "убрать");
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
         s.later({ op: "remove", by: ctx.from });
