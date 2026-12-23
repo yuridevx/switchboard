@@ -168,15 +168,16 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   /** Записи разговоров, которых истории ещё нет, — раньше строк журнала: запись конца хода ждут читатель истории и перевод на другой харнес.
    *  Вместе не больше пачки; запись длиннее неё остаётся на машине. */
   const waiting = () => {
-    const days = new Map<string, string[]>(), ns: number[] = [], lost: number[] = [];
-    let size = 0, more = false;
+    const days = new Map<string, string[]>(), lost: number[] = [];
+    let size = 0, more = false, last = 0;
     for (const { n, day, value } of host.talk.unsent()) {
       const bytes = Buffer.byteLength(value) + 1;
+      if (bytes <= batch && (more = size + bytes > batch)) break;
+      last = n;
       if (bytes > batch) lost.push(n);
-      else if ((more = size + bytes > batch)) break;
-      else (size += bytes), ns.push(n), (days.get(day) ?? days.set(day, []).get(day)!).push(value);
+      else (size += bytes), (days.get(day) ?? days.set(day, []).get(day)!).push(value);
     }
-    return { days, ns, lost, size, more };
+    return { days, last, lost, size, more };
   };
   /** Вложения записей пачки — в хранилище файлов флота раньше самих записей: читатель истории находит файл по хэшу из записи.
    *  Файл вложения лежит рядом с файлами разговора, пока не ушёл; хранилище просит только то содержимое, которого у него ещё нет. */
@@ -212,11 +213,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         const { sent } = places.get() ?? { sent: {} }, talks = waiting();
         const b = talks.more ? { parts: [], more: true } : await nextBatch(host.journalDir, sent, batch - talks.size, talks.size > 0);
         if (stopped) break;
-        if (talks.lost.length) {
-          host.log.error("log_ship", { word: "line_too_long", why: `записи разговоров длиннее пачки ${batch} байт: ${talks.lost.length} — в историю флота не ушли, остались на машине` });
-          host.talk.sent(talks.lost, true);
-        }
-        if (talks.ns.length || b.parts.length) {
+        if (talks.last || b.parts.length) {
           const full = b.parts.filter((p) => p.lines.length), long = b.parts.filter((p) => !p.lines.length);
           for (const lines of talks.days.values()) await attach(lines);
           const files = [...[...talks.days].map(([day, lines]) => ({ file: `talk-${day}.jsonl`, pos: 0, lines })), ...full.map(({ file, pos, lines }) => ({ file, pos, lines }))];
@@ -224,7 +221,8 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           for (const p of long) host.log.error("log_ship", { word: "line_too_long", why: `${p.file}: строка с места ${p.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });
           // остановка оборвала запрос: места прежние, новая машина пришлёт пачку снова
           if (stopped) break;
-          host.talk.sent(talks.ns);
+          if (talks.lost.length) host.log.error("log_ship", { word: "line_too_long", why: `записи разговоров длиннее пачки ${batch} байт: ${talks.lost.length} — в историю флота не ушли, остались на машине` });
+          if (talks.last) host.talk.sent(talks.last, talks.lost);
           // мест удалённых файлов журнала в записи нет
           const live = new Set(await readdir(host.journalDir).catch(() => [] as string[]));
           places.set({ sent: { ...Object.fromEntries(Object.entries(sent).filter(([f]) => live.has(f))), ...Object.fromEntries(b.parts.map((p) => [p.file, p.next])) } });

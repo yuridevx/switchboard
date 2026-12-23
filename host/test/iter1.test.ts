@@ -219,7 +219,7 @@ describe("chat: строка и лента", () => {
     /** Записи ушли в историю и убраны с машины — так его убирает отправка журнала. */
     const shipped = () => {
       const { disk } = st!.kernel;
-      disk.talkSent([...disk.unsent()].map((r) => r.n));
+      disk.talkSent([...disk.unsent()].at(-1)!.n, []);
       disk.dropTalk("9999");
     };
     const watch = async (after: number) => (await st!.request("session.watch", { to: CS, after }, PHONE)).result as { seq: number; events?: Array<{ seq: number }>; gap?: boolean };

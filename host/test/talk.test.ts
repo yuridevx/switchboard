@@ -570,7 +570,7 @@ describe("записи разговора в базе машины", () => {
     await s.turn(CS, reply(s, 1));
     const written = talk(s);
     expect([s.kernel.talk.after(id, 2), s.kernel.disk.talkAt(id, 3), s.kernel.disk.talkMsg(id, (written[0] as { id: string }).id)]).toEqual([written.slice(2), written[2], 1]);
-    s.kernel.disk.talkSent([...s.kernel.disk.unsent()].map((r) => r.n));
+    s.kernel.disk.talkSent([...s.kernel.disk.unsent()].at(-1)!.n, []);
     s.kernel.disk.dropTalk("9999");
     expect([s.kernel.disk.talkAt(id, 3), s.kernel.talk.after(id, 0), s.kernel.disk.talkEnd(id)]).toEqual([undefined, null, { seq: 0, sent: true }]);
     const { home, holders } = s;

@@ -285,8 +285,8 @@ export interface HostApi {
     left<T>(serial: string): Store<T>;
     /** пачки журнала ушли: память убранных сессий — с диска. Чьей последней записи история ещё не видела, судят по местам отправки */
     clean(): void };
-  /** записи разговоров машины: какие история флота ещё не приняла, какие приняла (lost — не примет никогда: длиннее пачки), и уборка принятых раньше дня */
-  readonly talk: { unsent(): Iterable<{ n: number; day: string; value: string }>; sent(ns: number[], lost?: true): void; drop(day: string): void };
+  /** записи разговоров машины: каких история флота ещё не приняла; по какую приняла (lost — кроме них: длиннее пачки, не примет никогда); уборка принятых раньше дня */
+  readonly talk: { unsent(): Iterable<{ n: number; day: string; value: string }>; sent(n: number, lost: number[]): void; drop(day: string): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
