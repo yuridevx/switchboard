@@ -368,6 +368,8 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     stick.current = true;
     setStuck(true);
   };
+  /** Отправил — видит своё сообщение: лента встаёт у низа. Поле ввода после отправки сжимается, и сама лента этот сдвиг от прокрутки не отличит. */
+  const saying: Talk = { ...talk, send: (...a) => (toLast(), talk.send(...a)) };
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
@@ -480,7 +482,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
               {slot.asks.map((a) => (
                 <span key={a} className="qask" data-ask={a}>
                   <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.setText(a)}>{a}</button>
-                  <button type="button" className="qask-go" aria-label={`Отправить: ${a}`} title="Отправить сразу" onClick={() => void talk.send(a)}><IconArrowUp size={14} /></button>
+                  <button type="button" className="qask-go" aria-label={`Отправить: ${a}`} title="Отправить сразу" onClick={() => void saying.send(a)}><IconArrowUp size={14} /></button>
                 </span>
               ))}
             </div>
@@ -488,7 +490,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
           {/* машина без связи: писать некому, но инспектор и «ещё» остаются под рукой */}
           {offline
             ? <div className="composer-opts">{acts}</div>
-            : <Composer ref={composer} s={s} talk={talk} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
+            : <Composer ref={composer} s={s} talk={saying} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
         </div>
       </div>
     </>

@@ -113,7 +113,8 @@ export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
   const me = useFleet((f) => f.you?.person);
   const seen = seenWord(ask, me);
   const send: Send = (value, said) => later({ key, label: `${callsign}: отвечено «${said}»`, run: () => act(answer, { to: callsign, ask: ask.id, answer: value }) });
-  const head = ask.title && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind];
+  // у плана заголовок — имя инструмента, а не слово человеку
+  const head = ask.title && ask.kind !== "plan" && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind];
   if (sent) return <div className="askcard" data-ask={ask.id}><Text size="sm" className="muted">{sent.replace(/^[^:]*: /, "")} — уходит сессии</Text></div>;
   if (ask.kind === "question") return <Questions ask={ask} send={send} head={head} seen={seen} />;
   return (

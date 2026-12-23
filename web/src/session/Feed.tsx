@@ -432,7 +432,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       // отвеченный вопрос остаётся карточкой: что спросили, что выбрано, кто и когда ответил
       return (
         <div className="askcard answered" role="group" aria-label="Отвеченный вопрос">
-          <Text size="xs" fw={600}>{ASKED[r.kind] ?? "Вопрос"}{r.title ? ` · ${r.title}` : ""}</Text>
+          <Text size="xs" fw={600}>{ASKED[r.kind] ?? "Вопрос"}{r.title && r.kind !== "plan" ? ` · ${r.title}` : ""}</Text>
           {r.qs.map((q, i) => (
             <div key={i} className="ask-q">
               <div className="asked-q"><Md text={q.question} /></div>
