@@ -324,7 +324,8 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   // стал вопросом человеку — перенесён с доски роли или сессия его отдала: зовут людей из call
   if (is.state !== "closed" && !forHuman({ owner: ownerOf(sh, was.board) ?? "" }, was)) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, holder: is.holder }, term));
   if (turn.fellow) ctx.after(toHolder(sh, turn.fellow, "ticket"));
-  return { id, state: is.state, board: is.board, ...noted(what === "edit" ? i : { line: i.line }) };
+  // замечание — просьба поправить; переданное поручение уже не в руках автора: он отдал бы его второй раз и получил отказ
+  return { id, state: is.state, board: is.board, ...(to ? {} : noted(what === "edit" ? i : { line: i.line })) };
 }
 
 export const actionHandlers: Bound[] = [
