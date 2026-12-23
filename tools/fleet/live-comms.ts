@@ -64,7 +64,7 @@ await check(async (t: any) => {
     const stands = (want: any[]) => t.wait(`под ${top.callsign}: ${want.map((x) => x.callsign).join(", ")}`, async () => String(await branch()) === String(want.map((x) => `${x.callsign} под ${top.callsign}`)));
     await put(a.callsign, { under: top.callsign });
     await stands([a]);
-    await put(b.callsign, { under: top.callsign, before: a.callsign });
+    await put(b.callsign, { before: a.callsign });
     await stands([b, a]);
     const no = await t.call("session.update", { to: top.callsign, place: { under: a.callsign } });
     if (no.ok || no.error !== "bad_input") throw new Failed(`под нижнюю встала или отказ другой: ${JSON.stringify(no).slice(0, 200)}`);
