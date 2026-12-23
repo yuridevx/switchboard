@@ -526,16 +526,23 @@ describe("процесс умер посреди хода", () => {
   });
 
   // чьё: приёмка code-triage 23 дек. (pmx6r0757-w931) — обновления Windows перезагружают компьютер дважды подряд
-  it("весть сказана, а ход по ней не начат, и компьютер перезагрузился ещё и ещё раз: это не сбой — весть говорится снова; ход начат и оборван — стоит", async () => {
-    let st = await REBOOT(await working());
+  it.each(["обрыв питания", "остановка ОС"])("весть сказана, а ход по ней не начат, и компьютер перезагрузился ещё и ещё раз (%s): это не сбой — весть говорится снова; ход начат и оборван — стоит", async (how) => {
+    const off = async (was: Stand) => {
+      if (how === "остановка ОС") {
+        was.proc(CS).exit(0, "", null, true);
+        await until(() => was.kernel.sessions.get(CS)!.state === "stopped", "остановка ОС");
+      }
+      return REBOOT(was);
+    };
+    let st = await off(await working());
     for (let i = 0; i < 3; i++) {
       await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть у нового процесса");
       expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
-      st = await REBOOT(st);
+      st = await off(st);
     }
     await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть после последней загрузки");
     await busy(st, st.proc(CS));
-    st = await REBOOT(st);
+    st = await off(st);
     await until(() => st.kernel.sessions.get(CS)!.state === "failed", "второй обрыв хода — стоит");
   });
 
@@ -620,6 +627,26 @@ describe("процесс умер посреди хода", () => {
     expect(marks()).toHaveLength(1);
   });
 
+  // чьё: приёмка code-trim 23 дек. — запись не легла, а весть считалась взятой: следующему процессу о ней не сказали бы
+  it.each(["запись", "курсор"])("база отказала, когда ход брал весть (%s): весть не взята, пока записи нет", async (where) => {
+    const st = await working(), next = await killed(st), { rec } = st.kernel.sessions.get(CS)! as any, { boundary } = st.kernel.sessions.get(CS)! as any;
+    await until(() => next.inputs.length === 1 && rec.broken?.told, "весть у нового процесса");
+    const was = structuredClone([rec.broken, rec.lone, rec.seq]), at = where === "запись" ? st.kernel.talk : boundary, name = where === "запись" ? "append" : "seen", real = at[name].bind(at);
+    let seen: unknown;
+    at[name] = (...x: unknown[]) => {
+      real(...x);
+      if (seen || (where === "курсор" && rec.broken)) return;
+      queueMicrotask(() => (seen ??= structuredClone([rec.broken, rec.lone, rec.seq])));
+      seen = undefined;
+      at[name] = real;
+      throw new Error("database or disk is full");
+    };
+    next.send(running);
+    next.send({ type: "assistant", uuid: randomUUID(), user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => !!seen, "отказ был");
+    expect(seen).toEqual(was);
+  });
+
   it("новый умер, не кончив хода, — второй сбой подряд: сессия стоит с причиной, третьего процесса нет", async () => {
     const st = await working();
     const next = await killed(st);
@@ -628,7 +655,8 @@ describe("процесс умер посреди хода", () => {
     next.exit(null, "", "SIGKILL");
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "failed", "сессия стоит");
-    expect(s.rec.error).toMatch(/второй раз подряд/);
+    // человеку — словами: код, сигнал и хвост вывода стоят в журнале
+    expect(s.rec.error).toBe(`ход оборвался второй раз подряд: ${KILLED}`);
     expect(st.holders.spawns).toHaveLength(2);
   });
 });

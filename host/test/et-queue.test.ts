@@ -550,6 +550,31 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
   });
 
+  // чьё: факт — pmx6r0757-w1109, дев-флот 23 дек.: человек нажал «сейчас», работу сняли, а новый процесс встал через 30 секунд
+  // об агенте — проба на настоящем Claude Code 2.1.353 в коробке: о снятом он говорит модели новым ходом, о снятой команде молчит
+  it("последней сняли команду: ждать нечего — перезапуск сразу; сняли агента или рядом кончила другая — сначала ответ модели", async () => {
+    for (const other of [null, "команда рядом", "агент"]) {
+      const st = keep(await stand());
+      const { s, proc } = await st.open("site");
+      await busy(st);
+      const ids = other === "команда рядом" ? ["b0", "b1"] : ["b1"], end = (id: string, status: string) => proc.send({ type: "system", subtype: "task_notification", task_id: id, status, summary: "" });
+      for (const id of ids) proc.send({ type: "system", subtype: "task_started", task_id: id, description: "разбор", is_backgrounded: true, ...(other === "агент" ? { task_type: "local_agent" } : {}) });
+      void s.restart(ASKER).catch(() => {});
+      endTurn(st);
+      await until(() => s.state === "idle", "ход кончился");
+      if (ids.length > 1) end("b0", "completed");
+      end("b1", "stopped");
+      await until(() => !s.rec.tasks, "работ нет");
+      if (other) {
+        await proc.settle();
+        expect([st.holders.spawns.length, s.rec.after?.op]).toEqual([1, "restart"]);
+        await busy(st);
+        endTurn(st);
+      }
+      await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс");
+    }
+  });
+
   // чьё: замечание совета о сборке прода 100 (11 дек.) — ступень ответа на итог работы срабатывала «как есть» посреди хода, который
   // процесс начал сам и не назвал «свободна» между ходами
   it("ход с итога работы без «свободна» между ходами: перезапуск ждёт конца этого хода, посреди него новых процессов 0", async () => {

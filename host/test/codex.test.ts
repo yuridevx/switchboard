@@ -127,7 +127,7 @@ describe("движок Codex", () => {
       approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } },
     });
     expect(opened.config.bypass_hook_trust).toBe(true);
-    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-answer-budget": "39000" } });
+    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-tools-lack": "turn_end", "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
@@ -1254,6 +1254,39 @@ describe("движок Codex: действия над разговором", () 
     const got = st!.talk();
     expect(got.map((r) => r.kind)).toEqual(["in", "out", "out", "end", "tool"]);
     expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
+  });
+
+  // чьё: прототип code-think 23 дек. (pmx6r0757-w1105) — ответ на запрос хода прежнего Host уходил в никуда: сессия оставалась занятой навсегда
+  it("Host сменился раньше ответа на запрос хода, и Codex в ходе отказал: ход кончен ошибкой с его словами, сессия берёт следующее", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    cx.silentStart = true;
+    await say("работай", 1);
+    await cx.settle();
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && again.state === "busy", "ход подхвачен");
+    cx.silentStart = false;
+    cx.refuseStart("модель недоступна");
+    await until(() => again.state === "idle", "ход кончен");
+    expect(st!.talk().filter((r) => r.kind === "end")).toMatchObject([{ stop: "error", why: "модель недоступна" }]);
+    await say("ещё раз", 2);
+  });
+
+  it("процесс Codex умер посреди хода: слова, ещё не ставшие записью, — в разговоре, идущая команда сосчитана", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    cx.say("сервер поднят");
+    await until(() => s.rec.tasks?.length === 1, "работа идёт");
+    await cx.settle();
+    cx.exit(null, "", "SIGKILL");
+    await until(() => st!.codex(CS) !== cx && st!.codex(CS)?.turns.length === 1, "весть у нового процесса");
+    expect(JSON.stringify(st!.codex(CS).turns[0]!.input)).toContain("Итога фоновых работ прежнего процесса (1) не будет");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : []))).toEqual(["сервер поднят"]);
   });
 
   // чьё: закреплено «Одно действие — три харнеса» — работа субагента записями разговора; факт — проба 22 дек., 0.179.0-2

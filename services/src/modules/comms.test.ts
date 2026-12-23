@@ -1,9 +1,9 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolText, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, toolText, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
-import { lean, toolContent, toolName } from "./mcp/mcp.ts";
+import { lean, toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
 async function rpc(s: Stand, method: string, params: unknown, as = "kanya1", extra: Record<string, string> = {}) {
@@ -160,8 +160,7 @@ describe("ответ инструмента — только нужное мод
   });
 
   // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
-  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
-    expect(RECORD_SERVICE).toContain("src");
+  it("история записями: любое служебное поле из списка договора пропадает из ответа", () => {
     const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
     expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });

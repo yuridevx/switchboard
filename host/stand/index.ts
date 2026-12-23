@@ -3,8 +3,9 @@
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach } from "vitest";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -397,6 +398,12 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const shown = kernel as unknown as { show(l: LogLine): void };
   const show = shown.show.bind(kernel);
   shown.show = (l) => (show(l), signal());
+  // и правка раздела хранилища: по ней ждут, что модуль дошёл до места, о котором журналу сказать нечего
+  const section = kernel.disk.section.bind(kernel.disk) as (owner: string, serial?: string) => { update(fn: (cur: unknown) => unknown): unknown };
+  (kernel.disk as { section: unknown }).section = (owner: string, serial?: string) => {
+    const store = section(owner, serial);
+    return { ...store, update: (fn: (cur: unknown) => unknown) => { const r = store.update(fn); signal(); return r; } };
+  };
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;
   // момент «сразу после записи разговора» — для обрыва посреди обработки единицы вывода
   const append = kernel.talk.append.bind(kernel.talk);
@@ -424,12 +431,19 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     journal() {
       const j = join(home, "journal");
       if (!existsSync(j)) return [];
-      return readdirSync(j).filter((f) => !TALK_FILE.test(f)).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
+      return readdirSync(j).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
     },
     talk() {
-      const j = join(home, "journal");
-      if (!existsSync(j)) return [];
-      return readdirSync(j).filter((f) => TALK_FILE.test(f)).sort().flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => TalkRecord.parse(JSON.parse(l))));
+      const sql = "select value from record order by n", rows = (db: DatabaseSync) => (db.prepare(sql).all() as Array<{ value: string }>).map((r) => TalkRecord.parse(JSON.parse(r.value)));
+      const own = (kernel.disk as unknown as { db: DatabaseSync }).db;
+      if (own.isOpen) return rows(own);
+      // Host ушёл: база отдана
+      const db = new DatabaseSync(join(home, "store", "host.db"), { readOnly: true });
+      try {
+        return rows(db);
+      } finally {
+        db.close();
+      }
     },
     request: (type, fields, from) => link.request(type, fields, from),
     async open(name, spec = {}, from) {
