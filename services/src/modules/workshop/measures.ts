@@ -1,8 +1,8 @@
 // Готовые меры мастерской: запросы к событиям тикетов и побудкам в истории флота (строки file workshop, msg ticket и wake). Форму события знает
 // мастерская — она его пишет, поэтому и запросы лежат у неё и выкладываются с ней; число определения называет меру именем (measure),
 // текст книга берёт входом мастерской в момент прохода. Последнее событие тикета несёт его состояние, доску и срочность.
-// Параметры: fleet, project и workers (позывные работников ролей из определения, взятые в момент прохода) даёт книга, остальные — params
-// числа. Первая колонка первой строки — значение.
+// Параметры: fleet, project, workers (позывные работников ролей из определения) и root (позывной корневой сессии проекта, нет её — пусто) даёт
+// книга в момент прохода, остальные — params числа. Первая колонка первой строки — значение.
 
 /** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события. */
 const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
@@ -34,7 +34,8 @@ const HOST = (msg: string) => `SELECT session, at, kind, data FROM sb2_log WHERE
 export const MEASURES: Record<string, string> = {
   // сессии проекта вне ролей, которые стоят дольше hours часов: ход кончен (последняя запись разговора — конец хода), фоновых работ нет
   // (последняя строка журнала Host о её работах — не «начались»), взятых тикетов нет, сессия не убрана; human — yes: только те, с кем работает человек (отметка записи сессии стоит), no — только без него. Одна мера —
-  // два числа проекта: «стоят без дела» и «с человеком, молчит». Рядом — позывные. Убирает такую сессию роль, не система
+  // два числа проекта: «стоят без дела» и «с человеком, молчит». Рядом — позывные. Убирает такую сессию роль, не система. Корневой проекта в
+  // счёте нет: молчать неделями ей положено, а снять её нельзя
   "idle-sessions": `SELECT count() AS value, groupArray(session) AS sessions FROM (
     SELECT session, max(at) AS last, argMax(kind, (at, seq)) AS last_kind, argMaxIf(project, (at, seq), kind = 'out') AS last_project
     FROM sb2_talk WHERE fleet = {fleet:String} AND kind IN ('in', 'out', 'tool', 'end') GROUP BY session
@@ -44,7 +45,7 @@ export const MEASURES: Record<string, string> = {
     FROM (${HOST("update")}) WHERE has(JSONExtract(data, 'keys', 'Array(String)'), 'human') GROUP BY session) AS h USING (session)
   LEFT JOIN (SELECT session, argMax(kind, at) = 'began' AS busy FROM (${HOST("tasks")}) GROUP BY session) AS b USING (session)
   WHERE last_project = {project:String} AND last_kind = 'end' AND NOT busy AND last < now() - INTERVAL {hours:UInt32} HOUR AND gone < last
-    AND NOT has({workers:Array(String)}, session)
+    AND NOT has({workers:Array(String)}, session) AND session <> {root:String}
     AND session NOT IN (${HOLDERS})
     AND (stands AND marked > gone) = ({human:String} = 'yes')`,
   // свободные срочные на доске board: сколько их и какие

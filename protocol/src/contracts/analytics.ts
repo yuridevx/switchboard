@@ -6,9 +6,19 @@ import { Done, Empty, Person, request, z } from "../define.ts";
 /** Цены моделей флота: доллары за миллион токенов по видам; модель без цены в стоимость не идёт. */
 export const Prices = z.record(z.string(), z.object({ input: z.number().min(0).optional(), output: z.number().min(0).optional(), cacheRead: z.number().min(0).optional(), cacheWrite: z.number().min(0).optional() }));
 export type Prices = z.infer<typeof Prices>;
-export const pricesGet = request("prices.get", { owner: "analytics", target: "service", reads: true, input: Empty, output: z.object({ prices: Prices }) });
-/** Запись заменяет цены целиком. Пишет админ со своего устройства. */
-export const pricesSet = request("prices.set", { owner: "analytics", target: "service", admin: true, deviceOnly: true, input: z.object({ prices: Prices }), output: Done });
+export const pricesGet = request("prices.get", {
+  owner: "analytics", target: "service", reads: true,
+  tool: "Цены моделей флота: доллары за миллион токенов по видам; по ним считается стоимость расхода. Бери на вопрос о цене и перед prices_set.",
+  example: {},
+  input: Empty, output: z.object({ prices: Prices }),
+});
+/** Запись заменяет цены целиком. */
+export const pricesSet = request("prices.set", {
+  owner: "analytics", target: "service", admin: true,
+  tool: "Поменять цены моделей — по просьбе админа. Запись заменяет все цены: возьми prices из prices_get, поправь своё и пошли всё. Ключ — имя модели или его начало; input, output, cacheRead, cacheWrite — доллары за миллион токенов. Модель без цены в стоимость не идёт.",
+  example: { prices: { "claude-opus": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } },
+  input: z.object({ prices: Prices }), output: Done,
+});
 
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 

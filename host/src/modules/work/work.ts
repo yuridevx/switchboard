@@ -46,7 +46,7 @@ export function make(): Module {
     const [kids, { sites }] = await Promise.all([kidsOf(s), host.call(siteList, { to: s.callsign })]);
     return [
       ...(mine?.tickets ?? []).map((t) => `дело «${t.title}» (${t.id}) — отдай со строкой, что сделано и что мешает: board_do give`),
-      ...kids.map((x) => `сессия ${x} — убери (session_remove) или поставь в корень (session_update, place: {under: null})`),
+      ...kids.map((x) => `сессия ${x} — убери (session_remove) или поставь на верхний уровень (session_update, place: {under: null})`),
       ...sites.map((x) => `сайт ${x.name} — переведи комментарии на роль проекта: site_publish с feedback`),
     ];
   }

@@ -43,10 +43,10 @@ export function timeOf(s: SessionRow, st: St, now = Date.now()): string {
 }
 
 const Stands = () => <span className="tk stands" role="img" aria-label="тикет стоит"><IconTicket stroke={1.9} /></span>;
-/** Кто под свёрнутым: в первой клетке — самый важный из тех, кто зовёт, за ними — вставший тикет; во второй — работает ли кто-то. */
-export const Lit = memo(function Lit({ sts, jam }: { sts: St[]; /** у кого-то из них стоит тикет */ jam?: boolean }) {
+/** Кто под свёрнутым: в первой клетке — самый важный из тех, кто зовёт, за ними — тикет: вопрос человеку с доски, а нет его — вставший; во второй — работает ли кто-то. Вопрос с доски висит днями и нового не закрывает. */
+const Lit = memo(function Lit({ sts, jam, asks }: { sts: St[]; /** у кого-то из них стоит тикет */ jam?: boolean; asks?: ReactNode }) {
   const calls = CALLS.find(([st]) => sts.includes(st)), busy = sts.some((x) => AT_WORK.has(x));
-  return <><span className="ic" title={calls?.[1]}>{calls ? <StateMark st={calls[0]} /> : jam && <Stands />}</span><span className="ic" title={busy ? "работают" : undefined}>{busy && <StateMark st="busy" />}</span></>;
+  return <><span className="ic" title={calls?.[1]}>{calls ? <StateMark st={calls[0]} /> : asks || (jam && <Stands />)}</span><span className="ic" title={busy ? "работают" : undefined}>{busy && <StateMark st="busy" />}</span></>;
 }, alike);
 
 /** Свойства те же — не рисуется: списки сверяются по содержимому, их складывают заново на каждый кадр. */
@@ -74,8 +74,26 @@ const Ticket = ({ s, stuck = [], holds = [], tells }: { s: SessionRow; stuck?: W
   return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} title={tells} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
 };
 
+/** Имя, слова и клетки: одни у строки сессии и у заголовка проекта, где стоит его корневая; нет сессии — нет и её слов и клеток. */
+export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, tells, asks }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** вопросы человеку с досок проекта — на месте её тикета; у свёрнутого — после тех, кто зовёт */ asks?: ReactNode }) {
+  const folder = !!s && isFolder(s), lit = under.length > 0 && !!shut;
+  return (
+    <>
+      <span className="nm">
+        <span className="who"><span className="name">{name}</span>{(tag || (shows.call && s)) && <span className="tag">{shows.call && s ? s.callsign : tag}</span>}{s?.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
+        {shows.doing && says && !shut && <span className="said">{says}</span>}
+      </span>
+      {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
+      <span className="end">
+        {lit ? <Lit sts={under} jam={jam} asks={shows.ticket && asks} /> : <>{shows.ticket && <span className="ic">{asks || (s && <Ticket s={s} stuck={stuck} holds={holds} tells={tells} />)}</span>}{shows.model && <span className="ic">{s && !folder && <ModelIcon model={s.spec.model} />}</span>}</>}
+        {(shows.when || lit) && <span className={`tm${st && TIMED.has(st) ? " hot" : ""}`}>{lit ? under.length : folder ? "" : time}</span>}
+      </span>
+    </>
+  );
+}
+
 export const Row = memo(function Row({ s, st, label, tag, depth, says, time, shows, on, under, jam, shut, selected, dragging, target, free, group, stuck, holds, tells, acts, menu }: RowProps) {
-  const c = s.callsign, folder = isFolder(s), lit = !!under && !!shut, colon = label.indexOf(": "), role = colon > 0 && colon < 48 ? colon + 1 : 0;
+  const c = s.callsign, folder = isFolder(s), colon = label.indexOf(": "), role = colon > 0 && colon < 48 ? colon + 1 : 0;
   const Shape = under && !shut ? IconFolderOpen : IconFolder;
   return (
     <div className={`rowwrap${under ? " over" : ""}${dragging ? " dragging" : ""}${target ? " target" : ""}`} data-drag-id={c} data-drag-group={group} data-depth={depth} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
@@ -83,15 +101,7 @@ export const Row = memo(function Row({ s, st, label, tag, depth, says, time, sho
         style={{ "--d": Math.min(depth, 8) } as CSSProperties} onClick={() => on.open(c)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && on.open(c)}>
         {under ? <button type="button" className="chev" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${label}`} onClick={(e) => (e.stopPropagation(), on.fold(branchId(s), true))}>{shut ? <IconChevronRight /> : <IconChevronDown />}</button> : <span className="chev" />}
         {folder ? <Shape stroke={1.9} className="st fold" role="img" aria-label="папка" /> : <StateMark st={st} />}
-        <span className="nm">
-          <span className="who"><span className="name">{role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label}</span>{(shows.call || tag) && <span className="tag">{shows.call ? c : tag}</span>}{s.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
-          {shows.doing && says && !shut && <span className="said">{says}</span>}
-        </span>
-        {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
-        <span className="end">
-          {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic"><Ticket s={s} stuck={stuck} holds={holds} tells={tells} /></span>}{shows.model && <span className="ic">{!folder && <ModelIcon model={s.spec.model} />}</span>}</>}
-          {(shows.when || lit) && <span className={`tm${TIMED.has(st) ? " hot" : ""}`}>{lit ? under.length : folder ? "" : time}</span>}
-        </span>
+        <Face s={s} st={st} name={role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label} tag={tag} says={says} time={time} shows={shows} under={under} jam={jam} shut={shut} stuck={stuck} holds={holds} tells={tells} />
         {acts && <Handle c={c} label={label} on={on} menu={menu} />}
       </div>
     </div>

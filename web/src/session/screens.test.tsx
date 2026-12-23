@@ -160,11 +160,11 @@ describe("разговор на моке", () => {
     const button = await screen.findByRole("button", { name: "Перезапустить сессию" });
     expect(button.querySelector(".after-turn")).toBeNull();
     expect(screen.queryByText("С новым процессом")).toBeNull();
-    row(["build", "sdk", "cwd"]);
+    row(["build", "sdk", "project"]);
     await waitFor(() => expect(button.querySelector(".after-turn")).toBeTruthy());
     cleanup();
     page(<Inspector s={useFleet.getState().sessions["site@laptop"]} />);
-    expect((await screen.findByText("С новым процессом")).nextElementSibling!.textContent).toBe("новая сборка, новая версия движка, папка");
+    expect((await screen.findByText("С новым процессом")).nextElementSibling!.textContent).toBe("новая сборка, новая версия движка, проект");
   });
 
   it("лента, действующая модель в шапке, список дел и своё сообщение со статусом «в очереди» и отменой", async () => {

@@ -1,10 +1,11 @@
 // Что приходит мастерской от соседей по службам и снаружи: пост службы, число книги, запрос на слияние, событие на адрес роли, работа автора.
-import { errFields, HUMAN, kindOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
+import { errFields, HUMAN, kindOf, linkOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored, waiting } from "./base.ts";
+import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
 
@@ -28,14 +29,14 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: (id: string) => string; fact: (id: string) => string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
   const p = placeOf(env, w, fleet, project), tied = await p.d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", o.link);
   if (!tied.length) return [];
-  const { def } = await applied(env, fleet, project), sh = shopOf(p, def), waits = await waiting(p.d, project, def, tied), closed: string[] = [];
+  const { def } = await applied(env, fleet, project), sh = shopOf(p, def), closed: string[] = [];
+  // дело закрыто, когда больше ничего не хватает: открытый кусок, запрос, проверка без «да», другое число вне цели тикет держат. Срок закрыть не мешает
+  const left = await lacks(sh, tied, (l) => linkOf(l).kind === "number" && !o.held?.includes(l));
   // тронут — слова роли или человека в хронологии: своя строка либо пояснение к действию («взял — смотрю арену», «отдал — …»).
   // Держатель и голая строка «взял» работой не считаются
   const touched = new Set((await p.d.all<{ n: number }>(`SELECT DISTINCT n FROM lines WHERE n IN (SELECT value FROM json_each(?)) AND by NOT LIKE '.%' AND sys <> ${LINE.took}`, JSON.stringify(tied.map((t) => t.n)))).map((l) => l.n));
   for (const t of tied) {
-    // дело закрыто, когда у каждого куска исход: тикет, который ждёт открытого тикета, запроса или проверки, факт соседа не
-    // закрывает; правило ожидания то же, что у доски. Срок закрыть не мешает
-    if (waits.get(t.n)!.waits.length || (JSON.parse(t.links) as string[]).some((l) => o.held?.includes(l))) continue;
+    if (left.get(t.n)!.length) continue;
     const id = idOf(project, t.n), done = !t.by.startsWith(".") || touched.has(t.n);
     const how = done ? closing("done", o.line(id), o.fact(id), "number") : closing("false", `число вернулось само, в тикете нет ни одной строки — ${o.line(id)}`);
     // тикет сменился, пока шёл проход: закроет следующий
@@ -74,17 +75,17 @@ export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: stri
   return rows.map((r) => ({ id: idOf(project, r.n), ...(r.holder ? { holder: holderName(r.holder, sessions) } : {}), links: JSON.parse(r.links) as string[] }));
 }
 
-const PR_WORD = { merged: "слит", closed: "закрыт без слияния", changes: "ревью просит правок" };
+const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
 
 /** Событие запроса на слияние от приложения GitHub флота: строка-факт в открытые тикеты мастерских флота со ссылкой на этот запрос и
- *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт. */
+ *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт; «открыт снова» исход снимает, и делать держателю нечего — его не будят. */
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
     // определение прежней формы у одного проекта событие остальным не срывает
     const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
-    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true });
+    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome === "reopened" ? null : e.outcome }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
   }
 }
 
