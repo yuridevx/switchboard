@@ -726,6 +726,7 @@ export class Kernel {
     if (!parsed.success) return done(fail(id, "bad_input", `${f.type}: ${parsed.error.issues.map((i) => `${i.path.join(".")} — ${i.message}`).join("; ")}`), m.name);
     if (def.target === "session" && !this.sessions.has(to ?? "")) return done(fail(id, "not_found", `${f.type}: сессии ${String(f.to)} нет на ${this.machine}`), m.name);
     if (def.target === "machine" && machineOf(to ?? "") !== this.machine) return done(fail(id, "not_found", `${f.type}: ${String(f.to)} — не эта машина`), m.name);
+    if (def.hidden?.includes("to") && f.from !== to) return done(fail(id, "not_self", `${to}: ${f.type} — только о себе, зовёт сама сессия (${f.from})`), m.name);
     const s = def.target === "session" ? this.sessions.get(to ?? "") : undefined;
     const first = s?.off.get(m.name);
     if (first !== undefined) return done(fail(id, "module_failed", `${m.name}: выключен в сессии ${s!.callsign} после ошибки — ${first}`), m.name);

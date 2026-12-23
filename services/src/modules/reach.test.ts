@@ -202,6 +202,20 @@ describe("связь с людьми: Telegram", () => {
     expect(calls(s)[0]).toEqual(["createForumTopic", { chat_id: 500, name: "site@laptop" }]);
   });
 
+  // чьё: дизайн «Единый API» (23 дек. 2026) — человеку пишут тем же message
+  it("message человеку доходит в Telegram: заголовок — имя сессии, а нет его — позывной", async () => {
+    const s = await withBot();
+    await link(s, { id: 500 }, 9);
+    const row = (title?: string) => [{ callsign: "site@laptop", state: "idle" as const, since: 1, by: "~yuri@example.com", spec: { name: "site", cwd: "/w" }, ...(title ? { title } : {}) }];
+    for (const [title, head] of [["Шапка сайта", "Шапка сайта"], [undefined, "site@laptop"]] as const) {
+      s.state.sessions = row(title);
+      s.seen.net.length = 0;
+      expect((await s.ask("message", { to: "~anya@example.com", text: "какой адрес стенда?" }, "klaptop", "site@laptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
+      const text = String(calls(s).find(([m]) => m === "sendMessage")![1].text);
+      expect([text.includes(head), text.includes("какой адрес стенда?")], text).toEqual([true, true]);
+    }
+  });
+
   it("код привязки делает чат устройством; уведомление идёт в тему сессии; ответ из темы уходит сессии кадром message", async () => {
     const s = await withBot();
     const code = await link(s, { id: 500 }, 9);

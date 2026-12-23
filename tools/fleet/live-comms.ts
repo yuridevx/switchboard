@@ -144,7 +144,7 @@ await check(async (t: any) => {
     const s = await t.session({ name: "cm-rest", persist: Date.now() + 3_600_000 });
     /** Назвать отдых и дождаться пробуждения — n-го. */
     const rested = async (n: number, text: string, extra: Record<string, unknown>) => {
-      const { records } = await s.turn(script(TOOLS.fleet("session_rest", { to: s.callsign, text, ...extra }), say("отдыхаю")));
+      const { records } = await s.turn(script(TOOLS.fleet("session_rest", { text, ...extra }), say("отдыхаю")));
       const r = answerOf(records, "session_rest", (i) => i.text === text);
       if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
       const [woke] = await more(s, `@${t.machine}`, "wake", n);

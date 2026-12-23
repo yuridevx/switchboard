@@ -20,8 +20,9 @@ export const toolName = (request: string) => request.replaceAll(".", "_");
 
 function schemaOf(def: RequestDef): unknown {
   try {
-    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any" }) as Record<string, unknown>;
-    return schema;
+    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any" }) as { $schema?: string; properties?: Record<string, unknown>; required?: string[] };
+    const shown = (k: string) => !def.hidden!.includes(k);
+    return def.hidden ? { ...schema, properties: Object.fromEntries(Object.entries(schema.properties!).filter(([k]) => shown(k))), required: schema.required?.filter(shown) } : schema;
   } catch {
     return { type: "object" };
   }
@@ -166,10 +167,12 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         const def = contract.tools().find((d) => toolName(d.name) === name);
         if (!def) {
           await checked();
-          return rpcError(m.id, -32602, `инструмента ${name} нет`);
+          const instead = contract.tools().map((d) => d.replaces?.[name]).find(Boolean);
+          return rpcError(m.id, -32602, `инструмента ${name} нет${instead ? `: ${instead}` : ""}`);
         }
         const args = m.params?.arguments;
-        const f: Frame = { ...(args && typeof args === "object" ? (args as Record<string, unknown>) : {}), type: def.name, id: newId("r"), trace: newId("t") };
+        // запрос только о себе: адрес — из пропуска
+        const f: Frame = { ...(def.hidden?.includes("to") && as ? { to: as } : {}), ...(args && typeof args === "object" ? (args as Record<string, unknown>) : {}), type: def.name, id: newId("r"), trace: newId("t") };
         const lap = stopwatch();
         const r = await call(env, exec, handlers, deps, f, { key, as, origin });
         if (!r.ok && r.error === "bad_key") throw new Unauthorized(r.why ?? "bad_key");

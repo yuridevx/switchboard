@@ -69,7 +69,7 @@ function talkRow(fleet: string, machine: string, line: string): string | null {
 }
 
 /** Только переписка с людьми: входящие от людей, ответы с вопросом человеку или сообщением ему, итоги вопросов. Человека называет адрес с «~». */
-const PEOPLE = `((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'out' AND (position(data, '"kind":"ask"') > 0 OR position(data, 'reach_send') > 0)) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer'))`;
+const PEOPLE = `((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'out' AND (position(data, '"kind":"ask"') > 0 OR position(data, '"to":"~') > 0)) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer'))`;
 /** Сколько бед сессии отдаёт один отрезок истории. */
 const TROUBLES = 200;
 

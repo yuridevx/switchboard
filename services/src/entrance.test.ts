@@ -186,12 +186,14 @@ describe("вход: только владелец машины", () => {
 });
 
 describe("вход: сообщение человеку", () => {
-  it("message на адрес человека или устройства — отказ not_session с подсказкой про reach.send", async () => {
+  // чьё: дизайн «Единый API» (23 дек. 2026) — написать сессии и человеку: одно имя, кому — говорит адрес
+  it("message на адрес человека исполняет хозяин людей: ответ — принявшие устройства; машину не спрашивают; файл и адрес устройства — отказ словом", async () => {
     const s = stand();
-    const r = await s.ask("message", { to: "~anya@example.com", text: "привет" });
-    expect(r).toMatchObject({ ok: false, error: "not_session" });
-    expect(r.why).toBe("~anya@example.com — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта");
-    expect(await s.ask("message", { to: "phone~anya@example.com", text: "привет" })).toMatchObject({ ok: false, error: "not_session" });
+    const say = (fields: Record<string, unknown>) => s.ask("message", { to: "~anya@example.com", text: "какой адрес стенда?", ...fields }, "klaptop", "site@laptop");
+    expect(await say({})).toMatchObject({ ok: true, result: { online: false, devices: [] } });
+    expect(s.seen.delivered).toEqual([]);
+    expect(await say({ files: [{ name: "a.txt", hash: "a".repeat(64), size: 1 }] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("file_send") });
+    expect(await say({ to: "phone~anya@example.com" })).toMatchObject({ ok: false, error: "bad_input", why: "to: позывной вида site@laptop или человек вида ~a@b.c" });
   });
 });
 

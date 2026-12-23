@@ -55,12 +55,6 @@ export function make(): Module {
    *  (распаковка с сохранёнными датами), время смены и номер — только ОС: подменённый файл при тех же размере и дате хэшируется заново. */
   const stampOf = (f: { size: number; mtimeMs: number; ctimeMs: number; ino: number }) => `${f.size}:${f.mtimeMs}:${f.ctimeMs}:${f.ino}`;
 
-  /** Отправить и поднять сайт можно только от себя. */
-  function own(to: string, ctx: Ctx): SessionApi {
-    if (ctx.from !== to) throw new Refusal("not_self", `${to}: файл и сайт идут только в свою ленту — to должен быть твоим позывным (${ctx.from})`);
-    return host.session(to)!;
-  }
-
   /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
   const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);
 
@@ -200,7 +194,7 @@ export function make(): Module {
     api: { put, attach: (...a) => attach(...a).catch(onDisk) } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
-        const s = own(to, ctx);
+        const s = host.session(to)!;
         const t0 = host.clock.now();
         const file = pathOf(s, path);
         if (!existsSync(file) || !statSync(file).isFile()) throw new Refusal("no_file", `${path}: такого файла нет`);
@@ -210,7 +204,7 @@ export function make(): Module {
       },
 
       async "site.publish"({ to, dir, name, address, title, comments, marks, feedback }: { to: string; dir: string; name: string; address?: string; title?: string; comments?: boolean; marks?: boolean; feedback?: string }, ctx: Ctx) {
-        const s = own(to, ctx);
+        const s = host.session(to)!;
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
@@ -262,7 +256,7 @@ export function make(): Module {
 
       // проверка страниц без выкладки: в хранилище ничего не идёт — текст первых страниц уходит службе в самом запросе
       async "site.check"({ to, dir }: { to: string; dir: string }, ctx: Ctx) {
-        const s = own(to, ctx);
+        const s = host.session(to)!;
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(root)) throw new Refusal("no_dir", `${dir}: такой папки нет`);

@@ -1,5 +1,7 @@
+import { contract } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
+import { toolName } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
 
@@ -77,6 +79,29 @@ describe("сервер MCP", () => {
     const tools = (await rpc(stand(), "tools/list", {})).body.result.tools as { name: string; _meta?: Record<string, unknown> }[];
     const mark = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
     expect(tools.filter((t) => t._meta).map((t) => [t.name, t._meta]).sort()).toEqual([["board_do", mark], ["board_get", mark], ["message", mark], ["session_now", mark]]);
+  });
+
+  // чьё: дизайн «Единый API» (23 дек. 2026): 13 тысяч вызовов за неделю несли свой же адрес; поля, которые ставит не модель, ей не показаны
+  it("инструменты «о себе» адреса не просят: его ставит сервер из пропуска; названный — идёт как назван; поля не модели в схеме и примере не видны", async () => {
+    const s = stand(), tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[];
+    const by = Object.fromEntries(tools.map((t) => [t.name, t]));
+    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "memory_word", "session_now", "session_rest", "site_check", "site_publish"]);
+    for (const d of contract.tools()) for (const k of d.hidden ?? []) {
+      const t = by[toolName(d.name)]!;
+      expect([Object.keys(t.inputSchema.properties).includes(k), !!t.inputSchema.required?.includes(k), k in JSON.parse(t.description.split("\nПример: ")[1]!)], `${t.name}: ${k}`).toEqual([false, false, false]);
+    }
+    expect([Object.keys(by.message!.inputSchema.properties), by.message!.inputSchema.required]).toEqual([["to", "text", "files", "priority"], ["to", "text"]]);
+    const now = (args: Record<string, unknown>) => rpc(s, "tools/call", { name: "session_now", arguments: { text: "жду", ...args } }, "klaptop", { "x-sb-as": "site@laptop" });
+    // давняя сессия помнит схему с адресом — её вызов тот же
+    for (const args of [{}, { to: "site@laptop" }, { to: "docs@laptop" }]) await now(args);
+    expect(s.seen.delivered.map((f) => [f.type, f.to, f.from])).toEqual([["session.now", "site@laptop", "site@laptop"], ["session.now", "site@laptop", "site@laptop"], ["session.now", "docs@laptop", "site@laptop"]]);
+  });
+
+  it("ушедший инструмент: ответ «инструмента нет» называет, что звать вместо; имени среди инструментов нет", async () => {
+    const s = stand();
+    expect((await rpc(s, "tools/call", { name: "reach_send", arguments: { to: "~anya@example.com", title: "т", text: "т" } })).body.error).toEqual({ code: -32602, message: 'инструмента reach_send нет: человеку пиши message {to: "~почта", text}' });
+    const names = contract.tools().map((d) => toolName(d.name));
+    for (const d of contract.tools()) for (const was of Object.keys(d.replaces ?? {})) expect(names).not.toContain(was);
   });
 
   // чьё: факт — опыт 11 дек. 2026, claude 0.3.332: на уведомление list_changed в ответе на вызов процесс перечитал tools/list
