@@ -10,6 +10,14 @@ import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, NAME, optsOf, p
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
 const FIVE = WINDOWS.other.five;
+/** Дрожь часа сброса: ChatGPT называет один и тот же час с разницей до трёх секунд от ответа к ответу. */
+const JITTER_MS = 60_000;
+/** Час сброса окна сменился: у окна другой срок. Нетронутое окно своего часа не имеет — Gemini называет его «сейчас и ещё пять часов», у каждого ответа
+ *  новый, — поэтому у нуля после нуля смена одна: прежний час прошёл. */
+const moved = (w: Seen | undefined, l: { used: number; resets?: number; at: number }): boolean => {
+  const was = w?.resets ?? 0;
+  return Math.abs((l.resets ?? 0) - was) > JITTER_MS && ((w?.used ?? 0) + l.used > 0 || l.at >= was);
+};
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 export async function ladder(d: Db, who: Pick<Who, "foreign">): Promise<Ladder> {
@@ -94,7 +102,7 @@ export const ladderHandlers: Bound[] = [
       i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
     ]), ...limits.filter((l) => l.used === 0).map((l): Op => {
       // нетронутым окно стало сейчас, если до этого из него тратили или оно было прошлым; простой на нуле час не двигает — запас тает и у простаивающего
-      const w = was.find((x) => x.win === l.name), began = !!w && l.at >= w.at && (w.used > 0 || (w.resets ?? 0) !== (l.resets ?? 0));
+      const w = was.find((x) => x.win === l.name), began = !!w && l.at >= w.at && (w.used > 0 || moved(w, l));
       return [`INSERT INTO zeros (name, win, at) VALUES (?, ?, ?) ON CONFLICT (name, win) DO ${began ? "UPDATE SET at = excluded.at" : "NOTHING"}`, i.name, l.name, l.at];
     })]);
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
@@ -108,11 +116,11 @@ export const ladderHandlers: Bound[] = [
     // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
     const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));
     // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
-    const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
+    const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && moved(w, l); });
     if (reopened || died || back) await told(ctx);
     else if (shifted) await changed(ctx, NAME);
     // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
-    const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0) || !!w.over !== !!l.over)); });
+    const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || moved(w, l) || !!w.over !== !!l.over)); });
     if (news.length) {
       // строка истории — работой после ответа: отчёт лимитов от машины базу истории не ждёт
       ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true } : {}) } })))

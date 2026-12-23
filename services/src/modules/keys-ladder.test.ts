@@ -269,6 +269,29 @@ describe("окна аккаунта и кадр страницам", () => {
     expect(s.sent("host")).toHaveLength(1);
     expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
   });
+
+  // чьё: факт — прод, 16–23 дек. 2026: 14 303 кадра «изменилось» за неделю, 14 146 из них — дрожь часа у ChatGPT и нетронутые пять часов Gemini;
+  // по каждому открытая страница перечитывала ключи и каталоги всех провайдеров
+  it.each([
+    ["ChatGPT называет тот же час с разницей в секунды", "codex-weekly", 0.64, (n: number) => T + 90 * HOUR + [0, 3000, 1000][n]!],
+    ["нетронутое окно: час сброса — всегда «сейчас и ещё пять часов»", "gemini-5h", 0, (n: number) => T + 5 * HOUR + n * 600_000],
+  ])("%s — кадра нет; срок другой — кадр один", async (_what, name, used, resets) => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    const say = (n: number, more = {}) => limits(s, A, [{ name, used, resets: resets(n), at: T + n * 600_000, ...more }]);
+    await say(0);
+    s.pages();
+    await say(1);
+    await say(2);
+    expect(s.pages()).toEqual([]);
+    // из окна начали тратить или его час прошёл — срок другой: кадр
+    await limits(s, A, [{ name, used: 0.7, resets: T + 200 * HOUR, at: T + HOUR }]);
+    expect(s.pages()).toHaveLength(1);
+    await limits(s, A, [{ name, used: 0, resets: T + 400 * HOUR, at: T + 201 * HOUR }]);
+    await limits(s, A, [{ name, used: 0, resets: T + 600 * HOUR, at: T + 401 * HOUR }]);
+    expect(s.pages()).toHaveLength(2);
+  });
 });
 
 // чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: список аккаунтов и «обновить лимиты» — запросы службы ключей
