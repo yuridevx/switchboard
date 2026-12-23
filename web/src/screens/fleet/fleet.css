@@ -177,7 +177,7 @@
 .gl-mark.pay, .gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.pay b, .gl-mark.t10x b { background: var(--st-idle); }
 .gl-mark.bill { border-left-color: var(--muted); } .gl-mark.bill b { background: var(--muted); }
 .gl-mark.t5x { border-left-color: var(--tier-5x); } .gl-mark.t5x b { background: var(--tier-5x); }
-.gl-mark.step b { color: var(--mantine-color-body); }
+.gl-mark.step b { color: var(--surface); }
 .gl-mark.step.late b { outline: 2px solid var(--st-waiting); }
 .gl-mark.sel b, .gl-mark:hover b { outline: 2px solid var(--mantine-color-text); }
 /* пояснение под календарём: о нажатом блоке, иначе — легенда */
