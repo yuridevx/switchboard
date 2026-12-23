@@ -706,6 +706,24 @@ describe("движок agy", () => {
     expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: true, result: { used: 51, max: 1_048_576, parts: [{ name: "Разговор", tokens: 51 }] } });
   });
 
+  // чьё: тикет pmx6r0757-w1077 — agy называет команды один раз, и после смены Host живую сессию было не сжать, а меню «/» пустело
+  it("команды, названные agy прежнему Host, знает и новый: список на месте, сжатие по просьбе идёт", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.commands(["compact", "usage"]);
+    agy.say("готово");
+    agy.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.state === "idle", "новый Host подключился");
+    expect(await st!.request("session.call", { to: CS, method: "commands" }, PULT)).toMatchObject({ ok: true, result: [{ name: "compact" }, { name: "usage" }] });
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => agy.prompts.length === 2, "ход сжатия у agy");
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "/compact" }]);
+  });
+
   // чьё: дизайн «Паритет харнесов», кусок 3 — копия разговора у agy: свой разговор под новым номером, исходный жив
   it("копия сессии agy: новая сессия — свой разговор копией памяти исходного (session/fork), обе сессии живы и ведут разные разговоры", async () => {
     await fleet();
