@@ -526,16 +526,23 @@ describe("процесс умер посреди хода", () => {
   });
 
   // чьё: приёмка code-triage 23 дек. (pmx6r0757-w931) — обновления Windows перезагружают компьютер дважды подряд
-  it("весть сказана, а ход по ней не начат, и компьютер перезагрузился ещё и ещё раз: это не сбой — весть говорится снова; ход начат и оборван — стоит", async () => {
-    let st = await REBOOT(await working());
+  it.each(["обрыв питания", "остановка ОС"])("весть сказана, а ход по ней не начат, и компьютер перезагрузился ещё и ещё раз (%s): это не сбой — весть говорится снова; ход начат и оборван — стоит", async (how) => {
+    const off = async (was: Stand) => {
+      if (how === "остановка ОС") {
+        was.proc(CS).exit(0, "", null, true);
+        await until(() => was.kernel.sessions.get(CS)!.state === "stopped", "остановка ОС");
+      }
+      return REBOOT(was);
+    };
+    let st = await off(await working());
     for (let i = 0; i < 3; i++) {
       await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть у нового процесса");
       expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
-      st = await REBOOT(st);
+      st = await off(st);
     }
     await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть после последней загрузки");
     await busy(st, st.proc(CS));
-    st = await REBOOT(st);
+    st = await off(st);
     await until(() => st.kernel.sessions.get(CS)!.state === "failed", "второй обрыв хода — стоит");
   });
 
