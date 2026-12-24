@@ -86,7 +86,8 @@ export type FakeFleet = {
 };
 
 function serve(fleet: FakeFleet, s: Seen): boolean {
-  if (s.req.url !== "/call") return false;
+  // запрос от имени сессии (команда sb) — не самого посредника: на него отвечает тест
+  if (s.req.url !== "/call" || s.req.headers["x-sb-as"]) return false;
   const { type, id, trace: _trace, ...input } = JSON.parse(s.body) as Frame & { type: string; id: string };
   const send = (r: Reply) => void s.res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(r));
   const answer = (): unknown => {
@@ -152,7 +153,7 @@ export class FakeHost {
 
 export type Stand = {
   data: string; home: string; proxy: Proxy; clock: FakeClock; journal: LogLine[]; restart(): Promise<void>; close(): void;
-  /** сервер инструментов флота: запросы /mcp */
+  /** сервер инструментов флота: запросы сессий — /mcp и сейф */
   tools: Awaited<ReturnType<typeof fakeServer>>;
   /** службы ключей и правил того же адреса флота */
   fleet: FakeFleet;
