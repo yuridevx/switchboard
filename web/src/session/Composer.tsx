@@ -92,8 +92,8 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   });
   const on = voice.state !== "off";
   const halt = usePress(() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" })));
-  // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь текст остаётся черновиком, и в поиск уйти можно, —
-  // но не с вложением и не посреди разговора голосом: их черновик не хранит
+  // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь остаются и текст, и вложения, и в поиск уйти можно, —
+  // но не посреди разговора голосом: он кончился бы
   const go = useNavigate(), toFind = getHotkeyHandler([["mod+K", () => go("/find"), KEY]]);
 
   useImperativeHandle(handle, () => ({
@@ -186,7 +186,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
             if (pasted.length) (e.preventDefault(), setFiles((x) => [...x, ...pasted]));
           }}
           onKeyDown={(e) => {
-            if (!files.length && !on) toFind(e);
+            if (!on) toFind(e);
             if (picks.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) (e.preventDefault(), setAt((i) => (i + (e.key === "ArrowDown" ? 1 : picks.length - 1)) % picks.length));
             else if (picks.length && (e.key === "Enter" || e.key === "Tab")) (e.preventDefault(), choose(picks[at]));
             else if (e.key === "Tab" && !text && hint) (e.preventDefault(), setText(hint));
