@@ -238,10 +238,13 @@ func (c caller) put(args []string, in io.Reader, out io.Writer) error {
 // second — подкоманда или имя скрипта: то, что можно записать в строку «кто, когда, чем». Адреса, ключи и всё длинное в неё не идут.
 var second = regexp.MustCompile(`^[A-Za-z][\w.:-]{0,30}$`)
 
+// shellLead — ведущие строки оболочки, которые готовят место для команды: «set -o pipefail; cd app && node deploy.mjs» — это node deploy.mjs.
+var shellLead = regexp.MustCompile(`^\s*(?:(?:set|cd|export)\s[^;&\n]*(?:;|&&|\n)\s*)+`)
+
 func runLabel(argv []string) string {
 	for i, a := range argv[:len(argv)-1] { // оболочка с командой строкой: подпись — о самой команде
 		if i > 0 && (a == "-c" || a == "-Command") && slices.Contains([]string{"sh", "bash", "zsh", "powershell", "pwsh"}, strings.TrimSuffix(filepath.Base(argv[0]), ".exe")) {
-			if words := strings.Fields(argv[i+1]); len(words) > 0 {
+			if words := strings.Fields(shellLead.ReplaceAllString(argv[i+1], "")); len(words) > 0 {
 				argv = words
 			}
 			break
