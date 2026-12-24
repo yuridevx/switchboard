@@ -232,6 +232,7 @@ export const SCREENS = [
     await p.getByRole("button", { name: /^Открыть/ }).click(); await p.locator('.me[data-state="lost"]').waitFor();
   }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  ["workshop-ticket-nowhere", "/workshop/utf8/t/utf8-w3"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
   ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
   ["workshop-ticket-silent", "path:/?still&stock#/workshop/stock/t/stock-w41"],

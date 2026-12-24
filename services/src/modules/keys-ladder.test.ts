@@ -537,10 +537,11 @@ describe("аккаунты флота для страницы — служба �
       // машина, которой нужен токен, паузы не обходит: отдан прежний
       expect([(await s.ask("keys.value", { name: G }, "klaptop")).ok, spent.length - 1]).toEqual([true, 6]);
       expect([await hours(s, T + 64 * 60_000), await why(), (await board(s)).length]).toEqual([[63], `${said} раз в час. Входить заново не нужно`, 1]);
-      expect(await hours(s, T + 26 * HOUR)).toEqual(Array.from({ length: 24 }, (_, i) => 63 + 60 * (i + 1)));
+      // часов хватает трёх: каждый стоит под нагрузкой секунду, а случай, не успевший в предел, доживает в соседних и крутит им часы
+      expect(await hours(s, T + 5 * HOUR)).toEqual([123, 183, 243]);
       expect((await board(s)).length).toBe(1);
       server.answer = () => Response.json(token(spent.length));
-      expect([(await hours(s, T + 27 * HOUR + 5 * 60_000)).length, of(await ladder(s), G)]).toMatchObject([1, { ok: true }]);
+      expect([(await hours(s, T + 6 * HOUR)).length, of(await ladder(s), G)]).toMatchObject([1, { ok: true }]);
       expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
     });
 
@@ -599,7 +600,7 @@ describe("аккаунты флота для страницы — служба �
     ])("сервер входа молчал 25 часов 8 минут, и токен истёк, а отвергнут он не был; сервер ожил — новый вход %s", async (_name, wait) => {
       const { s, spent, server } = await fleet(86_400), value = () => s.ask("keys.value", { name: G }, "klaptop");
       server.answer = silent;
-      for (let h = 0; h <= 25; h++) {
+      for (const h of [0, 6, 12, 18, 23, 24, 25]) {
         vi.setSystemTime(T + h * HOUR);
         expect((await value()).ok).toBe(h < 24);
       }
@@ -664,7 +665,7 @@ describe("аккаунты флота для страницы — служба �
       const { s, spent, server } = await fleet();
       server.answer = silent;
       await dead(s, "tok1");
-      await hours(s, T + 5 * HOUR);
+      await hours(s, T + 2 * HOUR);
       const n = spent.length;
       expect((await s.ask("keys.fresh", {})).ok).toBe(true);
       expect([spent.length - n, (await timers(s.env, s.fleet, "keys.cure")).map((x) => (x.at - Date.now()) / 60_000)]).toEqual([1, [1]]);

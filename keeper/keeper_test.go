@@ -258,6 +258,22 @@ func TestStopLeavesHostAndNextKeeperAdopts(t *testing.T) {
 }
 
 // Самоподмена: файл Keeper в плане другой — он скачан, сверен, ответил номером сборки своей части, свой файл подменён, Keeper вышел.
+// Windows зовёт переменную Path и в блоке окружения держит обе строки, если добавить PATH: скрипт берёт прежнюю и sb не находит (совет о выкладке 24 дек.).
+func TestEnvironHasOnePath(t *testing.T) {
+	was := os.Getenv("PATH")
+	t.Setenv("Path", was)
+	k := &Keeper{home: t.TempDir()}
+	var got []string
+	for _, kv := range k.environ() {
+		if name, path, _ := strings.Cut(kv, "="); strings.EqualFold(name, "PATH") {
+			got = append(got, path)
+		}
+	}
+	if want := k.binDir() + string(os.PathListSeparator) + was; len(got) != 1 || got[0] != want {
+		t.Fatalf("строк пути %d: %q, нужна одна: %q", len(got), got, want)
+	}
+}
+
 func TestSelfUpdate(t *testing.T) {
 	s := newStand(t)
 	target := filepath.Join(t.TempDir(), binName("keeper"))

@@ -107,5 +107,4 @@ const start = () => createRoot(document.getElementById("root")!, rootErrors(repo
 // Адрес флота не назван — страница живёт на моке: он и речь по сценарию грузятся отдельными кусками, вход ждёт их. На настоящем флоте вход рисуется сразу.
 if (isMock) void Promise.all([import("./mock/fleet.ts"), import("./mock/speech.ts")]).then(([{ createMock }, { scriptedSpeech }]) => (Object.assign(given, { createMock }), giveSpeech(scriptedSpeech()), start()));
 else start();
-// первый экран загрузился — куски разделов едут следом: переход их уже не ждёт
-document.readyState === "complete" ? readAhead() : window.addEventListener("load", readAhead);
+readAhead();

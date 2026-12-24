@@ -53,7 +53,7 @@ describe("дела рядом с картой", () => {
     expect(rows()).toEqual([["Архив", "ждёт вас: Кусок 12", "+1 1/2"]]);
     first.unmount();
     open("/workshop/arena/deeds");
-    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).textContent).toBe("ждёт вас");
+    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).querySelector("span")!.textContent).toBe("ждёт вас: Кусок 12");
   });
   it("все части ждут чужого тикета — назван он, а не части: у пяти дел это бывает одна выкладка; ждёт только часть — названо, что осталось", async () => {
     const T = Date.now(), held = (n: number) => t(n, { waits: [id(50)], root: id(50), due: T + 24 * HOUR });

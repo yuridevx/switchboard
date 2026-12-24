@@ -3,7 +3,8 @@
 // на машину один раз: podman, crun, catatonit, uidmap. Имя контейнера и метки — от флота и имени компьютера: на одной машине уживаются два флота.
 import { errFields, type HireContainer, HIRE, newId, READ_MS, Refusal, sha256hex, shellRun } from "@sb/protocol";
 import { relay } from "../../machine.ts";
-import type { Computer, Driver, Net } from "./driver.ts";
+import type { Computer, Driver } from "./driver.ts";
+import type { Net } from "./http.ts";
 
 /** Образ места: система с git; служба машины приходит первым запуском. Метка образа — от этого текста: сменился текст — соберётся новый. */
 export const IMAGE = `FROM docker.io/library/ubuntu:24.04

@@ -263,7 +263,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
 
     /* связь с людьми */
-    "reach.key": () => ({ key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
     "reach.subscribe": (f) => {
       if (!/^https:\/\//.test(f.endpoint) || String(f.p256dh).length < 20 || String(f.auth).length < 8) throw new Refusal("bad_input", "подписка браузера не разобрана");
       // как у службы: новая подписка заменяет запись своего пропуска
