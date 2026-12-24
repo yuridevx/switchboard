@@ -69,6 +69,14 @@ describe("счёт действий на странице", () => {
     await later(31_000);
     expect(packs()).toEqual([["screen:work"]]);
   });
+  // чьё: письмо хранителя фич 24 дек. — карта и «Дела» — разные фичи, а адрес у них один
+  it("первый адрес проекта: у кого карта есть — карта, у кого нет — дела; проект ещё не выбран — экрана нет", async () => {
+    open("/workshop");
+    await shown();
+    for (const to of ["/workshop/arena", "/work", "/workshop/sb"]) { act(() => void go(to)); await later(1_000); }
+    await later(31_000);
+    expect(packs()).toEqual([["screen:workshop", "screen:work", "screen:workshop:deeds"]]);
+  });
   it("«Понятно» помнят настройки человека: полосы больше нет, счёт идёт", async () => {
     open();
     await shown();
@@ -106,7 +114,7 @@ describe("счёт действий на странице", () => {
   });
   it("от адреса — раздел и вкладка, у которых есть строка; имя проекта, сессии и записи именем раздела не станет", () => {
     expect(["/", "/more", "/work", "/work/fleet", "/docs/plan/page/secret", "/observe/ledger", "/observe/services", "/workshop/book", "/workshop/sb/t/w1", "/settings/people", "/new", "/constructor", "/fleet/constructor"].map(screenOf)).toEqual([
-      undefined, undefined, "screen:work", "screen:work", "screen:docs", "screen:observe:ledger", "screen:observe", "screen:workshop", "screen:workshop", "screen:settings:people", "open:new", undefined, "screen:fleet",
+      undefined, undefined, "screen:work", "screen:work", "screen:docs", "screen:observe:ledger", "screen:observe", "screen:workshop", "screen:workshop:t", "screen:settings:people", "open:new", undefined, "screen:fleet",
     ]);
   });
 });

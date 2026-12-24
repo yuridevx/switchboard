@@ -6,7 +6,7 @@ import { useCall } from "../../common.tsx";
 import { count } from "../../lib/time.ts";
 import { areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
-import type { Fate, Item, Shop } from "./model.ts";
+import { type Fate, type Item, type Shop, workOf } from "./model.ts";
 import { useShop } from "./useShop.ts";
 import { DAY } from "./words.ts";
 
@@ -37,11 +37,10 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<ty
   const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
   const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };
-  for (const x of s.items.values()) {
-    const at = spotOf(def, book)(x.t), line = byPath.get(at.area ?? "") ?? rest;
-    spots.set(x.t.id, at);
-    if (x.fate === "done") line.done.push(x); else if (x.t.state !== "closed" && x.fate !== "you") line.open.push(x);
-  }
+  for (const x of s.items.values()) spots.set(x.t.id, spotOf(def, book)(x.t));
+  const line = (x: Item) => byPath.get(spots.get(x.t.id)!.area ?? "") ?? rest;
+  for (const x of s.open) if (x.fate !== "you") line(x).open.push(x);
+  for (const x of workOf(s)) if (x.fate === "done") line(x).done.push(x);
   return { vision: book.direction?.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 

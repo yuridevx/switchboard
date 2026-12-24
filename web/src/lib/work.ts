@@ -1,5 +1,5 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, имена строк, куда упала строка.
-import { type Ask, byPlace, modelFits, type SessionRow } from "@sb/protocol";
+import { type Ask, byPlace, modelFits, nameOfRow, type SessionRow } from "@sb/protocol";
 import { isMine, machineOfCall, type Picture } from "../store/fleet.ts";
 import { GROUP, type Group, stIn } from "./state.tsx";
 
@@ -34,8 +34,6 @@ export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Rec
   return [...by].map(([id, rows]) => ({ id, name: names?.[id] ?? (id || "Без проекта"), rows })).sort(byHand(projectOrder)).map(({ id, ...x }) => ({ project: id, ...x }));
 }
 
-/** Имя сессии для людей: заголовок, а нет его — имя из позывного. */
-export const nameOfRow = (s: SessionRow): string => s.title ?? s.spec.name;
 /** Папка — сессия, которую ни разу не запускали: это говорит машина. Остановленная рабочая папкой не становится. */
 export const isFolder = (s: SessionRow): boolean => !!s.fresh && s.state === "stopped";
 

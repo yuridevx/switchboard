@@ -108,7 +108,7 @@ it("вид и имя сменили при открытом разговоре �
   fireEvent.click(focusButton());
   await waitFor(() => expect(focusButton().getAttribute("aria-pressed")).toBe("true"));
   const row = useFleet.getState().sessions[SRC];
-  act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...row, spec: { ...row.spec, title: "Новое имя" } } }] }));
+  act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...row, title: "Новое имя", spec: { ...row.spec, title: "Новое имя" } } }] }));
   scrollTo(feed().scrollTop + off(reply(9)!) - 40);
   await forkAt(9);
   expect.soft(vi.mocked(apiModule.api.call).mock.calls.find((c) => (c[0] as unknown) === sessionOpen)![1]).toMatchObject({ spec: { title: "Новое имя" } });
