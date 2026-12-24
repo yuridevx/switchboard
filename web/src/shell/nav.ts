@@ -13,8 +13,5 @@ export const REST = [["/archive", "Архив", IconArchive], ["/spend", "Рас
 /** Раздел панели по адресу: «Документы» — часть «Проекта», экран машины — «Флота», архив, расход и наблюдение — «Настроек». */
 export const sectionOf = (path: string): string => (path === "/docs" ? "/workshop" : path === "/machine" ? "/fleet" : REST.some(([to]) => to === path) ? "/settings" : path);
 
-/** Клавиша, а не символ на ней: на русской раскладке символ другой, а сокращение то же. */
-export const KEY = { usePhysicalKeys: true };
-
 /** Цвет лампы связи с флотом. */
 export const LAMP: Record<LinkState, string> = { open: "idle", connecting: "waiting", closed: "failed", stopped: "failed" };

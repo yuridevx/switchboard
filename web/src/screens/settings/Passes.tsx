@@ -1,10 +1,10 @@
 // «Настройки → Пропуска»: устройства людей и машины; выдать ссылку с QR, отозвать.
 import { invite, kindOf, passes, personOf, revoke, type PassRow } from "@sb/protocol";
 import { Badge, Button, Group, SegmentedControl, Stack, Table } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { useState } from "react";
 import { act } from "../../api.ts";
-import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";

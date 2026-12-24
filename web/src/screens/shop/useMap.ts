@@ -6,12 +6,12 @@ import { useCall } from "../../common.tsx";
 import { count } from "../../lib/time.ts";
 import { areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
-import type { Fate, Item, Shop } from "./model.ts";
+import { type Fate, type Item, type Shop, workOf } from "./model.ts";
 import { useShop } from "./useShop.ts";
 import { DAY } from "./words.ts";
 
 /** Запись под корнем карты: у sbdev — фича. use — чем пользуются люди; учёта о ней нет — людям она не видна. */
-export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; use?: UseRow };
+export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; /** новое, которого на рабочем флоте ещё нет: его день начался позже всего, что туда дошло */ soon?: boolean; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт, словами «Направления»; не сказано — пусто. */
 export type Area = { path: string; title: string; about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
 export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
@@ -34,14 +34,13 @@ const layOf = (def: WorkshopDef, book: Book) => spotter(onMap(def, book).map(({ 
 export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
   const root = def.map ?? "", used = new Map(use?.rows.map((r) => [r.page, r])), aims = new Map(book.direction?.to.map((x) => [x.place, x.text]));
   const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aims.get(p.path) ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
-  const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, use: used.get(doc.id) }]));
+  const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, soon: !!doc.news && s.prod !== undefined && doc.news.at > s.prod, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
   const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };
-  for (const x of s.items.values()) {
-    const at = spotOf(def, book)(x.t), line = byPath.get(at.area ?? "") ?? rest;
-    spots.set(x.t.id, at);
-    if (x.fate === "done") line.done.push(x); else if (x.t.state !== "closed" && x.fate !== "you") line.open.push(x);
-  }
+  for (const x of s.items.values()) spots.set(x.t.id, spotOf(def, book)(x.t));
+  const line = (x: Item) => byPath.get(spots.get(x.t.id)!.area ?? "") ?? rest;
+  for (const x of s.open) if (x.fate !== "you") line(x).open.push(x);
+  for (const x of workOf(s)) if (x.fate === "done") line(x).done.push(x);
   return { vision: book.direction?.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
@@ -71,13 +70,13 @@ export function useAtlas(project: string): { s: Shop; atlas: Atlas } | undefined
   return useMemo(() => (s && atlas ? { s, atlas } : undefined), [s, atlas]);
 }
 const fresh = (a: Item, b: Item) => b.t.moved - a.t.moved, today = (list: Item[], now: number) => list.filter((x) => x.at! > now - DAY).sort((a, b) => b.at! - a.at!);
-/** Об одной записи: тикеты в работе и открытые, сделанные за сутки, свежее первым; news — что в ней стало иначе за неделю. */
-export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; news?: string } | undefined {
+/** Об одной записи: тикеты в работе и открытые, сделанные за сутки, свежее первым; feat — сама она на карте. */
+export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; feat?: Feat } | undefined {
   const on = useAtlas(project);
   return useMemo(() => {
     if (!on) return undefined;
     const { s, atlas } = on, mine = [...s.items.values()].filter((x) => atlas.at(x).feat === id && x.fate !== "you").sort(fresh);
-    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: today(mine.filter((x) => x.fate === "done"), s.now), news: atlas.feats.get(id)?.news };
+    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: today(mine.filter((x) => x.fate === "done"), s.now), feat: atlas.feats.get(id) };
   }, [on, id]);
 }
 /** Об области: её работа по порядку — что в руках, что стоит, что дальше (раньше срок — раньше), что сделано за сутки. */

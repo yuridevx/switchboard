@@ -14,12 +14,12 @@ export function Gallery({ docs, kinds, project, urlOf }: { docs: MemoryDoc[]; ki
     return (
       <section key={kind} className="gal" aria-label={word}>
         <h3>{word} <b>{own.length}</b></h3>
-        <div className="fcs">
+        <div className="fcs flat">
           {own.map((f) => {
             const busy = now.get(f.id), used = usedWord(f, on?.atlas.of), trip = trips(f) ? " trip" : "";
             return (
               <Card key={f.id} f={f} url={f.doc.page ? urlOf(f.doc.page) : undefined} project={project}>
-                {busy ? <span className="fc-new now"><i className="tmk work" />{busy}</span> : f.news ? <span className="fc-new"><i className="tmk done" />{f.news}</span> : f.doc.drawn && <span className="fc-new">{f.doc.about}</span>}
+                {busy ? <span className="fc-new now"><i className="tmk work" />{busy}</span> : f.news ? <span className="fc-new"><b>новое</b> {f.news}</span> : f.doc.drawn && <span className="fc-new about">{f.doc.about}</span>}
                 {used && <span className={`fc-use${trip}`}><i className={`ft l${levelOf(f)}${trip}`} />{used}</span>}
               </Card>
             );

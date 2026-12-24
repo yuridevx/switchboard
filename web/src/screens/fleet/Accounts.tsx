@@ -4,18 +4,18 @@
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
 import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type FleetLine, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { type Column, columns } from "../../lib/accounts.ts";
 import { Resources, useIcon, Who } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
-import { ago, nSessions, num, plural } from "../../lib/time.ts";
+import { ago, localWord, nSessions, num, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 /** «a = b» построчно ⇄ запись. Пустые строки и строки без «=» пропускаются. */
@@ -72,7 +72,8 @@ export function folded(lines: FleetLine[]): Array<FleetLine & { times: number }>
 /** Слова события: ресурс зовётся в них, как на «Ресурсах», а не полным именем ключа; удалённого ресурса в списке нет — тогда по его имени.
  *  Адрес человека (~почта) бывает той же почтой: он остаётся. */
 export function moveText(l: FleetLine, cols: Column[]): Array<string | Column> {
-  const own = cols.find((c) => c.name === l.account), text = l.why ?? [l.callsign, l.account].filter(Boolean).join(" · "), short = own && resourceLabel(own.name);
+  const own = cols.find((c) => c.name === l.account), text = localWord(l.why ?? [l.callsign, l.account].filter(Boolean).join(" · ")), short = own && resourceLabel(own.name);
+  // в журнале час назван по UTC: пояса читателя у службы нет
   const led = own && text.startsWith(`${short}:`) ? [own] : [];
   // нечётные куски — имена ключей
   const parts = (led.length ? text.slice(short!.length) : text).split(/(?<![~\w.-])((?:(?:claude|chatgpt|gemini)\/)?[\w.+-]+@[\w.-]+\.\w+)/);
@@ -128,8 +129,8 @@ export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.c
   const env = parsePairs(f.env);
   const cache = f.cache.trim() ? Number(f.cache) : 0;
   if (!Number.isFinite(cache) || cache < 0) return { ok: false, why: "Срок кэша — число минут" };
-  // пустое поле у записанного ключа снимает срок: ноль
-  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(cache || !f.isNew ? { cache } : {}), ...(f.value ? { value: f.value } : {}), ...(f.base ? { base: f.base } : {}), ...(settings ? { settings } : {}), ...(Object.keys(env).length ? { env } : {}) } };
+  // форма записанного ключа показывает его свойства целиком: пустое поле — снять; у нового снимать нечего
+  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(cache || !f.isNew ? { cache } : {}), ...(f.value ? { value: f.value } : {}), ...(f.base || !f.isNew ? { base: f.base.trim() } : {}), ...(settings || !f.isNew ? { settings: settings ?? {} } : {}), ...(Object.keys(env).length || !f.isNew ? { env } : {}) } };
 }
 
 /** Провайдеры: ключ флота открывает весь каталог моделей провайдера; модель выбирают в списке моделей сессии. */

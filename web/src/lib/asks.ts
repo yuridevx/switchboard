@@ -1,8 +1,7 @@
 // Чего просит страница у флота — словами человека: ими полоса отказов называет чтение, которое не прошло, а тост — действие, которое не вышло.
 // Запрос без слова здесь не соберётся: чтения и действия страницы принимают только имена этого словаря, ключ кэша чтений начинается с такого же.
-import { KIND_WORD, type RequestDef, type SdkMethod } from "@sb/protocol";
+import { KIND_WORD, nameOfRow, type RequestDef, type SdkMethod } from "@sb/protocol";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { nameOfRow } from "./work.ts";
 
 const ASKS = {
   // сессии

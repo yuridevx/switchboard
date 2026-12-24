@@ -429,7 +429,7 @@ describe("Host на стенде: перезапуск посреди вывод
     proc.send(said("ответ"));
     proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: proc.inputs.map((i) => i.uuid) });
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
-    expect([w.acked, w.last]).toEqual([acked, acked + 3]);
+    expect([w.acked, w.last]).toEqual([acked, acked + 4]);
     await next.kernel.start();
     const s = next.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle" && w.acked === w.last, "новый Host взял и подтвердил всё после подтверждённого");

@@ -3,13 +3,13 @@ import { CallError, parsePass, peopleList, prefsGet, sayWord, whoami } from "@sb
 import { Button, Group, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { acceptInvite, api, connect, inviteFrom, inviteInHash, isMock, keyStore, sayError } from "../api.ts";
-import { confirmDanger, readOf } from "../common.tsx";
+import { readOf } from "../common.tsx";
 import { getLocal, setLocal, wipeDevice } from "../lib/local.ts";
 import { isIos, standalone } from "../lib/push.ts";
 import { reads } from "../reads.ts";
 import { useFleet } from "../store/fleet.ts";
 import { closePage, openPage, useLink } from "./link.ts";
-import { HOST, Steps } from "./Page.tsx";
+import { confirmDanger, HOST, Steps } from "../lib/Page.tsx";
 
 export type GateView =
   | { screen: "connecting" } | { screen: "ready" } | { screen: "install" }
@@ -79,7 +79,6 @@ function Paste({ onInvite }: { onInvite: (invite: string) => void }) {
     </Stack>
   );
 }
-
 
 /** Вход: держит экран, пока страница не готова; готова — показывает детей. */
 export function Gate({ children }: { children: ReactNode }) {
@@ -174,7 +173,7 @@ export function Gate({ children }: { children: ReactNode }) {
   );
   if (shown.screen === "revoked") return (
     <Frame title="Пропуск больше не действует">
-      <Text ta="center">Пропуск <span className="mono">{shown.kid}</span> отозван или не принят. Новый выдаёт любой человек флота в разделе «Настройки → Пропуска».</Text>
+      <Text ta="center">Пропуск <span className="mono">{shown.kid}</span> отозван или не принят. Новый выдаст админ флота — или вы сами с другого своего устройства: «Настройки → Пропуска».</Text>
       <Paste onInvite={(i) => void enter(i)} />
       <Wipe />
     </Frame>

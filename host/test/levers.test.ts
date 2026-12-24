@@ -107,7 +107,8 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
     await st.turn(CS, [said("ответ")]);
     const next = keep(await crash);
     expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "end"]);
-    expect(next.talk()).toEqual([]);
+    // входящее — свой кусок, он сохранён; ответ и конец пришли одним, и он не записан ничем
+    expect(next.talk().map((r) => r.kind)).toEqual(["in"]);
   });
 });
 

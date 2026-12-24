@@ -97,7 +97,7 @@ it("область карты: записи по видам — картинка
   await waitFor(() => expect(all(".fc-use").map((x) => [x.textContent, x.className])).toEqual([["7 раз за 30 дней · споткнулись 3 раза", "fc-use trip"], ["никто за 30 дней", "fc-use"]]));
   expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 2", "Правила 1"]);
   expect(all(".fc").map((x) => x.getAttribute("href"))).toEqual(["rewind", "fork", "rules-fight"].map((id) => `/docs/arena/page/${id}`));
-  await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
+  await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["новое у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
   expect(one(".tto")!.textContent).toBe("направление бой без смертей на любой карте");
   expect(one(".thub .drow")).toBeNull();
 });
