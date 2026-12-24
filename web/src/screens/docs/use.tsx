@@ -2,12 +2,12 @@
 import { sayWord, useGet, type UseRow } from "@sb/protocol";
 import { IconDeviceMobile } from "@tabler/icons-react";
 import type { CSSProperties } from "react";
-import { Failed, personWord, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
+import { shortPerson } from "../../lib/names.tsx";
 import { ago, num, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Part, useDocs } from "./shared.tsx";
 
-const who = (p: string) => personWord(p).split("@")[0];
 const many = (n: number, one: string, few: string, lot: string) => `${num(n)} ${plural(n, one, few, lot)}`;
 const times = (n: number) => many(n, "раз", "раза", "раз"), daysWord = (n: number) => many(n, "день", "дня", "дней");
 /** Чем отказывал флот: частое — первым. */
@@ -29,7 +29,7 @@ export function Used({ id }: { id: string }) {
   return (
     <Part title="Кто пользуется">
       <ul data-use-line={id}>
-        {r.people.map((p) => <li key={p.person}><b>{who(p.person)}</b> {times(p.n)}, {daysWord(p.days)} из {data.of}{p.phone > 0 && <> <Phone />{num(p.phone)}</>}</li>)}
+        {r.people.map((p) => <li key={p.person}><b>{shortPerson(p.person)}</b> {times(p.n)}, {daysWord(p.days)} из {data.of}{p.phone > 0 && <> <Phone />{num(p.phone)}</>}</li>)}
         {!r.people.length && <li>{all ? "никто" : "вы — ни разу"} за {daysWord(data.of)}</li>}
         {r.stuck > 0 && <li className={r.sign === "stuck" ? "bad" : undefined}>{stumbles(r, true)}{r.stuckAt !== undefined && ` · последний раз ${ago(r.stuckAt)}`}</li>}
       </ul>
@@ -66,13 +66,13 @@ export function UsePage() {
             <h3>{all ? word : own} <span>{list.length}</span></h3>
             {group === "none" || group === "keep" ? <div className="tnobody">{list.map((r) => <button key={r.page} {...open(r)}>{r.title}</button>)}</div> : (
               <div>
-                <div className="uhead"><span />{people.map((p) => <span key={p}>{who(p)}</span>)}<span /></div>
+                <div className="uhead"><span />{people.map((p) => <span key={p}>{shortPerson(p)}</span>)}<span /></div>
                 {list.map((r) => (
                   <button key={r.page} className="urow" {...open(r)}>
                     <b>{r.title}</b>
                     {people.map((p) => {
                       const u = r.people.find((x) => x.person === p);
-                      return u ? <span key={p} className="ucell" data-who={who(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{num(u.n)}{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
+                      return u ? <span key={p} className="ucell" data-who={shortPerson(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{num(u.n)}{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
                     })}
                     <span className={`ustuck${group === "stuck" ? " bad" : ""}`}>{stumbles(r)}</span>
                   </button>

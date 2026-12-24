@@ -1,10 +1,9 @@
 // «Устройство»: кто за что отвечает — путём работы. Слева — что будит роль, посередине — роль и её сессии, справа — доски, которые она держит. Меняют словом.
-import { type BookConnection, type OutputOf, peopleList, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
+import { type BookConnection, bySerial, type OutputOf, peopleList, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
 import { IconBolt, IconClock, IconDatabase, IconFileText, IconGitPullRequest, IconWebhook } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { useCall } from "../../common.tsx";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
-import { rootOf } from "../../lib/roots.ts";
 import { StateMark } from "../../lib/state.tsx";
 import { ago, back, count, day, duration, hhmm } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -32,7 +31,7 @@ function Wakes({ def, w }: { def: WorkshopDef; w?: WorkshopDef["roles"][string][
 
 /** Кому сказать: корневая сессия проекта. */
 function Tell({ project }: { project: string }) {
-  const p = useCall(peopleList, {}).data?.projects.find((x) => x.id === project), c = useFleet((f) => rootOf(Object.values(f.sessions), p)?.callsign);
+  const p = useCall(peopleList, {}).data?.projects.find((x) => x.id === project), c = useFleet((f) => bySerial(Object.values(f.sessions), p?.root)?.callsign);
   return c ? <> — <Link to={`/work/${c}`} data-session={c}>скажите {nameOf(c)}</Link></> : null;
 }
 
