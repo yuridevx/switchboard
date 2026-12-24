@@ -1,7 +1,7 @@
-// Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы, «Задача» и «Пауза». «Документы» стоят под ней же.
+// Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы и «Пауза». «Документы» стоят под ней же.
 import { peopleList, type Project, shopPath, workshopGet, workshopPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
-import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { act } from "../../api.ts";
@@ -64,8 +64,6 @@ export function ProjectHead({ project, tab, shop }: { project: string; tab: stri
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
       {waits > 0 && <Link to={s?.you.length ? `${shopPath(project, "boards")}?b=human` : shopPath(project, "setup")} className="sh-ask" aria-label={`${count(waits, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{waits}<span>{plural(waits, "вопрос", "вопроса", "вопросов")} вам</span></Link>}
-      {/* без досок ролей завести задачу некуда */}
-      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Задача"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>}
       {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
     </header>
   );
