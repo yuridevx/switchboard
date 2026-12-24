@@ -113,11 +113,11 @@ export const memoryUnsent = request("memory.unsent", {
 
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
- *  коммитов его правили, state — ask: в записи есть секция, которая ждёт слова; bad — закреплённая названа нарушенной.
+ *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста, state — ask: в записи есть секция, которая ждёт слова; bad — закреплённая названа нарушенной.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
-  state: EntityState, page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), shared: z.boolean().optional(),
+  state: EntityState, page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
 /** Секция записи со знаком: id — «запись#секция» (у записи, закреплённой целиком, — имя записи и whole),
