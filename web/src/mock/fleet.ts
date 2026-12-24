@@ -18,6 +18,7 @@ import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
+import { secretsMock } from "./secrets.ts";
 import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
 import { BLOBS, goneTurn, showTurn } from "./show.ts";
 
@@ -39,7 +40,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean; /** сейф «Арены»: секреты и две просьбы (адрес страницы: ?safe) */ safe?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -58,6 +59,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
   workshop: ["workshop.pause", "board.do"],
+  secrets: ["secret.put", "secret.deny", "secret.remove"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
 /** Скилы памяти: столько же, сколько у живой сессии проекта, — меню длиннее окна списка. */
@@ -1201,6 +1203,10 @@ export function createMock(o: MockOptions = {}) {
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
+  // «Сейф»: просьбы и список; ключ, вставленный сообщением, уходит в него до разговора — как у Host
+  const safe = secretsMock(screenCtx, { seeds: !!o.safe, add: (c, state, project, r) => void add(row(c, state, project, r)), run: (c, steps) => (live.set(c, { steps }), setRow(c, { state: "busy", doing: "Читает новость", unread: [] })) });
+  const heard = H.message!;
+  Object.assign(H, safe.handlers, { message: (f: Frame) => heard({ ...f, text: safe.found(String(f.to), String(f.text)) }) });
   // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
   if (o.hired) {
     const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });

@@ -27,6 +27,35 @@ const taken = (from: string, was = st!) => until(() => was.talk().some((r) => r.
 const word = (text: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
 
 describe("chat", () => {
+  // чьё: pmx6r0757-w1106, рабочий флот 23 дек. 2026 — подсказка следующей реплики была каждым десятым вызовом Opus, на 576 тыс. токенов разговора, и почти всегда у
+  // сессий, где человека нет
+  it("подсказка следующей реплики: никто не смотрит — её не просят; открыли разговор — просят; закрыл последний или пропала его связь — нет", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const told = (s = st!) => s.sdk.last("site@laptop")!.calls.filter((c) => c.name === "applyFlagSettings").map((c) => (c.args[0] as { env: Record<string, string> }).env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION);
+    expect(st.sdk.last("site@laptop")!.options).toMatchObject({ promptSuggestions: true });
+    expect(told()).toEqual(["false"]);
+    const watch = (from: string) => st!.request("session.watch", { to: "site@laptop" }, from), leave = (from: string) => st!.request("session.unwatch", { to: "site@laptop" }, from);
+    await watch(PULT);
+    await watch(PHONE);
+    expect(told()).toEqual(["false", ""]);
+    await leave(PULT);
+    expect(told()).toEqual(["false", ""]);
+    await leave(PHONE);
+    expect(told()).toEqual(["false", "", "false"]);
+    await watch(PULT);
+    st.link.deliver({ type: "watcher.gone", from: PULT });
+    await until(() => told().length === 5, "зрителя нет");
+    expect(told().slice(3)).toEqual(["", "false"]);
+    // процесс пережил подмену Host: новый подключается к нему и говорит своё — зрителей у него ещё нет
+    await watch(PULT);
+    const { home, holders } = (old = st);
+    await old.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat()] });
+    await until(() => st!.kernel.sessions.get("site@laptop")?.state === "idle" && told().length > 0, "подключён");
+    expect(told()).toEqual(["false"]);
+  });
+
   it("сообщение человека идёт как есть, сообщение сессии — одним тегом с отправителем и видом", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");

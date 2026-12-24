@@ -3,7 +3,7 @@
 // чьё: слово владельца 23 дек. — «перезапускатся в другой папке … с полноценным перезапуском сессии»; page/d-project-root, секция «Папку меняет новый
 // процесс на том же разговоре» и «Договор», часть А.
 import { randomBytes } from "node:crypto";
-import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
+import { answerOf, callsOf, check, Failed, resultOf, Strayed, TOOLS } from "./harness.mjs";
 import { mark, say, turn as script } from "./turn.mjs";
 
 const PWD = `node -e "console.log(process.cwd())"`;
@@ -38,16 +38,26 @@ await check(async (t) => {
     const call = callsOf(records).findLast((c) => c.kind === "command"), text = String(call && resultOf(records, call.id)?.text);
     return { words: words.filter((w) => text.includes(w)), quote: `команда вывела «${text.trim().slice(0, 200)}» · ${quote}` };
   }
-  /** Живёт по правилам и скилам папки here, а не прежней. */
-  async function lives(s, here, gone) {
+  /** Живёт по правилам и скилам папки here, а не прежней; ответ — беда словами. */
+  async function lacking(s, here, gone) {
     const got = await lists(s, [here.rule, here.skill, gone.rule, gone.skill]);
     // Claude Code и Codex дописывают правила новой папки в разговор: прежние остаются в нём прошлым, и двойник, читающий контекст подряд, их находит.
     // Какие из них нынешние, отвечает только настоящая модель. У Antigravity разговор продолжен копией: прежних слов нет и у двойника
     const past = scripted && process.env.SB2_HARNESS !== "agy";
     const no = [here.rule, here.skill].filter((w) => !got.words.includes(w)), extra = [gone.rule, gone.skill].filter((w) => got.words.includes(w));
-    if (no.length) throw new Failed(`слов папки ${here.name} модель не видит: ${no.join(", ")} · ${got.quote}`);
-    if (extra.length && !past) throw new Failed(`слова прежней папки ещё здесь: ${extra.join(", ")} · ${got.quote}`);
+    if (no.length) return `слов папки ${here.name} модель не видит: ${no.join(", ")} · ${got.quote}`;
+    if (extra.length && !past) return `слова прежней папки ещё здесь: ${extra.join(", ")} · ${got.quote}`;
   }
+  /** То же дважды: 24 дек. 2026 Gemini получила правила только новой папки, а назвала слово прежней (тикет pmx6r0757-w1283). Со второго раза верно — спутала
+   *  модель: ответ — её поступок, он ложится итогом шага, когда остальное сверено. Неверно и во второй — программа новых правил не дала. */
+  async function lives(s, here, gone) {
+    const first = await lacking(s, here, gone);
+    if (!first) return undefined;
+    const again = scripted ? first : await lacking(s, here, gone);
+    if (again) throw new Failed(again);
+    return first;
+  }
+  const strayed = (what) => { if (what) throw new Strayed(`модель спутала папки, со второго раза верно · ${what}`); };
   /** Папка процесса — по команде, которую исполнил он сам. */
   async function stands(s, here) {
     const { records } = await s.turn(script(TOOLS.command(PWD), say("готово"))), call = callsOf(records).find((c) => c.kind === "command");
@@ -80,11 +90,12 @@ await check(async (t) => {
     if (!r.ok || !r.result.now.includes("cwd")) throw new Failed(`переход не состоялся сразу: ${JSON.stringify(r).slice(0, 200)}`);
     await s.idle();
     if (!inDoc(await s.row(), b)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
-    await lives(s, b, a);
+    const odd = await lives(s, b, a);
     await stands(s, b);
     await recalled();
     const n = (await launches(s)) - was;
     if (n !== 1) throw new Failed(`запусков за переход ${n}, а не один`);
+    strayed(odd);
     return `${a.name} → ${b.name}`;
   });
 
@@ -111,9 +122,10 @@ await check(async (t) => {
     const c = await folder("far", t.second), r = await t.must("session.open", { to: "@" + t.second, spec: { cwd: c.at }, source: { session: s.callsign, move: true } });
     s = t.handle(r.callsign, c.at);
     if (!inDoc(await s.row(), c)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
-    await lives(s, c, a);
+    const odd = await lives(s, c, a);
     await stands(s, c);
     await recalled();
+    strayed(odd);
     return `${a.name}@${machine} → ${c.name}@${t.second}`;
   });
 });

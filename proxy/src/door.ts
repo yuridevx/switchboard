@@ -3,11 +3,11 @@
 // Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, openPort, Refusal, RunId, within, type Logger, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, contract, fail, openPort, parseFrame, Refusal, RunId, within, type Logger, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
 import type { Carry } from "./carry.ts";
 import { enter } from "./dialect.ts";
 import { StartError, type Secrets } from "./secret.ts";
-import { TOOLS_PATH, type Tools } from "./tools.ts";
+import { CALL_PATH, TOOLS_PATH, type Tools } from "./tools.ts";
 
 /** Разовый запуск — проба: его вызовы идут названным аккаунтом. */
 export type Run = { account: string };
@@ -25,6 +25,20 @@ const HELLO = "/api/hello";
 /** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
  *  модели начинает свой вход на сервере инструментов. */
 const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502 };
+
+/** Хозяин запросов, которые сессия шлёт службам сама, командой sb: сейф проекта. Остальные под пропуском машины ей закрыты. */
+const SAFE = "secrets";
+/** Тело запроса сейфа: шесть значений по 64 тысячи знаков и обвязка кадра. */
+const CALL_MAX = 1 << 20;
+async function bodyOf(req: IncomingMessage): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const b of req) {
+    if ((size += (b as Buffer).length) > CALL_MAX) throw new Refusal("too_large", `тело длиннее ${CALL_MAX} байт`);
+    parts.push(b as Buffer);
+  }
+  return Buffer.concat(parts);
+}
 
 /** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */
 function presented(req: IncomingMessage): string[] {
@@ -65,7 +79,8 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
       const status = STATUS[word] ?? 403;
       // тело запроса не читается: соединение после отказа закрывается
       res.writeHead(status, { "content-type": "application/json", connection: "close", ...(status === 503 ? { "retry-after": "1" } : {}) });
-      res.end(JSON.stringify({ type: "error", error: { type: word, message: why ? `${word}: ${why}` : word } }));
+      // команда sb ждёт ответа службы — кадра reply, программа модели — своей ошибки
+      res.end(JSON.stringify(req.url === CALL_PATH ? fail("", word, why) : { type: "error", error: { type: word, message: why ? `${word}: ${why}` : word } }));
     };
     // проверка связи — не вызов: секрета у неё нет, к провайдеру она не идёт, и отказ ей был бы строкой журнала на каждый запуск процесса
     if (req.method === "HEAD" && req.url === HELLO) return void res.writeHead(200).end();
@@ -84,6 +99,12 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
         // к инструментам флота пускает только секрет самой живой сессии: позывной общего входа и разового запуска назвать некому
         if (!who.session) throw new Refusal("forbidden", "инструменты флота — только сессии по её секрету");
         return await o.tools(req, res, who.session, ac.signal);
+      }
+      if (req.url === CALL_PATH) {
+        if (!who.session) throw new Refusal("forbidden", "сейф проекта — только сессии по её секрету");
+        const body = await bodyOf(req), frame = parseFrame(body.toString("utf8"));
+        if (contract.request(frame?.type ?? "")?.owner !== SAFE) throw new Refusal("forbidden", `${frame?.type ?? "не кадр"}: через дверь посредника идут только запросы сейфа`);
+        return await o.tools(req, res, who.session, ac.signal, body);
       }
       // вызов модели: общий вход харнеса называет сессию номером в адресе — и везёт только вызовы сессий этого харнеса
       const entered = enter(req), harness = ENTRIES[who.id];

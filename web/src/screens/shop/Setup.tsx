@@ -1,15 +1,15 @@
 // «Устройство»: кто за что отвечает — путём работы. Слева — что будит роль, посередине — роль и её сессии, справа — доски, которые она держит. Меняют словом.
-import { type BookConnection, type OutputOf, peopleList, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
+import { type BookConnection, bySerial, type OutputOf, peopleList, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
 import { IconBolt, IconClock, IconDatabase, IconFileText, IconGitPullRequest, IconWebhook } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { useCall } from "../../common.tsx";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
-import { rootOf } from "../../lib/roots.ts";
 import { StateMark } from "../../lib/state.tsx";
 import { ago, back, count, day, duration, hhmm } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Hand } from "./hands.ts";
 import type { Shop } from "./model.ts";
+import { Safe } from "./Safe.tsx";
 import { nameOf } from "./words.ts";
 
 /** Сколько чисел встаёт именами: дальше — счётом. */
@@ -31,16 +31,17 @@ function Wakes({ def, w }: { def: WorkshopDef; w?: WorkshopDef["roles"][string][
 
 /** Кому сказать: корневая сессия проекта. */
 function Tell({ project }: { project: string }) {
-  const p = useCall(peopleList, {}).data?.projects.find((x) => x.id === project), c = useFleet((f) => rootOf(Object.values(f.sessions), p)?.callsign);
+  const p = useCall(peopleList, {}).data?.projects.find((x) => x.id === project), c = useFleet((f) => bySerial(Object.values(f.sessions), p?.root)?.callsign);
   return c ? <> — <Link to={`/work/${c}`} data-session={c}>скажите {nameOf(c)}</Link></> : null;
 }
 
 export function Setup({ a, s, hands, connections, now, project }: { a?: OutputOf<typeof workshopGet>; project: string; s: Shop; hands: Hand[]; connections?: BookConnection[]; now?: number }) {
-  if (!a) return <p className="bd-none">Своего определения нет — работает одна доска «Задачи»</p>;
+  if (!a) return <><Safe project={project} now={now} /><p className="bd-none">Своего определения нет — работает одна доска «Задачи»</p></>;
   const { def } = a, open = (b: string) => s.open.filter((x) => x.t.board === b).length, owner = (name: string) => Object.values(def.boards).some((b) => b.owner === name);
   const roles = Object.entries(def.roles).sort(([x], [y]) => Number(owner(y)) - Number(owner(x)));
   return (
     <div className="su">
+      <Safe project={project} now={now} />
       <header className="su-top"><b>{count(roles.length, "роль", "роли", "ролей")}</b><span>меняют словом<Tell project={project} /></span><span>действует с {day(a.at)} {hhmm(a.at)}</span>{def.persist && <span>непрерывный режим — свой текст</span>}</header>
       {roles.map(([name, r]) => {
         const owns = r.boards.filter((b) => def.boards[b]?.owner === name), more = r.boards.filter((b) => !owns.includes(b)), crew = hands.filter((h) => h.role === name);
