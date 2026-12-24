@@ -4,7 +4,7 @@
 import { bySerial, type InputOf, kindOf, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { member, projectOf, projects, rootOf, sessionsOf } from "../../project.ts";
+import { member, projects, rootOf, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { drop, on, set } from "../clock/contract.ts";
 
