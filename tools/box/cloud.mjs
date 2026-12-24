@@ -20,7 +20,8 @@ export async function serve({ dir, fleet, place, group, env, log = () => {} }) {
   const up = new Map(), count = { create: 0, destroy: 0 };
   const homeOf = (name) => path.join(dir, name);
   const acts = {
-    create({ name, size, start }) {
+    async create({ name, size, start }) {
+      await up.get(name)?.gone;
       if (up.has(name)) return {};
       const home = homeOf(name), sb = path.join(home, ".switchboard2", fleet), own = group(name);
       fs.mkdirSync(sb, { recursive: true });
@@ -34,14 +35,16 @@ export async function serve({ dir, fleet, place, group, env, log = () => {} }) {
       return {};
     },
     list: () => ({ machines: [...up].map(([name, c]) => ({ name, alive: c.child.exitCode === null && c.child.signalCode === null, born: c.born })) }),
-    destroy({ name }) {
+    // папку убирают, когда процессы компьютера вышли: живой дописал бы в неё, и следующий компьютер под этим именем встал бы на чужое
+    async destroy({ name }) {
       const c = up.get(name);
-      if (!c) return {};
-      up.delete(name);
-      count.destroy++;
-      killTree(c.child.pid);
-      killHolders(path.join(homeOf(name), ".switchboard2", fleet));
-      fs.rmSync(homeOf(name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await (c && (c.gone ??= (async () => {
+        await killTree(c.child.pid);
+        await killHolders(path.join(homeOf(name), ".switchboard2", fleet));
+        fs.rmSync(homeOf(name), { recursive: true });
+        up.delete(name);
+        count.destroy++;
+      })()));
       return {};
     },
     // рычаги проверки
@@ -59,12 +62,12 @@ export async function serve({ dir, fleet, place, group, env, log = () => {} }) {
     const a = JSON.parse(body);
     if (a.do !== "list") log(`${new Date().toISOString()} ${a.do} ${a.name ?? ""}`);
     try {
-      say(200, acts[a.do](a));
+      say(200, await acts[a.do](a));
     } catch (e) {
       say(500, { why: e.message });
     }
   });
   // встаёт после машин, поэтому порт берёт сам и сразу держит: выбранный заранее успевала занять дверь машины
   await openPort(server, 0);
-  return Object.assign(server, { clear: () => { for (const name of [...up.keys()]) acts.destroy({ name }); } });
+  return Object.assign(server, { clear: () => Promise.all([...up.keys()].map((name) => acts.destroy({ name }))) });
 }
