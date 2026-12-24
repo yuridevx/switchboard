@@ -124,7 +124,7 @@ export function Shell() {
       </main>
       <nav className="tabbar" aria-label="Разделы">
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
-        <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
+        <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={21} />Новая</button>
         {["/workshop", "/docs", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to} className={section === to ? "active" : ""}><I size={21} stroke={1.6} />{word}</NavLink>; })}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
