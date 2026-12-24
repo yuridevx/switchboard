@@ -257,10 +257,12 @@ function mark(w: Work, r: Rec<"mark">) {
     // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
   } else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
   else if (r.what === "open") {
-    // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
-    if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
+    // новый разговор с прошлым другого начинается отметкой: поднятую или перенесённую сессию называет машина (text), без слов — это копия. Место в исходном
+    // разговоре записей этого не скрывает
+    if (r.from) push(w, r.text ? { k: "sys", icon: "archive", text: r.text } : { k: "sys", icon: "git-branch", text: "Копия разговора" });
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
     else if (r.harness && r.was) moved(w, r.was, r.harness, r.carried);
+    else if (r.text) push(w, { k: "sys", icon: "archive", text: r.text });
     w.gist = undefined;
   } else if (r.asked.answer === "gone") {
     const asked = v.tools[r.id];

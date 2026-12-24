@@ -30,7 +30,8 @@ describe("обзор «Чем пользуются люди»", () => {
     expect([names("none"), names("keep")]).toEqual([["Копия разговора", "Голос", "Расход"], ["Telegram"]]);
     expect(names("ok")).toEqual(["Список сессий", "Сообщение сессии", "Ответ на вопрос", "Смена модели"]);
     const row = one('[data-page="rewind"]')!;
-    expect([...row.querySelectorAll(".ucell")].map((x) => x.textContent)).toEqual(["6", "1"]);
+    // полоска меряет дни — рядом с ней дни, разы мельче: «45» с полоской как у «5» читали ошибкой
+    expect([...row.querySelectorAll(".ucell")].map((x) => x.textContent)).toEqual(["3 дня6 раз", "1 день1 раз"]);
     expect([...row.querySelectorAll(".ucell")].map((x) => !!x.querySelector("svg"))).toEqual([false, true]);
     expect(row.querySelectorAll(".ucell")[1].getAttribute("title")).toBe("1 раз, 1 день из 30, с телефона 1")
     expect(row.querySelector(".ustuck")!.textContent).toBe("1 отказ · 2 долгих ожидания");

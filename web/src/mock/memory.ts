@@ -3,7 +3,7 @@
 // (web/public/mock-site/record.html) мок рисует из той же записи. Файл записи текстом — text().
 // Папка в git есть у проекта, чья запись называет repo; у остальных — отказ no_memory_dir.
 // Записи двух больших проектов стоят на полке docs.ts: она отдаёт их в той же форме, здесь они встают за своими.
-import { type LogEntry, type MemoryDoc, Refusal, under } from "@sb/protocol";
+import { hasWords, type LogEntry, type MemoryDoc, Refusal, signsOf } from "@sb/protocol";
 import { done, reply, say as told, text } from "./convo.ts";
 import type { Shelf } from "./docs.ts";
 import type { MockCtx } from "./screens.ts";
@@ -49,7 +49,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
   const put = (g: Repo, by: string, at: number, why: string, r: Omit<Record_, "commits" | "at">) => {
     const commit = sha();
     g.records.push({ ...r, commits: [commit], at });
-    g.log.push({ id: `${commit}:${r.name}:drew`, at, doc: r.name, who: by, what: "drew", text: why, session: by, ...(r.shared ? { shared: true } : {}) });
+    g.log.push({ id: `${commit}:${r.name}:drew`, at, doc: r.name, who: by, what: "drew", text: why, ...(r.shared ? { shared: true } : {}) });
   };
 
   /* ===== Папка проекта Switchboard: проект переносят в git — часть текста уже записями, остальное — документами ===== */
@@ -144,20 +144,14 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         };
       },
       "memory.log": (f) => {
-        const g = repo(f.project), place = f.place as string | undefined, more = rest(f.project);
-        const one = f.record !== undefined || place !== undefined || f.shared !== undefined;
-        const log = g.log.filter((e) => (!one || !!e.shared === !!f.shared) && (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, g.records.find((r) => r.name === e.doc && !!r.shared === !!e.shared)?.place ?? "")));
-        const others = f.shared ? [] : more.log.filter((e) => (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, more.docs.find((d) => d.id === e.doc)?.place ?? "")));
-        return { log: [...log, ...others].reverse().sort((a, b) => b.at - a.at) };
+        const all: (LogEntry & { shared?: boolean })[] = [...repo(f.project).log, ...rest(f.project).log];
+        return { log: all.filter((e) => f.record === undefined || (e.doc === f.record && !!e.shared === !!f.shared)).reverse().sort((a, b) => b.at - a.at) };
       },
+      // порядок и строку машина считает сама (host-memory); мок отдаёт записи со всеми словами: сначала те, где слова в имени
       "memory.grep": (f) => {
-        const g = repo(f.project), more = rest(f.project);
-        let re: RegExp;
-        try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
-        return {
-          found: [...g.records.map((r) => ({ doc: r.name, ...(r.shared ? { shared: true } : {}), text: md(r) })), ...more.docs.map((d) => ({ doc: d.id, text: more.md(d.id)! }))]
-            .flatMap(({ text, ...r }) => (text.split("\n").some((l) => re.test(l)) ? [r] : [])),
-        };
+        const g = repo(f.project), more = rest(f.project), q = String(f.q);
+        const all = [...g.records.map((r) => ({ doc: r.name, title: docOf(r).title, ...(r.shared ? { shared: true } : {}), text: md(r) })), ...more.docs.map((d) => ({ doc: d.id, title: d.title, text: more.md(d.id)! }))];
+        return { found: all.filter((x) => hasWords(`${x.title} ${x.text}`, q)).sort((a, b) => +hasWords(b.title, q) - +hasWords(a.title, q)).map(({ title: _, text, ...x }) => ({ ...x, line: text.split("\n").find((l) => signsOf(q).some((s) => s.test(l))) ?? "" })) };
       },
       "memory.text": (f) => {
         const g = repo(f.project), tags = Array.isArray(f.tags) ? (f.tags as string[]) : [], more = rest(f.project);

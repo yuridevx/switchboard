@@ -1,10 +1,6 @@
 // «Документы» — общее для экрана и его страниц: контекст экрана, обзоры и разговор со страницей в рамке.
 import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
-import { IconPhoto } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-
-/** Слово человека из строки поиска — шаблоном для службы: знаки шаблона в нём — просто знаки; «#тег» ищет по тегам, строке в шапке записи. */
-export const asPattern = (word: string): string => (word.startsWith("#") ? `^tags: .*${asPattern(word.slice(1))}` : word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -18,8 +14,6 @@ export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
   ...(rows.some((r) => r.kind === FEATURE) ? [{ id: "use" as const, title: "Чем пользуются люди", about: "Кто какой фичей пользуется и где спотыкается" }] : []),
   { id: "session", title: "Сессия", about: "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель" },
 ];
-/** Значок документа в структуре. */
-export const Glyph = () => <IconPhoto size={15} stroke={1.6} className="tglyph" />;
 
 /** Комментарий человека к элементу страницы, который он ещё не отправил сессии: строка базы сайта. */
 export type Note = { id: number; page: string; label: string; text: string };

@@ -1,4 +1,4 @@
-// Рабочая сессия экрана «Документы»: кому идут слова человека, что ей уходит само и что открывается вслед за ней.
+// Рабочая сессия экрана «Документы»: кому идут слова человека и что ей уходит само.
 import { Menu } from "@mantine/core";
 import { isUp, type MemoryDoc, message, type SessionRow, siteDb } from "@sb/protocol";
 import { IconChevronDown } from "@tabler/icons-react";
@@ -7,7 +7,6 @@ import { act } from "../../api.ts";
 import { useCall } from "../../common.tsx";
 import { stateOf, StateMark } from "../../lib/state.tsx";
 import { linkOf, useFleet } from "../../store/fleet.ts";
-import type { useLog } from "./book.ts";
 import type { Note } from "./shared.tsx";
 
 /** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения и комментарии. */
@@ -75,19 +74,4 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
     went: (doc: string): string | undefined => went[`${site}/${doc}`],
     unsent: (doc: string) => !!drafts.error || notes.some((n) => n.page === doc && (!chat || refused || !own.includes(`${site}/${n.id}`))),
   };
-}
-
-/** Документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
- *  новая строка «записал» от этой сессии о записи с одним коммитом. */
-export function useDrawn(project: string | undefined, { log, loaded }: Pick<ReturnType<typeof useLog>, "log" | "loaded">, rows: MemoryDoc[], chat: string | undefined, open: (id: string) => void): void {
-  const known = useRef<{ project: string; ids: Set<string> } | null>(null), show = useEffectEvent(open);
-  useEffect(() => {
-    if (!loaded || !project) return;
-    const was = known.current, ids = new Set(log.map((e) => e.id));
-    const drawn = was?.project === project ? log.find((e) => !was.ids.has(e.id) && e.what === "drew" && e.who === chat && (rows.find((r) => r.id === e.doc)?.rev ?? 1) === 1) : undefined;
-    // строка журнала пришла раньше самого документа — подождём его: строка остаётся неучтённой
-    if (drawn && !rows.some((r) => r.id === drawn.doc)) ids.delete(drawn.id);
-    known.current = { project, ids };
-    if (drawn && ids.has(drawn.id)) show(drawn.doc);
-  }, [project, log, rows, chat, loaded]);
 }

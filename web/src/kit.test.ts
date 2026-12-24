@@ -205,6 +205,19 @@ describe("панель сайта: комментарии", () => {
 });
 
 describe("панель сайта: просмотрено и выключатели", () => {
+  // чьё: дела владельца руками 24 дек. — поле без кнопки отправил по Enter наугад, а метка не сказала, кому ушло
+  it("у поля комментария есть кнопка и под мышью; у ушедшего метка называет, кому", async () => {
+    const s = await site({ comments: true }, PAGE, { comments: [{ id: 1, block: "order", el: "", label: "Порядок", quote: null, text: "короче", ticket: "lead@server", reply: null }] });
+    s.click(s.$(".sb-pin"));
+    expect(s.all(".sb-pop > *").map((x) => x.textContent)).toEqual(["короче", "Ушло: lead"]);
+    s.key("Escape", "Escape");
+    s.key("KeyC", "c");
+    s.click(s.$("#step3"));
+    s.$(".sb-pop textarea").value = "раньше";
+    s.click(s.$(".sb-pop .sb-send"));
+    await s.settle();
+    expect(s.base.comments.map((c) => c.text)).toEqual(["короче", "раньше"]);
+  });
   it("эталон 7 · клавиша A в любой раскладке: блок просмотрен — фон блока обычный; ещё раз — снято; новая правка — весь блок снова непросмотрен", async () => {
     const s = await site({ comments: true, marks: true });
     const isNew = (id: string) => s.$("#" + id).classList.contains("sb-new");
