@@ -133,7 +133,7 @@ export function Docs() {
     </>
   );
   // реестр не перечитался, а записи на экране есть: они остаются, отказ стоит вверху структуры; показывать нечего — отказ в середине
-  const main = wait ? bar && <header className="tphead">{bar}</header> : book.error && !has ? <Failed error={book.error} retry={book.refetch} />
+  const main = wait ? <>{bar && <header className="tphead">{bar}</header>}<div className="thub"><div className="sh-wait" /></div></> : book.error && !has ? <Failed error={book.error} retry={book.refetch} />
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />

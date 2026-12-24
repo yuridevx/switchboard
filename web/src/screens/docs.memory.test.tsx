@@ -79,11 +79,11 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/d-memory");
     await waitFor(() => expect(one(".sh-head .sh-proj")?.textContent).toBe("Switchboard"));
     await waitFor(() => expect(document.querySelectorAll('nav[aria-label="Структура"] .tname').length).toBeGreaterThan(0));
-    expect([one(".tfind input"), one(".tmain .hole"), one(".tmain iframe"), one(".tnochat")].map(Boolean)).toEqual([true, false, false, false]);
+    expect([one(".tfind input"), one(".tmain .sh-wait"), one(".tmain .hole"), one(".tmain iframe"), one(".tnochat")].map(Boolean)).toEqual([true, true, false, false, false]);
     expect(called(spy, siteGet)).toEqual([{ name: "docs-sb" }]);
     answer();
     await waitFor(() => expect(one("iframe[name=sb-doc]")).toBeTruthy());
-    expect(called(spy, siteGet)).toHaveLength(1);
+    expect([called(spy, siteGet).length, one(".sh-wait")]).toEqual([1, null]);
   });
   // чьё: слово владельца 23 дек. — «надо снять фичу закрепа, она только мешает»
   it("на записи, на месте и в журнале нет ни замков, ни слов «да» и «снять», ни состояний; остались виды записи, журнал и рабочая сессия", async () => {
