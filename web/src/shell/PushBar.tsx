@@ -1,9 +1,8 @@
 // Полоса «Включить уведомления»: видна, пока на устройстве их можно включить и человек её не скрыл. Состояние проверяется при открытии.
 import { parsePass } from "@sb/protocol";
 import { Button, CloseButton } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
-import { api, isMock, keyStore, sayError } from "../api.ts";
+import { api, isMock, keyStore, sayError, sayRefused } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { enablePush, pushState, renewPush, type PushState } from "../lib/push.ts";
 import { Bar } from "./FailedBar.tsx";
@@ -20,10 +19,10 @@ export const PUSH_WORD: Record<PushState, string> = {
 export async function turnOnPush(): Promise<PushState> {
   try {
     const s = await enablePush(api);
-    notifications.show({ message: PUSH_WORD[s], color: s === "on" ? "teal" : "orange" });
+    sayRefused(s === "on" ? "" : PUSH_WORD[s]);
     return s;
   } catch (e) {
-    notifications.show({ title: "Уведомления не включились", message: sayError(e), color: "red", autoClose: 7000 });
+    sayRefused(`Уведомления не включились: ${sayError(e)}`);
     return "off";
   }
 }
@@ -36,7 +35,7 @@ export function PushBar() {
     void pushState().then(setState);
     // сверка может вернуть подписку устройству, оставшемуся без неё, — состояние после неё читается заново
     void renewPush(api, parsePass(keyStore.get())?.kid ?? "")
-      .catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }))
+      .catch((e) => sayRefused(`Уведомления этого устройства не записаны: ${sayError(e)}`))
       .then(pushState).then(setState);
   }, []);
   if (state !== "off" || hidden) return null;

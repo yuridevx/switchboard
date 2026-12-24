@@ -1,12 +1,11 @@
 // Чем пользуются люди — сторона страницы: до полосы ни метки, ни записей; после — действия без запроса уходят пачкой, и содержания в них нет.
 // чьё: дизайн «чем пользуются люди» (d-usage) и условия хозяйки страницы 23 дек. 2026
 import { type Frame, prefsGet, prefsSet, useAdd } from "@sb/protocol";
-import { notifications } from "@mantine/notifications";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { type NavigateFunction, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../test-fleet.tsx";
 import { screenOf, UseBar } from "./UseBar.tsx";
 
 let go: NavigateFunction, sent: Frame[];
@@ -95,7 +94,7 @@ describe("счёт действий на странице", () => {
     expect([bar(), packs(), sent.some((f) => "hand" in f)]).toEqual([null, [], false]);
   });
   it("запись не прошла — человеку ничего не сказано, следующая уходит своим чередом", async () => {
-    const said = vi.spyOn(notifications, "show"), wire = apiModule.mock!.transport, call = wire.call.bind(wire);
+    const wire = apiModule.mock!.transport, call = wire.call.bind(wire);
     wire.call = async (f) => (f.type === useAdd.name ? (sent.push(f), { type: "reply", id: f.id!, ok: false, error: "module_failed" }) : call(f));
     open();
     await shown();
@@ -103,7 +102,7 @@ describe("счёт действий на странице", () => {
     act(() => void go("/spend"));
     await later(31_000);
     expect(packs()).toEqual([["screen:work"], ["screen:spend"]]);
-    expect(said).not.toHaveBeenCalled();
+    expect(refusal()).toBe("");
   });
   it("оболочку убрали — неушедшее забыто: страницу могли отдать другому человеку", async () => {
     const { unmount } = open();

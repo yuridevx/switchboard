@@ -1,15 +1,16 @@
-// Полоса отказов чтения: экран читает данные, чтение не прошло, а своего блока с причиной у экрана нет — строка наверху: чего нет, у кого и почему. Имя запроса — в журнале.
+// Полоса отказов: действия, которое не вышло, — одной строкой (useRefused), и чтений. Экран читает данные, чтение не прошло, а своего блока с причиной у экрана нет — строка наверху: чего нет, у кого и почему. Имя запроса — в журнале.
 // Своего списка у полосы нет: она показывает кэш чтений страницы — запросы в отказе, у которых есть читатель, которому ответ нужен (не QUIET). Чтение прошло или экран закрыт — строки нет.
 // Отказ, чья причина уже стоит на экране блоком «Повторить», полоса не повторяет; когда связи нет, говорит полоса связи — одна на всё.
 import { CallError } from "@sb/protocol";
+import { CloseButton } from "@mantine/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useSyncExternalStore } from "react";
-import { sayError } from "../api.ts";
+import { sayError, sayRefused, useRefused } from "../api.ts";
 import { useInPlace } from "../common.tsx";
 import { askSays } from "../lib/asks.ts";
 
-/** Полоса с действиями: слова слева, кнопки справа. over — приходит и уходит сама: стоит над экраном и его не сдвигает. */
-export const Bar = ({ text, role = "status", over, children }: { text: string; role?: "status" | "alert"; over?: boolean; children: ReactNode }) => <div className={over ? "banner over" : "banner"} role={role} style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ flex: 1, minWidth: 0 }}>{text}</span>{children}</div>;
+/** Полоса с действиями: слова слева, кнопки справа. look: bad — отказ, over — приходит и уходит сама: стоит над экраном и его не сдвигает. */
+export const Bar = ({ text, role = "status", look, children }: { text: string; role?: "status" | "alert"; look?: "over" | "bad"; children: ReactNode }) => <div className={`banner ${look ?? ""}`} role={role} style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ flex: 1, minWidth: 0 }}>{text}</span>{children}</div>;
 
 /** Строки полосы: по одной на отказавшее чтение. */
 export function failedReads(qc: QueryClient, inPlace: readonly unknown[]): string[] {
@@ -25,5 +26,6 @@ export function FailedBar() {
   const qc = useQueryClient();
   const inPlace = useInPlace((s) => s.errors);
   const rows = useSyncExternalStore((on) => qc.getQueryCache().subscribe(on), () => JSON.stringify(failedReads(qc, inPlace)));
-  return <>{(JSON.parse(rows) as string[]).map((row) => <div key={row} className="banner bad" role="alert">Не загрузилось: {row}</div>)}</>;
+  const { text } = useRefused();
+  return <>{text && <Bar text={text} role="alert" look="bad"><CloseButton size="sm" aria-label="Скрыть" onClick={() => sayRefused("")} /></Bar>}{(JSON.parse(rows) as string[]).map((row) => <div key={row} className="banner bad" role="alert">Не загрузилось: {row}</div>)}</>;
 }

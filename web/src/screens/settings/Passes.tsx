@@ -25,7 +25,7 @@ export function Passes() {
   const drop = (p: PassRow) => confirmDanger({
     title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameIn(p.addr)}?` : kindOf(p.addr) === "machine" ? `Отозвать пропуск машины ${nameIn(p.addr)}?` : `Отозвать пропуск «${nameIn(p.addr)}» — ${personWord(p.person)}?`,
     body: p.addr === me?.addr ? "Эта страница сразу выйдет из флота. Вернуться можно только новым приглашением с другого устройства." : p.wait ? "Ссылка перестанет приниматься." :kindOf(p.addr) === "machine" ? "Машина уйдёт из флота: её Host и Keeper отключатся, сессии пропадут из картины. Вернуть — новым приглашением и установкой." : "Устройство сразу потеряет доступ, его соединения закроются. Вернуть — новой ссылкой.",
-    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameIn(p.addr)}`)),
+    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid })),
   });
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>

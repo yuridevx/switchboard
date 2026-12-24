@@ -2,10 +2,9 @@
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
 import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, type Live, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
-import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
-import { act, api, quietly, sayError } from "../api.ts";
+import { act, api, quietly, sayError, sayRefused } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, settledId, type View } from "../chat/fold.ts";
 import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
@@ -352,7 +351,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
   const drop = useCallback((id: string) => change((l) => l.filter((e) => !(isLocal(e) && e.local === id))), [change]);
   const cancel = useCallback(async (id: string) => {
     const r = await act(messageCancel, { to: callsign, uuid: id });
-    if (!r?.cancelled) return r && notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
+    if (!r?.cancelled) return r && sayRefused("Сообщение уже ушло сессии"), null;
     // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
     const was = get().events.find((e) => (isLocal(e) ? e.local === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
     // письмо спящему сняла служба: машина о нём не знала и не скажет

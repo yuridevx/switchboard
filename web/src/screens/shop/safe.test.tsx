@@ -4,7 +4,6 @@ import { CallError, secretList, type SecretRow } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import { UNDO_MS } from "../../common.tsx";
 import { SecretCard } from "../../lib/Secret.tsx";
 import { reads } from "../../reads.ts";
 import { page } from "../../test-fleet.tsx";
@@ -56,7 +55,7 @@ describe("просьба", () => {
     served((def, r) => { if (def === "secret.put") throw new CallError("changed", "секрет hetzner сменили, пока шла правка: повтори"); return r; });
     type(field, VALUE);
     fireEvent.click(within(field.closest("form")!).getByRole("button", { name: "Положить в сейф" }));
-    expect((await screen.findByText("Не получилось: запись в сейф")).closest('[role="alert"]')!.textContent).not.toContain(VALUE);
+    expect((await screen.findByText(/^Не получилось: запись в сейф/)).closest('[role="alert"]')!.textContent).not.toContain(VALUE);
     expect(field.value).toBe(VALUE);
   });
   it("логин и пароль — один секрет: поля подписаны, кладут только оба; прежний не подошёл — сказано чем", async () => {
@@ -83,12 +82,11 @@ describe("просьба", () => {
     expect(within(await ask("game-21")).queryByRole("button", { name: /^Дать тот/ })).toBeNull();
   });
   // чьё: сверка покрытия 24 дек. — отказ виден в списке, и его можно отменить, положив секрет
-  it("«Не дам» — с отменой; отказ стоит в списке, и положить секрет можно и после него", async () => {
+  it("«Не дам» уходит сразу; отказ стоит в списке, и положить секрет можно и после него", async () => {
     const out = sent();
     setup();
     fireEvent.click(within(await ask("hetzner")).getByRole("button", { name: "Не дам" }));
-    expect(out).toEqual([]);
-    await vi.waitFor(() => expect(out).toEqual([["secret.deny", { project: "arena", name: "hetzner" }]]), { timeout: UNDO_MS + 1000 });
+    expect(out).toEqual([["secret.deny", { project: "arena", name: "hetzner" }]]);
     const line = await row("hetzner");
     expect(line.textContent).toContain("не дали");
     fireEvent.click(line.querySelector(".safe-row")!);

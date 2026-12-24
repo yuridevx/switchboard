@@ -17,7 +17,7 @@ import "./Markdown.tsx";
 import "./Mermaid.tsx";
 import type { Talk } from "./talk.ts";
 import { reads } from "../reads.ts";
-import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -322,7 +322,7 @@ describe("файл грузится", () => {
     const { talk, waits, field, say, hashed } = await at();
     say("вот файл, исправлено");
     waits[0].no(new TypeError("Failed to fetch"));
-    expect(await screen.findByText("Файл не загружен: нет связи с хранилищем")).toBeTruthy();
+    await waitFor(() => expect(refusal()).toBe("Файл не загружен: нет связи с хранилищем"));
     expect([field.value, !!screen.getByText("note.txt")]).toEqual(["вот файл, исправлено", true]);
     fireEvent.keyDown(field, { key: "Enter" });
     await hashed(2);
@@ -330,6 +330,6 @@ describe("файл грузится", () => {
     fireEvent.click(screen.getByLabelText("Убрать note.txt"));
     expect(waits[1].stop!.aborted).toBe(true);
     await waitFor(() => expect(screen.queryByText("note.txt")).toBeNull());
-    expect([field.value, (talk.send as ReturnType<typeof vi.fn>).mock.calls.length, screen.getAllByText(/^Файл не загружен/).length]).toEqual(["вот файл, исправлено", 0, 1]);
+    expect([field.value, (talk.send as ReturnType<typeof vi.fn>).mock.calls.length, refusal()]).toEqual(["вот файл, исправлено", 0, "Файл не загружен: нет связи с хранилищем"]);
   });
 });

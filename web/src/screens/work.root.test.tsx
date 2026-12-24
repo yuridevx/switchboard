@@ -101,16 +101,14 @@ describe("заголовок проекта — его корневая сесс
     expect(sessions()[full(me)].spec.under).toBe(sessions()[ROOT].serial);
     expect(atOf(sessions()[full(me)])).toBeLessThan(atOf(sessions()["site-tests@laptop"]));
   });
-  it("«Сделать корневой»: другая встаёт в заголовок, прежняя — строкой на своё место; отмена возвращает", async () => {
+  it("«Сделать корневой»: другая встаёт в заголовок, прежняя — строкой на своё место", async () => {
     const spy = vi.spyOn(apiModule.api, "call");
     await show(ROOT);
     fireEvent.click(within(group().querySelector<HTMLElement>('[data-drag-id="site-tests@laptop"]')!).getByLabelText(/^Место и действия/));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Сделать корневой" }));
     await waitFor(() => expect(head().dataset.call).toBe("site-tests@laptop"));
     expect(rows().some((x) => x.replace(/^>+/, "") === name(ROOT))).toBe(true);
-    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
-    await waitFor(() => expect(head().dataset.call).toBe(ROOT));
-    expect(spy.mock.calls.filter(([d]) => (d as unknown) === projectSet).map(([, i]) => i)).toEqual([{ project: "site", root: "site-tests@laptop" }, { project: "site", root: ROOT }]);
+    expect(spy.mock.calls.filter(([d]) => (d as unknown) === projectSet).map(([, i]) => i)).toEqual([{ project: "site", root: "site-tests@laptop" }]);
   });
   it("в поиске корневая — такая же строка: спрятанную в заголовок её было бы не найти", async () => {
     await show(ROOT);

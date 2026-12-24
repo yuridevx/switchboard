@@ -5,7 +5,6 @@
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
 import { barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, keysList, KINDS, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type KeyRow, type Limit, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -27,7 +26,7 @@ vi.hoisted(() => {
 vi.mock("../lib/pdf.ts", () => ({ pdfText: vi.fn() }));
 function page(part: "plan" | "accounts" = "plan") {
   reads.clear(); // каждая отрисовка страницы теста читает заново
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
+  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
@@ -552,7 +551,7 @@ describe("экран «План»: оплата", () => {
     return file;
   };
 
-  it("15 · загрузка счёта Claude: strategy.bill получает текст из файла, уведомление называет номер и ресурс; вместо «нужен срок» — «до» и число; в пояснении — счёт: номер, тариф, сумма, период", async () => {
+  it("15 · загрузка счёта Claude: strategy.bill получает текст из файла; вместо «нужен срок» — «до» и число; в пояснении — счёт: номер, тариф, сумма, период", async () => {
     // источник: слово пользователя 3 дек. — «верни парсинг инвойсов», «инвойсы должны быть полностью распознаны и заполнены»
     const text = bill("Anthropic, PBC", E("lab"), ["Max plan - 5x", "Dec 1 - Jan 1, 2027", "Amount due $100.00 USD"]);
     vi.mocked(pdfText).mockResolvedValue(text);
@@ -563,7 +562,6 @@ describe("экран «План»: оплата", () => {
     const file = upload();
     await waitFor(() => expect(called(spy, strategyBill)).toEqual([{ text }]));
     expect(vi.mocked(pdfText).mock.calls).toEqual([[file]]);
-    expect(await screen.findByText(/^Счёт ABCD1234-0001: lab · /)).toBeTruthy();
     await waitFor(() => expect(paidWord(E("lab"))!.textContent).toMatch(/^до \d/));
     fireEvent.click(paidWord(E("lab"))!);
     const line = await waitFor(() => { const el = info().querySelector<HTMLElement>("[data-bill]"); expect(el).toBeTruthy(); return el!; });
@@ -581,7 +579,6 @@ describe("экран «План»: оплата", () => {
     const TEAM = "chatgpt/team@example.com";
     expect(paidWord(TEAM)).toBeNull();
     upload();
-    expect(await screen.findByText(/^Счёт ABCD1234-0001: team · /)).toBeTruthy();
     await waitFor(() => expect(paidWord(TEAM)?.textContent).toMatch(/^продление \d/));
     const all = await plans();
     expect(all.find((p) => p.account === TEAM)!.bill).toMatchObject({ account: TEAM, tier: "ChatGPT Pro", amount: 200, currency: "USD" });
@@ -589,7 +586,6 @@ describe("экран «План»: оплата", () => {
     expect(all.find((p) => p.account === E("team"))!.bill).toBeUndefined();
     vi.mocked(pdfText).mockResolvedValue(["Google Play", "Your account: lab.g@example.com", "Order number: GPA.3312-0001", "Google AI Ultra", "automatically renew on Jan 1, 2027", "Total ₺8,999.99"].join("\n"));
     upload();
-    expect(await screen.findByText(/^Счёт GPA\.3312-0001: lab\.g · /)).toBeTruthy();
     await waitFor(() => expect(paidWord(E("lab.g"))?.textContent).toMatch(/^продление \d/));
     fireEvent.click(paidWord(E("lab.g"))!);
     await waitFor(() => expect(info().querySelector("[data-bill]")?.textContent).toMatch(/· Google AI Ultra · 8999\.99 TRY ·/));

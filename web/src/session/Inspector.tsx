@@ -80,21 +80,21 @@ function Context({ s }: { s: SessionRow }) {
           <Progress value={Math.min(100, pct)} color={pct >= CTX_FULL ? "red" : "ink"} aria-label="Занятость контекста" />
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
-            <Button size="xs" variant="default" disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
+            <Button size="xs" variant="default" disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
           </Group>
         </div>
       )}
       <Section title="Серверы MCP" q={mcp}>
         {(list) => list.map((m) => {
-          const run = (method: "mcpToggle" | "mcpReconnect", args: unknown[], said: string) => act(sessionCall, { to: s.callsign, method, args }, said).then((r) => void (r !== undefined && mcp.refetch()));
+          const run = (method: "mcpToggle" | "mcpReconnect", args: unknown[]) => act(sessionCall, { to: s.callsign, method, args }).then((r) => void (r !== undefined && mcp.refetch()));
           return (
             <Group key={m.name} justify="space-between" wrap="nowrap" gap={6}>
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
                 <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
                 {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...able("mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
-                {m.status === "failed" && <Button size="compact-xs" variant="default" {...able("mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
-                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...able("mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
+                {m.status === "failed" && <Button size="compact-xs" variant="default" {...able("mcpReconnect")} onClick={() => run("mcpReconnect", [m.name])}>Переподключить</Button>}
+                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...able("mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked])} />
               </Group>
             </Group>
           );

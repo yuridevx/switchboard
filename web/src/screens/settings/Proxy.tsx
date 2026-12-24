@@ -120,7 +120,7 @@ export function ProxyRules() {
   } });
   if (stored.error) return <Failed error={stored.error} retry={stored.refetch} />;
   const list = rules ?? [];
-  const save = async () => { if (await act(rewriteSet, { rules: list }, "Правила сохранены, машины их перечитают")) draft.sent(); };
+  const save = async () => { if (await act(rewriteSet, { rules: list })) draft.sent(); };
   const set = (i: number, p: Partial<Rule>) => (setRules(list.map((r, j) => (j === i ? { ...r, ...p } : r))), setTested(null));
   const flaws = list.map(ruleFlaw);
   const test = async () => {

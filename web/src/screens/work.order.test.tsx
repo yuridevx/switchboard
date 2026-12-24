@@ -90,17 +90,6 @@ describe("проект тянут за заголовок", () => {
     expect(moved()).toBe(false);
     expect(late.flatMap((x) => x.mock.calls.map((c) => c[0])).filter((x) => x === "touchmove")).toEqual([]);
   });
-  it("«Отменить» возвращает порядок, каким он был записан", async () => {
-    const was = projects();
-    await lift("Switchboard");
-    await over(0);
-    drop();
-    await waitFor(() => expect(projects()[0]).toBe("Switchboard"));
-    const spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
-    await waitFor(() => expect(projects()).toEqual(was));
-    expect(saves(spy)).toEqual([{ name: "projects", value: [] }]);
-  });
   it("что свёрнуто и раскрыто, перенос не меняет; отпускание — не щелчок по заголовку", async () => {
     fireEvent.click(head("Инфра").querySelector("button.chev")!);
     const was = getLocal<string[]>("work.closed", []), n = lines();

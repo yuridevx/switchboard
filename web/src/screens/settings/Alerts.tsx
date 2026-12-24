@@ -4,8 +4,7 @@ import { ActionIcon, Badge, Button, CopyButton, Group, PasswordInput, Stack, Tex
 import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
-import { notifications } from "@mantine/notifications";
-import { act, keyStore, sayError } from "../../api.ts";
+import { act, keyStore, sayError, sayRefused } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { disablePush, myPushDevices, pushState, type PushState } from "../../lib/push.ts";
 import { ago } from "../../lib/time.ts";
@@ -15,9 +14,9 @@ import { useFleet } from "../../store/fleet.ts";
 /** Выключить пуши этого устройства: сначала записи у службы, потом подписка браузера. Служба отказала — подписка остаётся,
  *  и устройство по-прежнему включено целиком; иначе запись без подписки страница при следующем открытии сочла бы сорванной
  *  переподпиской и подписала бы устройство снова. mine — записи этого устройства. */
-async function turnOffPush(mine: DeviceRow[], done?: string): Promise<void> {
-  for (const d of mine) if (!(await act(reachRemove, { device: d.id }, done))) return;
-  await disablePush().catch((e) => notifications.show({ title: "Подписка браузера не снята", message: sayError(e), color: "red", autoClose: 7000 }));
+async function turnOffPush(mine: DeviceRow[]): Promise<void> {
+  for (const d of mine) if (!(await act(reachRemove, { device: d.id }))) return;
+  await disablePush().catch((e) => sayRefused(`Подписка браузера не снята: ${sayError(e)}`));
 }
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
@@ -62,11 +61,11 @@ function Telegram() {
       {admin && !bot.data?.on && (
         <Group align="end" gap="xs">
           <PasswordInput label="Токен бота от BotFather" value={token} onChange={(e) => setToken(e.currentTarget.value)} style={{ flex: "1 1 240px" }} />
-          <Button disabled={!/^\d+:[\w-]{20,}$/.test(token.trim())} onClick={async () => { if (await act(reachBot, { token: token.trim() }, "Бот подключён")) setToken(""); }}>Подключить бота</Button>
+          <Button disabled={!/^\d+:[\w-]{20,}$/.test(token.trim())} onClick={async () => { if (await act(reachBot, { token: token.trim() })) setToken(""); }}>Подключить бота</Button>
         </Group>
       )}
       {admin && bot.data?.on && (
-        <Button size="compact-xs" variant="subtle" color="red" w="fit-content" onClick={() => confirmDanger({ title: `Отключить бота @${bot.data?.bot}?`, body: "Чаты людей перестанут получать вопросы сессий, ответы из Telegram перестанут доходить.", confirm: "Отключить", onConfirm: async () => (await act(reachBot, { token: null }, "Бот отключён")) })}>Отключить бота</Button>
+        <Button size="compact-xs" variant="subtle" color="red" w="fit-content" onClick={() => confirmDanger({ title: `Отключить бота @${bot.data?.bot}?`, body: "Чаты людей перестанут получать вопросы сессий, ответы из Telegram перестанут доходить.", confirm: "Отключить", onConfirm: async () => (await act(reachBot, { token: null })) })}>Отключить бота</Button>
       )}
       <Page name="telegram" opened={!!tg} onClose={() => setTg(null)} title="Привязать чат Telegram">
         {tg && (
@@ -88,7 +87,7 @@ export function Alerts() {
    *  пропуска записал бы себя снова при следующем открытии страницы — его запись уходит вместе с пропуском, и человек это
    *  подтверждает; пропуска уже нет (отозван, браузер больше не откроется) — запись просто убирается. */
   const remove = async (d: DeviceRow) => {
-    if (myPushDevices([d], kid).length) return turnOffPush([d], "Убрано");
+    if (myPushDevices([d], kid).length) return turnOffPush([d]);
     const pass = d.kind === "webpush" && d.kid ? d.kid : null;
     if (pass) {
       const alive = await act(passes, { kind: "device", kids: [pass] });
@@ -97,10 +96,10 @@ export function Alerts() {
         title: `Убрать «${name(d)}» вместе с пропуском?`,
         body: "Пока у этого браузера действует пропуск, он записывает себя снова при следующем открытии страницы. Без пропуска он сразу выйдет из флота; вернуть — новой ссылкой. Оставить его во флоте без уведомлений — «Выключить» на нём самом.",
         confirm: "Отозвать пропуск и убрать",
-        onConfirm: async () => (await act(revoke, { kid: pass })) && (await act(reachRemove, { device: d.id }, "Убрано")),
+        onConfirm: async () => (await act(revoke, { kid: pass })) && (await act(reachRemove, { device: d.id })),
       });
     }
-    await act(reachRemove, { device: d.id }, "Убрано");
+    await act(reachRemove, { device: d.id });
   };
   return (
     <Stack>

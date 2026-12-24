@@ -54,7 +54,7 @@ function OfflineBar() {
   const wide = useWide();
   if (now - since < BLINK_MS) return null;
   const bar = (
-    <Bar over text={offlineLine({ seen, retryAt, now, connecting })}>
+    <Bar look="over" text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );

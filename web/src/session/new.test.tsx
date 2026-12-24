@@ -2,14 +2,13 @@
 import { CallError, keysList, machineDirs, message, peopleList, sessionOpen, UNDELIVERED } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import { notifications } from "@mantine/notifications";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { Conversation } from "./Conversation.tsx";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
 import { FailedBar } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -51,7 +50,7 @@ describe("форма", () => {
   // чьё: слово code-front 23 дек. (w1025) — «что случилось и что можно сделать, одной фразой, набранное не теряется»; рабочий флот 1 дек.: четыре
   // отказа подряд, карточка с ними уходила через 7 секунд
   it("отказали — причина и совет стоят в форме, набранное цело; форму поправили — отказ ушёл", async () => {
-    const real = apiModule.api.call.bind(apiModule.api), toast = vi.spyOn(notifications, "show");
+    const real = apiModule.api.call.bind(apiModule.api);
     let word: [string, string?] = ["open_failed", "процесс вышел до initialize: input/output error"];
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? Promise.reject(new CallError(...(word as [string, string]))) : real(def, input))) as never);
     page(<NewForm />, "/new?project=site");
@@ -62,7 +61,7 @@ describe("форма", () => {
     fireEvent.click(go);
     expect((await screen.findByRole("alert")).textContent).toBe("Сессия не открылась: программа модели на этой машине не запустилась — выберите другую машину или повторите позжепроцесс вышел до initialize: input/output error");
     expect([name.value, task.value]).toEqual(["phoenix", "Собери"]);
-    expect(toast).not.toHaveBeenCalled();
+    expect(refusal()).toBe("");
     fireEvent.change(name, { target: { value: "phoenix-2" } });
     expect(screen.queryByRole("alert")).toBeNull();
     for (const [w, why, say] of [["name_taken", "phoenix-2@laptop уже есть", /^Имя занято: назовите другое или включите «Номер к имени»/], ["timeout", "машина не ответила", /^Машина не ответила: сессия могла и открыться — посмотрите в «Работе»/], ["over_limit", "предел флота — $50 в месяц", /^Предел денег на месяц: предел флота — \$50 в месяц$/]] as const) {
@@ -74,8 +73,8 @@ describe("форма", () => {
     expect(task.value).toBe("Собери");
   });
 
-  it("с формы ушли раньше ответа — отказ говорит всплывающая карточка", async () => {
-    const real = apiModule.api.call.bind(apiModule.api), toast = vi.spyOn(notifications, "show");
+  it("с формы ушли раньше ответа — отказ говорит строка наверху", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
     let no!: (e: Error) => void;
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? new Promise((_, x) => (no = x)) : real(def, input))) as never);
     const { unmount } = page(<NewForm />, "/new?project=site");
@@ -84,7 +83,7 @@ describe("форма", () => {
     fireEvent.click(go);
     unmount();
     no(new CallError("open_failed", "процесс вышел"));
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(refusal()).toMatch(/^Не получилось: .*процесс вышел/));
   });
 
   // чьё: код — «вернулись с сессии, которая не открылась, — в форме всё, что было набрано»; номер к имени из набранного выпадал

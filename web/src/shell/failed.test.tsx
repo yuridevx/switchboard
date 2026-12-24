@@ -5,9 +5,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CallError, CHATGPT, CLAUDE, keysModels, obsReport, sessionStop, whoami } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act as settle, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act as settle, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
@@ -144,24 +143,30 @@ describe("слова вместо имён запросов", () => {
 });
 
 describe("отказ действия", () => {
-  // чьё: код — так действия показывались и до дизайна (красный тост); что не вышло и у кого, в заголовке — дизайн «Ошибки на виду»
-  it("отказ действия — тостом: один красный тост — что не вышло, у кого и почему; ответа у действия нет", async () => {
-    const show = vi.spyOn(notifications, "show").mockImplementation(() => "id");
-    answers["session.stop"] = refuse("stopped", "сессия уже остановлена");
-    expect(await apiModule.act(sessionStop, { to: "site@laptop" })).toBeUndefined();
-    expect(show.mock.calls.map(([n]) => [n.title, n.message, n.color])).toEqual([["Не получилось: остановка сессии · site@laptop", "Остановлено: сессия уже остановлена", "red"]]);
+  // чьё: слово владельца 24 дек. (w1467) — всплывающих уведомлений нет, отказ молча не пропадает; что не вышло и у кого — дизайн «Ошибки на виду»
+  it("отказ действия — строкой наверху: что не вышло, у кого и почему; уходит по нажатию и со следующим удачным действием", async () => {
+    page(null);
+    const said = () => screen.queryAllByRole("alert").map((x) => x.textContent);
+    const fail = async () => { answers["session.stop"] = refuse("stopped", "сессия уже остановлена"); await settle(async () => expect(await apiModule.act(sessionStop, { to: "site@laptop" })).toBeUndefined()); };
+    await fail();
+    expect(said()).toEqual(["Не получилось: остановка сессии · site@laptop — Остановлено: сессия уже остановлена"]);
+    fireEvent.click(screen.getByRole("button", { name: "Скрыть" }));
+    expect(said()).toEqual([]);
+    await fail();
+    answers["session.stop"] = () => ({});
+    await settle(async () => void (await apiModule.act(sessionStop, { to: "site@laptop" })));
+    expect(said()).toEqual([]);
   });
 
   // чьё: код — полоса связи одна на всё
-  it("связи нет и полоса связи на виду — тоста нет; связь есть, а запрос не дошёл — тост", async () => {
-    const show = vi.spyOn(notifications, "show").mockImplementation(() => "id");
+  it("связи нет и полоса связи на виду — строки нет; связь есть, а запрос не дошёл — есть", async () => {
     answers["session.stop"] = refuse("offline", "fetch failed");
     useFleet.setState({ link: "closed" });
     await apiModule.act(sessionStop, { to: "site@laptop" });
-    expect(show).not.toHaveBeenCalled();
+    expect(apiModule.useRefused.getState().text).toBe("");
     useFleet.setState({ link: "open" });
     await apiModule.act(sessionStop, { to: "site@laptop" });
-    expect(show).toHaveBeenCalledTimes(1);
+    expect(apiModule.useRefused.getState().text).toMatch(/^Не получилось: остановка сессии/);
   });
 
   // чьё: слово пользователя 16 нояб. — «вместо скрытия»: молчать можно только о двух запросах, список один
