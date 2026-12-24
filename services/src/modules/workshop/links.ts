@@ -61,17 +61,27 @@ export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platfor
   if (self !== null) await ringless(sh, self, links, gone);
 }
 
+/** Ждать по этим ссылкам нечего — события ни об одной не будет: у запроса уже есть исход, тикет закрыт, проверку без расписания спрашивает только
+ *  «сделано», о прочих ссылках не скажет никто. */
+export async function vain({ d, project, def }: Pick<Shop, "d" | "project" | "def">, links: string[]): Promise<boolean> {
+  const [facts, closed] = await d.batch([["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(links.map(prOf))], [`SELECT n FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(links.map((l) => ownOf(project, l)))]]) as unknown as [{ link: string }[], { n: number }[]];
+  return links.every((l) => {
+    const { kind, name } = linkOf(l), pr = prOf(l), n = ownOf(project, l);
+    return pr ? facts.some((x) => x.link === pr) : n !== undefined ? closed.some((x) => x.n === n) : !(kind === "number" && def.numbers[name]) && !(kind === "check" && def.checks[name]?.every);
+  });
+}
+
 /** Чего тикету не хватает до «сделано»: число книги, ожидание (waiting) или проверка без «да». */
 export type Lack = { kind: "number" | "wait" | "check"; link: string; text: string };
 /** Условие «сделано» — одно держателю, книге, проверке и строке о ссылке: у каждого из тикетов названо, чего не хватает. met — что зовущий уже
  *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
-export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
+export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string) => boolean): Promise<Map<number, Lack[]>> {
   const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
   return new Map(tickets.map((t) => {
     const { waits: held, answer } = waits.get(t.n)!, of = new Map(held.map((text) => [text.split(" ")[0]!, text]));
     return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
       const { kind, name } = linkOf(link), a = answer(name), wait = of.get(link);
-      if (met(link, t.n)) return [];
+      if (met(link)) return [];
       if (wait) return [{ kind: "wait", link, text: wait }];
       if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
       return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];

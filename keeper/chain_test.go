@@ -90,17 +90,17 @@ func TestHashMismatchLeavesNothingOnDisk(t *testing.T) {
 	}
 }
 
-// Поток скачивания стоит дольше предела простоя: сбой словом, на диске ничего. Предел — вход теста.
-func TestStalledDownloadFailsByIdleLimit(t *testing.T) {
+// Поток скачивания стоит дольше предела простоя (чьё: код): сеть файла не отдала — причина словом, на диске ничего. Предел — вход теста.
+func TestStalledDownloadEndsByIdleLimit(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.f.holdFile("host-2.tgz")
 	tn := fast
 	tn.download = 300 * time.Millisecond
 	k := s.startWith(tn)
-	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "поток стоял") })
+	s.until("скачивание кончено", func() bool { return s.line("plan_waits", "поток стоял") })
 	es, _ := os.ReadDir(filepath.Join(s.home, "host"))
-	if len(es) != 0 || hostPart(k).State != "failed" || s.n("host_start") != 0 {
+	if len(es) != 0 || hostPart(k).State != "none" || s.n("host_start") != 0 {
 		t.Fatalf("после простоя потока на диске: %v, состояние %+v", es, stateOf(k))
 	}
 }

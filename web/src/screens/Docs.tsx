@@ -5,7 +5,7 @@
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с корневой проекта или с той, кого выбрал человек.
-import { bySerial, docsSite, type KindDef, peopleList, sessionName, siteGet, workDictionary, workshopGet } from "@sb/protocol";
+import { bySerial, docsSite, type KindDef, peopleList, siteGet, workDictionary, workshopGet } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconSearch, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -98,7 +98,7 @@ export function Docs() {
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  const map = useCall(workshopGet, pick ? { project: pick } : null, { quiet: true }).data?.def.map;
+  const def = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }).data?.def, map = def?.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
@@ -117,8 +117,7 @@ export function Docs() {
   const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} />;
-  // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
-  const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
+  const say = known && <Say key={addr} project={def && pick} to={root} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} about={addr} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
   const deep = !!pageId || !!at, over = (row ? row.place : pathUp(at).at(-2)) ?? "";
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу

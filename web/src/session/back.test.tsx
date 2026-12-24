@@ -36,7 +36,7 @@ beforeEach(async () => {
     if (def === sessionOpen) return { callsign: OTHER };
     if (def !== sessionHistory || (input.to !== SRC && input.talk !== "t")) return real(def, input, o);
     if (input.before !== undefined) { asked.push(input.before); }
-    const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit / 5);
+    const all = TALK.filter((r) => r.seq < (input.before ?? Infinity) && r.seq > (input.after ?? 0)), records = all.slice(-input.limit / 5);
     return { talk: "t", records, cut: records.length < all.length };
   }) as never);
   // раскладки у теста нет: окно ленты 300 с верхом на 100, строка ленты — 200

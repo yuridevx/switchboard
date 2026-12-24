@@ -7,7 +7,7 @@ import { back, lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
-import { afterWord, dueWord, nameOf } from "./words.ts";
+import { checkWord, dueWord, nameOf } from "./words.ts";
 import { OUTCOME } from "../../lib/tickets.ts";
 
 /** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
@@ -27,7 +27,7 @@ export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop })
       <i className={`tmk ${fate}`} />
       <span className="tr-text"><span className="tr-name trunc">{t.urgent && <IconFlagFilled className="flagged" size={13} aria-label="срочно" />}{t.title}{!!t.count && t.count > 1 && <small> ×{t.count}</small>}</span>{why && <span className={`tr-why trunc${hot ? " hot" : ""}`}>{why}</span>}</span>
       <Who holder={t.holder} />
-      <span className="tr-when">{closed ? back(at!, s.now) : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at === undefined ? lasts(t.since, s.now) : (fate === "you" ? dueWord : afterWord)(at, s.now)}</>}</span>
+      <span className="tr-when">{closed ? back(at!, s.now) : at === undefined ? lasts(t.since, s.now) : (fate === "you" ? dueWord : checkWord)(at, s.now)}</span>
     </Link>
   );
 });

@@ -42,8 +42,8 @@ const lap = (what) => {
 const keeperName = (platform) => `keeper-${KEEPERS[platform].os}-${KEEPERS[platform].arch}${platform.startsWith("win32") ? ".exe" : ""}`;
 
 // что каталог уже знает: части по отпечатку кода и программы по версии
-const catalog = await call("builds.list");
-const known = (name, print) => catalog.builds.flatMap((b) => b.parts ?? []).find((f) => f.name === name && f.print === print);
+const catalog = await call("builds.list", { full: true });
+const known = (name, print) => catalog.builds.flatMap((b) => b.parts).find((f) => f.name === name && f.print === print);
 lap("старт и каталог флота");
 const print = await prints(root);
 lap("отпечатки частей");

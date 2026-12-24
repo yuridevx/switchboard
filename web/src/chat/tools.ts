@@ -7,8 +7,8 @@ export type Body = ToolBody;
 
 export const isShell = (tool: Tool) => tool.kind === "command";
 export const isAgent = (tool: Tool) => tool.kind === "agent";
-/** Вызов отклонил человек: так сказала запись результата. */
-export const isDenied = (tool: Tool) => !!tool.result?.denied;
+/** Вызов отклонил человек: так сказала отметка ответа. */
+export const isDenied = (tool: Tool) => !!tool.denied;
 
 /** Ответ инструмента полями; отказ, вызов без ответа и текст — пусто. */
 export type Answered = { result?: { text: string; error?: boolean } };

@@ -103,7 +103,7 @@ async function github(s: Stand, event: string, payload: object, secret = WEBHOOK
 const closed = (number: number, merged: boolean) => ({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged, merged_at: merged ? "2026-12-10T10:00:00Z" : null, closed_at: "2026-12-10T10:00:00Z" } });
 
 describe("входы: события GitHub", () => {
-  // чьё: код — вход /github/<флот> сверяет подпись и пишет строку истории; тикет со ссылкой на запрос двигает мастерская (workshop-wake.test.ts)
+  // чьё: код — вход /github/<флот> сверяет подпись и пишет строку истории; тикет со ссылкой на запрос двигает мастерская (workshop-facts.test.ts)
   it("событие с неверной подписью — 401; с верной — строка истории и пустой ответ; тикет без ссылки на этот запрос не тронут", async () => {
     const { s } = await appliedShop(HOOKED, { env: CH });
     const { id } = (await s.ask("board.do", { project: "site", do: "post", board: "events", title: "Шапка сайта" })).result as { id: string };

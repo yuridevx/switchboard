@@ -45,12 +45,14 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
       changed("hire");
       // компьютер на связи, а Host ещё открывает сессию
       setTimeout(() => {
-        // сессия «denied» — Host отказал: на месте пусто, компьютер убран, причина в заказе
-        if (o.opens?.some((c) => c.startsWith("denied@"))) {
+        // Host отказал — место без имени, на котором пусто, убрано, причина в заказе; прочие остаются на связи. Сессия «denied» — отказ для показа
+        let no = o.opens?.some((c) => c.startsWith("denied@")) ? "папку создать нельзя" : "";
+        if (!no) try { for (const run of waiting.get(name) ?? []) run(); } catch (e) { no = `${(e as Refusal).word} — ${(e as Refusal).why}`; }
+        if (no && /^p-/.test(name) && !Object.keys(sessions).some((c) => machineOf(c) === name)) {
           machines[name] = { ...machines[name], online: false, keeper: false, since: now() };
           tell(machines[name]);
-          Object.assign(o, { state: "asleep", why: "машина отказала: папку создать нельзя" });
-        } else for (const run of waiting.get(name) ?? []) run();
+          Object.assign(o, { state: "asleep", why: `машина отказала: ${no}` });
+        }
         o.opens = undefined;
         waiting.delete(name);
         changed("hire");
