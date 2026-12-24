@@ -4,19 +4,18 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { docsPath } from "../../session/index.ts";
-import { Areas, AreaSide } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
-import { Asked, Deeds, looksOf } from "./Deeds.tsx";
+import { Asked } from "./Deeds.tsx";
 import { useHands } from "./hands.ts";
 import { ProjectHead, useLastProject } from "./Head.tsx";
 import { Look } from "./Look.tsx";
+import { MapView } from "./MapView.tsx";
 import { News, Over } from "./News.tsx";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
-import { MapView } from "./MapView.tsx";
 import { Say } from "./Say.tsx";
 import { Setup } from "./Setup.tsx";
 import { useMap } from "./useMap.ts";
@@ -44,10 +43,9 @@ function usePlace(at: string, /** содержимое на экране: ран
 function Screen({ project, own, tab }: { project: string; own: Project; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
-  const has = def?.map !== undefined, map = useMap(project, s, def);
-  // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
-  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.get("at") ?? ""}`, !wait && (!!tab || !map.wait));
-  const area = map.atlas?.areas.find((a) => a.path === q.get("at"));
+  const onMap = !tab && def?.map !== undefined, map = useMap(project, s, def);
+  // «Новое» ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
+  const [q] = useSearchParams(), deeds = !tab || tab === "deeds", wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""}`, !wait && !(deeds && map.wait));
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
     if (!s || !def || !boards || wait) return <div className="sh-wait" />;
@@ -56,23 +54,23 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
     if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} map={map.atlas} />;
     if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
     if (tab === "setup") return <Setup project={project} root={root} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
-    if (tab !== "numbers") return (
+    if (onMap) return map.atlas ? <MapView map={map.atlas} project={project} root={root} name={own.name} /> : map.error ? <Failed error={map.error} retry={map.retry} /> : <div className="sh-wait" />;
+    if (deeds) return (
       <>
-        {!tab && <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own.name} /></div>}
-        {!tab && !has && <Look list={sites} now={s.now} />}
-        {/* над картой — только сами числа: подробности на своих разделах */}
-        <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} kinds={def.kinds} vision={map.vision} open={area} />{!area && <Over s={s} home={home} />}</div>{area ? <AreaSide key={area.path} a={area} s={s} project={project} to={root} /> : <div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div>}</div><News map={map.atlas} project={project} area={area?.path} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
+        <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own.name} /></div>
+        <Look list={sites} now={s.now} />
+        <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} /><Main list={numbers} points={points} home={home} now={s.now} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
+        <Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} />
+        {/* последним: приходит позже остального и ничего под рукой не сдвигает */}{map.atlas && <News map={map.atlas} project={project} />}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
   };
-  // карта — весь экран: листать нечего, приближают её саму
-  if (!tab && has && map.atlas && !refused) return <Peek s={s}><div className="shop mv-page"><ProjectHead project={project} tab={tab} shop={shop} /><MapView map={map.atlas} project={project} root={root} name={own?.name ?? project} /></div></Peek>;
+  // карта — весь экран: листать нечего, приближают её саму. Рамка у разделов одна: шапка с открытым меню переживает и приход карты
   return (
-    <div className="scroll" {...place}>
+    <div className={onMap ? undefined : "scroll"} {...place}>
       <Peek s={s}>
-        <div className="page shop">
+        <div className={onMap ? "shop mv-page" : "page shop"}>
           <ProjectHead project={project} tab={tab} shop={shop} />
           {body()}
         </div>

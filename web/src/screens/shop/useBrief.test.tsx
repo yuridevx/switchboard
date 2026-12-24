@@ -32,7 +32,7 @@ const t = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "proble
 const queue = () => [t(1, { title: "Дизайн «Сейф»: значение не видит никто", behind: 2, waits: ["team/arena#1"] }), ...[2, 3].map((n) => t(n, { root: "arena-w1", waits: ["arena-w1"] }))], over = (...hours: number[]) => hours.map((h, i) => ({ id: `arena-w${70 + i}`, at: Date.now() - h * HOUR }));
 
 describe("строка о проекте", () => {
-  it("слово и счёт — те же, что на его странице; строка ведёт туда, имя — в разговор корневой", async () => {
+  it("слово — то же, что на его странице; строка ведёт туда, имя — в разговор корневой", async () => {
     boards(queue(), { over: over(1, 5) });
     work({ state: "busy" });
     await waitFor(() => expect(said()).toEqual(["идёт", "2 дела за сутки", "2 тикета ждут «Сейф»"]));
@@ -41,7 +41,7 @@ describe("строка о проекте", () => {
     fireEvent.click(document.querySelector(LINE)!);
     expect(path()).toBe("/workshop/arena");
     await seen(".sh-word");
-    expect([text(".sh-word"), text('.pulse [aria-label="Скорость"] h2')]).toEqual([["идёт"], ["2 дела готовы за сутки"]]);
+    expect(text(".sh-word")).toEqual(["идёт"]);
   });
   // чьё: приёмка страницы 24 дек. — «„идёт“ рядом с „0 сессий работает“ — спор двух слов на одном экране»
   it("работает сессия вне ролей и без тикета — на странице «идёт» и «1 сессия работает»; кончила — ни того, ни другого", async () => {
@@ -49,7 +49,8 @@ describe("строка о проекте", () => {
     work({ state: "busy" });
     await waitFor(() => expect(said()).toEqual(["идёт"]));
     fireEvent.click(document.querySelector(LINE)!);
-    await seen(".sh-word");
+    fireEvent.click(await seen('.sh-head nav a[href$="/deeds"]'));
+    await seen(".pulse");
     const now = () => [text(".sh-word")[0], text('.pulse [aria-label="Сессии"] h2')[0].replace(/ из .*/, "")];
     expect(now()).toEqual(["идёт", "1 сессия работает"]);
     act(() => void apiModule.mock!.setRow("lead@server", { state: "idle", doing: undefined }));

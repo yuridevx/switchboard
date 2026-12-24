@@ -34,4 +34,4 @@ export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop })
 /** Сколько строк в узкой колонке: остальные — на доске. */
 const SHOWN = 6;
 /** Тикеты узкой колонкой: имя в две строки, под ним — кто и когда. */
-export const TicketsSlim = ({ list, s, to }: { list: Item[]; s: Shop; /** где видны все */ to?: string }) => <div className="shop slim">{list.slice(0, SHOWN).map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}{list.length > SHOWN && (to ? <Link to={to} className="ab-more">и ещё {list.length - SHOWN}</Link> : <small>и ещё {list.length - SHOWN}</small>)}</div>;
+export const TicketsSlim = ({ list, s }: { list: Item[]; s: Shop }) => <div className="shop slim">{list.slice(0, SHOWN).map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}{list.length > SHOWN && <small>и ещё {list.length - SHOWN}</small>}</div>;

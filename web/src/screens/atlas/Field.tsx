@@ -205,7 +205,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
   // выбор живёт, пока открыт его лист: ушли, вернулись — чисто
   const level = `${open} ${leaf?.key ?? part}`, was = useRef(level);
   useLayoutEffect(() => { if (was.current !== level) { was.current = level; onPick(undefined); } }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => { clearTimeout(settled.current); put2.current(); }, [sel?.key, sel?.say, laid, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { clearTimeout(settled.current); put2.current(); }, [sel?.key, sel?.say, laid, size]);
   useEffect(() => { const off = new AbortController(); addEventListener("keydown", (e) => { if (e.key === "Escape" && sel && !(e.target as Element).closest?.("textarea, input, [role=dialog]")) onPick(undefined); }, { signal: off.signal }); return () => off.abort(); }, [sel, onPick]);
   const p = into?.p, around = (word: string, l: Place[]) => l.length > 0 && <span className={word}>{l.map((q) => <Portrait key={q.path} p={q} on={sel?.key === `near ${q.path}`} />)}</span>;
   return (

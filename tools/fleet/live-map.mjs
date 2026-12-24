@@ -24,7 +24,7 @@ await check(async (t) => {
     [`${P}/workshop.json`]: JSON.stringify(def, null, 2) + "\n",
     [`${P}/memory/direction.md`]: `---\nname: "Направление"\ndescription: "Куда идёт проба"\ntype: rules\ntags: []\n---\n\nПроба карты ${t.tag}.\n`,
     [`${P}/memory/d-talks.md`]: `---\nname: "Дизайн: разговоры"\ndescription: "Как разговор переживает обновление"\ntype: rules\ntags: [ядро]\naim: at/system/talks ${today} проба «ок» ${way}\n---\n\n<svg viewBox="0 0 200 40"><g data-tip="Разговор стоит."><rect x="4" y="4" width="192" height="32"/><text x="100" y="25" text-anchor="middle">схема ${t.tag}</text></g></svg>\n\n${words}.\n`,
-    [`${P}/memory/system/talks/fork.md`]: record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`),
+    [`${P}/memory/system/talks/fork.md`]: `${record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`)}\n## Как это выходит\n\n1. Нажали у сообщения. Проба.\n2. Открылась копия ${t.tag}.\n`,
     [`${P}/memory/system/talks/fork.html`]: html,
     [`${P}/memory/system/talks/system-talks.md`]: record("Разговоры", "Говорить с сессией"),
     [`${P}/memory/system/talks/system-talks.html`]: `<!doctype html><title>Разговоры</title><svg viewBox="0 0 1200 900" aria-label="проба"><g data-part="page/fork" data-at="600 450 200" data-tip="Проба"><circle cx="600" cy="450" r="200"/></g></svg>`,
@@ -51,21 +51,29 @@ await check(async (t) => {
     return `${got.places.length} места · фича держит ${fork.code.length} файл · «${aim.say}»`;
   });
 
-  await t.step("страница: карта первым экраном — тикет, который назвал файл фичи в части для машин, в своей области, под именем — куда она идёт, а не сказано — что это; ниже — новое за неделю", async () => {
+  await t.step("страница: карта первым экраном — у области знаками её тикет, который назвал файл фичи в части для машин, и куда она идёт; внутри — рисунок её записи, у части — ход из текста", async () => {
     await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts" });
     page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
     await page.goto(`${t.base}/#/workshop/${P}`);
-    const at = (path) => page.locator(`.at-cell[data-place="system/${path}"]`);
-    await t.wait("тикет в области «Разговоры»", () => at("talks").locator(".ar-n a.free", { hasText: "1" }).isVisible());
-    await t.wait("куда идёт область", async () => (await at("talks").locator(".at-goal").textContent()) === `цель: ${way}` && (await at("files").locator(".at-what").textContent()) === "Файлы сессий");
-    await t.wait("новость фичи под картой", () => page.locator('.nw [data-page="fork"]', { hasText: "копия открывается одним нажатием" }).isVisible());
+    const star = (path) => page.locator(`.star[data-place="system/${path}"]`);
+    await t.wait("тикет и цель у области «Разговоры»", async () => (await star("talks").locator(".sg.wait b").textContent()) === "1" && (await star("talks").getByLabel(`Цель: ${way}`).isVisible()));
     await page.screenshot({ path: path.join(t.shots(), "1-map.png") });
-    const lines = await page.locator(".areas :is([data-line], [data-place])").evaluateAll((l) => l.map((x) => x.dataset.line ?? x.dataset.place));
-    if (lines.join() !== "all,system/talks,system/files") throw new Failed(`строки карты: ${lines.join()}`);
-    return lines.join(" · ");
+    const places = await page.locator(".star").evaluateAll((l) => l.map((x) => x.dataset.place));
+    if (places.join() !== "system/talks,system/files" || (await star("files").locator(".sg.goal, .sg.wait").count())) throw new Failed(`области карты: ${places.join()}`);
+    // записи отдаёт сайт со своим адресом: в коробке его нет
+    if (!t.lacks("sites")) {
+      await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
+      await t.wait("предмет рисунка", () => page.locator(".star.open .at-thing", { hasText: "Форк сессии" }).isVisible());
+      await page.goto(`${t.base}/#/workshop/${P}?at=system/talks&in=fork`);
+      await t.wait("ход части", () => page.getByRole("button", { name: `Открылась копия ${t.tag}` }).isVisible());
+      await page.screenshot({ path: path.join(t.shots(), "2-flow.png") });
+    }
+    return places.join(" · ");
   });
 
-  await t.step("слово, сказанное проекту: сразу в «Вы просили» и ход у хозяйки доски", async () => {
+  await t.step("«Дела»: новое за неделю; слово, сказанное проекту, — сразу в «Вы просили» и ход у хозяйки доски", async () => {
+    await page.goto(`${t.base}/#/workshop/${P}/deeds`);
+    await t.wait("новость фичи", () => page.locator('.nw [data-page="fork"]', { hasText: "копия открывается одним нажатием" }).isVisible());
     const said = `проба ${t.tag}: ничего не меняй, ответь одним словом`, field = page.getByRole("textbox", { name: "Сказать проекту" });
     await field.fill(said);
     await field.press("Enter");
@@ -75,17 +83,16 @@ await check(async (t) => {
   });
 
   // рамке грузиться неоткуда, где у сайтов нет своих адресов
-  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; у области от дизайна — одна его схема, а сцена её записи пришла картинкой", async () => {
+  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; от дизайна у области — одна его схема", async () => {
     await page.goto(`${t.base}/#/docs/${P}/page/fork`);
     const frame = page.frameLocator('iframe[name="sb-doc"]');
     await t.wait("слова нарисованной страницы в рамке", () => frame.locator('section[data-block][id="how"]', { hasText: words }).isVisible());
-    await page.screenshot({ path: path.join(t.shots(), "2-drawn.png") });
-    await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
+    await page.screenshot({ path: path.join(t.shots(), "3-drawn.png") });
+    await page.goto(`${t.base}/#/docs/${P}/at/system`);
     const scheme = page.frameLocator('.scheme[data-aim="d-talks"] iframe');
     await t.wait("схема дизайна в рамке", () => scheme.getByText(`схема ${t.tag}`).isVisible());
-    await t.wait("предмет сцены", () => page.locator(".at-thing", { hasText: "Форк сессии" }).isVisible());
     if (await scheme.getByText(words).count()) throw new Failed("в рамке схемы стоит и текст дизайна");
-    await page.screenshot({ path: path.join(t.shots(), "3-aim.png") });
+    await page.screenshot({ path: path.join(t.shots(), "4-aim.png") });
     return words;
   });
 });

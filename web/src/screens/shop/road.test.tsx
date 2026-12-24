@@ -1,4 +1,4 @@
-// «Дела»: пульс проекта и одна сетка на дела и доски; «Посмотреть» — на первом экране. Дизайн — page/d-shop, слово владельца 23 дек. 2026.
+// «Дела»: пульс проекта и одна сетка на дела и доски; «Посмотреть» — над ними. Дизайн — page/d-shop, слово владельца 23 дек. 2026.
 import { CallError } from "@sb/protocol";
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,11 +22,11 @@ const marks = (el: Element, css: string) => [...el.querySelectorAll<HTMLElement>
 const tile = (name: string) => screen.findByRole("region", { name }), word = () => document.querySelector(".sh-word")!.getAttribute("href");
 
 describe("сетка", () => {
-  it("пульс, весь проект, дела, доски", async () => {
+  it("куда идёт проект, страницы, пульс, весь проект, дела, доски, новое", async () => {
     open("/workshop/arena/deeds");
     await row("all");
     await still();
-    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "pulse", "road"]);
+    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "look", "pulse", "road", "nw"]);
     expect(all(".road > :is(.rr-sep, [data-line])").map((x) => x.dataset.line ?? x.textContent)).toEqual(["all", "1 дело · осталось 4 части", "arena-w52", "Доски", "problems", "perf"]);
   });
   // чьё: слово владельца 22 дек. — план и остаток видны без вопроса; свежий взгляд 24 дек. — день у дела читали как готовность, а это час проверки
@@ -166,7 +166,7 @@ describe("вопросы человеку", () => {
 
 describe("«Посмотреть»", () => {
   it("что выложили сессии проекта — ссылками; имени нет — адресом сайта", async () => {
-    open("/workshop/arena");
+    open("/workshop/arena/deeds");
     await waitFor(() => expect(all(".look a")).toHaveLength(3));
     expect(all(".look a").map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Двери арены: где бот стоит40 мин", "https://doors-map.example/"], ["Карточки боссов на новых таблицах3 ч", "https://boss-cards.example/"], ["dog-fight26 ч", "https://dog-fight.example/"]]);
   });
@@ -175,7 +175,7 @@ describe("«Посмотреть»", () => {
     let free!: () => void;
     const held = new Promise<void>((ok) => void (free = ok)), call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => (def.name === "sites.fresh" ? (await held, { sites: [] }) : call(def, input, o))) as never);
-    open("/workshop/arena");
+    open("/workshop/arena/deeds");
     await row("all");
     expect([all(".look").length, all(".look a").length]).toEqual([1, 0]);
     free();
@@ -183,7 +183,7 @@ describe("«Посмотреть»", () => {
   });
   it("служба сайтов молчит — полосы нет, беды на странице нет", async () => {
     served((def, r) => { if (def === "sites.fresh") throw new CallError("timeout", "записи молчат"); return r; });
-    open("/workshop/arena");
+    open("/workshop/arena/deeds");
     await row("all");
     await waitFor(() => expect(document.querySelector(".look")).toBeNull());
     expect(screen.queryAllByRole("alert")).toEqual([]);

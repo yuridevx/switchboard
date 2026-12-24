@@ -53,9 +53,9 @@ export function useFound(t: Pick<DocsCtx, "project" | "rows">, find: string): { 
 export const fileOf = (page: string) => { const u = new URL(page); u.pathname = u.pathname.replace(/\.html$/, ".md"); return u.href; };
 
 /** Текст записи для агента — сам её файл с сайта записей проекта. Ключ несёт коммит файла: новый коммит читается заново. */
-export function useText(t: Pick<DocsCtx, "urlOf">, row: MemoryDoc) {
-  const url = row.page ? t.urlOf(row.page) : undefined;
-  return useQuery({ queryKey: ["memory.md", url, row.hash], enabled: !!url, retry: false, queryFn: () => getText(fileOf(url!)) });
+export function useText(t: Pick<DocsCtx, "urlOf">, row?: MemoryDoc) {
+  const url = row?.page ? t.urlOf(row.page) : undefined;
+  return useQuery({ queryKey: ["memory.md", url, row?.hash], enabled: !!url, retry: false, queryFn: () => getText(fileOf(url!)) });
 }
 
 /** Что получит сессия с этими тегами — сообщение «память целиком» текстом. */

@@ -11,7 +11,7 @@ import { docsPath } from "../../session/index.ts";
 import { type FromPage, Part, useDocs } from "./shared.tsx";
 
 /** Главный рисунок дизайна, под ним — куда идём и с какого дня. of — о чём схема, где место само этого не говорит. */
-export function Scheme({ aim, of, project, url }: { aim: MemoryAim; of?: string; project: string; /** страница дизайна */ url?: string }) {
+function Scheme({ aim, of, project, url }: { aim: MemoryAim; of?: string; project: string; /** страница дизайна */ url?: string }) {
   const frame = useRef<HTMLIFrameElement>(null), [h, setH] = useState(220);
   // рост рисунка называет его страница
   useEffect(() => {

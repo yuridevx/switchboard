@@ -9,15 +9,15 @@ import { FATE_WORD, type Fate, isOut, type Item, type Line, type Shop } from "./
 import { checkWord, DAY, dueWord, HOUR, nameOf, nameParts } from "./words.ts";
 
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
-export const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
+const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
 /** Сколько за сутки — полосой с числом. */
 const Bar = ({ n, most, to, what }: { n: number; most: number; to: string; what: string }) => (n > 0 ? <Link to={to} className="rr-bar" title={`${what} за сутки: ${n}`}><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></Link> : null);
 
 /** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом; у всего проекта — и сколько стоит: число в янтарной клетке без слова не прочли. */
 const openWord = (l: Item[], whole?: boolean) => { const stuck = whole ? l.filter((x) => x.fate === "stuck").length : 0; return !l.length ? "" : l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}${stuck ? ` · стоит ${stuck}` : ""}`; };
 
-export function Row({ l, s, most, home, whole, area, slim }: { l: Line; s: Shop; /** строка карты — область: пачки ведут к её тикетам */ area?: string; /** строка карты: последнего столбца нет, рядом стоят дела */ slim?: boolean; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
-  const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(area && { a: area }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = d ? ticketPath(d.t.id) : pick(), pack = d ? to : pick, cap = slim ? 0 : 3, fate = d && fateOf(l);
+function Row({ l, s, most, home, whole }: { l: Line; s: Shop; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
+  const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = d ? ticketPath(d.t.id) : pick(), pack = d ? to : pick, fate = d && fateOf(l);
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, s)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, s)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
   const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : l.board ? [l.board.owner] : [];
   // час на строке один: рядом с обычным сроком час проверки читали бы вторым сроком
@@ -26,10 +26,10 @@ export function Row({ l, s, most, home, whole, area, slim }: { l: Line; s: Shop;
     <div className={`rr${d ? "" : " flow"}`} data-line={l.id}>
       <Link to={to} className={`rr-name${tail ? "" : " whole"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}</Link>
       {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={pick("done", "live")} what="В проде" />}</span>}
-      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} cap={cap} to={() => pick("done", "made")} />}</span>
-      <span className="rr-now"><Cell list={of(true)} cap={cap} to={pack} /></span>
-      <Rest list={[...of(false), ...(ownWait(l) ? [d!] : [])]} cap={cap} to={pack} />
-      {!slim && <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{when}{lead.length > 0 && <i>{when && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>}
+      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} to={() => pick("done", "made")} />}</span>
+      <span className="rr-now"><Cell list={of(true)} to={pack} /></span>
+      <Rest list={[...of(false), ...(ownWait(l) ? [d!] : [])]} to={pack} />
+      <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{when}{lead.length > 0 && <i>{when && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>
     </div>
   );
 }
@@ -54,7 +54,7 @@ function heldBy(d: Line): Item[] {
 }
 /** Когда такие дела обычно кончаются — по истории проекта, с часа, когда осталось столько частей. Известно, что раньше дело не кончится, — считается от того часа, а не от нынешнего.
  *  Стоит за чужим тикетом — конец у того, и здесь ничего. */
-export function usualWord(d: Line, s: Shop): string {
+function usualWord(d: Line, s: Shop): string {
   if (!s.usual || heldBy(d).length) return "";
   // вверх до целого часа: минуты обещали бы точность, которой у оценки нет
   const at = Math.ceil((Math.max(...(d.deed!.t.pieces?.all ?? []).flatMap((p) => { const x = s.items.get(p); return x?.t.state === "closed" ? x.at! : []; })) + (s.usual[d.open.length] ?? NaN)) / HOUR) * HOUR;
@@ -62,7 +62,7 @@ export function usualWord(d: Line, s: Shop): string {
 }
 
 /** Дела счётом — столько же, сколько знаков в сетке: части двух дел стоят в обеих строках; дело, у которого части кончились, а своя мера ещё идёт, — тоже остаток. */
-export function Sum({ s }: { s: Shop }) { const left = s.deeds.reduce((n, d) => n + (d.open.length || Number(ownWait(d))), 0); return <><b>{count(s.deeds.length, "дело", "дела", "дел")}</b>{left > 0 && ` · осталось ${count(left, "часть", "части", "частей")}`}</>; }
+function Sum({ s }: { s: Shop }) { const left = s.deeds.reduce((n, d) => n + (d.open.length || Number(ownWait(d))), 0); return <><b>{count(s.deeds.length, "дело", "дела", "дел")}</b>{left > 0 && ` · осталось ${count(left, "часть", "части", "частей")}`}</>; }
 
 /** Первой строкой — весь проект: что в руках сейчас, видно сразу, хотя в дела входит не вся работа. Под ним дела, за ними доски. */
 export const Road = memo(function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean }) {
