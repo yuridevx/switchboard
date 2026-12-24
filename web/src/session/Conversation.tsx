@@ -379,8 +379,8 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     canAct: isUp(s.state) && !link, me, [s.ask?.gone ? "gone" : "waiting"]: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
-    cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
-    edit: (text) => composer.current?.setText(text),
+    cancel: (id) => void cancel(id).then((text) => text && composer.current?.put(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
+    edit: (text) => composer.current?.put(text),
     rewind: setRewindAt,
     fork: (o) => void fork(o),
   }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork]);
@@ -419,7 +419,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
         {!stuck && <Button className="to-last" size="compact-sm" variant="default" leftSection={<IconArrowDown size={14} />} onClick={toLast}>К последнему</Button>}
       </div>
       <Page name="rewind" opened={!!rewindAt} onClose={() => setRewindAt(null)} title={`Откатить ${s.callsign}`}>
-        {rewindAt && <Rewind s={s} upto={rewindAt} onDone={(text) => (setRewindAt(null), text && composer.current?.setText(text))} />}
+        {rewindAt && <Rewind s={s} upto={rewindAt} onDone={(text) => (setRewindAt(null), text && composer.current?.put(text))} />}
       </Page>
       <div className="dock">
         <div className="dock-in">
@@ -433,7 +433,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             <div className="qasks" role="group" aria-label="Готовые просьбы">
               {slot.asks.map((a) => (
                 <span key={a} className="qask" data-ask={a}>
-                  <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.setText(a)}>{a}</button>
+                  <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.put(a)}>{a}</button>
                   <button type="button" className="qask-go" aria-label={`Отправить: ${a}`} title="Отправить сразу" onClick={() => void saying.send(a)}><IconArrowUp size={14} /></button>
                 </span>
               ))}

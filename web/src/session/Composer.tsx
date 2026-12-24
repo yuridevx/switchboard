@@ -17,7 +17,7 @@ import { draft, type FileOut, type Priority, type Talk, useAttached } from "./ta
 import { useVoice } from "./voice.ts";
 
 type Pick = { label: string; about?: string; insert: string };
-export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; /** этот текст ушёл мимо поля: нетронутым он в нём больше не нужен */ gone(text: string): void; addFiles(files: File[]): void; focus(): void };
+export type ComposerHandle = { /** поставить текст в поле, не затирая набранное */ put(text: string): void; /** этот текст ушёл мимо поля: нетронутым он в нём больше не нужен */ gone(text: string): void; addFiles(files: File[]): void; focus(): void };
 
 /** Команды самой страницы рядом с командами программы модели. */
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
@@ -56,7 +56,7 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
   );
 }
 
-/** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
+/** Текст, который ставит в поле страница, а не человек, — к набранному с новой строки: набранное не пропадает. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
 export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа; ask — «/model слова»: открыть список моделей с этим поиском */ values?: (ask?: { q: string }) => ReactNode; acts?: ReactNode; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, top }, handle) {
@@ -97,8 +97,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const go = useNavigate(), toFind = getHotkeyHandler([["mod+K", () => go("/find"), KEY]]);
 
   useImperativeHandle(handle, () => ({
-    setText: (t) => (setText(t), ref.current?.focus()),
-    giveBack: (t) => (setText(returned(draft.get(s.callsign), t)), ref.current?.focus()),
+    put: (t) => (setText(returned(draft.get(s.callsign), t)), ref.current?.focus()),
     gone: (t) => void (typed.current === t && setText("")),
     addFiles: (list) => setFiles((x) => [...x, ...list]),
     focus: () => ref.current?.focus(),
