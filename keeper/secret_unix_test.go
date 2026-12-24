@@ -69,6 +69,26 @@ func TestSecretFileLeavesWithTheCommand(t *testing.T) {
 	}
 }
 
+// чьё: код. Пущенная через nohup переживает уход терминала вместе со своей командой.
+func TestSecretNohup(t *testing.T) {
+	bin := buildSb(t)
+	secretStand(t, map[string]map[string]string{"k": {"TOKEN": random(20)}})
+	r, w, _ := os.Pipe()
+	cmd := exec.Command("nohup", bin, "secret", "run", "k", "--", `echo начала; sleep 0.3; echo кончила`)
+	cmd.Stdout = w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	begin := make([]byte, len("начала\n"))
+	io.ReadFull(r, begin)
+	cmd.Process.Signal(syscall.SIGHUP)
+	rest, _ := io.ReadAll(r)
+	if err := cmd.Wait(); err != nil || string(rest) != "кончила\n" {
+		t.Errorf("команду сняли вместе с терминалом: %v, вывод %q", err, rest)
+	}
+}
+
 // чьё: дизайн, «Чего он не держит»: точки ставятся на само значение и его base64.
 func TestSecretBasicHeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))

@@ -296,7 +296,11 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	}
 	// сигнал слушается раньше, чем файл ляжет на диск: ушёл терминал или закрылся вывод (… | head) — команда кончается, а не этот процесс, и файл уходит с ней
 	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE} {
+		if !signal.Ignored(s) { // заглушил тот, кто пустил: nohup, фон оболочки
+			signal.Notify(sig, s)
+		}
+	}
 	defer signal.Stop(sig)
 	env, vars, hide, dir := os.Environ(), []string{}, []string{}, ""
 	defer func() {
