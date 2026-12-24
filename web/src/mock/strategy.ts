@@ -43,10 +43,10 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const past: Bill[] = [];
   /** платежи, записанные часом: за день — один */
   const pays = new Map<string, PlanStep>();
-  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", by: c.ME }); });
+  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", by: c.MY_ADDR }); });
   const seed = (kind: AccountKind, mail: string, tier: string, inDays: number, amount: number, currency: string) => {
     const k = keys.find((x) => x.protocol === kind && resourceMail(x.name) === mail);
-    if (k) bills.set(k.name, { account: k.name, invoice: `MOCK-${kind}-0001`, tier, start: day(now() + (inDays - 30) * DAY), end: day(now() + inDays * DAY), amount, currency, by: c.ME });
+    if (k) bills.set(k.name, { account: k.name, invoice: `MOCK-${kind}-0001`, tier, start: day(now() + (inDays - 30) * DAY), end: day(now() + inDays * DAY), amount, currency, by: c.MY_ADDR });
   };
   seed(CHATGPT, "yuri@example.com", "ChatGPT Pro", 3, 200, "USD");
   seed(GEMINI, "yuri.g@example.com", "Google AI Ultra", 19, 8999.99, "TRY");
@@ -78,7 +78,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const k = keys.find((x) => x.name === name)!, was = bills.get(name);
     if (was && rec.start < was.start) throw new Refusal("stale", `у ресурса ${name} действует запись с началом периода ${was.start} — позже этой (${rec.start}): запись не принята`);
     if (k.protocol === CLAUDE && rec.tier !== "5x" && rec.tier !== "10x") throw new Refusal("bad_input", `тариф аккаунта Claude — 5x или 10x, назван ${rec.tier}`);
-    const bill: Bill = { account: name, ...rec, by: c.ME };
+    const bill: Bill = { account: name, ...rec, by: c.MY_ADDR };
     if (was) past.push(was);
     bills.set(name, bill);
     if (k.protocol === CLAUDE) k.tier = rec.tier as "5x" | "10x";
@@ -86,7 +86,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const paid = end > now() && (k.paid === undefined || k.paid < end) ? end : undefined;
     if (paid) k.paid = paid;
     c.changed("keys");
-    moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: name, kind: "plan", why: `${who(name)}: ${rec.invoice ? `счёт ${rec.invoice}` : "границы подписки"} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${c.ME}` } as FleetLine);
+    moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: name, kind: "plan", why: `${who(name)}: ${rec.invoice ? `счёт ${rec.invoice}` : "границы подписки"} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${c.MY_ADDR}` } as FleetLine);
     return { bill, ...(k.paid ? { paid: k.paid } : {}) };
   };
 
@@ -96,6 +96,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     "strategy.set": (f) => {
       const k = mine().find((x) => x.name === f.account);
       if (!k) throw new Refusal("not_found", `ресурса ${f.account} у флота нет`);
+      if (f.start !== undefined && f.end < f.start) throw new Refusal("bad_input", `конец периода ${f.end} раньше начала ${f.start}`);
       if (f.start !== undefined) return (record(k.name, { tier: f.tier, start: f.start, end: f.end, amount: f.amount, currency: f.currency }), {});
       if (f.since === undefined) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо час платежа аккаунта Claude — since и tier");
       if (k.protocol !== CLAUDE) throw new Refusal("bad_input", `${f.account} — ресурс вида ${k.protocol}: час платежа записывается только аккаунту Claude — цикл «платёж и кенсел» есть только у него`);
@@ -105,7 +106,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       k.tier = f.tier;
       pays.set(`${k.name} ${day(f.since)}`, { at: f.since, tier: f.tier });
       c.changed("keys");
-      moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", why: `${who(k.name)}: ${f.tier} · оплачено до ${utcWord(until)} · ${c.ME}` } as FleetLine);
+      moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", why: `${who(k.name)}: ${f.tier} · оплачено до ${utcWord(until)} · ${c.MY_ADDR}` } as FleetLine);
       return {};
     },
     // счёт: продавец в тексте называет вид ресурса, почта — ресурс этого вида; мок берёт номер и тариф, период начинается сегодня — человек только что заплатил
@@ -113,8 +114,10 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       const text = String(f.text).replace(/\u0000/g, "-");
       const kind: AccountKind = /google play/i.test(text) ? GEMINI : /openai/i.test(text) ? CHATGPT : CLAUDE;
       const invoice = /(?:Invoice|Order) number:?\s*([A-Z0-9.-]+)/.exec(text)?.[1];
-      const k = keys.find((x) => x.protocol === kind && text.toLowerCase().includes(resourceMail(x.name).toLowerCase()));
-      if (!invoice || !k) throw new Refusal("bad_bill", `счёт не распознан — не найдено: ${[!invoice && "номер (Invoice number)", !k && "почта ресурса"].filter(Boolean).join(", ")}. Нужен весь текст счёта из PDF`);
+      const mail = (text.match(/[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}/g) ?? []).map((x) => x.toLowerCase()).find((x) => !/@(anthropic|openai)\.com$/.test(x));
+      if (!invoice || !mail) throw new Refusal("bad_bill", `счёт не распознан — не найдено: ${[!invoice && "номер (Invoice number)", !mail && "почта аккаунта"].filter(Boolean).join(", ")}. Нужен весь текст счёта из PDF`);
+      const k = keys.find((x) => x.protocol === kind && resourceMail(x.name).toLowerCase() === mail);
+      if (!k) throw new Refusal("not_found", `счёт выписан на ${mail}: ресурса вида ${kind} с такой почтой у флота нет`);
       const tier = kind === CLAUDE ? (/max plan - 5x|max 5x/i.test(text) ? "5x" : "10x") : kind === CHATGPT ? "ChatGPT Pro" : "Google AI Ultra";
       const amount = Number(/(?:Amount due|Total)\s*[^\d]*([\d.,]+)/.exec(text)?.[1]?.replace(",", "") ?? (tier === "5x" ? 100 : 200));
       return record(k.name, { invoice, tier, start: day(now()), end: day(addMonth(now())), amount, currency: kind === GEMINI ? "TRY" : "USD" });

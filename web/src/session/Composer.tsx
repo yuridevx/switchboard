@@ -1,10 +1,10 @@
-// Ввод в сессию: многострочный, вложения (кнопкой, из буфера, перетаскиванием), «/» команды, «@» файлы, «/btw» — вопрос сбоку, «/model» — выбор модели.
+// Ввод в сессию: многострочный, вложения (кнопкой, из буфера, перетаскиванием), «/» команды, «/btw» — вопрос сбоку, «/model» — выбор модели.
 // Микрофон — разговор голосом: слова человека встают в поле и уходят сами, когда он договорил; ответ сессии звучит; речь человека его перебивает.
 // Черновик живёт на каждую сессию. Пока идёт ход, кнопок отправки две: «следующим» (после нынешнего шага) и «сейчас» (прервёт ход); «Прервать» — здесь же.
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { inTurn, takesMessages, answer, memorySkills, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { inTurn, takesMessages, answer, memorySkills, sessionCall, type CallReply, type SessionRow } from "@sb/protocol";
 import { getHotkeyHandler } from "@mantine/hooks";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
@@ -73,9 +73,6 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   // списка команд у программы может не быть вовсе (Codex): об этом говорит строка сессии, и страница его не спрашивает
   const commands = useSessionCall(slash && !dead && !s.unable?.commands ? s.callsign : null, "commands");
   const skills = useCall(memorySkills, slash && !dead ? { to: s.callsign } : null);
-  /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
-  const file = useMemo(() => (slash ? null : /(?:^|\s)@(\S*)$/.exec(text)), [slash, text]);
-  const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1] } : null);
   const setText = (t: string) => (setTextRaw(t), draft.set(s.callsign, t));
   /** что человек говорит сейчас: стоит в поле после набранного, пока он не договорил */
   const [heard, setHeard] = useState("");
@@ -106,15 +103,11 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     focus: () => ref.current?.focus(),
   }));
 
-  // «/» в начале — скилы и команды сессии; «@слово» в конце — файлы её папки
+  // «/» в начале — скилы и команды сессии
   useEffect(() => {
-    if (slash) setPicks(commandPicks(commands.data, slash[1], skills.data?.skills));
-    else if (file && !dead) {
-      // пока список для новых букв не пришёл, стоит прежний: подсказки не мигают при наборе
-      if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1].length) + p + " " })));
-    } else setPicks([]);
+    setPicks(slash ? commandPicks(commands.data, slash[1], skills.data?.skills) : []);
     setAt(0);
-  }, [text, slash, file, dead, commands.data, skills.data, found.data]);
+  }, [slash, commands.data, skills.data]);
 
   /** файлы ещё грузятся: второй отправки нет, текст стоит в поле, крестик у файла прерывает */
   const [loading, setLoading] = useState(false);
@@ -157,7 +150,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   return (
     <div style={{ position: "relative" }}>
       {picks.length > 0 && (
-        <Paper withBorder shadow="sm" p={4} style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: 6, zIndex: 5, maxHeight: 280, overflowY: "auto" }} role="listbox" aria-label={slash ? "Меню «/»" : "Файлы"}>
+        <Paper withBorder shadow="sm" p={4} style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: 6, zIndex: 5, maxHeight: 280, overflowY: "auto" }} role="listbox" aria-label="Меню «/»">
           {picks.map((p, i) => (
             <div key={p.label} role="option" aria-selected={i === at} ref={i === at ? (el) => el?.scrollIntoView?.({ block: "nearest" }) : undefined} className={`row${i === at ? " sel" : ""}`} style={{ gridTemplateColumns: "minmax(0,1fr)", padding: "5px 10px" }} onMouseDown={(e) => (e.preventDefault(), choose(p))}>
               <span className="trunc"><span className="mono">{p.label}</span>{p.about && <span className="muted"> — {p.about}</span>}</span>

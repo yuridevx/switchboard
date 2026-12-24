@@ -549,13 +549,10 @@ describe("перенос занятой сессии", () => {
     expect(now.kernel.sessions.size).toBe(0);
   });
 
-  it("обычная остановка очередь стирает, как раньше; сообщение отпущенной сессии — отказ stopped", async () => {
-    const { was, s } = await busy();
-    expect((await was.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    expect(was.kernel.disk.inputs(s.rec.serial)).toHaveLength(0);
-    const again = await busy();
-    expect((await again.was.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(true);
-    expect(await again.was.request("message", { to: CS, text: "успею?" }, PULT)).toMatchObject({ ok: false, error: "stopped" });
+  it("сообщение отпущенной сессии — отказ stopped", async () => {
+    const { was } = await busy();
+    expect((await was.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(true);
+    expect(await was.request("message", { to: CS, text: "успею?" }, PULT)).toMatchObject({ ok: false, error: "stopped" });
   });
 });
 

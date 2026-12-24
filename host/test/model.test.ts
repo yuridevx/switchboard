@@ -157,7 +157,7 @@ describe("усилие — уровень из каталога модели", (
     const at = (...ids: string[]) => ids.map((id) => ({ id, window: 262_144, efforts: ["low", "high", "max"], effortDefault: "high" })), models = st!.services.handlers["keys.models"]!;
     let list = at("k3.1-pro-highspeed", "k3.1-pro", "k3.2-flash", "k3");
     st!.services.handlers["keys.models"] = (f: any) => (f.name === "kimi" ? { models: list } : models(f));
-    const env = (q: { options: { env: Record<string, string> } }) => Object.fromEntries(Object.entries(q.options.env).filter(([k]) => /_MODEL$|COMPACT_WINDOW/.test(k)));
+    const env = (q: { options: { env?: Record<string, string | undefined> } }) => Object.fromEntries(Object.entries(q.options.env!).filter(([k]) => /_MODEL$|COMPACT_WINDOW/.test(k)));
     const { q } = await st!.open("site", { key: "kimi", model: "k3.1-pro", effort: "max" });
     expect([q.options.model, q.options.effort, env(q)]).toEqual(["k3.1-pro[1m]", "max", {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash", ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash", ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.1-pro", ANTHROPIC_DEFAULT_FABLE_MODEL: "k3.1-pro", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",

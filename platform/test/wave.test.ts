@@ -293,13 +293,13 @@ describe("картина для модели: короткая строка", ()
     const LEAD = "s-00000000-0000-4000-8000-000000000001";
     const ask1 = { id: "q7", kind: "question", text: "Какую ветку брать?", at: 5, options: [{ label: "main" }], input: { questions: [] }, seen: ["pult~yuri@example.com"] };
     const full = { ...row("site@laptop"), state: "waiting", title: "Шапка сайта", doing: "Команда npm test", now: { text: "правлю шапку, жду CI", at: 7 }, result: "Дописал раздел «Выкладка»: три шага", unread: ["~yuri@example.com"], account: "a@b.c", cache: { until: 9, size: 120_000 }, ask: ask1,
-      spec: { name: "site", cwd: "~/p", key: "claude", model: "claude-opus-5-5", effort: "high", mode: "all", under: LEAD, at: 3, project: "q7k2", tags: ["base"], title: "Шапка сайта" } };
+      spec: { name: "site", cwd: "~/p", key: "claude", model: "claude-opus-5-5", effort: "high", mode: "all", under: LEAD, at: 3, project: "q7k2", tags: ["base"], title: "Шапка сайта", persist: 9 } };
     const lead = { ...row("lead@laptop", { serial: LEAD }), spec: { name: "lead", cwd: "~/p", project: "q7k2" } };
     hl.send({ type: "machine.hello", build: 1, sessions: [lead, full] });
     const py = await page(t.fleet, t.yuri);
     await py.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("site@laptop"));
     const list = async (f: Record<string, unknown>) => ((await ask(t.fleet, t.yuri, { type: "fleet.list", ...f })).result as { sessions: unknown[] }).sessions;
-    expect((await list({}))[1]).toEqual({ callsign: "site@laptop", state: "waiting", title: "Шапка сайта", cwd: "~/p", key: "claude", model: "claude-opus-5-5", under: "lead@laptop", project: "q7k2", doing: "Команда npm test", now: { text: "правлю шапку, жду CI", at: 7 }, ask: { id: "q7", kind: "question", text: "Какую ветку брать?" } });
+    expect((await list({}))[1]).toEqual({ callsign: "site@laptop", state: "waiting", title: "Шапка сайта", cwd: "~/p", key: "claude", model: "claude-opus-5-5", under: "lead@laptop", project: "q7k2", doing: "Команда npm test", now: { text: "правлю шапку, жду CI", at: 7 }, sheet: true, ask: { id: "q7", kind: "question", text: "Какую ветку брать?" } });
     expect((await list({ full: true }))[1]).toMatchObject({ callsign: "site@laptop", spec: { effort: "high", tags: ["base"] }, result: "Дописал раздел «Выкладка»: три шага", unread: ["~yuri@example.com"] });
     // отбор по проекту работает и с короткой строкой
     expect(await list({ project: "q7k2" })).toHaveLength(2);

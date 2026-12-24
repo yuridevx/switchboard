@@ -24,7 +24,6 @@ const SOLID = /^[ \t]*\S{40,}[ \t\r]*$/, BLOCK = 3;
 export type Key = { value: string; about: string; name: string };
 /** Слова строки, где на месте каждого ключа стоит то, чем его назвали. Проход один: вставленная картинка в сотни тысяч знаков Host не держит. */
 function cleaned(text: string, named: (key: Key) => string): string {
-  if (text.length < 16) return text;
   const lines = text.replace(PLAIN, (...a) => {
     const { pem, known, param } = a.at(-1) as Record<string, string | undefined>;
     if (pem) return named({ value: pem, about: "Закрытый ключ", name: "PRIVATE_KEY" });

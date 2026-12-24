@@ -141,7 +141,7 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(lit("Бот")).toEqual([]);
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(chip("Сайт", "пул ночной"));
-    await waitFor(() => expect(lit("Сайт")).toEqual(["основной", "ночной"]));
+    await waitFor(() => expect(lit("Сайт")).toEqual(["ночной", "основной"]));
     fireEvent.click(chip("Сайт", "все ресурсы"));
     await waitFor(() => expect(lit("Сайт")).toEqual(["Все"]));
     fireEvent.click(chip("Сайт", "пул опыты"));

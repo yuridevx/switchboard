@@ -51,17 +51,17 @@ describe("лента", () => {
     expect(showKind("ts", "const a = 1")).toBeNull();
     expect(svgUrl("<svg/>")).toBe("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
   });
-  it("итог вопроса — строкой ленты: кто ответил и чем; ход снял вопрос — «вопрос снят»; ответ из уведомления помечен", () => {
+  it("итог вопроса — строкой ленты: кто ответил и чем; ход снял вопрос — «вопрос снят»", () => {
     // отметка разговора answer: кто ответил и чем. Сам вопрос в отметке есть — карточка; нет вопроса, или ход его снял, — строка
-    const answered = (id: string, by: string | undefined, asked: { q?: unknown; answer?: unknown; via?: "push" }): Ev => ({ kind: "mark", what: "answer", id, ...(by ? { by } : {}), asked: { q: undefined, ...asked }, at: T });
+    const answered = (id: string, by: string | undefined, asked: { q?: unknown; answer?: unknown }): Ev => ({ kind: "mark", what: "answer", id, ...(by ? { by } : {}), asked: { q: undefined, ...asked }, at: T });
     const plan = { id: "q3", kind: "plan", text: "## План", at: T };
     const v = fold(seated([
-      answered("q1", "phone" + ME, { answer: { answers: { "Ветка?": "main" } }, via: "push" }),
+      answered("q1", "phone" + ME, { answer: { answers: { "Ветка?": "main" } } }),
       answered("q2", "pult~anya@example.com", { q: { id: "q2", kind: "form", text: "Доступ", at: T }, answer: { action: "decline" } }),
       answered("q3", undefined, { q: plan, answer: "cancelled" }),
       answered("q4", "pult" + ME, { q: { id: "q4", kind: "question", text: "Ветка?", options: [{ label: "main" }, { label: "dev" }], at: T }, answer: { answers: { "Ветка?": "dev" } } }),
     ], "site@laptop"));
-    expect(v.rows.slice(0, 3).map((r) => (r.k === "line" ? r.text + (r.dim ?? "") : r.k))).toEqual(["отвечено: main · phone yuri · из уведомления", "отвечено: отказ · pult anya", "вопрос снят"]);
+    expect(v.rows.slice(0, 3).map((r) => (r.k === "line" ? r.text + (r.dim ?? "") : r.k))).toEqual(["отвечено: main · phone yuri", "отвечено: отказ · pult anya", "вопрос снят"]);
     expect(v.rows[3]).toMatchObject({ k: "asked", ask: { kind: "question" }, got: { qs: [{ question: "Ветка?", options: ["main", "dev"], chosen: ["dev"] }], who: "pult yuri" } });
     expect(askOutcome({ kind: "plan", by: "pult" + ME, answer: { action: "allow_always" } }, ME)).toEqual({ text: "отвечено: одобрить и разрешать правки", dim: " · вы (pult)" });
     expect(askOutcome({ kind: "form", answer: { action: "accept", content: { a: 1 } } }).text).toBe("отвечено: форма заполнена");

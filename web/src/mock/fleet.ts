@@ -506,7 +506,7 @@ export function createMock(o: MockOptions = {}) {
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
   ] as const).map(([msg, machine, agoMs, callsign, account, why]) => ({ t: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(callsign ? { callsign } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), why }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
-  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${ME}` });
+  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${MY_ADDR}` });
   const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), ...(o.stock ? { projects: [STOCK_PROJECT] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
@@ -1063,7 +1063,6 @@ export function createMock(o: MockOptions = {}) {
       return { url: URL.createObjectURL(blob) };
     },
     "memory.skills": () => ({ skills: SKILLS.map(([name, about]) => ({ name, about })) }),
-    "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */
     "session.watch": (f) => {
@@ -1083,7 +1082,7 @@ export function createMock(o: MockOptions = {}) {
       if (s.ask.gone) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
       const a = f.answer as any;
       // итог вопроса — отметкой разговора: кто ответил и чем
-      emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a, ...(f.via === "push" ? { via: "push" as const } : {}) }, at: now() }]);
+      emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a }, at: now() }]);
       const denied = a === "deny" || a?.action === "deny";
       // отказ человека — в записи результата вызова, как его ставит движок: denied и причина его словами
       if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, denied: true, ...(a?.message ? { why: String(a.message) } : {}), at: now() }]);

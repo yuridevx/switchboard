@@ -60,7 +60,7 @@ process.env.SB2_OUT = path.join(state, "out"); // собранное — сво�
 // папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
 const untmp = await tmpRoot();
 // папки прежних прогонов этой рабочей копии, чей процесс вышел, убираются: красный прогон оставляет гигабайты (tools/box/sweep.mjs)
-const swept = sweep(path.dirname(state));
+const swept = await sweep(path.dirname(state));
 fs.mkdirSync(state, { recursive: true });
 
 const t0 = Date.now();
@@ -127,17 +127,15 @@ const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name
 let down = false;
 /** Снять коробку: службы машин, всё, что у держателей (Host и процессы сессий), и Worker'ы. */
 async function teardown() {
-  if (down) return;
   down = true;
   // сначала службы машин и Worker'ы: живая служба подняла бы снятый Host снова
-  for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
-  for (const m of [...MACHINES, SCRIPTS]) killHolders(path.join(state, m));
-  for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
+  await Promise.all(parts.filter(({ child }) => child.exitCode === null).map(({ child }) => killTree(child.pid)));
+  await Promise.all([...MACHINES, SCRIPTS].map((m) => killHolders(path.join(state, m))));
   model?.close();
   socksApi?.close();
   githubApi?.close();
   telegramApi?.close();
-  cloudApi?.clear();
+  await cloudApi?.clear();
   cloudApi?.close();
 }
 

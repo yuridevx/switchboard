@@ -122,13 +122,14 @@ describe("письмо и идущий ход", () => {
     expect(ins()).toEqual(["первое", "второе", "К сведению."]);
   });
 
-  it("сообщение, с которым ушло письмо, снято остановкой — письмо снова в очереди и уходит со следующим; подмена Host его не теряет", async () => {
+  it("сообщение, с которым ушло письмо, отменено — письмо снова в очереди и уходит со следующим; остановка и подмена Host его не теряют", async () => {
     await fleet();
     await st!.open("site", { key: "claude", model: MODELS.claude!.id });
     await send("Итог.", "quiet");
-    await send("первое", undefined, PULT);
+    await send("первое", undefined, PULT, N1);
     await until(() => st!.proc(CS).inputs.length === 1, "сообщение у процесса");
     await st!.request("session.stop", { to: CS }, PULT);
+    expect(await st!.request("message.cancel", { to: CS, uuid: N1 }, PULT)).toMatchObject({ ok: true, result: { cancelled: true } });
     expect(queue()).toEqual([["Итог.", true]]);
     await st!.request("session.start", { to: CS }, PULT);
     await until(() => session().state === "idle", "сессия поднята");

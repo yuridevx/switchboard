@@ -44,6 +44,22 @@ describe("дела рядом с картой", () => {
     expect(all(".deed").map((x) => x.querySelector<HTMLAnchorElement>("a + a")?.href)).toEqual([`${PAGE}/`, undefined]);
     expect(document.querySelector(".deed a + a")!.getAttribute("aria-label")).toBe("Посмотреть: Щит");
   });
+  // чьё: снимок рабочего флота 24 дек. — дело с открытым вопросом владельцу стояло «готово» при 2 частях из 3
+  it("осталась одна часть — вопрос человеку: дело ждёт его, а не готово, и на карте, и в «Делах»", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [deed(905, "Архив", [11, 12])] : b.name === "human" ? [t(12, { board: "human", holder: undefined, state: "free", asker: "coder@server", due: Date.now() + 72 * HOUR, term: { at: Date.now() + 72 * HOUR, or: "оставляю как есть" } })] : [], ended: b.name === "problems" ? [done(11)] : [] })) } : r));
+    const first = open("/workshop/arena");
+    await seen(".deed");
+    expect(rows()).toEqual([["Архив", "+1 1/2", "ждёт вас"]]);
+    first.unmount();
+    open("/workshop/arena/deeds");
+    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).textContent).toBe("ждёт вас");
+  });
+  it("дел у проекта нет — нет и пустой плашки рядом с картой", async () => {
+    boards([t(9)], []);
+    open("/workshop/arena");
+    await seen(".areas [data-line]");
+    expect(document.querySelector(".deeds")).toBeNull();
+  });
   it("дел много — шестнадцать и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), said = () => [all(".deed").length, text(".deed-more"), document.querySelector(".deed-more")?.getAttribute("href")];
     boards([...many(60), t(9)], [done(7)]);
@@ -102,14 +118,16 @@ describe("готово за сутки", () => {
     expect(shown()).toEqual([3, ["ещё 5 дел"]]);
   });
   // чьё: приёмка code-front 24 дек. — доски отдают закрытое за двое суток: старой части дела страница не знает
-  it("часть дела закрыта раньше, чем помнит страница: прод новее двух суток — «в проде», старше — когда кончилось, а не догадка", async () => {
-    const where = async (out: number) => { night([over(910, "Форк", [11, 12]), done(11)], [], out); const page = open("/workshop/arena"); await seen(strip); await waitFor(() => expect(lines()[0][2]).toBeTruthy()); const [[, , said]] = lines(); page.unmount(); vi.restoreAllMocks(); reads.clear(); return said; };
-    expect([await where(2), await where(72)]).toEqual(["в проде", "1 ч назад"]);
+  it("часть дела закрыта раньше, чем помнит страница: прод новее двух суток — «в проде», старше — когда кончилось, а не догадка; слитого в деле нет — тоже когда", async () => {
+    const where = async (out: number, merged?: number) => { night([over(910, "Форк", [11, 12]), { ...done(11), ...(merged ? { merged: Date.now() - merged * HOUR } : {}) }], [], out); const page = open("/workshop/arena"); await seen(strip); await waitFor(() => expect(lines()[0][2]).toBeTruthy()); const [[, , said]] = lines(); page.unmount(); vi.restoreAllMocks(); reads.clear(); return said; };
+    expect([await where(2, 5), await where(72, 90)]).toEqual(["в проде", "1 ч назад"]);
+    // чьё: проба 24 дек. на 74 его вопросах — девять частей без запроса стояли «в проде», и карту сочли выложенной
+    expect(await where(2)).toBe("1 ч назад");
   });
   it("за сутки ни дела, ни снятого вопроса — полосы нет, над картой счёт тикетов", async () => {
     night([done(7)]);
     open("/workshop/arena");
-    await seen(".deeds");
+    await seen(".areas [data-line]");
     expect([document.querySelector(strip), text('.pulse [aria-label="Скорость"] h2')]).toEqual([null, ["1 сделано за сутки"]]);
   });
 });
