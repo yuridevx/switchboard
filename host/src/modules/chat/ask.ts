@@ -1,6 +1,6 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
 import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, within } from "@sb/protocol";
-import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
+import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi, unkeyed } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
@@ -37,15 +37,6 @@ function answersOf(id: string, qs: Q[], given: unknown): Record<string, string> 
   const left = qs.find((q) => !answers[q.question ?? ""]?.trim());
   if (left) throw new Refusal("bad_input", `нет ответа на вопрос «${left.question ?? ""}»`);
   return answers;
-}
-
-/** Все слова ответа: он — строка, список выбранного или запись по вопросам. Ключи записи — слова самих вопросов, их не трогают. */
-export async function inside(answer: unknown, over: (text: string) => Promise<string>): Promise<unknown> {
-  if (typeof answer === "string") return over(answer);
-  if (!answer || typeof answer !== "object") return answer;
-  const out: Record<string, unknown> | unknown[] = Array.isArray(answer) ? [...answer] : { ...answer };
-  for (const [k, v] of Object.entries(answer)) (out as Record<string, unknown>)[k] = await inside(v, over);
-  return out;
 }
 
 const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
@@ -125,7 +116,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
           host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
           // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
           // отметка несёт сам вопрос: из него страница собирает карточку ответа
-          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer, ...(via ? { via } : {}) } });
+          // поля формы ушли серверу как есть, а отметку читают все: ключа в ней нет
+          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer: ask.kind === "form" ? unkeyed(answer, () => "[ключ]") : answer, ...(via ? { via } : {}) } });
           resolve(result);
         },
       });

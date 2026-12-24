@@ -8,7 +8,7 @@ import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachS
 import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, sealed, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
-import { askWords, inside, questions } from "./ask.ts";
+import { askWords, questions } from "./ask.ts";
 
 /** Окно пачки ленты. */
 export const WINDOW_MS = 100;
@@ -121,8 +121,8 @@ export function make(): Module {
   }
 
   /** Слова человека без ключей: ключ — в сейфе проекта сессии, на его месте имя. Сейф не ответил — отказ: слова с ключом в разговор не ложатся. */
-  const safe = (s: SessionApi, text: string, trace?: string): Promise<string> =>
-    sealed(text, async ({ value, about, name }) => {
+  const safe = <T>(s: SessionApi, words: T, trace?: string): Promise<T> =>
+    sealed(words, async ({ value, about, name }) => {
       try {
         return (await host.call(secretPut, { values: { [name]: value }, vars: { [name]: "Ключ" }, about: `${about}: из сообщения человека` }, { from: s.callsign, trace })).name;
       } catch (e) {
@@ -383,7 +383,7 @@ export function make(): Module {
         if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился — ответьте сообщением");
         // ответ ложится отметкой в разговор — слова человека в нём идут тем же путём, что сообщение. Поля формы — не слова сессии: их ждёт сервер
         const own = isHuman(ctx.from) && !ask.fields(to, id);
-        ask.answer(to, id, own ? await inside(answer, (text) => safe(session(to), text, ctx.trace)) : answer, ctx.from, via);
+        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from, via);
         return {};
       },
     },

@@ -24,7 +24,7 @@ describe("похоже на ключ", () => {
     ["PRIVATE_KEY", () => `-----BEGIN OPENSSH PRIVATE KEY-----\n${rnd(64)}\n${rnd(30)}/+==\n-----END OPENSSH PRIVATE KEY-----`],
   ])("%s", (name, make) => {
     const key = make(), got: Array<{ name: string; value: string }> = [];
-    for (const text of [key, `вот ключ: ${key}, положи`, `KEY=${key}`, `\`${key}\``, `«${key}».`]) {
+    for (const text of [key, `вот ключ: ${key}, положи`, `KEY=${key}`, `\`${key}\``, `«${key}».`, `держи ${key}.`, `первый:\n${key}\nположи`]) {
       expect(unkeyed(text, (k) => (got.push(k), "•"))).toBe(text.replace(key, "•"));
       expect(got.pop()).toMatchObject({ name, value: key });
     }
@@ -47,6 +47,22 @@ describe("похоже на ключ", () => {
     ];
     expect(words).toHaveLength(200);
     expect(words.filter((w) => found(`смотри ${w}, это он`).length)).toEqual([]);
+  });
+
+  it("блок base64 — сертификат, картинка, вывод команды — не ключи; два ключа, каждый своей строкой, — ключи", () => {
+    const rows = (width: number) => randomBytes(3_000).toString("base64").replace(new RegExp(`(.{${width}})`, "g"), "$1\n");
+    for (const block of [rows(64), rows(76), rows(76).replaceAll("\n", "\r\n")]) expect(found(`вот сертификат:\n${block}\nпроверь`)).toEqual([]);
+    const two = [rnd(48), rnd(48)];
+    expect(found(`ключи:\n${two.join("\n")}\nположи`)).toEqual(two);
+  });
+
+  // чьё: приёмка 24 дек. 2026 — прежнее правило держало Host 43 секунды на таком сообщении, и связь машины рвалась
+  it("вставленные данные в сотни тысяч знаков Host не держат", () => {
+    const data = randomBytes(300_000).toString("base64"), sha = hex("sha1"), key = rnd(48), started = performance.now();
+    const texts = [`data:image/png;base64,${data} коммит ${sha}`, data.replace(/[+/]/g, "-"), data.replace(/(.{76})/g, "$1\n"), `строка журнала ${sha} путь a/b/c.ts\n`.repeat(8_000), "-----BEGIN PRIVATE KEY-----\n".repeat(10_000)];
+    for (const text of texts) expect(found(`${text} ${key}`)).toEqual([key]);
+    // запас — на занятую машину: само правило проходит всё это за десятки миллисекунд
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it("один ключ дважды в сейф не кладут; без ключа сейф не зовут", async () => {
@@ -110,6 +126,17 @@ describe("слова человека сессии", () => {
     expect((await answered).updatedInput.answers).toEqual({ [question]: "вот [ключ — в сейфе: cloudflare-api-token]" });
     expect(puts).toHaveLength(1);
     expect(leaked(key)).toEqual([]);
+  });
+
+  it("форма сервера инструментов: серверу — как ввели, в отметке разговора ключа нет", async () => {
+    await begin();
+    const key = rnd(48), given = st.sdk.last(CS)!.options as { onElicitation: (req: object, o: { signal: AbortSignal; requestId: string }) => Promise<unknown> };
+    const answered = given.onElicitation({ serverName: "почта", message: "Вход", requestedSchema: {} }, { signal: new AbortController().signal, requestId: "f-1" });
+    await until(() => (st.link.rows(CS).at(-1)?.row as { ask?: unknown })?.ask, "форма у человека");
+    expect(await st.request("answer", { to: CS, ask: "f-1", answer: { action: "accept", content: { token: key } } }, PULT)).toMatchObject({ ok: true });
+    expect(await answered).toEqual({ action: "accept", content: { token: key } });
+    expect(st.talk().at(-1)).toMatchObject({ kind: "mark", what: "answer", asked: { answer: { action: "accept", content: { token: "[ключ]" } } } });
+    expect([puts, leaked(key)]).toEqual([[], []]);
   });
 
   it("сейф не ответил: сообщение не принято, причина словами", async () => {
