@@ -36,11 +36,12 @@ export async function relay(w: To, fleet: string, trace: string, from: string, f
 }
 
 /** Машина, которую служба просит о своём: на связи, с Host — машина для скриптов его не держит — и своя: заказанной
- *  ни памяти проекта, ни входа аккаунта не отдают, она уснёт посреди просьбы. Первой — та, что подошла под first; иначе та,
- *  что дольше всех на связи. Читается картина флота в момент вопроса. Ни одной — отказ offline со словами why. */
-export async function standing(w: To, fleet: string, first: (machine: string) => boolean, why: string): Promise<string> {
-  const machines = await within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины");
-  const up = machines.filter((m) => m.online && !m.kind).sort((a, b) => a.since - b.since);
+ *  ни памяти проекта, ни входа аккаунта не отдают, она уснёт посреди просьбы. Владелец машины — админ флота или из круга circle: кому, кроме
+ *  админов, эта просьба видна. Первой — та, что подошла под first; иначе та, что дольше всех на связи. Читается картина флота в момент вопроса.
+ *  Ни одной — отказ offline со словами why. */
+export async function standing(w: To, fleet: string, circle: readonly string[], first: (machine: string) => boolean, why: string): Promise<string> {
+  const [machines, admins] = await within(Promise.all([w.platform.machines(fleet), w.platform.admins(fleet)]), CALL_MS, "платформа не назвала машины");
+  const up = machines.filter((m) => m.online && !m.kind && (circle.includes(m.owner) || admins.includes(m.owner))).sort((a, b) => a.since - b.since);
   const m = up.find((x) => first(x.name)) ?? up[0];
   if (!m) throw new Refusal("offline", why);
   return `@${m.name}`;

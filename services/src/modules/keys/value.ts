@@ -2,6 +2,7 @@
 import { CLOUD, isAccount, isProvider, keysValue, Refusal } from "@sb/protocol";
 import { type Bound, type Env, handle } from "../../env.ts";
 import { askAgain, current, inLogin } from "./login.ts";
+import { granted } from "./ladder.ts";
 import { db, egress, hasLogin, keyOf, NOT_MODEL, type Stored } from "./store.ts";
 
 /** Куда и как машина ходит этим значением: адрес провайдера и прокси. */
@@ -16,6 +17,7 @@ export async function cloudKey(env: Env, fleet: string, name: string): Promise<s
 export const valueHandlers: Bound[] = [
   handle(keysValue, async (i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
+    await granted(d, ctx, i.name);
     const s = await keyOf(d, i.name);
     if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
     // ключ провайдера компьютеров читают только службы: машине он не нужен
