@@ -11,10 +11,10 @@ import { type Shows, ticketsPath } from "./WorkRow.tsx";
 
 /** Доски проектов списка, тикеты в руках у сессий и заголовки тикетов. */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
-  const { boards } = useProjectBoards(projects);
+  const { boards, paused } = useProjectBoards(projects);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   const titles = useMemo(() => titlesOf([...boards.values()].flat()), [boards]);
-  return { boards, hands, titles };
+  return { boards, paused, hands, titles };
 }
 
 /** Что стоит в строке. Помнит устройство; о новой части записи нет — она встаёт по умолчанию. */
@@ -23,7 +23,3 @@ export function useView(): [Shows, (v: Shows) => void] {
   const [kept, save] = useLocal<Partial<Shows>>("work.shows", VIEW);
   return [useMemo(() => ({ ...VIEW, ...kept }), [kept]), save];
 }
-
-/** Вопросы человеку с досок проекта — знаком в его шапке: один открывает его, несколько — доски. */
-export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
-  <Link className="asks tk stands" to={ticketsPath(project, tickets)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link>;

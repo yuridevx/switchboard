@@ -173,7 +173,7 @@ export function Work() {
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? NONE;
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
-  const { boards, hands, titles } = useBoards(people.data?.projects, sessions);
+  const { boards, paused, hands, titles } = useBoards(people.data?.projects, sessions);
   const all = useMemo(() => rowsOf({ sessions, machines, you }, BUILTIN[1]), [sessions, machines, you]);
   const kept = useMemo(() => all.filter((s) => matches({ sessions, machines, you }, s, filter)), [all, sessions, machines, you, filter]);
   // сессию, которую смотрят, перенесли на другую машину: позывной другой, номер тот же
@@ -291,7 +291,7 @@ export function Work() {
   const head = (b: Block) => {
     const s = b.root, st = s && stOf(s), mine = s && hands.get(s.callsign), shut = b.shut || !!lift.lifted;
     return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
-      asks={humanOf(boards.get(b.id))} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
+      asks={humanOf(boards.get(b.id))} boards={boards.get(b.id)} paused={paused.get(b.id)} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутой — только открытая сейчас сессия. */
   const branch = (group: string, n: Branch<SessionRow>, depth: number): ReactNode => {

@@ -41,6 +41,7 @@ button.chev:hover { color: var(--mantine-color-text); }
 .cl .name b, .cl.top .name { font-weight: 600; }
 .cl .tag { flex: none; margin-left: 6px; color: var(--muted); font-size: 13px; }
 .cl .inf { margin-left: 5px; align-self: center; color: var(--muted); }
+.cl .brief { text-decoration: none; } .cl .brief:hover { color: var(--mantine-color-text); text-decoration: underline; text-underline-offset: 3px; }
 .cl .said { flex: 1 1 56px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13.5px; }
 .cl > .end { flex: none; display: flex; align-items: center; gap: 5px; color: var(--muted); }
 .cl .modelmark { display: block; margin: 0; opacity: .7; }

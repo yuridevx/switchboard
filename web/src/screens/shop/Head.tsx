@@ -14,11 +14,11 @@ import { byHand } from "../../lib/work.ts";
 import { count, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useHands } from "./hands.ts";
-import { seatsIn, shopOf } from "./model.ts";
+import { seatsIn, type Shop, shopOf } from "./model.ts";
 import { type Verdict, verdict, wordTo } from "./Pulse.tsx";
 import { useSafe } from "./Safe.tsx";
 import { useShop } from "./useShop.ts";
-import { inView } from "./words.ts";
+import { inView, nameParts } from "./words.ts";
 import "./shop.css";
 
 /** Проект экрана: открытый по адресу — он и помнится, у «Документов» и мастерской один; адрес без проекта — прошлый, иначе первый с памятью. */
@@ -55,11 +55,17 @@ function Pick({ p, tab, on, bare, word }: At & { on?: boolean; word?: Verdict })
   const go = useNavigate();
   return <Menu.Item onClick={() => go(pathOf(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}</Menu.Item>;
 }
-/** Слово о соседнем проекте — по его доскам, паузе и сессиям: определение его не прочитано. */
-function Other({ boards = NONE, paused, ...at }: At) {
-  const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === at.p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
-  const word = useMemo(() => { const s = shopOf(boards, f, Date.now(), { paused }); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c]))), paused) : undefined; }, [boards, f, own, paused]);
-  return <Pick {...at} word={word} />;
+/** Соседний проект и слово о нём — по его доскам, паузе и сессиям: определение его не прочитано. */
+function useBrief(project: string, boards: WsBoard[] = NONE, paused?: WsPause): { s: Shop; word: Verdict } | undefined {
+  const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === project).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
+  return useMemo(() => { const s = shopOf(boards, f, Date.now(), { paused }); return s.items.size ? { s, word: verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c]))), paused) } : undefined; }, [boards, f, own, paused]);
+}
+const Other = ({ boards, paused, ...at }: At) => <Pick {...at} word={useBrief(at.p.id, boards, paused)?.word} />;
+/** Проект одной строкой в списке «Работы»: идёт ли, сколько дел готово за сутки и чего ждут. Нажали — его страница. */
+export function Brief({ project, boards, paused }: { project: string; boards?: WsBoard[]; paused?: WsPause }) {
+  const got = useBrief(project, boards, paused), c = got?.s.causes[0], n = got?.s.over.length ?? 0;
+  if (!got) return null;
+  return <Link to={shopPath(project)} className="said brief" onClick={(e) => e.stopPropagation()}>{[got.word.word, n > 0 && `${count(n, "дело", "дела", "дел")} за сутки`, c?.hold === "ticket" && `${c.n} ждут «${nameParts(c.x!.t.title)[0]}»`].filter(Boolean).join(" · ")}</Link>;
 }
 
 export function ProjectHead({ project, tab, shop, working }: { project: string; tab: string; shop: ReturnType<typeof useShop>; /** работает ли сейчас хоть одна его сессия */ working: boolean }) {

@@ -75,13 +75,13 @@ const Ticket = ({ s, stuck = [], holds = [], tells }: { s: SessionRow; stuck?: W
 };
 
 /** Имя, слова и клетки: одни у строки сессии и у заголовка проекта, где стоит его корневая; нет сессии — нет и её слов и клеток. */
-export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, tells, asks }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** вопросы человеку с досок проекта — на месте её тикета; у свёрнутого — после тех, кто зовёт */ asks?: ReactNode }) {
+export function Face({ s, st, name, tag, brief, says, time, shows, under = [], jam, shut, stuck, holds, tells, asks }: { /** вместо фразы сессии — слова о проекте, и у свёрнутого */ brief?: ReactNode; s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** вопросы человеку с досок проекта — на месте её тикета; у свёрнутого — после тех, кто зовёт */ asks?: ReactNode }) {
   const folder = !!s && isFolder(s), lit = under.length > 0 && !!shut;
   return (
     <>
       <span className="nm">
         <span className="who"><span className="name">{name}</span>{(tag || (shows.call && s)) && <span className="tag">{shows.call && s ? s.callsign : tag}</span>}{s?.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
-        {shows.doing && says && !shut && <span className="said">{says}</span>}
+        {brief ? shows.doing && brief : shows.doing && says && !shut && <span className="said">{says}</span>}
       </span>
       {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
       <span className="end">
