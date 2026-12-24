@@ -44,6 +44,12 @@ describe("дела рядом с картой", () => {
     expect(all(".deed").map((x) => x.querySelector<HTMLAnchorElement>("a + a")?.href)).toEqual([`${PAGE}/`, undefined]);
     expect(document.querySelector(".deed a + a")!.getAttribute("aria-label")).toBe("Посмотреть: Щит");
   });
+  it("дел у проекта нет — нет и пустой плашки рядом с картой", async () => {
+    boards([t(9)], []);
+    open("/workshop/arena");
+    await seen(".areas [data-line]");
+    expect(document.querySelector(".deeds")).toBeNull();
+  });
   it("дел много — шестнадцать и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), said = () => [all(".deed").length, text(".deed-more"), document.querySelector(".deed-more")?.getAttribute("href")];
     boards([...many(60), t(9)], [done(7)]);
@@ -109,7 +115,7 @@ describe("готово за сутки", () => {
   it("за сутки ни дела, ни снятого вопроса — полосы нет, над картой счёт тикетов", async () => {
     night([done(7)]);
     open("/workshop/arena");
-    await seen(".deeds");
+    await seen(".areas [data-line]");
     expect([document.querySelector(strip), text('.pulse [aria-label="Скорость"] h2')]).toEqual([null, ["1 сделано за сутки"]]);
   });
 });

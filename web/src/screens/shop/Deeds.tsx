@@ -15,6 +15,7 @@ export const looksOf = (d: Line) => (d.deed!.t.refs ?? []).filter((r) => r.start
 export function Deeds({ s, home }: { s: Shop; home: string }) {
   // рядом с картой — сколько помещается на её высоте; на телефоне карта ниже, и увести её за экран дела не должны
   const [seen, rest] = useCut(s.deeds, 16, 5);
+  if (!seen.length) return null;
   return (
     <section className="deeds" aria-label="Дела">
       <h2><Link to={`${home}/deeds`}><Sum s={s} short /></Link>{s.deeds.some((d) => looksOf(d).length) && <small><IconEye size={15} stroke={1.8} />посмотреть</small>}<small>не раньше</small></h2>
