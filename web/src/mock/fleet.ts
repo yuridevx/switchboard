@@ -1216,10 +1216,7 @@ export function createMock(o: MockOptions = {}) {
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
   // словарь документов — из определения мастерской; определения нет — словарь пуст
-  H["work.dictionary"] = (f: { project?: string }) => {
-    if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
-    return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
-  };
+  H["work.dictionary"] = (f: { project?: string }) => DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
 
   const SPANS: Record<string, string[]> ={ session: ["host", "platform", "services"], machine: ["host", "platform", "services"], fleet: ["platform", "services"] };
   const call = async (f: Frame): Promise<Reply> => {
@@ -1234,9 +1231,11 @@ export function createMock(o: MockOptions = {}) {
     try {
       if (!h) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
       // ввод — тот, что отдаёт обработчику вход служб: поля мимо договора до него не доходят, негодный — отказ
-      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, asked = contract.request(f.type)?.input.safeParse(fields);
+      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, def = contract.request(f.type), asked = def?.input.safeParse(fields);
       if (asked && !asked.success) throw new Refusal("bad_input", asked.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
-      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = contract.request(f.type)?.output.safeParse(result);
+      // как у служб (services/src/project.ts): проект называют тот, что есть во флоте, — отказ перечисляет все
+      if (f.project !== undefined && ["workshop", "book", "secrets"].includes(def?.owner ?? "") && !projects.some((p) => p.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет: ${projects.map((p) => `${p.id} — ${p.name}`).join(", ")}`);
+      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = def?.output.safeParse(result);
       // ответ мимо договора — ошибка мока, а не страницы: отказ называет поле, и краснеет любой тест, который об этом спросил
       if (shape && !shape.success) throw new Error(`мок: ответ ${f.type} не по договору — ${shape.error.issues.map((i) => `${i.path.join(".") || "ответ"}: ${i.message}`).join("; ")}`);
       r = ok(f.id!, result);
