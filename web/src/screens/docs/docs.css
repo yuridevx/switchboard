@@ -15,8 +15,6 @@
 .tchat .feed { padding: 14px 14px 8px; }
 .tchat .dock { padding: 8px 10px 10px; }
 
-.tglyph { flex: none; color: var(--muted); }
-
 /* слева: шапка структуры — сам поиск, одной строкой с шапкой документа; под ней структура, как файлы */
 .ttop { display: flex; align-items: center; gap: 6px; flex: none; height: 40px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
 .ttop:has(.tfind input:focus) { border-bottom-color: var(--mantine-color-text); }
@@ -26,7 +24,6 @@
 .tfind input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: inherit; font-size: 13px; color: var(--mantine-color-text); }
 .tfind button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; color: var(--muted); }
 .tfind button:hover, .tviews .ttoggle[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
-.thit { display: grid; padding: 5px 0; line-height: 17px; overflow-wrap: anywhere; } .thit small { font-size: 12px; color: var(--muted); }
 .tnofound { padding: 10px 14px; }
 .ttree { display: flex; flex-direction: column; padding: 6px 0 20px; }
 /* обзоры — страницы пульта без своего содержания: своим блоком под структурой, структура — только места и документы */
@@ -43,8 +40,8 @@
 /* пять обзоров в узкой колонке: значкам — тесно, поиску остаётся его значок */
 @container (max-width: 290px) { .tviews .ttoggle { width: 23px; } }
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
-.tnode.tfile { gap: 7px; }
-.tnode.tfile .trunc { flex: 1; }
+/* имя записи — целиком, в две строки, если не помещается: по обрезанному её не узнать */
+.tfile > span { padding: 5px 0; line-height: 17px; overflow-wrap: anywhere; } .tfile small { display: block; font-size: 12px; color: var(--muted); }
 .tnode:hover { background: var(--surface-2); }
 .tnode.sel { background: var(--surface-2); border-left-color: var(--mantine-color-text); font-weight: 600; }
 .tchev { display: grid; place-items: center; width: 18px; height: 24px; flex: none; border: 0; background: none; padding: 0; color: var(--muted); border-radius: 4px; }

@@ -84,6 +84,16 @@ describe("эталоны «Скилы из документов» — экран
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
   });
 
+  // чьё: взгляд на настоящих записях 24 дек. — раскрытое место выше увело открытую запись за край колонки
+  it("открыли запись — её строка в структуре на виду; место раскрыли рукой — колонку не двигают", async () => {
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    docs("/docs/bot/page/deps-fight");
+    await waitFor(() => expect(into.mock.contexts.map((x) => (x as HTMLElement).dataset.page)).toEqual(["deps-fight"]));
+    fireEvent.click(one('[data-place="move"] .tchev')!);
+    await waitFor(() => expect(one('[data-place="move"] .tchev')!.getAttribute("aria-expanded")).toBe("true"));
+    expect(into).toHaveBeenCalledTimes(1);
+  });
+
   it("эталон 25 · обзор «Сессия»: нажать тег — в тексте памяти появляются его записи; записи корня остаются", async () => {
     // чьё: код — экран показывает ответ службы памяти {project, tags} отрисованным Markdown
     const spy = vi.spyOn(apiModule.api, "call");
