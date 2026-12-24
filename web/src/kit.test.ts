@@ -506,6 +506,18 @@ describe("рамка карты", () => {
     expect(s.told("to").at(-1)).toEqual({ sb: "to", to: "up" });
   });
 
+  // чьё: совет перед выкладкой 24 дек. (w1488)
+  it("первого листа нет — числа приходят и ничего не роняют; тему называет пульт", async () => {
+    const s = await map(), broke: string[] = [];
+    s.win.addEventListener("error", (e) => void broke.push((e as unknown as ErrorEvent).message));
+    await sheet(s, { sb: "sheet", page: "no-such.html", name: "" });
+    s.host({ sb: "live", self: "at/system", of: {} });
+    expect(broke).toEqual([]);
+    for (const on of [true, false]) { s.host({ sb: "dark", on }); expect(s.doc.documentElement.style.colorScheme).toBe(on ? "dark" : "light"); }
+    await sheet(s, { sb: "sheet", page: "system.html", name: "" });
+    expect(s.told("shown").at(-1)!.title).toBe("Проект");
+  });
+
   // чьё: совет перед выкладкой 24 дек. (w1486): рамка уходила на чужой сайт вместе с каналом экрана
   it("ссылка наружу — новой вкладкой, рамка остаётся: у рисунка, с пояснением, с target=_top; страница того же сайта — просьбой пульту; место страницы и ссылка вглубь — как были", async () => {
     const s = await site({ comments: true, marks: false }, `<main id="m" data-block><svg><a href="https://foreign.example/a" target="_top"><rect id="pic" data-tip="слова"/></a><a xlink:href="https://foreign.example/b"><rect id="old"/></a></svg>

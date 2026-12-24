@@ -7,10 +7,9 @@ const DIR = `${import.meta.dirname}/../public/_sb`, css = fs.readFileSync(`${DIR
 
 // чьё: решение сессии дизайна 11 дек. — рисунки записей несут смысл цветом («должно», «сейчас», акцент); цвет числом в тёмной теме теряется
 it("цвета со смыслом есть в обеих темах и различаются", () => {
-  const [light, dark] = [/:root \{([^}]*)\}/.exec(css)![1], /prefers-color-scheme: dark\) \{ :root \{([^}]*)\}/.exec(css)![1]];
   for (const name of ["--fg", "--muted", "--line", "--soft", "--go", "--bad", "--blue", "--amber"]) {
-    const of = (block: string) => new RegExp(`${name}: (#[0-9a-f]{3,6});`).exec(block)?.[1];
-    expect([name, !!of(light), !!of(dark), of(dark) !== of(light)]).toEqual([name, true, true, true]);
+    const two = new RegExp(`${name}: light-dark\\((#[0-9a-f]{3,6}), (#[0-9a-f]{3,6})\\);`).exec(css);
+    expect([name, !!two, two?.[1] !== two?.[2]]).toEqual([name, true, true]);
   }
 });
 
