@@ -172,7 +172,7 @@ describe("о стоящем говорят по очереди", () => {
     // запущен и освобождён: накопленных строк о стоящем нет
     s.state.sessions = [...WORKERS];
     expect(await as(s, "coder-2@laptop", "role.knock", { role: "move-owner", text: "посмотри доску" })).toMatchObject({ ok: true });
-    expect(await as(s, "coder@laptop", "role.knock", { text: "проверь" })).toMatchObject({ ok: true });
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "проверь" })).toMatchObject({ ok: true });
     expect(nudges(s)).toEqual([]);
     expect(id).toBeTruthy();
   });
