@@ -18,6 +18,9 @@ const PING_MS = 10_000;
 /** Конверт ошибки Anthropic: claude повторяет по коду HTTP и сжимает разговор по словам «prompt is too long». */
 export const anthropicError = (status: number, type: string, message: string) => ({ status, body: { type: "error", error: { type, message } } });
 
+/** Разговор длиннее окна модели — словами, по которым claude его сжимает; said — отказ провайдера, как он пришёл. */
+export const tooLong = (sent: Json, window: number | undefined, said: string) => anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(sent)} tokens > ${window ?? UNKNOWN_WINDOW} maximum (${said})`);
+
 function mapUpstreamError(status: number, text: string, sent: Json, creds: Creds) {
   const who = creds.label;
   let msg = text;
@@ -28,7 +31,7 @@ function mapUpstreamError(status: number, text: string, sent: Json, creds: Creds
     // ответ не JSON — как есть
   }
   msg = String(msg || `HTTP ${status}`).slice(0, 2000);
-  if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(sent)} tokens > ${creds.window ?? UNKNOWN_WINDOW} maximum (${who}: ${msg})`);
+  if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return tooLong(sent, creds.window, `${who}: ${msg}`);
   if (status === 400 || status === 422) return anthropicError(400, "invalid_request_error", `${who} rejected the request: ${msg}`);
   if (status === 401) return anthropicError(401, "authentication_error", `${who} API key rejected (${msg})`);
   if (status === 403) return anthropicError(403, "permission_error", msg);

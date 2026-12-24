@@ -1,5 +1,5 @@
 // Каталоги моделей: служба спрашивает провайдера на каждый запрос и копии не держит.
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
+import { type AccountKind, ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIMI, KIMI_BASE, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { catalogBy } from "../workshop/contract.ts";
 import { current, ownGpt } from "./login.ts";
@@ -8,7 +8,7 @@ import { db, egress, isOff, keyOf, kindOf, markOf, marksOf, NAME, NOT_MODEL, SEL
 
 const ANTHROPIC = "https://api.anthropic.com";
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
-const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google" };
+const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google", [KIMI]: "Kimi" } satisfies Record<AccountKind, string>;
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
 type AgyModel = { displayName?: string; maxTokens?: number };
 /** Линия Antigravity: модели одной линии — её уровни; строка уровня — «ключ линии-суффикс» (описание протокола agy 1.5.31, GroupedModelsEntry). */
@@ -88,6 +88,7 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   };
 }
 type Listed = { id?: string; display_name?: string; name?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown;
+  think_efforts?: { valid_efforts?: string[]; default_effort?: string };
   capabilities?: { effort?: Record<string, unknown> & { supported?: boolean } } };
 /** Поле уровней модели: пустой список — уровней нет, поля нет; usual — уровень по умолчанию, если провайдер его назвал и он из этих. */
 const efforts = (list: string[] | undefined, usual?: string) => (list?.length ? { efforts: list, ...(usual && list.includes(usual) ? { effortDefault: usual } : {}) } : {});
@@ -105,11 +106,11 @@ function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
   if (said.includes("anthropic")) return "anthropic";
   return said.includes("openai-response") || said.includes("openai") ? "openai" : undefined;
 }
-/** Модель каталога — как её отдал провайдер: имя и окно, если он их назвал, и протокол. */
+/** Модель каталога — как её отдал провайдер: имя и окно, если он их назвал, протокол и уровни усилия (Kimi — think_efforts). */
 function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
   const name = m.display_name ?? m.name;
   const window = m.max_input_tokens ?? m.context_length ?? m.context_window;
-  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol, ...efforts(claudeEfforts(m)) };
+  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol, ...efforts(claudeEfforts(m) ?? m.think_efforts?.valid_efforts, m.think_efforts?.default_effort) };
 }
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
  *  Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
@@ -130,7 +131,7 @@ export async function catalog(ctx: Out, base: string, headers: Record<string, st
     return { status: res.status, why: "ответ провайдера — не JSON" };
   }
 }
-/** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude и Antigravity — токеном первого включённого аккаунта этого вида, который провайдер принял;
+/** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude, Antigravity и Kimi — токеном первого включённого аккаунта этого вида, который провайдер принял;
  *  каталог аккаунтов ChatGPT — файл открытого репо, токен ему не нужен. */
 async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   const d = db(ctx.env, ctx.fleet);
@@ -154,8 +155,8 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   const marks = await marksOf(d), alive = accounts.filter((a) => !markOf(marks, a));
   let why = "";
   for (const a of alive.length ? alive : accounts) {
-    const r = name === CLAUDE
-      ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, { name: a.name, ...egress(a) })
+    const r = name !== GEMINI
+      ? await catalog(ctx, a.base ?? (name === KIMI ? KIMI_BASE : ANTHROPIC), { authorization: `Bearer ${a.value}`, ...(name === CLAUDE ? { "anthropic-beta": "oauth-2025-04-20" } : {}) }, name, { name: a.name, ...egress(a) })
       // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
       : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
     if (!("status" in r)) return r;

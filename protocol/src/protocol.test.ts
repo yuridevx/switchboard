@@ -44,7 +44,7 @@ describe("protocol", () => {
   });
   // чьё: код — слова окон те же, что были записаны второй таблицей
   it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
-    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].long, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
     for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
     expect(LIMIT_WORD).toEqual({
       seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",

@@ -1,4 +1,4 @@
-// План подписок ресурсов флота: аккаунтов Claude, ChatGPT и Antigravity. Страница называет отрезок — план отдаёт по каждому ресурсу полосы его окон
+// План подписок ресурсов флота: аккаунтов Claude, ChatGPT, Antigravity и Kimi. Страница называет отрезок — план отдаёт по каждому ресурсу полосы его окон
 // (полосы вида — функция договора barsOf), оплату и действующую запись подписки.
 // Цикл «платёж и сразу кенсел» — только у Claude: подписка оплачена на месяц и кончается сама. Счётчики окон у пары «аккаунт и тариф» свои,
 // сетка сбросов недели — одна на аккаунт и оплату не замечает. Месяц 10x начинают за 36 часов до сброса недели: он накрывает шесть недель счётчика —
@@ -34,8 +34,8 @@ export const WEEK = 7 * DAY;
  *  в модели цикла 24 и 36 часов дают ту же работу, 48 — хуже. Такой длины первое окно 10x после шага. */
 export const BURN = 36 * HOUR;
 
-/** То же число соседнего месяца, тот же час (UTC); числа нет — последний день месяца. */
-function shift(t: number, by: 1 | -1): number {
+/** То же число через by месяцев, тот же час (UTC); числа нет — последний день месяца. */
+function shift(t: number, by: number): number {
   const d = new Date(t), y = d.getUTCFullYear(), m = d.getUTCMonth() + by;
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   return Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes());
@@ -44,13 +44,23 @@ function shift(t: number, by: 1 | -1): number {
 export const addMonth = (t: number): number => shift(t, 1);
 /** Обратная к addMonth: начало периода, оплаченного до t. */
 export const subMonth = (t: number): number => shift(t, -1);
-/** Первый сброс недели строго после t: сбросы идут от названного часа шагом в неделю. */
-const nextReset = (resets: number, t: number): number => resets + (Math.floor((t - resets) / WEEK) + 1) * WEEK;
-/** Отрезок, разложенный на недели лимита: границы — сбросы и края отрезка. tier — окна фазы 5x. */
-function lay(resets: number, from: number, to: number, tier?: Tier): PlanWindow[] {
+/** Шаг сбросов длинного окна: k-й сброс от названного часа и сколько их прошло к часу t (для месяца — с запасом в один назад). */
+type Step = { at(resets: number, k: number): number; past(resets: number, t: number): number };
+const WEEKLY: Step = { at: (r, k) => r + k * WEEK, past: (r, t) => Math.floor((t - r) / WEEK) };
+/** Месяц подписки (Kimi): то же число следующего месяца. */
+const MONTHLY: Step = { at: shift, past: (r, t) => Math.floor((t - r) / (31 * DAY)) - 1 };
+/** Первый сброс строго после t и сброс перед ним: сбросы идут от названного часа своим шагом. */
+function around(resets: number, t: number, step: Step): [last: number, next: number] {
+  let k = step.past(resets, t);
+  while (step.at(resets, k + 1) <= t) k++;
+  return [step.at(resets, k), step.at(resets, k + 1)];
+}
+const nextReset = (resets: number, t: number, step: Step = WEEKLY): number => around(resets, t, step)[1];
+/** Отрезок, разложенный на окна лимита: границы — сбросы и края отрезка. tier — окна фазы 5x. */
+function lay(resets: number, from: number, to: number, tier?: Tier, step?: Step): PlanWindow[] {
   const out: PlanWindow[] = [];
   for (let a = from; a < to; ) {
-    const b = Math.min(nextReset(resets, a), to);
+    const b = Math.min(nextReset(resets, a, step), to);
     out.push({ from: a, to: b, ...(tier ? { tier } : {}) });
     a = b;
   }
@@ -70,11 +80,11 @@ type Cycle = { end: number; five: number; ten: number };
 
 /** Недели окна на отрезке: сбросы идут от названного часа resets шагом в неделю — и в прошлое; каждая неделя, что задевает отрезок, — целиком.
  *  Час не назван — окон нет. cut — цикл оплаты Claude: недели 10x до конца 10x (последнюю режет он), от него до конца 5x — окна 5x, от часа 10x
- *  на месяц — прогноз 10x; между концом 5x и часом 10x окон нет. Сетка сбросов прежняя, пока провайдер после платежа не назовёт час заново. */
-export function weeks(resets: number | undefined, from: number, to: number, cut?: Cycle): PlanWindow[] {
+ *  на месяц — прогноз 10x; между концом 5x и часом 10x окон нет. days — длина окна полосы: у Kimi — месяц подписки. Сетка сбросов прежняя, пока провайдер после платежа не назовёт час заново. */
+export function weeks(resets: number | undefined, from: number, to: number, cut?: Cycle, days: 7 | 30 = 7): PlanWindow[] {
   if (!resets || to <= from) return [];
-  const a = nextReset(resets, from) - WEEK, b = nextReset(resets, to - 1);
-  if (!cut) return lay(resets, a, b);
+  const step = days === 30 ? MONTHLY : WEEKLY, a = around(resets, from, step)[0], b = nextReset(resets, to - 1, step);
+  if (!cut) return lay(resets, a, b, undefined, step);
   return [...lay(resets, a, Math.min(cut.end, b)), ...lay(resets, cut.end, cut.five, "5x"), ...lay(resets, cut.ten, addMonth(cut.ten))].filter((w) => w.to > from && w.from < to);
 }
 
@@ -105,7 +115,7 @@ function planOf(a: Resource, from: number, to: number, now: number, past: Sub[] 
   const paid = a.kind === CLAUDE ? a.paid : a.sub ? billPaid(a.sub) : undefined;
   const cut = cycleOf(a, now);
   const steps = stepsOf(a, cut);
-  const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut) }));
+  const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut, x.days) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
   // действующая запись — тоже платёж: положенная до появления истории записей, стоит только в ресурсе
   const own = a.sub && a.sub.start >= day(from) && a.sub.start <= day(to - 1) && !past.some((b) => b.start === a.sub!.start);

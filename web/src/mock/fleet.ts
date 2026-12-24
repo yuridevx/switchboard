@@ -365,7 +365,7 @@ export function createMock(o: MockOptions = {}) {
    *  На канал: доля недели, дней до её сброса, доля пяти часов, минут до их сброса. Один аккаунт — с отозванным входом. */
   const gLim = (per: Record<(typeof GEMINI_CHANNELS)[number], [week: number, days: number, five: number, min: number]>): Account["limits"] => GEMINI_CHANNELS.flatMap((ch) => {
     const [week, days, five, min] = per[ch];
-    return [{ name: WINDOWS[ch].week, used: week, resets: T + days * DAY, at: T - 3 * MIN }, { name: WINDOWS[ch].five, used: five, resets: T + min * MIN, at: T - 3 * MIN }];
+    return [{ name: WINDOWS[ch].long, used: week, resets: T + days * DAY, at: T - 3 * MIN }, { name: WINDOWS[ch].five, used: five, resets: T + min * MIN, at: T - 3 * MIN }];
   });
   const gAccounts: Account[] = [
     { name: "yuri.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.41, 4.6, 0.72, 95], "3p": [0.08, 6.2, 0.05, 280] }) },
@@ -376,7 +376,7 @@ export function createMock(o: MockOptions = {}) {
   ];
   /** Аккаунты ChatGPT: один канал — модели GPT; неделя и пять часов, как их называют заголовки ответа подписки. Имя ресурса — «вид/почта»:
    *  почта yuri — та же, что у аккаунта Claude. */
-  const cLim = (week: number, days: number, five: number, min: number): Account["limits"] => [{ name: WINDOWS.codex.week, used: week, resets: T + days * DAY, at: T - 4 * MIN }, { name: WINDOWS.codex.five, used: five, resets: T + min * MIN, at: T - 4 * MIN }];
+  const cLim = (week: number, days: number, five: number, min: number): Account["limits"] => [{ name: WINDOWS.codex.long, used: week, resets: T + days * DAY, at: T - 4 * MIN }, { name: WINDOWS.codex.five, used: five, resets: T + min * MIN, at: T - 4 * MIN }];
   const cAccounts: Account[] = [
     { name: resourceName(CHATGPT, "yuri@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.58, 2.6, 0.34, 170) },
     { name: resourceName(CHATGPT, "team@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.12, 5.1, 1, 64) },
@@ -1185,7 +1185,7 @@ export function createMock(o: MockOptions = {}) {
       // строки вида — рядом, в порядке траты: «первым», дальше — по давлению: остаток на оставшиеся часы
       .sort((x, y) => {
         const tier = (a: typeof x) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === a.name)?.channels?.[LEAD[a.kind]]?.mode ?? "auto"];
-        const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].week);
+        const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].long);
         const need = (a: typeof x) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (week(a)?.due ?? 0) - now());
         return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || tier(y) - tier(x) || need(y) - need(x);
       });

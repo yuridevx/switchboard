@@ -47,7 +47,7 @@ const E = (n: string) => `${n}@example.com`;
 const GPT = "chatgpt/yuri@example.com", G = E("yuri.g");
 /** Имя на экране: почта, общая двум видам, — со словом вида (решение code-front 23 дек., w862). */
 const label = (name: string) => resourceLabel(name) + ({ [E("yuri")]: " · Claude", [E("team")]: " · Claude", [GPT]: " · ChatGPT", "chatgpt/team@example.com": " · ChatGPT" }[name] ?? "");
-const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
+const WEEK = WINDOWS.other.long, FABLE = WINDOWS.fable.cap!.name;
 /** Вид ресурса в ответе плана виден по его полосам: окно Fable есть только у Claude. */
 const isClaude = (p: PlanAccount) => p.lanes.some((l) => l.name === FABLE);
 const CAL = '[data-card="calendar"]';
