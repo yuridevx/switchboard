@@ -309,8 +309,8 @@ func stopHeld(home string) (int, error) {
 	case len(rs.live) > 0:
 		r := rs.live[0]
 		err = fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs.live), r.Id, r.Pid, r.Holder)
-	case rs.starting != "":
-		err = fmt.Errorf("держатель стартует (замок %s занят, записи ещё нет) — повтори", rs.starting)
+	case rs.hidden != "":
+		err = fmt.Errorf("%s — повтори", rs.hidden)
 	}
 	return n, err
 }
