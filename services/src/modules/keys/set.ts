@@ -1,5 +1,5 @@
 // Запись ключа: новое значение, настройки, каналы, прокси и новое имя.
-import { type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
+import { type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -64,10 +64,6 @@ export const setHandlers: Bound[] = [
     // значение одного вида другому не годится: вход аккаунта стал бы токеном Claude или ключом провайдера. У ключа провайдера вид API — свойство адреса
     if (i.value === undefined && was!.provider !== i.protocol && !(isProvider(was!.provider) && isProvider(i.protocol))) throw new Refusal("bad_input", `${i.name} — ключ вида ${was!.provider}: чтобы стать ключом вида ${i.protocol}, нужно его значение`);
     // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан; у Antigravity — так же, у Google
-    // пароль базы принадлежит одному проекту: без проекта его мог бы назвать подключением любой
-    const owner = i.protocol === DATABASE ? i.project ?? (was?.provider === DATABASE ? optsOf(was).project : undefined) : undefined;
-    if (i.protocol === DATABASE && !owner) throw new Refusal("bad_input", `${i.name}: паролю базы нужен проект, которому он принадлежит: project`);
-    if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
     // проверка входа идёт с адреса, с которого аккаунт будет работать: прокси из этой же записи, иначе — уже стоящий у аккаунта
     const via = i.proxy === undefined ? (was ? egress(was).proxy : undefined) : proxy;
     const base = i.base ?? was?.base, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
@@ -97,7 +93,6 @@ export const setHandlers: Bound[] = [
       ...(kind && before.sub ? { sub: before.sub } : {}),
       // прокси стоит, пока его не сменили или не сняли (null)
       ...(kind && (i.proxy === undefined ? before.proxy : proxy) ? { proxy: i.proxy === undefined ? before.proxy : proxy } : {}),
-      ...(owner ? { project: owner } : {}),
     };
     // что сменилось в каналах: строки истории флота — кто и как
     const who = resourceLabel(i.name);

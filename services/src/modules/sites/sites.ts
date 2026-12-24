@@ -9,7 +9,7 @@
 import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
-import { member } from "../../project.ts";
+import { member, projectOf } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
@@ -93,7 +93,7 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   const { label, site: s } = at;
   const { addr, admin } = ctx.who;
   if (admin && kindOf(addr) === "device") return label;
-  if (sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, addr))) return label;
+  if (sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, ctx.fleet, addr))) return label;
   if (s.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
     await member(ctx, s.project);
     return label;
@@ -102,8 +102,6 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
 }
 /** Хозяин ли сессия: сайт выложила она или сессия её проекта. Правило одно — у выкладки под тем же именем, удаления и базы. */
 const owns = (s: Site, callsign: string, project?: string): boolean => callsign === s.callsign || (!!s.project && project === s.project);
-/** Проект сессии — из картины флота в момент запроса. */
-const projectOf = async (ctx: Ctx, callsign: string): Promise<string | undefined> => (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((x) => x.callsign === callsign)?.spec.project;
 /** Отказ чужому: кто хозяин — словами. */
 function foreign(ctx: Ctx, name: string, label: string, s: Site, from: string, owner = `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}`, more = ""): Refusal {
   ctx.log.warn("чужой сайт не тронут", { site: name, label, from, by: s.callsign, project: s.project });
@@ -387,7 +385,7 @@ export const sites: Module = {
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
       // занятый адрес не берётся: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
       if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw busy(ctx.env, i.address);
-      const project = await projectOf(ctx, i.callsign);
+      const project = await projectOf(ctx, ctx.fleet, i.callsign);
       // страницы сайта — глазами человека: замечания — подсказка автору, их сбой выкладку не останавливает
       const seen = await pageNotes(ctx, i.files).catch((e: Error) => void ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, why: e.message }));
       const label = await issued(ctx.env, ctx.fleet, i.name, i.address), url = `https://${label}${host}/`;
