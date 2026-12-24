@@ -71,7 +71,7 @@ export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array
  *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. effort — уровень усилия из уровней этой модели, у линии Antigravity он выбирает модель линии; не назван —
- *  новый работник идёт на уровне модели по умолчанию, а уровень живого мастерская не трогает. */
+ *  новый работник идёт на уровне новой сессии (effortFresh), а уровень живого мастерская не трогает. */
 export const RoleDef = z.strictObject({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
   at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort.optional(), tags: z.array(z.string()).optional(),

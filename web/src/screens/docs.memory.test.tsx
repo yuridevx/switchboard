@@ -77,7 +77,7 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/d-memory");
     await waitFor(() => expect(one("iframe.siteframe")).toBeTruthy());
     const words = () => [...document.querySelectorAll(".tmain button, .tmain [role=tab], .tviews button")].map((x) => x.getAttribute("aria-label") ?? x.textContent);
-    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Страница", "Версия для агента", "Связи и журнал"]);
+    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Комментарий к месту", "Страница", "Версия для агента", "Связи и журнал"]);
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one(".jrow")).toBeTruthy());
     expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["записал"]);
@@ -199,6 +199,20 @@ describe("память проекта на экране", () => {
       await frameOf("iframe.siteframe");
       expect(screen.queryByRole("note"), case_).toBeNull();
     }
+  });
+
+  // чьё: слово владельца 10 нояб. («не делать вложенных и скрытых вещей») — комментарий к месту открывали только клавиша C и долгое нажатие
+  it("комментарий к месту — кнопкой: страница получает то же, что от клавиши C; пока место выбирают, кнопка это говорит; у текста и журнала её нет", async () => {
+    docs("/docs/sb/page/d-memory");
+    const p = await frameOf("iframe.siteframe"), button = () => screen.queryByRole("button", { name: "Комментарий к месту" });
+    fireEvent.click(button()!);
+    expect(p.sent()).toEqual([{ sb: "c" }]);
+    await p.post({ sb: "mode", on: true });
+    expect([button()!.getAttribute("aria-pressed"), button()!.textContent]).toEqual(["true", "выберите место"]);
+    await p.post({ sb: "mode", on: false });
+    expect([button()!.getAttribute("aria-pressed"), button()!.textContent]).toEqual(["false", ""]);
+    fireEvent.click(screen.getByRole("tab", { name: "Версия для агента" }));
+    expect(button()).toBeNull();
   });
 
   it("страница назвала высоту — рамка в полный рост; пузырь за нижним краем колонки — колонка подвинулась к нему", async () => {

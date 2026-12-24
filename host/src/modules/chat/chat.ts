@@ -389,7 +389,7 @@ export function make(): Module {
     frames: {
       /** У зрителя не осталось соединений с машиной: снять его со всех сессий. */
       "watcher.gone"(f: Frame) {
-        for (const [cs, set] of viewers) if (set.delete(String(f.addr ?? f.from))) hints(cs);
+        for (const [cs, set] of viewers) if (set.delete(f.from!)) hints(cs);
       },
     },
     decide: (s, input, opts) => ask.decide(s, input, opts),

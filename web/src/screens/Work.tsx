@@ -16,7 +16,7 @@ import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { type St, stateOf } from "../lib/state.tsx";
 import { useLocal } from "../lib/local.ts";
-import { bySeat, rootOf, seated, useRoots } from "../lib/roots.ts";
+import { bySeat, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ticketLines, ticketsSay } from "../lib/tickets.ts";
 import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
@@ -192,7 +192,7 @@ export function Work() {
   // найденных может и не быть, а найденная корневая — такая же строка
   const roots = useRoots(), seats = useMemo(() => seated(all, roots), [all, roots]);
   const blocks = useMemo(() => groups.map((g): Block => {
-    const shut = !asked && isShut(closed, g.project), root = rootOf(all, people.data?.projects.find((p) => p.id === g.project)), rows = asked ? g.rows : seated(g.rows, roots);
+    const shut = !asked && isShut(closed, g.project), root = bySerial(all, people.data?.projects.find((p) => p.id === g.project)?.root), rows = asked ? g.rows : seated(g.rows, roots);
     return { id: g.project, name: g.name, root, rows, shut, nodes: asked ? rows.map((s) => ({ s, kids: [], all: [] })) : shut ? [] : treeOf(rows, bySeat(roots)) };
   }), [asked, groups, closed, all, roots, people.data]);
   // короткие имена — по всем сессиям группы, а не по фильтру: с ним они не меняются. Группы — те же, что на экране
@@ -266,7 +266,7 @@ export function Work() {
   } });
   /** Корневая проекта — другая сессия: она встаёт в заголовок, прежняя — обычной строкой на своё место. Снять нельзя, поэтому отмена есть там, где прежняя была. */
   const crown = async (c: string) => {
-    const s = sessions[c], project = s?.spec.project, was = project ? rootOf(all, people.data?.projects.find((p) => p.id === project)) : undefined, id = "crown";
+    const s = sessions[c], project = s?.spec.project, was = project ? bySerial(all, people.data?.projects.find((p) => p.id === project)?.root) : undefined, id = "crown";
     if (!project || !(await act(projectSet, { project, root: c }))) return;
     notifications.hide(id);
     const label = `Корневая проекта ${names?.[project] ?? project} — «${nameOfRow(s)}»`;

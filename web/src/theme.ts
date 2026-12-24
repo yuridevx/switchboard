@@ -40,6 +40,8 @@ const theme = createTheme({
 const tokens = {
   "--mantine-color-body": "var(--bg)", "--mantine-color-dimmed": "var(--muted)", "--mantine-color-placeholder": "var(--muted)", "--mantine-color-error": "var(--st-failed)",
   "--mantine-color-default": "var(--surface)", "--mantine-color-default-hover": "var(--surface-2)", "--mantine-color-default-border": "var(--line)", "--mantine-color-disabled": "var(--surface-2)",
+  // слова цветом состояния: оттенки библиотеки бледнее, чем нужно тексту
+  "--mantine-color-orange-text": "var(--st-waiting-text)", "--mantine-color-orange-outline": "var(--st-waiting-text)", "--mantine-color-orange-light-color": "var(--st-waiting-text)", "--mantine-color-teal-light-color": "var(--st-idle-text)",
 };
 /** В тёмной теме меню, таблицы, переключатели и поля берут цвет ступенями её серой шкалы: рамка, под курсором, поверхность, фон. */
 const dark = { ...tokens, "--mantine-color-dark-4": "var(--line)", "--mantine-color-dark-5": "var(--surface-2)", "--mantine-color-dark-6": "var(--surface)", "--mantine-color-dark-7": "var(--bg)" };
