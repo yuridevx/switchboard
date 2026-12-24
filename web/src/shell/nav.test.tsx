@@ -48,27 +48,27 @@ beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны левого меню", () => {
-  it("эталон 54 · в панели ровно четыре раздела: Работа, Проект, Флот, Настройки", async () => {
-    // чьё: слово пользователя 1 дек. — порядок; «Документы» и мастерская с 24 дек. — один «Проект» на месте «Документов» (page/d-project-map)
+  it("эталон 54 · в панели ровно пять разделов: Работа, Проект, Документы, Флот, Настройки", async () => {
+    // чьё: слово пользователя 1 дек. — порядок; 24 дек. — «просто ссылку вынеси в основное меню»: «Документы» рядом с «Проектом»
     shell("/work");
-    await waitFor(() => expect(rail()).toHaveLength(4));
-    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Проект", "Флот", "Настройки"]);
-    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/workshop", "/fleet", "/settings"]);
+    await waitFor(() => expect(rail()).toHaveLength(5));
+    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Проект", "Документы", "Флот", "Настройки"]);
+    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/workshop", "/docs", "/fleet", "/settings"]);
     expect(lit()).toEqual(["Работа"]);
   });
 
-  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Проект, Флот, Ещё; в «Ещё» их строк нет", async () => {
-    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»); «Проект» — page/d-project-map, 24 дек.
+  it("эталон нижнего меню · на телефоне шесть кнопок: Работа, Новая, Проект, Документы, Флот, Ещё; в «Ещё» их строк нет", async () => {
+    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона») и 24 дек. — «Документы» ссылкой в основном меню
     shell("/more");
-    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
-    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Проект", "Флот", "Ещё"]);
-    expect([2, 3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/workshop", "/fleet", "/more"]);
+    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(6); return el; });
+    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Проект", "Документы", "Флот", "Ещё"]);
+    expect([2, 3, 4, 5].map((i) => bar[i].getAttribute("href"))).toEqual(["/workshop", "/docs", "/fleet", "/more"]);
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
     expect(more).toContain("Настройки");
-    expect(more.filter((x) => x === "Флот" || x === "Проект")).toEqual([]);
+    expect(more.filter((x) => ["Флот", "Проект", "Документы"].includes(x))).toEqual([]);
     fireEvent.click(bar[3]);
-    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
-    expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
+    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/docs"));
+    expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Документы");
   });
 
   it("эталон 55 · «Настройки» ведут в Архив, Расход и Наблюдение: ссылки в шапке страницы, ссылка открывает свой раздел", async () => {
@@ -84,9 +84,9 @@ describe("эталоны левого меню", () => {
 
   it("эталон 56 · открыт раздел из «Настроек» — подсвечены «Настройки»; открыта машина — «Флот»", async () => {
     // чьё: слово пользователя 1 дек.
-    for (const [to, word] of [["/archive", "Настройки"], ["/spend", "Настройки"], ["/observe/health", "Настройки"], ["/machine/laptop", "Флот"], ["/fleet", "Флот"], ["/docs", "Проект"], ["/workshop/arena/boards", "Проект"]] as const) {
+    for (const [to, word] of [["/archive", "Настройки"], ["/spend", "Настройки"], ["/observe/health", "Настройки"], ["/machine/laptop", "Флот"], ["/fleet", "Флот"], ["/docs", "Документы"], ["/workshop/arena/boards", "Проект"]] as const) {
       shell(to);
-      await waitFor(() => expect(rail()).toHaveLength(4));
+      await waitFor(() => expect(rail()).toHaveLength(5));
       expect([to, lit()]).toEqual([to, [word]]);
       cleanup();
     }
@@ -100,7 +100,7 @@ describe("клавиши оболочки", () => {
 
   it("Ctrl+K открывает поиск, слово находит сессию, ввод открывает её разговор", async () => {
     shell("/settings");
-    await waitFor(() => expect(rail()).toHaveLength(4));
+    await waitFor(() => expect(rail()).toHaveLength(5));
     ctrlK(document.body);
     const field = await screen.findByRole("textbox", { name: "Найти" });
     expect(at()).toBe("/find");
@@ -159,7 +159,7 @@ describe("клавиши оболочки", () => {
     shell("/keys");
     const said = [...document.querySelectorAll("tr")].find((r) => r.textContent.startsWith("G затем"))!.querySelectorAll("td");
     const keys = said[0].textContent.replace("G затем ", "").split(" "), words = said[1].textContent.replace("Разделы: ", "").split(", ");
-    const names = Object.fromEntries([...NAV, ...REST, ["/docs", "Документы проекта"]].map(([to, word]) => [word, to]));
+    const names = Object.fromEntries([...NAV, ...REST].map(([to, word]) => [word, to]));
     expect(words.toSorted()).toEqual(Object.keys(names).toSorted());
     keys.forEach((k, i) => {
       fireEvent.keyDown(document.body, { key: "п", code: "KeyG" });

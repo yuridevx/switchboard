@@ -5,17 +5,11 @@ package main
 //   [credential "https://github.com"] helper = "!…/keeper git --name <флот>", useHttpPath = true
 import (
 	"bufio"
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
-	"time"
 )
-
-// gitWait — ответ флота на вопрос о токене.
-const gitWait = 30 * time.Second
 
 // gitCredential — один вопрос git: action — get, store или erase; хранить и забывать нечего, токен живёт час и ни в какой файл не пишется.
 // Отказ — причина ошибкой и quit=1 в ответе: git не спрашивает имя и пароль у терминала, которого нет.
@@ -42,28 +36,18 @@ func gitToken(home string, ask map[string]string) (string, error) {
 	if ask["protocol"] != "https" || ask["host"] != "github.com" || repo == "" {
 		return "", errors.New("токен флота — только к https://github.com/владелец/имя")
 	}
-	c, err := readConf(home)
+	c, err := machineCaller(home)
 	if err != nil {
-		return "", fmt.Errorf("keeper.json не прочитан: %w", err)
-	}
-	key, _ := machineKey(home)
-	if key == "" {
-		return "", fmt.Errorf("в папке %s нет пропуска машины", home)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
-	defer cancel()
-	var r reply
-	if err := postCall(ctx, c.Base, key, map[string]any{"type": "github.token", "repo": repo}, &r); err != nil {
-		return "", fmt.Errorf("токен к %s: флот не ответил: %w", repo, err)
-	}
-	if !r.OK {
-		return "", fmt.Errorf("токен к %s: %s %s", repo, r.Error, r.Why)
+		return "", err
 	}
 	var got struct {
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(r.Result, &got); err != nil || got.Token == "" {
-		return "", fmt.Errorf("токен к %s: ответ флота не разобран", repo)
+	if err := c.ask(map[string]any{"type": "github.token", "repo": repo}, &got); err != nil {
+		return "", fmt.Errorf("токен к %s: %w", repo, err)
+	}
+	if got.Token == "" {
+		return "", fmt.Errorf("токен к %s: ответ флота без токена", repo)
 	}
 	return got.Token, nil
 }

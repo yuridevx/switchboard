@@ -60,8 +60,7 @@ export function Find() {
         };
       }),
       ...Object.values(machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
-      ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: path === "/workshop" ? ["мастерская", "карта", "доски"] : [], run: to(path) })),
-      { id: "n:/docs", label: "Документы проекта", about: "Раздел", words: ["записи", "память"], run: to("/docs") },
+      ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: path === "/workshop" ? ["мастерская", "карта", "доски"] : path === "/docs" ? ["записи", "память"] : [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
       { id: "a:accounts", label: "Ресурсы: пулы, полосы и режимы каналов", words: [], run: to("/fleet/accounts") },
       { id: "a:plan", label: "План ресурсов: неделя, сбросы и платежи", words: [], run: to("/fleet/plan") },
@@ -114,7 +113,7 @@ export function More() {
 
 const KEYS: Array<[string, string]> = [
   ["Ctrl K", "Найти: сессии, тикеты, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["I", "Инспектор"],
-  ["G затем W D F M T A S O", "Разделы: Работа, Документы проекта, Флот, Проект, Настройки, Архив, Расход, Наблюдение"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
+  ["G затем W D F M T A S O", "Разделы: Работа, Документы, Флот, Проект, Настройки, Архив, Расход, Наблюдение"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
 ];
 
 export function Keys() {

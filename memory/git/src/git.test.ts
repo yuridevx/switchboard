@@ -658,6 +658,22 @@ describe("устройство записи: копия своих коммит�
     expect(get(a, NOTE)).toBe(text);
   });
 
+  // чьё: приёмка code-triage, 24 дек. 2026 — рядом с заведением копии соседа падало 3 получения из 660: git сверяет HEAD всех копий клона
+  it.each([["получение", (c: Copy) => fetch(c)], ["запись", (c: Copy) => write(c, { message: () => "правка", judge: yes })]] as const)("%s в миг, когда копия соседа ещё не дописана: git отказал — берёт снова; не дописана и дальше — отказ словами git", async (_name, act) => {
+    const half = join(a.clone, ".git", "worktrees", "half"), make = () => (mkdirSync(half, { recursive: true }), writeFileSync(join(half, "HEAD"), "1".repeat(40) + "\n"), writeFileSync(join(half, "gitdir"), join(root, "half", ".git")), writeFileSync(join(half, "commondir"), "../.."));
+    const tip = sh(b.clone, "rev-parse", "origin/main");
+    put(b, "memory/code/other.md", record("other", "Другая машина.")), await write(b, { message: () => "чужая", judge: yes });
+    put(a, "memory/code/mine.md", record("mine", "Своя."));
+    make();
+    // сосед дописал свою копию, как только первое получение отказано
+    let asked = 0;
+    await act({ ...a, ran: (op) => void (op.includes("fetch") && ++asked === 2 && rmSync(half, { recursive: true })) });
+    expect(asked).toBe(2);
+    expect(sh(a.clone, "rev-parse", "origin/main")).not.toBe(tip);
+    make();
+    await expect(fetch(a)).rejects.toThrow(/bad object worktrees\/half\/HEAD/);
+  });
+
   it("запись без правок сети не трогает: одна команда git", async () => {
     const ops: string[] = [];
     expect(await write({ ...a, ran: (op) => void ops.push(op) }, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });

@@ -86,6 +86,14 @@ await check(async (t) => {
     return `${seal} · запуск записан: ${used[0].run}`;
   });
 
+  // ввод команды у Antigravity — открытая труба без конца: правка его не читает, иначе ход встал бы здесь
+  await t.step("срок сессия правит командой sb secret edit: значение прежнее", async () => {
+    const ran = answerOf((await s.turn(script(TOOLS.command(`sb secret edit ${name} --until 2099-03-12`), say("готово")))).records, TOOLS.command("").tool);
+    const row = (await t.must("secret.list", { project: LIVE_PROJECT })).secrets.find((x) => x.name === name);
+    if (ran.refused || !ran.text.includes(`поправлено: ${name}`) || row.until !== Date.UTC(2099, 2, 12) || !row.put) throw new Failed(`правка срока: ${ran.text.slice(0, 200)} · ${JSON.stringify(row)}`);
+    return `до ${new Date(row.until).toISOString().slice(0, 10)}`;
+  });
+
   // чьё: слово владельца 24 дек. 2026 — «сейфовое хранилище и передача секретов»; page/d-secrets, «Ключ, пришедший сообщением»
   await t.step("ключ сообщением: модель видит имя, ключ — в сейфе проекта от имени сессии", async () => {
     const at = mark(`word-${t.tag}`), reply = await s.turn(`Метка ${at}, токен ${key} для сайта.\n\n${script(say(`{в контексте ${at}}`))}`);
