@@ -55,7 +55,7 @@ const inPicture = (c: string) => new Promise<void>((done) => {
 
 export function connect(): void {
   if (isMock) {
-    mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, hired: q.get("hired") !== null, noMemory: q.get("nomemory") !== null });
+    mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, hired: q.get("hired") !== null, noMemory: q.get("nomemory") !== null, safe: q.get("safe") !== null });
     (window as any).__mock = mock;
   }
   const wire = mock?.transport ?? httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() });

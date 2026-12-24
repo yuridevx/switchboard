@@ -4,8 +4,8 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, sealed, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { askWords, questions } from "./ask.ts";
@@ -113,6 +113,17 @@ export function make(): Module {
     if (!was && !takesMessages(s.state)) throw new Refusal("stopped", `${s.callsign}: сессия ${s.state} — запускает session.start`);
     return was;
   }
+
+  /** Слова человека без ключей: ключ — в сейфе проекта сессии, на его месте имя. Сейф не ответил — отказ: слова с ключом в разговор не ложатся. */
+  const safe = <T>(s: SessionApi, words: T, trace?: string): Promise<T> =>
+    sealed(words, async ({ value, about, name }) => {
+      try {
+        return (await host.call(secretPut, { values: { [name]: value }, vars: { [name]: "Ключ" }, about: `${about}: из сообщения человека` }, { from: s.callsign, trace })).name;
+      } catch (e) {
+        const { word = "secrets_failed" } = e as Refusal;
+        throw new Refusal(word, `в сообщении ключ, а сейф его не принял — ${say(e)}. Сообщение не отправлено${word === "no_project" ? ": поставьте сессию в проект или уберите ключ" : ""}`);
+      }
+    });
 
   /** Кто дал задачу: последний писавший, иначе открывший. */
   const asker = (s: SessionApi) => part(s).asker ?? s.info.by;
@@ -258,18 +269,19 @@ export function make(): Module {
       return { ask: ask.first(s.callsign) ?? gone(s), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
-      async message({ to, text, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
-        const command = MODEL_COMMAND.exec(text.trim());
+      async message({ to, text: said, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
+        const command = MODEL_COMMAND.exec(said.trim());
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
         const from = ctx.from;
         const was = admit(s, from, uuid);
         if (was) return was;
+        const text = isHuman(from) ? await safe(s, said, ctx.trace) : said;
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
-        // пока вставали файлы, повтор мог лечь первым, а сессию — остановить
-        const now = attached?.length ? admit(s, from, uuid) : undefined;
+        // пока вставали файлы или ключ ложился в сейф, повтор мог лечь первым, а сессию — остановить
+        const now = attached?.length || text !== said ? admit(s, from, uuid) : undefined;
         if (now) return now;
         // от сессии или службы — тегом: вид ставит эта машина, у инструмента поля вида нет
         if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files, uuid });
@@ -355,9 +367,11 @@ export function make(): Module {
         return {};
       },
 
-      answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
+      async answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
         if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился — ответьте сообщением");
-        ask.answer(to, id, answer, ctx.from, via);
+        // ответ ложится отметкой в разговор — слова человека в нём идут тем же путём, что сообщение. Поля формы — не слова сессии: их ждёт сервер
+        const own = isHuman(ctx.from) && !ask.fields(to, id);
+        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from, via);
         return {};
       },
     },

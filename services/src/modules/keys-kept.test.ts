@@ -32,10 +32,10 @@ describe("правка ключа меняет только названное",
     expect(String(s.seen.net[0]!.init!.body)).toContain('"refresh_token":"rt-2"');
   });
 
-  it("другой вид без значения не записывается: вход аккаунта не становится токеном Claude, ключом провайдера и паролем базы", async () => {
+  it("другой вид без значения не записывается: вход аккаунта не становится токеном Claude, ключом провайдера и ключом провайдера компьютеров", async () => {
     const { s, row } = await fleet();
     const kept = async () => { const { protocol, tail } = await row(); return { protocol, tail }; }, was = await kept();
-    for (const more of [{ protocol: "claude", keep: true }, { protocol: "openai" }, { protocol: "clickhouse", project: "site" }]) expect([more.protocol, await s.ask("keys.set", { name: GPT, ...more })]).toMatchObject([more.protocol, { ok: false, error: "bad_input" }]);
+    for (const more of [{ protocol: "claude", keep: true }, { protocol: "openai" }, { protocol: "cloud" }]) expect([more.protocol, await s.ask("keys.set", { name: GPT, ...more })]).toMatchObject([more.protocol, { ok: false, error: "bad_input" }]);
     expect(await kept()).toEqual(was);
     // у ключа провайдера вид API — свойство адреса: он меняется и без значения
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://orca.example.com" });

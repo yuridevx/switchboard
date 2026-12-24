@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { FILE, movedAt, type Repo, repoFleet, serviceLine, shopDb } from "../../test/workshop.ts";
+import { basePassword, FILE, movedAt, type Repo, repoFleet, serviceLine, shopDb } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -15,7 +15,7 @@ const DEF = {
     human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: "human" },
   },
   numbers: { "idle-share": { title: "Время впустую", owner: "move-owner", from: "journal", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m", board: "problems" } },
-  connections: { journal: { kind: "clickhouse", url: "https://ch.example", user: "falcon_r", key: "falcon_r" } },
+  connections: { journal: { kind: "clickhouse", url: "https://ch.example", user: "falcon_r", key: "falcon-db" } },
   tags: [{ name: "bot" }],
 };
 /** Флот с проектом-мастерской «site» и тремя сессиями; файл запроса числа лежит рядом с определением: его при применении читает книга метрик. */
@@ -23,8 +23,8 @@ const CH = { CH_URL: "https://ch.test:8443/" };
 async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
   const repo: Repo = { files: { [FILE]: JSON.stringify(def), "numbers/idle-share.sql": "SELECT 4" }, sha: "c1" };
   const s = await repoFleet(repo, CH);
-  // пароль базы подключения — ключ этого проекта: его при применении сверяет книга метрик
-  await s.ask("keys.set", { name: "falcon_r", protocol: "clickhouse", value: "pa55", project: "site" });
+  // пароль базы подключения — секрет этого проекта: его при применении сверяет книга метрик
+  await basePassword(s, "falcon-db");
   s.state.sessions = WORKERS;
   return { s, repo };
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"switchboard/keeper/files"
@@ -29,6 +30,9 @@ func osName() string { return runtime.GOOS + " " + runtime.GOARCH }
 // takeName — снять --name <флот> с аргументов: флот этой команды и остальные аргументы; без --name флот пуст.
 func takeName(args []string) (fleet string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--" { // дальше — чужая команда: её --name не наш
+			return fleet, append(rest, args[i:]...), nil
+		}
 		if args[i] != "--name" {
 			rest = append(rest, args[i])
 			continue
@@ -67,6 +71,10 @@ func main() {
 		fail(2, usage)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	// второе имя файла — команда сейфа и только она: служба машины зовётся своим именем
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "sb" && cmd != "secret" {
+		fail(2, secretUsage)
+	}
 	var err error
 	var fleet string
 	if cmd != "version" {
@@ -99,6 +107,14 @@ func main() {
 			err = errors.New("какой флот: --name <флот>")
 		} else {
 			err = uninstall(fleet, osService(fleet), os.Stdout)
+		}
+	case "secret":
+		var code int
+		if code, err = secretCommand(fleet, args, os.Stdin, os.Stdout, os.Stderr); err == nil || code > 1 {
+			if err != nil {
+				fail(code, err.Error())
+			}
+			os.Exit(code)
 		}
 	case "git":
 		var home string

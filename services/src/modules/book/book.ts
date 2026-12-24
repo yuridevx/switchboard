@@ -17,7 +17,7 @@ import { projectFor, rootOf } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
-import { password } from "../keys/contract.ts";
+import { password } from "../secrets/contract.ts";
 import { applied, byLink, lined, MEASURES, named, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
@@ -59,7 +59,7 @@ function valueOf(first: unknown, raw: string): Measured {
 }
 
 /** Мера-запрос: база подключения — либо, у готовой меры без подключения, история флота доступом служб; только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
- *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. Текст — файл определения (stored) либо готовая мера
+ *  строк нет или там NULL — «рано». Пароль — секрет проекта, читается сейчас. Текст — файл определения (stored) либо готовая мера
  *  мастерской по имени, взятая сейчас; параметры запроса — флот, проект и params числа. */
 async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, stored: string | null): Promise<Measured> {
   const sql = x.measure ? MEASURES[x.measure] : stored;
@@ -73,7 +73,7 @@ async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: N
   try {
     // корневую называет платформа, и нужна она одной мере
     const root: Record<string, string> = x.measure && sql.includes("{root:") ? { root: (await rootOf(w, fleet, def.project)) ?? "" } : {};
-    text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) } : own!, sql, {
+    text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, def.project, conn.key), ...accessOf(env, conn.url) } : own!, sql, {
       settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project, ...(x.measure ? { workers: WORKERS(def) } : {}), ...root }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
@@ -174,9 +174,9 @@ on(PASS, async (env, fleet, input, w) => {
 // определение мастерской применяется: тексты запросов читаются из его папки — файла нет, определение не принято; числа, которых
 // в определении больше нет, уходят со снимками и сроками; число получает срок по своему расписанию
 onApply(async (ctx, project, def, from) => {
-  // пароль подключения — ключ своего проекта: нет его, не того вида или чужой — определение не принято
+  // пароль подключения — секрет своего проекта: в сейфе его нет — определение не принято
   for (const [name, c] of Object.entries(def.connections))
-    await password(ctx.env, ctx.fleet, c.key, project).catch((e: unknown) => {
+    await password(ctx.env, ctx.fleet, project, c.key).catch((e: unknown) => {
       throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
     });
   const names = Object.keys(def.numbers);

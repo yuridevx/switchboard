@@ -238,11 +238,11 @@ func (k *Keeper) names() []string {
 // Run — старт: прежние файлы keeper убраны, держатели частей подключены, сохранённый план исполняется, связь с флотом.
 func (k *Keeper) Run() {
 	if me, err := k.o.Self(); err == nil {
-		olds, _ := filepath.Glob(me + ".*.old")
-		for _, f := range olds {
-			os.Remove(f)
-		}
+		clearOld(me)
 		k.selfSha, _ = fileSha(me)
+		if err := k.secondName(me); err != nil {
+			k.warn("second_name", "why", "команда sb не поставлена: "+err.Error())
+		}
 	}
 	k.openPlaces()
 	saved, ok := k.savedPlan()

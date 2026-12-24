@@ -91,7 +91,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     let parsed = def.input.safeParse(fields);
     // адресат — человек: запрос исполняет хозяин людей
     if (parsed.success && def.toPerson && kindOf(fields.to) === "person") parsed = (def = contract.request(def.toPerson)!).input.safeParse(parsed.data);
-    if (!parsed.success) throw new Refusal("bad_input", parsed.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+    // поле-секрет названо без пути внутрь: ключ в нём набрал человек, и им бывает само значение
+    if (!parsed.success)
+      throw new Refusal("bad_input", parsed.error.issues.map((i) => `${(def.secret?.includes(String(i.path[0])) ? i.path.slice(0, 1) : i.path).join(".") || "ввод"}: ${i.message}`).join("; "));
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
