@@ -24,8 +24,8 @@ export type LogWhat = z.infer<typeof LogWhat>;
 export const LogEntry = z.object({ id: z.string(), at: z.number(), doc: z.string(), who: z.string(), what: LogWhat, text: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
-/** Ссылка записи from: to — «page/имя» или «at/путь». */
-export const Ref = z.object({ from: z.string(), to: z.string() });
+/** Ссылка записи from: to — «page/имя» или «at/путь»; text — слова пункта, который начат ссылкой на место: кому и что даёт область записи. */
+export const Ref = z.object({ from: z.string(), to: z.string(), text: z.string().optional() });
 export type Ref = z.infer<typeof Ref>;
 
 /** Скилы сессии — тем же списком, что идёт ей в сообщении памяти: их показывает меню «/» у любого харнеса. Сессия не на памяти — пусто. */

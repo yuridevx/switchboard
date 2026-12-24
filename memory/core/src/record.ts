@@ -70,6 +70,13 @@ export function parse(text: string): MemoryRecord {
   };
 }
 
+/** Ссылки текста на записи (page/имя) и места (at/путь), каждая один раз. text — слова пункта, начатого ссылкой на место, после тире: так запись
+ *  области говорит, кому и что она даёт — «- [Работа проекта](at/system/work) — доски и роли». */
+export function linksOf(text: string): { to: string; text?: string }[] {
+  const said = new Map([...text.matchAll(/^[ \t]*[-*] \[[^\]\n]*\]\((at\/[^)\s]*)\)[ \t]*[—–:-][ \t]*(\S.*?)[ \t\r]*$/gm)].reverse().map((m) => [m[1]!, m[2]!]));
+  return [...new Set([...text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ to, ...(said.has(to) ? { text: said.get(to)! } : {}) }));
+}
+
 /** Слова записи без шапки: пояснение узла рисунка — строкой «· …», подписи — строками. Нигде не хранится — складывается из файла. */
 export function wordsOf(text: string): string {
   const { lines, head } = outline(text);

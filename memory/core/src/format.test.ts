@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { index, memoryChanged, memoryMessage, parse, type Entry } from "./index.ts";
-import { wordsOf } from "./record.ts";
+import { linksOf, wordsOf } from "./record.ts";
 
 const FIGURE = `<svg viewBox="0 0 360 200" role="img">
   <g data-tip="Очередь одна; сборка > 3 в сутки ждёт &quot;завтра&quot;.">
@@ -252,4 +252,23 @@ test("строки читателя заменили другие: строка 
     `- Твои строки убраны (файл site/memory/b.md, b@m): было «${"о".repeat(200)}…». Прежний текст целиком: git show 01234567:site/memory/b.md`,
   ]);
   expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, replaced: { at: "0123456789abcdef", files: [] } })).toBe("");
+});
+
+// чьё: дизайн d-atlas, кусок 2 (code-design-atlas), 24 дек. 2026 — связи областей карта пишет словами их же записей
+test("ссылки записи — каждая один раз, по порядку; слова — у пункта, начатого ссылкой на место, и только у него", () => {
+  const text = [
+    "О [правилах](page/rules) и о [ферме](at/farm) внутри фразы — без слов.",
+    "- [Работа проекта](at/system/work) — доски и роли",
+    "  * [Память](at/system/memory): записи, [скилы](page/skills) и поиск ",
+    "- [Правила](page/rules) — у ссылки на запись слов нет",
+    "- [Файлы](at/system/files)",
+    "- [Выкладка](at/system/release), сборки",
+    "- [Пусто](at/system/none) — ",
+    "- Стоит за [страницей](at/system/page) — ссылка не в начале",
+    "- [Ферма](at/farm) — окна и час",
+  ].join("\r\n");
+  expect(linksOf(text)).toEqual([
+    { to: "page/rules" }, { to: "at/farm", text: "окна и час" }, { to: "at/system/work", text: "доски и роли" }, { to: "at/system/memory", text: "записи, [скилы](page/skills) и поиск" }, { to: "page/skills" },
+    { to: "at/system/files" }, { to: "at/system/release" }, { to: "at/system/none" }, { to: "at/system/page" },
+  ]);
 });
