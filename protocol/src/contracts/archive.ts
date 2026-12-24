@@ -1,5 +1,5 @@
 // Архив сессий (archive): последняя точка каждой сессии и счёт.
-import { Callsign, Done, request, z } from "../define.ts";
+import { Callsign, Done, Empty, request, z } from "../define.ts";
 import { Serial } from "../wire.ts";
 import { Spec } from "./session.ts";
 
@@ -19,8 +19,6 @@ export const ArchSession = z.object({
   /** постоянный номер сессии Host, которая клала точку: по нему страница находит строку этой сессии в картине, чтобы адресовать действия;
    *  «идёт» он не решает — это live */
   serial: Serial,
-  /** владелец машины: удалить сессию архива может он и админ */
-  owner: z.string().optional(),
 });
 export type ArchSession = z.infer<typeof ArchSession>;
 
@@ -48,15 +46,15 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Архив сессий: у каждой — последняя сохранённая точка, новые первыми. machine — только эта машина; sid, talk или serial — записи с этим номером памяти, разговором флота или постоянным номером сессии (у сессии их бывает несколько); since — не старше этого времени. cut: true — вошло не всё: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true, long: { list: "sessions" },
-  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), serial: Serial.optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
+  tool: "Архив сессий: у каждой — последняя сохранённая точка, новые первыми. machine — только эта машина; sid, talk или serial — записи с этим номером памяти, разговором флота или постоянным номером сессии (у сессии их бывает несколько). cut: true — вошло не всё: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true, long: { list: "sessions" },
+  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), serial: Serial.optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ sessions: z.array(ArchSession), cut: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит. */
 export const ArchStats = z.object({ sessions: z.number(), bytes: z.number() });
 export const pointsStats = request("points.stats", {
   owner: "archive", target: "service", tool: "Обзор архива сессий: сколько их и сколько весят — всего и по машинам.", example: {}, reads: true,
-  input: z.object({ machine: z.string().optional() }),
+  input: Empty,
   output: ArchStats.extend({ machines: z.array(ArchStats.extend({ machine: z.string() })) }),
 });
 export const pointsGet = request("points.get", {

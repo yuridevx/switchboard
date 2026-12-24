@@ -45,7 +45,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   for (const k of keys) if (k.protocol === CLAUDE && ["yuri", "anya", "work", "core"].includes(resourceLabel(k.name))) k.keep = true;
   for (const k of keys) if (k.protocol === CLAUDE && resourceLabel(k.name) !== "bot") k.tier = ["night", "sales", "dev", "docs"].includes(resourceLabel(k.name)) ? "5x" : "10x";
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
-  for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   /** правила замены — запись службы rewrite, список целиком */
   let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },
@@ -204,19 +203,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     /** Сессии архива, новые первыми; sid, talk и serial отбирают записи с этим номером, у разговора без памяти в архиве ответ пуст. */
     "points.list": (f) => {
       const limit = Math.min(f.limit ?? 50, 200);
-      const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
+      const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.before || a.last < f.before));
       return { sessions: found.slice(0, limit).map((a) => ({ ...a, live: c.liveOf(a) })), cut: found.length > limit };
-    },
-    "points.delete": (f) => {
-      if (f.serial) {
-        for (let i = archive.length; i--; ) if (archive[i]!.serial === f.serial) archive.splice(i, 1);
-        return {};
-      }
-      const i = archive.findIndex((a) => a.sid === f.sid);
-      if (i < 0) throw new Refusal("not_found", "такой сессии в архиве нет");
-      if (f.expect && f.expect !== archive[i]!.point) throw new Refusal("changed", "в архиве уже есть более новая точка");
-      archive.splice(i, 1);
-      return {};
     },
 
     /* журналы */

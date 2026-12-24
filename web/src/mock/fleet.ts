@@ -54,7 +54,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   rewrite: ["rewrite.set"],
   obs: ["alerts.set"],
   analytics: ["prices.set"],
-  archive: ["points.put", "points.delete", "points.save"],
+  archive: ["points.put", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
   workshop: ["workshop.pause", "board.do"],

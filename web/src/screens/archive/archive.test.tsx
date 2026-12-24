@@ -1,12 +1,10 @@
-// Архив: подъём, перенос и копия, поиск, сводка, удаление.
-import { createApi, pointsDelete, pointsList, pointsStats, sessionHistory, sessionOpen, talkFind, type ArchSession, type SessionRow } from "@sb/protocol";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Архив: подъём, перенос и копия, поиск, сводка.
+import { createApi, pointsList, pointsStats, sessionHistory, sessionOpen, talkFind, type ArchSession, type SessionRow } from "@sb/protocol";
+import { cleanup } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fold } from "../../chat/fold.ts";
-import { DeleteTyped } from "../../lib/DeleteTyped.tsx";
 import { createMock, type Mock } from "../../mock/fleet.ts";
 import { placed } from "../../session/talk.ts";
-import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
 import { nearFirst, raiseInput, stepsOf } from "./Raise.tsx";
 
@@ -58,7 +56,7 @@ describe("папка, подъём", () => {
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { session: "ghost@laptop" } })).rejects.toMatchObject({ word: "no_memory" });
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: точка разговора не хранит, разговор сессии архива читается из истории флота
-  it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет точку", async () => {
+  it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов", async () => {
     const api = ask(quiet());
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const last = await api.call(sessionHistory, { talk, limit: 3 });
@@ -68,14 +66,11 @@ describe("папка, подъём", () => {
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
     // вызовы модели — записи ответа; у каждой — модель и токены входа, выхода, из кэша и в кэш
-    const { sessions: [arch] } = await api.call(pointsList, { talk });
     const all = (await api.call(sessionHistory, { talk, limit: 200 })).records;
     const calls = modelCalls(all);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.length).toBeLessThan(all.length);
     expect(calls[0]).toMatchObject({ kind: "out", model: "claude-fable-5-2", usage: { in: expect.any(Number), out: expect.any(Number), cached: expect.any(Number), written: expect.any(Number) } });
-    await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
-    await expect(api.call(pointsDelete, { sid: arch.sid, expect: arch.point })).resolves.toEqual({});
   });
 });
 
@@ -124,20 +119,5 @@ describe("подъём из архива", () => {
     const sessions = [row("a@server", { project: "site" }), row("b@laptop", { project: "infra" }), row("c@wsl", { project: "site" })];
     expect(nearFirst(["laptop", "server", "wsl", "base2"], "site", sessions)).toEqual({ order: ["server", "wsl", "base2", "laptop"], near: ["server", "wsl"] });
     expect(nearFirst(["laptop", "server"], undefined, sessions)).toEqual({ order: ["laptop", "server"], near: [] });
-  });
-});
-
-describe("удаление сессии архива", () => {
-  beforeEach(() => fleetUp());
-  afterEach(fleetDown);
-  it("удаление сессии архива: кнопка ждёт ввода имени", () => {
-    const onDelete = vi.fn();
-    page(<DeleteTyped name="site" body="Память сессии будет удалена." onDelete={onDelete} />);
-    const btn = screen.getByRole<HTMLButtonElement>("button", { name: "Удалить из архива" });
-    expect(btn.disabled).toBe(true);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "site" } });
-    expect(btn.disabled).toBe(false);
-    fireEvent.click(btn);
-    expect(onDelete).toHaveBeenCalledTimes(1);
   });
 });
