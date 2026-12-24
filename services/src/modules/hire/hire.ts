@@ -239,8 +239,6 @@ async function vacant(c: World, { name }: Order): Promise<boolean> {
  *  на отданный ответа нет, следующий ждёт. Связи снова нет — кадр ждёт дальше на своём месте; исход неизвестен — не повторяется, отправитель узнаёт. */
 async function deliver(c: World, o: Order, now: number): Promise<void> {
   const d = db(c.env, c.fleet);
-  // отдававший такт прервался, не дождавшись ответа
-  for (const x of await d.all<{ frame: string }>("DELETE FROM waiting WHERE name = ? AND sent < ? RETURNING frame", o.name, now - SENT_MS)) await undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было");
   for (;; await changed(c, NAME)) {
     const [x] = await d.all<{ id: number; frame: string }>("UPDATE waiting SET sent = ?1 WHERE id = (SELECT min(id) FROM waiting WHERE name = ?2) AND sent IS NULL RETURNING id, frame", now, o.name);
     if (!x) return;
@@ -311,10 +309,13 @@ on(NAME, async (env, fleet, _input, w) => {
   const c: World = { ...w, env, fleet }, { now } = w, d = db(env, fleet), defs = await driversOf(c);
   // сначала списки провайдеров, потом записи: компьютер, заказанный между ними, в списке ещё не стоит и лишним не покажется
   const lists = new Map(await Promise.all([...defs].map(async ([name, def]) => [name, await driver.list(c, def).catch((e: unknown) => (c.log.warn("hire.list", { module: NAME, fleet, driver: name, ...errFields(e) }), null))] as const)));
-  const [[orders, waits], machines, sessions] = await Promise.all([
-    d.batch([["SELECT * FROM orders"], [`SELECT name, count(*) AS n, count(*) FILTER (WHERE ${LOUD}) AS loud, count(*) FILTER (WHERE sent IS NULL AND ${LOUD}) AS due FROM waiting GROUP BY name`]]) as unknown as Promise<[Order[], { name: string; n: number; loud: number; due: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
+  const [[lost, orders, waits], machines, sessions] = await Promise.all([
+    d.batch([
+      ["DELETE FROM waiting WHERE sent < ? RETURNING frame", now - SENT_MS], ["SELECT * FROM orders"], [`SELECT name, count(*) AS n, count(*) FILTER (WHERE sent IS NULL AND ${LOUD}) AS due FROM waiting GROUP BY name`],
+    ]) as unknown as Promise<[{ frame: string }[], Order[], { name: string; n: number; due: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
   ]);
-  const work: Promise<void>[] = [];
+  // отдававший такт прервался, не дождавшись ответа, — стоит компьютер или уже нет
+  const work: Promise<void>[] = lost.map((x) => undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было"));
   for (const [name, got] of lists)
     for (const x of got ?? [])
       if (!orders.some((o) => o.name === x.name && o.driver === name && o.state === "up")) {
@@ -332,8 +333,8 @@ on(NAME, async (env, fleet, _input, w) => {
       if (list) await quiet(c, o, m, !!own?.alive, now);
     })());
   }
-  // кого-то ждут, а компьютер ещё встаёт или поднят этим тактом — следующий раньше минуты
-  if (orders.some((o) => waits.some((x) => x.name === o.name && x.loud) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
+  // кто-то ждёт — следующий такт раньше минуты: компьютер ещё встаёт, поднят этим тактом или засыпает
+  if (waits.some((x) => x.due)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
   // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
   for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
   if (!defs.size) await drop(env, fleet, { id: NAME });
@@ -380,7 +381,8 @@ onAsleep(async (w, fleet, f) => {
   if (open && known) return no("name_taken", `имя ${callsign} занято`);
   if (def.target === "session" && !known) return no("not_found", `${f.type}: сессии ${f.to} нет на ${name}`);
   // папок на новом диске нет ни одной, а открывшему узнать это неоткуда: bad_dir пришёл бы, когда компьютер уже поднят и час оплачен
-  await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(open ? { ...f, mkdir: true } : f));
+  const [put] = await d.all("INSERT INTO waiting (name, frame) SELECT name, ? FROM orders WHERE name = ? AND dead = 0 RETURNING id", JSON.stringify(open ? { ...f, mkdir: true } : f), name);
+  if (!put) return no("asleep", `компьютер ${name} только что отпущен или не встал`);
   if (f.priority !== "quiet") await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
   await changed(c, NAME);
   return ok(id, def.target === "machine" ? { callsign, queued: true } : { queued: true });

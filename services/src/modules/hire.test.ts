@@ -720,6 +720,59 @@ describe("ничего не теряется и не стоит молча", () 
     expect(told(w)).toMatchObject([expect.stringContaining("региона нет")]);
     expect((await w.get()).orders[0]).not.toHaveProperty("waits");
   });
+
+  // чьё: проба think/look-k 24 дек.
+  it("письмо отдано, ответа нет, и компьютер умер — отправитель узнаёт, что исход неизвестен", async () => {
+    const w = await world(), { platform } = w.s, deliver = platform.deliver.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    await w.tick(56 * MIN);
+    await boss(w, "ау");
+    await w.tick();
+    w.join("box");
+    let came!: () => void;
+    const given = new Promise<void>((r) => (came = r));
+    platform.deliver = async (fleet, f) => (f.type === "message" ? (came(), new Promise<never>(() => {})) : deliver(fleet, f));
+    void w.tick();
+    await given;
+    platform.deliver = deliver;
+    w.leave("box");
+    w.computers.clear();
+    for (const min of [3, 1, 6, 1, 60]) await w.tick(min * MIN);
+    expect(told(w)).toMatchObject([expect.stringContaining("исход неизвестен")]);
+    expect((await w.get()).orders[0]).not.toHaveProperty("waits");
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("написали, пока он засыпал, — новый ставится через 10 секунд, а не через минуту", async () => {
+    const w = await world(), { platform } = w.s, deliver = platform.deliver.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    let dozing = false;
+    platform.deliver = async (fleet, f) => {
+      if (f.type === "message" && dozing) return fail(f.id!, "offline", "компьютер засыпает");
+      if (f.type !== "machine.sleep") return deliver(fleet, f);
+      dozing = true;
+      expect(await boss(w, "ау")).toMatchObject({ ok: true, result: { queued: true } });
+      await w.tick(0);
+      return deliver(fleet, f);
+    };
+    await w.tick(56 * MIN);
+    await w.tick(11_000);
+    expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпустили, пока письмо ложилось в ожидание, — отправителю не говорят «ждёт»", async () => {
+    const w = await world(), { platform } = w.s, sessions = platform.sessions.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    await w.tick(56 * MIN);
+    platform.sessions = async (fleet) => { const got = await sessions(fleet); platform.sessions = sessions; expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true }); return got; };
+    const r = await boss(w, "ау");
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(r.ok && !told(w).length).toBe(false);
+  });
 });
 
 describe("драйвер container: место на своей машине", () => {
