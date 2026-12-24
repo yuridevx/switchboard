@@ -931,7 +931,7 @@ export class Kernel {
     if (o.opened) {
       const upto = o.opened.at?.() ?? o.opened.upto;
       if (s.past && upto !== undefined) s.past = { ...s.past, upto };
-      s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}) });
+      s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}), ...(o.opened.text ? { text: o.opened.text } : {}) });
     }
     if (o.stopped) return (await s.stop({ why: "folder", by: o.by }), s);
     try {
