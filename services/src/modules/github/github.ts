@@ -103,8 +103,9 @@ const manifestForm = (redirect: string, hook: string, org?: string) => ({
   },
 });
 
-/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — слит, закрыт без слияния, открыт снова или ревью просит правок (text — его слова). */
-export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; text: string; by: string };
+/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — слит (body — его описание), закрыт без слияния, открыт снова или ревью просит
+ *  правок (text — его слова). */
+export type PrEvent = { pr: string; body?: string; outcome: "merged" | "closed" | "reopened" | "changes"; text: string; by: string };
 
 /** Принятое событие приложения: подпись сверена секретом приложения флота. Ответ — событие о PR или null, если флоту оно ни о чём не говорит.
  *  Секрета нет (приложение создано без событий) или подпись не та — отказ bad_signature. */
@@ -114,7 +115,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   const want = Buffer.from("sha256=" + createHmac("sha256", secret).update(raw).digest("hex"));
   const got = Buffer.from(headers.get("x-hub-signature-256") ?? "");
   if (got.length !== want.length || !timingSafeEqual(got, want)) throw new Refusal("bad_signature", "подпись события не сошлась");
-  let x: { action?: string; repository?: { full_name?: string }; sender?: { login?: string }; pull_request?: { number?: number; merged?: boolean }; review?: { state?: string; body?: string | null; user?: { login?: string } } };
+  let x: { action?: string; repository?: { full_name?: string }; sender?: { login?: string }; pull_request?: { number?: number; merged?: boolean; body?: string | null }; review?: { state?: string; body?: string | null; user?: { login?: string } } };
   try {
     x = JSON.parse(raw) as typeof x;
   } catch {
@@ -124,7 +125,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   if (!repo || !n) return null;
   const pr = `${repo}#${n}`;
   const kind = headers.get("x-github-event");
-  if (kind === "pull_request" && x.action === "closed") return { pr, outcome: x.pull_request!.merged ? "merged" : "closed", text: "", by: x.sender?.login ?? "" };
+  if (kind === "pull_request" && x.action === "closed") return { pr, ...(x.pull_request!.merged ? { outcome: "merged", body: x.pull_request!.body ?? "" } : { outcome: "closed" }), text: "", by: x.sender?.login ?? "" };
   if (kind === "pull_request" && x.action === "reopened") return { pr, outcome: "reopened", text: "", by: x.sender?.login ?? "" };
   if (kind === "pull_request_review" && x.action === "submitted" && x.review?.state === "changes_requested") return { pr, outcome: "changes", text: x.review.body ?? "", by: x.review.user?.login ?? "" };
   return null;
