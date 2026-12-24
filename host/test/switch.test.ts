@@ -10,6 +10,7 @@ import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { procModel } from "../src/core/engine/claude.ts";
 import { capOf } from "../src/modules/model/pair.ts";
+import { READ_MS } from "@sb/protocol";
 import { FakeProxy, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -472,6 +473,50 @@ describe("работник роли на модели роли", () => {
     await until(() => s.rec.spec.model === HAIKU, "модель роли без уровней поставлена");
     expect(s.rec.spec.effort).toBeUndefined();
     expect(journal("work").filter((l) => l.kind === "model_kept")).toEqual([]);
+  });
+
+  // чьё: дизайн «Единый API», «Вторая пачка», кусок 3 (вердикт архитектора 24 дек.) — модель и уровень роли ставит одна машина, одной правкой
+  describe("уровень роли", () => {
+    const patches = () => st!.journal().filter((l) => l.msg === "update").map((l) => (l as any).keys);
+    const kinds = () => journal("work").map((l) => l.kind).filter((k) => k !== "woken");
+
+    it("роль сменила модель и уровень — после одной побудки стоят оба, правка одна", async () => {
+      await fleet({ work: true });
+      const { s } = await st!.open("site", { key: "claude", model: FABLE, effort: "low" });
+      expect(await wake({ key: "claude", model: OPUS, effort: "high" })).toMatchObject({ ok: true });
+      await until(() => kinds().length === 1, "модель роли поставлена");
+      expect(s.rec.spec).toMatchObject({ model: OPUS, effort: "high" });
+      expect([patches(), kinds()]).toEqual([[["model", "key", "effort"]], ["model_set"]]);
+    });
+
+    it("модель та же: уровень встаёт до побудки, пары в правке нет; вторая побудка правки не несёт; роль без уровня поставленный рукой не трогает", async () => {
+      await fleet({ work: true });
+      const { s, q } = await st!.open("site", { key: "claude", model: FABLE, effort: "low" });
+      const inputs = st!.proc(CS).inputs.length;
+      (q as any).applyFlagSettings = async (x: unknown) => void q.calls.push({ name: "applyFlagSettings", args: [x, st!.proc(CS).inputs.length] });
+      expect(await wake({ key: "claude", model: FABLE, effort: "high" })).toMatchObject({ ok: true });
+      expect(s.rec.spec.effort).toBe("high");
+      expect(q.calls.filter((c) => c.name === "applyFlagSettings").at(-1)!.args).toEqual([{ effortLevel: "high" }, inputs]);
+      expect([patches(), kinds()]).toEqual([[["effort"]], ["effort_set"]]);
+      await until(() => st!.proc(CS).inputs.length === inputs + 1, "побудка во вводе");
+      expect(await wake({ key: "claude", model: FABLE, effort: "high" })).toMatchObject({ ok: true });
+      expect(await wake({ key: "claude", model: FABLE })).toMatchObject({ ok: true });
+      expect([s.rec.spec.effort, patches().length]).toEqual(["high", 1]);
+    });
+
+    it("уровень не встал за предел: причина в журнале, побудка во вводе; работник на другом провайдере — ничего не трогается", async () => {
+      await fleet({ work: true });
+      const { s } = await st!.open("site", { key: "claude", model: FABLE, effort: "low" });
+      const inputs = st!.proc(CS).inputs.length;
+      expect(await wake({ key: "oai", model: FABLE, effort: "high" })).toMatchObject({ ok: true });
+      st!.services.handlers["keys.models"] = () => new Promise(() => {});
+      const woken = wake({ key: "claude", model: FABLE, effort: "high" });
+      await until(() => st!.services.of("keys.models").length === 2, "каталог спрошен");
+      st!.clock.advance(READ_MS);
+      expect(await woken).toMatchObject({ ok: true });
+      await until(() => st!.proc(CS).inputs.length > inputs, "побудка во вводе");
+      expect([s.rec.spec.effort, journal("work").filter((l) => l.kind === "effort_kept").map((l) => `${l.level} ${l.word}`)]).toEqual(["low", ["info undefined", "warn timeout"]]);
+    });
   });
 
   // чьё: совет о сборке 112 (16 дек.), находка 6 — журнал называл смену сделанной и когда она отложена до конца сжатия; побудка её не ждёт

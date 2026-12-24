@@ -207,17 +207,11 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
   if ((me.role && stopped(me)) || (await paused(sh.d))) return { to };
   const n = await news(sh, me, boards, true), lines = [...aside.lines, ...n.waits, ...n.own, ...n.board], text = lines.join("\n");
   if (!lines.length) return { to };
-  // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель. Точного имени нет —
+  // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель и уровень. Точного имени нет —
   // побудка уходит без документа: живой работник будится как есть, причина — в журнале
   const name = sessionName(to), x = me.r && !me.taken ? await exact(sh, me.r) : undefined;
   if (x && "why" in x) sh.w.log.warn("побудка без документа роли: точного имени её модели нет", { ...at, why: x.why });
   const spec = x && "model" in x ? { spec: openSpec(name, sh.project, { ...me.r!, ...x }) } : {};
-  // уровень держит роль, как и модель: документ на побудке Host сверяет только с моделью, поэтому уровень живому ставит своя правка — до побудки, чтобы
-  // ход шёл уже на нём. Работник ещё на другой модели — уровень встанет следующей побудкой, когда модель сменится. Отказ побудке не мешает
-  if (x && "model" in x && x.effort && me.row?.spec.key === me.r!.key && me.row.spec.model === x.model && me.row.spec.effort !== x.effort) {
-    const set = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "session.update", to, patch: { effort: x.effort } });
-    if (!set.ok) sh.w.log.warn("уровень усилия роли работнику не поставлен", { ...at, why: set.why });
-  }
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name, ...spec, text });
   await sh.d.batch(r.ok ? [...n.done, ...aside.marks] : n.undo);
   if (!r.ok) sh.w.log.warn("сессия не разбужена", { ...at, why: r.why });
