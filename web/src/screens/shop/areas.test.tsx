@@ -271,10 +271,10 @@ describe("карта", () => {
     await seen(".lf .at-thing");
     expect(all(".lf .at-thing").map((x) => [x.querySelector("span > b")!.textContent, x.getAttribute("href"), !!x.querySelector(".at-more")])).toEqual([["Сторона", "/workshop/arena?at=move&in=chest%7Eside", true], ["Стена", null, false], ["Проход через двери", "/workshop/arena?at=move&in=chest.work-list", true]]);
     expect([all(".fl-step").length, all(".star.open .at-more").length]).toEqual([0, 0]);
-    const wall = all(".lf .at-thing > span")[1]!;
+    const wall = all(".lf .at-thing > span")[1];
     press(wall);
     expect([picked(), text('.fd-tip[role="status"]')]).toEqual([["wall"], ["Мимо неё"]]);
-    for (let i = 0; i < 2; i++) press(all(".lf .at-thing > span")[0]!);
+    for (let i = 0; i < 2; i++) press(all(".lf .at-thing > span")[0]);
     await waitFor(() => expect(at()).toBe("?at=move&in=chest%7Eside"));
   });
   // чьё: слово владельца 24 дек. — «справа сессия чата, которая знает, где я сейчас»
