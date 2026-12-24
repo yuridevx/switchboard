@@ -147,6 +147,15 @@ describe("панель сайта: комментарии", () => {
     s.key("KeyC", "c");
     s.key("Escape", "Escape");
     expect(on().slice(-2)).toEqual([true, false]);
+    // чьё: проход в движке Safari 24 дек. — нажатие по абзацу в рамке до страницы не доходит, доходит только касание; повели палец — листают
+    s.host({ sb: "c" });
+    s.touch("touchstart", s.$("#step3"), 100, 100);
+    s.touch("touchmove", s.$("#step3"), 100, 130);
+    s.touch("touchend", s.$("#step3"));
+    expect([on().at(-1), s.$(".sb-pop textarea")]).toEqual([true, null]);
+    s.touch("touchstart", s.$("#step3"), 100, 100);
+    expect(s.touch("touchend", s.$("#step3")).defaultPrevented).toBe(true);
+    expect([on().at(-1), !!s.$(".sb-pop textarea")]).toEqual([false, true]);
     const other = await site({ comments: true }, DOC, {}, { frame: "чужая" });
     other.key("KeyC", "c");
     expect(other.told("mode")).toEqual([]);

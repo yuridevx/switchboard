@@ -295,25 +295,30 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // у браузера телефона нет — его мерит панель: палец стоит на месте HOLD мс. Пузырь открывается под пальцем, а курсор в поле
   // встаёт, когда палец отпущен: телефон открывает клавиатуру только по жесту человека.
   const HOLD = 500;
-  let press = 0, held = false, from = null;
+  // Место выбирают кнопкой экрана — палец его и называет: своё нажатие (click) телефон шлёт не всякому элементу.
+  let press = 0, held = false, from = null, aim = null;
   const drop = () => { clearTimeout(press); press = 0; };
   document.addEventListener("touchstart", (e) => {
-    drop(); held = false; from = null;
+    drop(); held = false; from = aim = null;
     const t = e.target, p = e.touches[0];
     if (e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
     from = { x: p.screenX, y: p.screenY };
-    if (!SB.comments || !hosted || mode) return;
+    if (!SB.comments || !hosted) return;
+    if (mode) return void (aim = t);
     const b = homeOf(t);
     if (!b) return;
     press = setTimeout(() => { press = 0; held = true; ask(b, pick(t), ""); }, HOLD);
   }, { passive: true });
   document.addEventListener("touchmove", (e) => {
     const p = e.touches[0];
-    if (press && from && p && Math.hypot(p.screenX - from.x, p.screenY - from.y) > 10) drop();
+    if ((press || aim) && from && p && Math.hypot(p.screenX - from.x, p.screenY - from.y) > 10) (drop(), aim = null);
   }, { passive: true });
   document.addEventListener("touchcancel", drop);
   document.addEventListener("touchend", (e) => {
     drop();
+    const at = aim, b = at && mode === "c" && homeOf(at);
+    aim = null;
+    if (b) { setMode(null); held = true; ask(b, pick(at), ""); }
     if (!held) return;
     held = false;
     e.preventDefault();
