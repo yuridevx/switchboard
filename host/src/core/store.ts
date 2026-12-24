@@ -15,8 +15,10 @@ import type { Store } from "./contract.ts";
 export type Task = Extract<Live, { t: "task" }>;
 
 /** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память; ran — папка,
- *  где он работал последним; upto — чем его память кончается, если файл хранит и откаченное (поле записи); laid — исходный разговор убранной копии, который положила из архива сама машина. */
-export type Old = { id: string; key?: string; seq?: number; ran?: string; upto?: string; laid?: true };
+ *  где он работал последним; upto — чем его память кончается, если файл хранит и откаченное (поле записи). */
+export type Old = { id: string; key?: string; seq?: number; ran?: string; upto?: string };
+/** Ушедший разговор харнеса, чья память ещё на диске. */
+export type Dead = Pick<Old, "id" | "key"> & { talk?: string };
 
 /** Идущий ход: появляется, когда процесс занялся или модель заговорила, снимается концом хода и уходом процесса. Занятость без него — фоновая работа.
  *  since — место в разговоре, с которого идут его записи (ничего ещё не взято и не сказано — нет);
@@ -57,8 +59,6 @@ export type CoreRecord = {
   /** копия: чей разговор скопирован. Его память нужна копии, пока она жива: Codex хранит копию ссылкой на исходный, Claude Code — ссылками на
    *  файлы вывода исходного (опыт 22 дек. 2026) */
   base?: string;
-  /** исходный разговор копии положила на диск сама машина, из точки архива: он нужен только копиям и уходит с последней из них */
-  laid?: true;
   /** прежние разговоры харнеса этой сессии — до очистки, отката новым номером и перевода. Уходят вместе с ней; вернулся
    *  прежний харнес — продолжает последний свой, и отсюда тот уходит */
   old?: Old[];
@@ -135,10 +135,9 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Часть памяти движка — строкой с этим началом имени. */
 export const PART = `${KEEP}/`;
-/** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
- *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. later — после неё убрали другую сессию с тем же
- *  именем: по имени поднимают ту. */
-export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
+/** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
+ *  сессию с тем же именем: по имени поднимают ту. */
+export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
@@ -153,7 +152,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "putDead" | "delDead" | "allDead" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -174,6 +173,7 @@ export class Disk {
         create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
         create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
         create table if not exists removed (serial text primary key, n integer not null, value text not null) without rowid;
+        create table if not exists dead (id text primary key, key text, talk text, at integer not null) without rowid;
         pragma user_version = ${SCHEMA}`);
     } catch (e) {
       this.db.close();
@@ -189,6 +189,9 @@ export class Disk {
       putGone: this.db.prepare("insert into removed (serial, n, value) values (?, (select coalesce(max(n), 0) + 1 from removed), ?) on conflict do update set value = excluded.value"),
       delGone: this.db.prepare("delete from removed where serial = ?"),
       allGone: this.db.prepare("select value from removed order by n"),
+      putDead: this.db.prepare("insert into dead (id, key, talk, at) values (?, ?, ?, ?) on conflict do update set key = excluded.key, talk = excluded.talk, at = excluded.at"),
+      delDead: this.db.prepare("delete from dead where id = ? and at = ?"),
+      allDead: this.db.prepare("select id, key, talk, at from dead where at <= ? order by at"),
       recs: this.db.prepare("select rec from session order by callsign"),
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
@@ -221,6 +224,22 @@ export class Disk {
   /** Все записи убранных сессий, первыми — убранные раньше. */
   removedAll(): RemovedRow[] {
     return (this.q.allGone.all() as Array<{ value: string }>).map((r) => JSON.parse(r.value) as RemovedRow);
+  }
+
+  /** Разговоры ушли с последней сессией, которая их вела: их память снимает с диска обход. talk — разговор флота, чьей истории довольно вместо неё: в
+   *  архиве этой памяти нет. */
+  bury(talks: Dead[], at: number): void {
+    for (const { id, key, talk } of talks) this.q.putDead.run(id, key ?? null, talk ?? null, at);
+  }
+
+  /** Ушедшие не позже часа at, давние первыми. */
+  dead(at: number): Array<Dead & { at: number }> {
+    return (this.q.allDead.all(at) as Array<{ id: string; key: string | null; talk: string | null; at: number }>).map((r) => ({ id: r.id, at: r.at, ...(r.key ? { key: r.key } : {}), ...(r.talk ? { talk: r.talk } : {}) }));
+  }
+
+  /** Память снята. at — час, с которым номер прочли: пока её снимали, на диск могли лечь файлы нового подъёма, и у них час свой. */
+  undead(id: string, at: number): void {
+    this.q.delDead.run(id, at);
   }
 
   /** Одно значение базы. Прочтённое — таким, каким его прочтёт следующий Host. */

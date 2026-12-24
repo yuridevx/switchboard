@@ -867,12 +867,7 @@ export class Kernel {
     return { records: [...(source?.records ?? []), ...shown], stale: false };
   }
 
-  open(given: Spec, o: OpenOpts): Promise<Session> {
-    const { memory } = o;
-    return memory ? this.removed.laid(async () => (await this.removed.free(memory.id), this.opened(given, o))) : this.opened(given, o);
-  }
-
-  private async opened(given: Spec, o: OpenOpts): Promise<Session> {
+  async open(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
     let spec = this.document(given);
@@ -894,7 +889,7 @@ export class Kernel {
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
-    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, ...(o.stopped ? { fresh: true as const } : {}), by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy, ...(mem?.laid ? { laid: true as const } : {}) } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, ...(o.stopped ? { fresh: true as const } : {}), by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // прошлое вёл другой харнес либо в памяти его нет: запуск даст вид с начала — разговор называет отметка «открыт»
       ...(o.opened?.way === "history" ? { view: { after: 0 } } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
@@ -929,7 +924,7 @@ export class Kernel {
       if (talk) this.opening.delete(talk);
     }
     this.sessions.set(callsign, s);
-    this.disk.tx(() => (s.save(), this.removed.taken(rec.sessionId)));
+    s.save();
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
@@ -989,7 +984,6 @@ export class Kernel {
       for (const r of ready) {
         this.disk.seat(r.rec, r.section, r.input);
         if (r.rec.talk) this.talk.cut(r.rec.talk, r.rec.seq ?? 0);
-        this.removed.taken(r.rec.sessionId);
       }
     });
     return ready.map(({ rec, cut }) => {
@@ -1024,8 +1018,8 @@ export class Kernel {
     for (const m of this.mods) void this.guard(m, "on.removed", undefined, () => m.on?.removed?.(callsign, serial, own[m.name]));
   }
 
-  /** Процесса у сессии нет — уходят строки базы, а разговоры харнеса, которые она вела, встают в список на удаление с диска (слово пользователя
-   *  22 дек.: «удалять с диска») вместе со строками: архив мог последней точки не принять, и дописать её будет не из чего. */
+  /** Процесса у сессии нет — уходят строки базы, а с диска потом и разговоры харнеса, которые она вела (слово пользователя 22 дек.: «удалять с
+   *  диска»): архив мог последней точки не принять, и до того строки ждут — дописать её больше не из чего. */
   private erase(rec: CoreRecord, why?: string): void {
     this.gone(rec, () => this.removed.add(rec));
     this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
@@ -1069,7 +1063,8 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.free(id, files.keys()), await this.removed.spared(id), this.removed.taken(id), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.removed.laid(work), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
+      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.settled({ id }), this.disk.bury([{ id, key }], this.clock.now()), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
       talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },

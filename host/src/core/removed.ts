@@ -1,27 +1,27 @@
-// Память убранных сессий на диске машины: какие разговоры харнесов ещё лежат, чьи они и когда уходят. Разговор, на котором сессия кончила, — когда
-// архив подтвердил каждый файл; прошлые её разговоры — когда история флота приняла разговор целиком: поднимают сессию не на них; исходный разговор
-// копии, который машина сама положила из архива, — с последней копией. Не подтвердили — файлы на месте, причина в журнале, пробует следующий проход.
-import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
-import type { MemoryFile, Store } from "./contract.ts";
+// Убранные сессии. Строки убранной живут, пока архив не принял её последнюю точку: дописать её больше не из чего. Принял — её разговоры встают в список
+// ушедших, и через сутки обход снимает их память с диска. Разговор, который снова ведёт живая сессия или на котором стоит её копия, он минует:
+// открытию из архива ждать его незачем, а сессия, чьей памяти на диске не оказалось, встаёт на истории флота. Чужого — разговоров, которых флот
+// не вёл, — в списке нет.
+import { Refusal, say, within } from "@sb/protocol";
+import type { Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
-import type { CoreRecord, Old, RemovedRow } from "./store.ts";
+import type { CoreRecord, RemovedRow } from "./store.ts";
 
-/** Сколько удаление памяти и подъём ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
+/** Сколько ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
 const KEPT_MS = 10 * 60_000;
+/** Сколько ушедший разговор ещё лежит на диске; как часто идёт обход. */
+export const IDLE_MS = 24 * 3_600_000, SWEEP_MS = 3_600_000;
 
 export class Removed {
-  /** есть что пробовать: сессию убрали или Host только встал; cleaning — проход идёт; stay — почему память осталась, давний отказ первым:
-   *  журнал говорит о причине один раз */
+  /** есть что дописывать: сессию убрали или Host только встал; next — час следующего обхода */
   private owing = true;
+  private next = 0;
   private cleaning = false;
-  private stay = new Map<string, string>();
-  /** разговоры убранных, чью последнюю точку подъём уже дождался: файлы убранной не меняются, и второй раз их не сверяют */
-  private safe = new Set<string>();
-  /** сколько сессий открывается на памяти с диска: пока они есть, новое удаление не начинается; wiping — идущее: чей разговор и когда кончится */
-  private laying = 0;
-  private wiping: { id: string; done: Promise<unknown> } | undefined;
-  /** Удалять ли файлы. Выключено на первую выкладку (решение code-chief, 23 дек. 2026): проход идёт со всеми сверками, последняя точка дописывается, запись
-   *  уходит, а файлы лежат, как в сборке 134. Вернуть — true; накопленное уберёт разовая сверка диска с архивом. Включают его тесты. */
+  /** чью последнюю точку архив не принял и чью память не дала снять программа: журнал говорит об этом один раз */
+  private refused = new Set<string>();
+  /** последняя точка пишется: постоянный номер → чем кончится */
+  private readonly paying = new Map<string, Promise<void>>();
+  /** Удалять ли файлы: выключено на первую выкладку (решение code-chief, 23 дек. 2026). */
   erasing = false;
   private readonly k: Kernel;
 
@@ -29,62 +29,15 @@ export class Removed {
     this.k = k;
   }
 
-  /** Открытие на памяти с диска — от её файлов до записи сессии, которая их называет: удаление памяти убранных сессий в это время не
-   *  начинается. Начатое открытие не держит — ждать его надо, только когда удаляют тот же разговор (free). */
-  async laid<T>(work: () => Promise<T>): Promise<T> {
-    this.laying++;
-    try {
-      return await work();
-    } finally {
-      this.laying--;
-    }
-  }
-
-  /** Файлы разговора id свободны: удаление, которое их сейчас уносит, дождались. paths — что кладут на диск вместе с ним: копия Codex везёт и файлы
-   *  разговора, на котором стоит. */
-  async free(id: string, paths: Iterable<string> = []): Promise<void> {
-    const w = this.wiping;
-    if (!w || !(w.id === id || [...paths].some((p) => p.includes(w.id)))) return;
-    await within(w.done, READ_MS, `память этого разговора ещё удаляется с диска — ${READ_MS / 1000} с ожидания вышли, откройте снова`, this.k.clock);
-  }
-
-  /** Сессию убрали: её строки и разговоры харнеса, которые она вела, — в запись убранной. Разговор на машине стоит в одной записи. */
+  /** Сессию убрали: её строки — в запись убранной. Прежние с тем же именем по нему больше не поднимают. */
   add(rec: CoreRecord): void {
-    const { disk } = this.k, { serial } = rec, { key } = rec.spec;
-    // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
-    const own: Old[] = [...(rec.old ?? []), { id: rec.sessionId, key }].reverse();
-    const rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial) };
+    const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial) };
     disk.tx(() => {
       disk.dropSession(serial);
-      for (const t of own) this.taken(t.id);
-      // сессию уже убирали и подняли: её прежние разговоры, которых она больше не вела, ещё ждут
-      const talks = [...own, ...(disk.removed(serial).get()?.talks ?? [])];
-      // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
-      if (rec.base && !talks.some((t) => t.id === rec.base) && !this.holding(rec.base)) talks.push({ id: rec.base, key, ...(rec.laid ? { laid: true } : {}) });
-      disk.removed(serial).set({ ...rows, talks });
+      disk.removed(serial).set(rows);
       for (const { session: s } of disk.removedAll()) if (s.callsign === rec.callsign && s.serial !== serial) disk.removed(s.serial).update((r) => r && { ...r, later: true });
     });
     this.owing = true;
-  }
-
-  /** Запись, в которой стоит этот разговор. */
-  private holding(id: string): RemovedRow | undefined {
-    return this.k.disk.removedAll().find((r) => r.talks.some((t) => t.id === id));
-  }
-
-  /** Разговор ушёл из записи, more — встали в её конец. Не осталось ни одного — нет и записи. */
-  private without(serial: string, id: string, more: Old[] = []): void {
-    this.k.disk.removed(serial).update((r) => {
-      const talks = [...(r?.talks ?? []).filter((t) => t.id !== id), ...more];
-      return r && talks.length ? { ...r, talks } : undefined;
-    });
-  }
-
-  /** Убранную сессию подняли, и разговор снова ведёт живая: в списке на удаление его больше нет, и дописывать за убранную нечего. */
-  taken(id: string): void {
-    this.safe.delete(id);
-    const r = this.holding(id);
-    if (r) this.without(r.session.serial, id);
   }
 
   /** Раздел модуля в записи убранной сессии. */
@@ -94,112 +47,98 @@ export class Removed {
     return { get, set, update: (fn) => (set(fn(get())), get()) };
   }
 
-  /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (архив не подтвердил, нужно
-   *  живой копии, история не полна, удаление не вышло), пробует следующий. Отказанные идут за свежими, давние первыми, и до первого нового
-   *  отказа: сколько бы их ни скопилось, проход перечитывает один. */
+  /** Последняя точка — в архив, строки убранной — из базы. Архив не принял — отказ, строки ждут. */
+  private last(r: RemovedRow): Promise<void> {
+    const { serial, sessionId, talk, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
+    if (going) return going;
+    const work = (async () => {
+      const m = this.k.sole("kept");
+      if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
+      let memory;
+      try {
+        memory = this.k.engine({ key }).memory.files(sessionId, true);
+      } catch (e) {
+        throw new Refusal("memory_broken", say(e));
+      }
+      await within(m.kept!({ serial, ...memory, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
+      this.k.disk.tx(() => {
+        this.k.disk.removed(serial).set(undefined);
+        this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
+      });
+      this.refused.delete(serial);
+    })().finally(() => this.paying.delete(serial));
+    this.paying.set(serial, work);
+    return work;
+  }
+
+  /** Подъём: последняя точка того, кого поднимают, — в архиве раньше, чем его спросят и чем на диск лягут файлы точки. Называют разговором флота,
+   *  позывным (имена повторяются: это тот, кто носил его последним; живая с этим именем — позже любой убранной) или номером памяти. */
+  async settled({ talk, session, id }: { talk?: string; session?: string; id?: string }): Promise<void> {
+    if (session && this.k.sessions.has(session)) return;
+    for (const r of this.k.disk.removedAll()) {
+      const { serial, callsign, sessionId } = r.session;
+      if (id ? sessionId !== id : talk ? r.session.talk !== talk : callsign !== session || r.later) continue;
+      await this.last(r).catch((e: unknown) => {
+        // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
+        if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
+        this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${sessionId} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
+        this.k.disk.removed(serial).set(undefined);
+      });
+    }
+  }
+
+  /** Долги и обход: зовут, когда журнал машины ушёл в историю целиком, — всё, что в стираемых разговорах сказано, она уже приняла. */
   async clean(): Promise<void> {
-    if (!this.owing || this.cleaning) return;
+    const now = this.k.clock.now(), due = now >= this.next;
+    if (this.cleaning || !(this.owing || due)) return;
     this.owing = false;
     this.cleaning = true;
-    const turn = new Map([...this.stay.keys()].map((id, i) => [id, i + 1]));
-    const list = this.k.disk.removedAll().flatMap((r) => r.talks.map((t) => ({ serial: r.session.serial, id: t.id }))).sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0));
-    let refused = false;
-    for (const { serial, id } of list) {
-      if (this.k.shutting) break;
-      const was = this.stay.get(id);
-      if (was !== undefined && refused) continue;
-      const r = this.k.disk.removed(serial).get(), talk = r?.talks.find((t) => t.id === id), callsign = r?.session.callsign;
-      // ушёл раньше своей очереди — вместе с разговором, который на нём стоял, — либо его снова ведёт живая сессия
-      if (!r || !talk) continue;
+    try {
+      // отказанные — за свежими, давние первыми, и до первого нового отказа: сколько бы их ни скопилось, проход перечитывает одну
+      const turn = new Map([...this.refused].map((id, i) => [id, i + 1])), at = (r: RemovedRow) => turn.get(r.session.serial) ?? 0;
+      for (const r of this.k.disk.removedAll().sort((x, y) => at(x) - at(y))) {
+        if (this.k.shutting) return;
+        const { serial, callsign, sessionId } = r.session;
+        try {
+          await this.last(r);
+        } catch (e) {
+          this.no(serial, () => `последняя точка разговора ${sessionId} в архив не ушла: ${say(e)}`, callsign);
+          if (at(r)) break;
+        }
+      }
+      if (due && this.erasing) await this.sweep(now);
+    } finally {
+      if (due) this.next = now + SWEEP_MS;
+      this.cleaning = false;
+    }
+  }
+
+  /** Не вышло: в журнал — один раз, в очереди отказанных — последним. */
+  private no(id: string, why: () => string, callsign?: string): void {
+    if (!this.refused.delete(id)) this.k.log.warn("memory_drop", { ...(callsign ? { callsign } : {}), word: "memory_kept", why: why() });
+    this.refused.add(id);
+  }
+
+  private async sweep(now: number): Promise<void> {
+    const { disk, log } = this.k;
+    for (const { id, key, talk, at } of disk.dead(now - IDLE_MS)) {
+      if (this.k.shutting) return;
+      if ([...disk.records(), ...disk.removedAll().map((r) => r.session)].some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id))) continue;
+      // прежний разговор сессии хранит одна история: запись длиннее пачки она не приняла и не примет — память остаётся
+      const lost = talk && this.k.talk.lost(talk);
+      if (lost) {
+        this.no(id, () => `память разговора ${id} осталась на диске: в истории флота нет записи ${lost} — она длиннее пачки`);
+        continue;
+      }
       try {
-        const under = await this.wipe(r, talk);
-        if (!under) continue;
-        // разговоры, на памяти которых стоял этот, — следом, чьи бы они ни были. Своей записи у них может не быть: прежде их держал он
-        const freed = under.map((u) => ({ id: u, serial: this.holding(u)?.session.serial }));
-        this.without(serial, id, freed.filter((f) => !f.serial).map((f) => ({ id: f.id, key: talk.key })));
-        list.push(...freed.map((f) => ({ id: f.id, serial: f.serial ?? serial })));
-        // с ним ушла и причина, по которой отказывали освободившимся
-        for (const x of [id, ...under]) this.stay.delete(x);
-        this.k.log.info("memory_drop", { callsign, why: `память разговора ${id} ${this.erasing ? "убрана с диска" : "в архиве, её файлы на диске оставлены"}` });
+        await this.k.engine({ key }).memory.drop(id);
+        disk.undead(id, at);
+        this.refused.delete(id);
+        log.info("memory_drop", { why: `память разговора ${id} убрана с диска` });
       } catch (e) {
-        const why = say(e);
-        if (was !== undefined) refused = true;
-        if (was !== why) this.k.log.warn("memory_drop", { callsign, word: "memory_kept", why: `память разговора ${id} осталась на диске: ${why}` });
-        this.stay.delete(id);
-        this.stay.set(id, why);
+        // на нём стоит чужой разговор или программы нет: номер ждёт следующего обхода
+        this.no(id, () => `память разговора ${id} осталась на диске: ${say(e)}`);
       }
     }
-    this.cleaning = false;
-  }
-
-  /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия (ведёт этот разговор
-   *  или она его копия), либо на памяти с диска сейчас открывают, либо последняя запись разговора ещё не отправлена: уйдёт — будет новый проход. */
-  private async wipe(r: RemovedRow, { id, key, laid }: Old): Promise<string[] | undefined> {
-    const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
-    if (busy()) return undefined;
-    // запись, сделанная уже после ухода, в строках сессии не названа — её знает база
-    const { talk, sessionId, old } = r.session, end = talk ? this.k.talk.end(talk) : undefined, seq = Math.max(r.session.seq ?? 0, end?.seq ?? 0);
-    if (end && !end.sent) return void (this.owing = true);
-    if (talk && seq) {
-      const { records } = await within(this.k.call(sessionHistory, { talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.k.clock);
-      const at = records.at(-1)?.seq ?? 0;
-      if (at < seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${seq}`);
-    }
-    // прошлый разговор: сессия сменила харнес, очистилась или откатилась, и в последней точке его нет. Разговор хранит флот, а память харнеса —
-    // ускорение: вернётся поднятая сессия к прежней модели — та начнёт с сути и истории. Положенное из архива он и отдал: сверять его с архивом
-    // нечем — agy при запуске копии правит служебные файлы исходного (дев-флот, 23 дек. 2026)
-    if (talk && seq && id !== sessionId && old?.some((o) => o.id === id)) {
-      const lost = this.k.talk.lost(talk);
-      if (lost) throw new Error(`история флота приняла не весь разговор: запись ${lost} длиннее пачки и не ушла`);
-    } else if (!laid) await this.kept(r, { id, key });
-    // пока архив отвечал, на этой памяти могли начать открывать
-    if (busy()) return undefined;
-    if (!this.erasing) return [];
-    const drop = this.k.engine({ key }).memory.drop(id);
-    this.wiping = { id, done: drop.catch(() => {}).finally(() => (this.wiping = undefined)) };
-    return await drop;
-  }
-
-  /** Все файлы разговора — в точках архива; нет — отказ с причиной. */
-  private async kept(r: RemovedRow, { id, key }: Old): Promise<void> {
-    const m = this.k.sole("kept");
-    let got: { root: string; files: MemoryFile[] };
-    try {
-      got = this.k.engine({ key }).memory.files(id, true);
-    } catch (e) {
-      throw new Refusal("memory_broken", say(e));
-    }
-    const { root, files } = got;
-    if (!m) {
-      if (files.length) throw new Error("подтвердить, что разговор лежит в архиве, некому");
-      return;
-    }
-    await within(m.kept!({ id, serial: r.session.serial, root, files, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
-  }
-
-  /** Подъём убранной: её последняя точка — в архиве, прежде чем архив спросят о ней. Называет её разговор флота или позывной. Имена повторяются:
-   *  по позывному — та, кто носил его последней; живая с этим именем — позже любой убранной. */
-  async settled({ talk, session }: { talk?: string; session?: string }): Promise<void> {
-    if (!talk && this.k.sessions.has(session!)) return;
-    for (const r of this.k.disk.removedAll()) if (talk ? r.session.talk === talk : r.session.callsign === session && !r.later) await this.last(r);
-  }
-
-  /** На файлы разговора id сейчас лягут другие, из точки архива: чей он последний — той сначала дописывается её точка. Кого подняли, решает не
-   *  имя: копию давней просят и по имени, которое теперь носит другая. */
-  async spared(id: string): Promise<void> {
-    const r = this.holding(id);
-    if (r) await this.last(r, id);
-  }
-
-  /** Последняя точка убранной сессии — в архив; id — только если кончила она на этом разговоре. Архив не принял — отказ. */
-  private async last(r: RemovedRow, id = r.session.sessionId): Promise<void> {
-    const { callsign, sessionId } = r.session, talk = r.talks.find((t) => t.id === id);
-    if (!talk || id !== sessionId || this.safe.has(id)) return;
-    await this.kept(r, talk).catch((e: unknown) => {
-      // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
-      if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
-      this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${id} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
-    });
-    this.safe.add(id);
   }
 }
