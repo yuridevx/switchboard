@@ -163,7 +163,9 @@ export class FakeCodex extends FakeHeld {
     else if (m.method === "turn/interrupt") {
       // настоящий Codex отвечает на запрос и завершает идущий ход статусом interrupted
       this.reply(m.id, {});
-      if (this.turn !== undefined && p.turnId === this.turn && !this.noInterrupt) this.end("interrupted");
+      // ход субагента — концом хода его треда: элемента о снятом клиентом субагенте нет, а его команды живут дальше (проба 23 дек. 2026, 0.179.0-2)
+      if (p.threadId !== this.sid) this.note("turn/completed", { threadId: p.threadId, turn: { id: p.turnId, status: "interrupted" } });
+      else if (this.turn !== undefined && p.turnId === this.turn && !this.noInterrupt) this.end("interrupted");
     } else if (m.method === "initialize") this.reply(m.id, { userAgent: "switchboard/0.177.4 (stand)", codexHome: this.dir, platformFamily: "unix", platformOs: "linux" });
     else if (m.method === "thread/start") {
       if (this.noThread && this.sid) return this.fail(m.id, -32603, "thread start failed");
@@ -219,8 +221,10 @@ export class FakeCodex extends FakeHeld {
       if (!done || done.id !== p.expectedTurnId) return this.fail(m.id, -32600, "sample source turn must be the latest finished turn");
       this.reply(m.id, { sourceTurnId: done.id, text: this.aside });
     } else if (m.method === "mcpServerStatus/list") this.reply(m.id, { data: this.servers, nextCursor: null });
-    else if (m.method === "thread/backgroundTerminals/list") this.reply(m.id, { data: [...this.live].map(([itemId, command]) => ({ itemId, processId: `p-${itemId}`, command, cwd: this.cwd, osPid: null })), nextCursor: null });
+    else if (m.method === "thread/backgroundTerminals/list") this.reply(m.id, { data: [...(p.threadId === this.sid ? this.live : (this.asides.get(p.threadId) ?? []))].map(([itemId, command]) => ({ itemId, processId: `p-${itemId}`, command, cwd: this.cwd, osPid: null })), nextCursor: null });
     else if (m.method === "thread/backgroundTerminals/terminate") {
+      const his = this.asides.get(p.threadId), own = his && [...his.keys()].find((id) => `p-${id}` === p.processId);
+      if (own) return void (his.delete(own), this.reply(m.id, { terminated: true }));
       const hit = [...this.live].find(([itemId]) => `p-${itemId}` === p.processId);
       if (!hit) return this.fail(m.id, -32600, "invalid background terminal process id");
       // настоящий Codex сначала отвечает, потом кончает элемент команды: статус failed, код −1 (запись пробы 16 дек. 2026)
@@ -322,17 +326,22 @@ export class FakeCodex extends FakeHeld {
     this.item("item/completed", { type: "reasoning", id, summary: [text], content: [] });
   }
 
+  /** идущие команды субагентов: тред → команды */
+  readonly asides = new Map<string, Map<string, string>>();
   /** Субагент: запуск и конец — элементы хода главного, свой ход — события его треда (запись пробы 22 дек. 2026, 0.179.0-2). */
   helper(call: string, thread: string, name: string) {
     const aside = (method: string, p: Record<string, unknown>) => this.note(method, { ...p, threadId: thread, turnId: `turn-${thread}` });
     const activity = (id: string, kind: string) => { for (const m of ["item/started", "item/completed"] as const) this.item(m, { type: "subAgentActivity", id, kind, agentThreadId: thread, agentPath: `/root/${name}`, model: kind === "started" ? "gpt-6-luna" : null }); };
     activity(call, "started");
+    this.note("turn/started", { threadId: thread, turn: { id: `turn-${thread}`, status: "inProgress" } });
+    const his = new Map<string, string>();
+    this.asides.set(thread, his);
     let total = 0;
     return {
       say: (text: string) => aside("item/completed", { item: { type: "agentMessage", id: `msg-${thread}`, text } }),
       run: (id: string, command: string, output: string) => { for (const method of ["item/started", "item/completed"]) aside(method, { item: { type: "commandExecution", id, command, commandActions: [], status: method === "item/started" ? "inProgress" : "completed", ...(method === "item/completed" ? { aggregatedOutput: output, exitCode: 0 } : {}) } }); },
-      began: (id: string, command: string) => aside("item/started", { item: { type: "commandExecution", id, command, commandActions: [], status: "inProgress" } }),
-      ended: (id: string, command: string, output: string) => aside("item/completed", { item: { type: "commandExecution", id, command, commandActions: [], status: "completed", aggregatedOutput: output, exitCode: 0 } }),
+      began: (id: string, command: string) => (his.set(id, command), aside("item/started", { item: { type: "commandExecution", id, command, commandActions: [], status: "inProgress" } })),
+      ended: (id: string, command: string, output: string) => (his.delete(id), aside("item/completed", { item: { type: "commandExecution", id, command, commandActions: [], status: "completed", aggregatedOutput: output, exitCode: 0 } })),
       usage: (u: CodexUsage) => aside("thread/tokenUsage/updated", { tokenUsage: { last: { ...u, totalTokens: u.inputTokens + u.outputTokens }, total: { totalTokens: (total += u.inputTokens + u.outputTokens) } } }),
       end: () => (aside("turn/completed", { turn: { status: "completed" } }), activity(`subagent-completed-${thread}`, "completed")),
     };

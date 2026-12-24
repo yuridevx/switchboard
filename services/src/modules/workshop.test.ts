@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { FILE, movedAt, type Repo, repoFleet, serviceLine } from "../../test/workshop.ts";
+import { FILE, movedAt, type Repo, repoFleet, serviceLine, shopDb } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -164,6 +164,28 @@ describe("мастерская: доски и тикет", () => {
     expect(all[0]!.tickets[0]).toMatchObject({ title: "Второй", state: "free", urgent: true });
     expect(JSON.stringify(all)).not.toContain("сырьё");
     expect(await ticket(s, a)).toMatchObject({ machine: "сырьё\nещё сырьё", links: ["site-2"], lines: [{ text: "перенёс: Проблемы → Ждёт вас", sys: true }, { text: expect.stringMatching(/^срок .* UTC: выкладываю в пятницу$/), sys: true }] });
+  });
+
+  // чьё: замер 24 дек. (tools/cost/cloudflare.mjs) — чтение досок sbdev стоило 22 тысячи строк базы: каждый вопрос об открытых просматривал все закрытые
+  it("закрытые тикеты вопросов об открытых не удорожают; доске закрытый стоит только своего счёта", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "Пёс не падает", { links: [await post(s, "Дверь арены закрыта")] });
+    const read = async (type: string, input: Record<string, unknown>) => {
+      const said = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        expect(refused(await s.ask(type, input))).toBe("ok");
+        return said.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.type === type).read as number;
+      } finally {
+        said.mockRestore();
+      }
+    };
+    const cost = async () => ({ ticket: await read("board.get", { ticket: id }), panel: await read("panel.get", { project: "site" }), definition: await read("workshop.get", { project: "site" }), board: await read("board.get", { project: "site" }) });
+    const few = await cost();
+    await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
+      INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
+    const { board, ...rest } = await cost();
+    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 2 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
