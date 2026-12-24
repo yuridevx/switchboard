@@ -22,11 +22,11 @@ export async function member(ctx: Pick<Ctx, "platform" | "fleet" | "who">, proje
   return p;
 }
 
-/** Машина, которая ответит о проекте: текст его она читает из своего клона. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
-export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
+/** Машина, которая ответит о проекте, — его участника или админа: текст его она читает из своего клона. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
+export async function machineFor(w: Pick<Outside, "platform">, fleet: string, { id, members }: Project): Promise<string> {
   const sessions = await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
-  const warm = new Set(sessions.filter((s) => s.spec.project === project).map((s) => machineOf(s.callsign)));
-  return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
+  const warm = new Set(sessions.filter((s) => s.spec.project === id).map((s) => machineOf(s.callsign)));
+  return standing(w, fleet, members, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
 /** Проект сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. */
