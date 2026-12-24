@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,11 +34,13 @@ func secretStand(t *testing.T, secrets map[string]map[string]string) (asked *[]m
 		}
 		switch f["type"] {
 		case "secret.put":
-			v := map[string]string{}
-			for k, x := range f["values"].(map[string]any) {
-				v[k] = x.(string)
+			if sent, ok := f["values"].(map[string]any); ok {
+				v := map[string]string{}
+				for k, x := range sent {
+					v[k] = x.(string)
+				}
+				secrets[f["name"].(string)] = v
 			}
-			secrets[f["name"].(string)] = v
 			reply(true, map[string]any{"name": f["name"]}, "", "")
 		case "secret.value":
 			out := []any{}
@@ -152,7 +155,7 @@ func TestSecretFile(t *testing.T) {
 
 func TestSecretPut(t *testing.T) {
 	secrets, v := map[string]map[string]string{}, random(30)
-	secretStand(t, secrets)
+	asked := secretStand(t, secrets)
 	if _, out, err := sbSecret(t, v+"\n", "put", "cf", "--about", "проба", "--var", "CF_TOKEN"); err != nil || strings.Contains(out, v) || secrets["cf"]["CF_TOKEN"] != v {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -162,6 +165,28 @@ func TestSecretPut(t *testing.T) {
 	// значение в строке команды — отказ, и в отказе его нет
 	if _, _, err := sbSecret(t, "", "put", "cf", v, "--var", "CF_TOKEN"); err == nil || strings.Contains(err.Error(), v) {
 		t.Errorf("отказ: %v", err)
+	}
+	// чьё: решение code-chief 24 дек. 2026 — забытый --var молча терял новый ключ: теперь отказ, и до сейфа не доходит ничего, даже срок
+	n := len(*asked)
+	if _, _, err := sbSecret(t, random(30), "put", "cf", "--until", "2027-03-12", "--about", "новый"); err == nil || !strings.Contains(err.Error(), "ключ не сохранён: назови --var") {
+		t.Errorf("отказ: %v", err)
+	}
+	// описание правит другая команда: ввода она не читает — у Antigravity он открыт и не кончается
+	for _, args := range [][]string{{"edit", "cf"}, {"edit", "cf", "--var", "CF_TOKEN"}} {
+		if _, _, err := sbSecret(t, "", args...); err == nil || !strings.Contains(err.Error(), "что править") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if len(*asked) != n || secrets["cf"]["CF_TOKEN"] != v {
+		t.Errorf("до сейфа дошло запросов: %d", len(*asked)-n)
+	}
+	open, _ := io.Pipe()
+	var said bytes.Buffer
+	if _, err := secretCommand("", []string{"edit", "cf", "--until", "2027-03-12"}, open, &said, io.Discard); err != nil || said.String() != "поправлено: cf\n" {
+		t.Errorf("%v %s", err, said.String())
+	}
+	if last := (*asked)[n]; last["until"] != 1804809600000.0 || last["vars"] != nil || last["values"] != nil {
+		t.Errorf("запрос правки: %v", last)
 	}
 }
 
