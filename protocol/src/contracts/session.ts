@@ -392,12 +392,6 @@ export const messageCancel = request("message.cancel", {
   output: z.object({ cancelled: z.boolean() }),
 });
 
-export const sessionFiles = request("session.files", {
-  owner: "host-chat", target: "session",
-  input: z.object({ to: Callsign, q: z.string() }),
-  output: z.object({ files: z.array(z.string()) }),
-});
-
 /** Отправить человеку файл из папки сессии: Host считает хэш, кладёт содержимое в хранилище флота (если его там ещё нет) и отвечает именем, хэшем и размером.
  *  В разговоре остаются вызов и ответ; содержимое в контекст сессии не попадает. Файла нет — no_file. */
 export const fileSend = request("file.send", {
