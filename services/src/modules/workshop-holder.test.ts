@@ -35,6 +35,9 @@ describe("мастерская: слова держателю", () => {
     expect(await act(s, "coder@laptop", { do: "take", ticket: id, line: "начинаю", word })).toMatchObject({ ok: true });
     expect((await ticket(s, id)).lines.slice(1).map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", `${MEANT} (сообщение m-yes в разговоре coder-2@laptop)`], ["~yuri@example.com", "слово человека (сообщение m-yes в разговоре coder-2@laptop)"], ["coder@laptop", "взял — начинаю"]]);
     expect(JSON.stringify(await ticket(s, id))).not.toContain("Делай дверь первой");
+    // у закрытия line — чем кончилось: слова сессии, последними
+    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "dropped", line: "Дверь убрали: она мешала", word })).toMatchObject({ ok: true });
+    expect((await ticket(s, id)).lines.slice(4, 6).map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "слово человека (сообщение m-yes в разговоре coder-2@laptop)"], ["coder@laptop", "Дверь убрали: она мешала"]]);
     const own = await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь арены закрыта", line: "Дверь нужна первой", word: { text: "дверь, еще раз" } });
     expect(own).toMatchObject({ ok: true, result: { said: { by: "~yuri@example.com", text: expect.stringMatching(/^Дверь — ещё раз .{103,105}…$/) } } });
     expect((await ticket(s, (own as { result: { id: string } }).result.id)).lines[0]).toMatchObject({ by: "~yuri@example.com", text: "Дверь нужна первой (сообщение m-own в разговоре coder@laptop)" });

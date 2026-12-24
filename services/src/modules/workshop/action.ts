@@ -106,10 +106,10 @@ const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
 const reason = (i: Input, act: string): string => need(i.line, `${act} — со строкой line: кто решил и почему`);
 /** Строка службы о действии; пояснение вызвавшего — в ней же. */
 const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
-/** Действия, где line — своя строка, а не пояснение к строке службы: со словом человека она и есть его смысл. */
-const MEANS = new Set<WsDo>(["post", "add", "edit", "close"]);
+/** Действия, где line со словом человека — его смысл. У остальных она о самом действии: чем кончилось, что сделано. */
+const MEANS = new Set<WsDo>(["post", "add", "edit"]);
 /** Слова того, кто действует, — своей строкой, отдельно от слов службы. */
-const own = (i: Input): Line[] => (i.line && !i.word ? [{ text: i.line, sys: LINE.words }] : []);
+const own = (i: Input): Line[] => (i.line && !(i.word && MEANS.has(i.do)) ? [{ text: i.line, sys: LINE.words }] : []);
 const linksOf = (t: Pick<Stored, "links">): string[] => JSON.parse(t.links) as string[];
 /** Кого записать спросившей: сессию, которая кладёт тикет на доску человека. */
 const askerOf = ({ sh, me }: Call, board: string): string | undefined => (ownerOf(sh, board) === HUMAN && kindOf(me.addr) === "session" ? me.holder ?? me.addr : undefined);
