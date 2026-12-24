@@ -67,7 +67,7 @@ export function askedOf(q: Ask, answer: unknown): Array<{ question: string; opti
 }
 
 /** Итог вопроса словами: кто ответил и чем — из отметки разговора answer. */
-export function askOutcome(e: { kind?: string; by?: string; answer?: unknown; via?: string }, me?: string): { text: string; dim: string } {
+export function askOutcome(e: { kind?: string; by?: string; answer?: unknown }, me?: string): { text: string; dim: string } {
   const a = e.answer as { answers?: Record<string, string>; action?: string; message?: string } | string | undefined;
   if (a === "cancelled") return { text: "вопрос снят", dim: "" };
   const words = ACTION_WORD[e.kind === "plan" ? "plan" : "permission"];
@@ -77,5 +77,5 @@ export function askOutcome(e: { kind?: string; by?: string; answer?: unknown; vi
     : a?.action === "accept" ? (e.kind === "form" ? "форма заполнена" : "готово")
     : a?.action === "decline" ? "отказ" : a?.action === "cancel" ? "закрыто" : "";
   const who = e.by ? whoWord(e.by, me) : "";
-  return { text: `отвечено${said ? `: ${said}` : ""}`, dim: [who, e.via === "push" ? "из уведомления" : ""].filter(Boolean).map((x) => ` · ${x}`).join("") };
+  return { text: `отвечено${said ? `: ${said}` : ""}`, dim: who && ` · ${who}` };
 }

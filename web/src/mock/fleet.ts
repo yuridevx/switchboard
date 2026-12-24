@@ -54,7 +54,6 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   rewrite: ["rewrite.set"],
   obs: ["alerts.set"],
   analytics: ["prices.set"],
-  builds: ["builds.upload", "builds.deploy", "builds.link"],
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
@@ -461,8 +460,6 @@ export function createMock(o: MockOptions = {}) {
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
   const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], ...places.get(s.sid)?.[i] }));
-  /** Ревизия назначений сборки. */
-  let rev = 0;
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
@@ -502,7 +499,7 @@ export function createMock(o: MockOptions = {}) {
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
   ] as const).map(([msg, machine, agoMs, callsign, account, why]) => ({ t: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(callsign ? { callsign } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), why }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
-  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${ME}` });
+  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${MY_ADDR}` });
   const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), ...(o.stock ? { projects: [STOCK_PROJECT] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
@@ -766,7 +763,7 @@ export function createMock(o: MockOptions = {}) {
     redeem: () => ({ key: "home:k1a2b3:mockmockmockmockmock", addr: MY_ADDR }),
     invite: (f) => {
       const kid = "k" + newId().slice(0, 6);
-      passes.unshift({ kid, addr: f.addr, person: f.owner ?? (String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME), wait: true, at: now() });
+      passes.unshift({ kid, addr: f.addr, person: String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME, wait: true, at: now() });
       return { kid, invite: `home:${kid}:${newId()}${newId()}` };
     },
     passes: () => ({ passes }),
@@ -1059,7 +1056,6 @@ export function createMock(o: MockOptions = {}) {
       return { url: URL.createObjectURL(blob) };
     },
     "memory.skills": () => ({ skills: SKILLS.map(([name, about]) => ({ name, about })) }),
-    "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */
     "session.watch": (f) => {
@@ -1079,7 +1075,7 @@ export function createMock(o: MockOptions = {}) {
       if (s.ask.gone) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
       const a = f.answer as any;
       // итог вопроса — отметкой разговора: кто ответил и чем
-      emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a, ...(f.via === "push" ? { via: "push" as const } : {}) }, at: now() }]);
+      emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a }, at: now() }]);
       const denied = a === "deny" || a?.action === "deny";
       // отказ человека — в записи результата вызова, как его ставит движок: denied и причина его словами
       if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, denied: true, ...(a?.message ? { why: String(a.message) } : {}), at: now() }]);
@@ -1097,20 +1093,6 @@ export function createMock(o: MockOptions = {}) {
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
     "builds.list": () => ({ ...builds, programs: [] }),
-    "builds.deploy": (f) => {
-      if (f.machine) {
-        if (f.build === null) delete builds.pins[f.machine];
-        else builds.pins[f.machine] = f.build;
-      } else builds.stable = f.build;
-      ledger.unshift({ id: "e" + newId(), at: now(), what: "builds.deployed", who: MY_ADDR, text: f.machine ? `${f.machine} закреплена на сборке ${f.build ?? "флота"}` : `Сборка ${f.build} назначена флоту` });
-      const target = (f.machine ? f.build : builds.stable) ?? builds.stable;
-      const told = Object.values(machines).filter((m) => m.online && (f.machine ? m.name === f.machine : !(m.name in builds.pins))).map((m) => m.name);
-      told.forEach((name, i) => setTimeout(() => {
-        machines[name] = { ...machines[name], build: target ?? machines[name].build };
-        delta({ machines: [machines[name]] });
-      }, 1500 * (i + 1)));
-      return { told, rev: ++rev };
-    },
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),

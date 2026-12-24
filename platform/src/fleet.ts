@@ -21,13 +21,13 @@ const machineRow = (m: MachineRec): MachineRow => ({
   ...(m.kind ? { kind: m.kind } : {}), ...(m.away ? { foreign: true as const } : {}),
 });
 
-/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, под кем стоит, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
+/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, под кем стоит, проект, чем занята, её фраза «сейчас», есть ли сводка, кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
 function brief(s: SessionRow, under?: string): SessionBrief {
-  const { cwd, key, model, project, human } = s.spec ?? ({} as SessionRow["spec"]);
+  const { cwd, key, model, project, human, persist } = s.spec ?? ({} as SessionRow["spec"]);
   const title = s.title ?? s.spec?.title;
   return {
     callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(under ? { under } : {}), ...(project ? { project } : {}),
-    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.next ? { next: s.next } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(persist === undefined ? {} : { sheet: true as const }), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.next ? { next: s.next } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
 

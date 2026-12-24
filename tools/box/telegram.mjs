@@ -14,7 +14,6 @@ export function serve(port, log = () => {}) {
   let ids = 100; // номера сообщений и вебхуков
   const calls = []; // вызовы бота по порядку
   const update = async (body) => {
-    if (!hook) throw new Error("вебхук не поставлен");
     return { status: (await fetch(hook.url, { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": hook.secret }, body: JSON.stringify({ update_id: ++ids, ...body }), signal: AbortSignal.timeout(30_000) })).status };
   };
   const methods = {

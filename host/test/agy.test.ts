@@ -90,6 +90,7 @@ describe("движок agy", () => {
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     // чьё: факт опыта 23 дек. — инструкций сервера agy модели не показывает: правила флота несёт добавка
     expect(opened._meta.antigravity.systemPrompt.append.split(RULES)).toHaveLength(2);
+    expect(opened._meta.antigravity.systemPrompt.append).not.toContain("её конец разбудит тебя");
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);

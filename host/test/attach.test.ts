@@ -228,7 +228,7 @@ describe("вложение — строка очереди ввода, кото�
     expect(sent).toEqual([[{ type: "text", text: memo("Правило А") }, { type: "text", text: "Что в правиле?" }], "ещё раз"]);
   });
 
-  it("отмена и остановка: снятое вложение не уходит; сообщение снято остановкой, не дойдя до хода, — его вложение уходит со следующим", async () => {
+  it("отмена и остановка: снятое вложение не уходит; сообщение, не дошедшее до хода, ждёт запуска вместе со своим вложением", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
     attach("лишнее", "att-1");
@@ -237,12 +237,12 @@ describe("вложение — строка очереди ввода, кото�
     expect(await s.unsay("att-1")).toBe(true);
     await told("первое");
     expect(st!.proc(CS).inputs[0]!.message.content).toEqual([{ type: "text", text: memo("Правило А") }, { type: "text", text: "первое" }]);
-    // процесс остановлен, ход сообщение не взял: оно снято, вложение — снова строка очереди
+    // процесс остановлен, ход сообщение не взял: строка очереди одна, вложение — в ней
     expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    expect(rows().map(([id, w]) => [id, w.opts?.attach])).toEqual([["att-2", "memory"]]);
+    expect(rows().map(([, w]) => w.carry?.map((a) => a.id))).toEqual([["att-2"]]);
     expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
     await until(() => s.state === "idle", "сессия поднята");
-    await told("второе");
-    expect(st!.proc(CS).inputs.at(-1)!.message.content).toEqual([{ type: "text", text: memo("Правило А") }, { type: "text", text: "второе" }]);
+    await until(() => st!.proc(CS).inputs.length === 1, "сообщение у нового процесса");
+    expect(st!.proc(CS).inputs[0]!.message.content).toEqual([{ type: "text", text: memo("Правило А") }, { type: "text", text: "первое" }]);
   });
 });

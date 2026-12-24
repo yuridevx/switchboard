@@ -1,11 +1,12 @@
 // Прокси SOCKS5 для флота в коробке: двойник статического прокси аккаунта. Принимает вход именем и паролем, соединяет с названным адресом
 // и пишет строку на каждое соединение (ask — первая строка запроса, когда он идёт без защиты: по ней видно, чей это запрос и о чём) — по ним живая проверка видит, что вызов аккаунта прошёл через прокси, а не мимо.
 import net from "node:net";
+import { listen } from "./double.mjs";
 
 /** Имя и пароль, которые принимает двойник. */
 export const USER = "box", PASS = "box-proxy-secret";
 
-export function serve(port, log = () => {}) {
+export async function serve(port, log = () => {}) {
   const server = net.createServer((sock) => {
     /** ровно n байт от клиента */
     const take = (n) =>
@@ -44,8 +45,5 @@ export function serve(port, log = () => {}) {
       sock.on("close", () => up.destroy());
     })();
   });
-  return new Promise((done, fail) => {
-    server.once("error", fail);
-    server.listen(port, "127.0.0.1", () => done({ url: `socks5://${USER}:${PASS}@127.0.0.1:${port}`, close: () => server.close() }));
-  });
+  return Object.assign(await listen(server, port), { url: `socks5://${USER}:${PASS}@127.0.0.1:${port}` });
 }

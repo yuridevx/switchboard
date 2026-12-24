@@ -69,7 +69,6 @@ test("язык Antigravity: обмен входа отдаёт токен на �
   try {
     const got = await agy(port, "/token", new URLSearchParams({ grant_type: "refresh_token", refresh_token: "вход-1", client_id: "c", client_secret: "s" }).toString(), "", "application/x-www-form-urlencoded");
     assert.deepEqual(JSON.parse(got.text), { access_token: "вход-1", expires_in: 3600, token_type: "Bearer" });
-    assert.equal((await agy(port, "/token", "refresh_token=dead-login", "", "application/x-www-form-urlencoded")).status, 400);
     // чьё: факт — опыт 2 дек. 2026: без имени клиента в user-agent Google отвечает на служебный запрос 403
     const unnamed = await agy(port, "/v1internal:fetchAvailableModels", {}, "acc-1", "application/json", "node");
     assert.deepEqual([unnamed.status, JSON.parse(unnamed.text).error.status], [403, "PERMISSION_DENIED"]);
@@ -106,24 +105,6 @@ async function responses(port, body) {
   const done = (await r.text()).split("\n\n").filter(Boolean).map((e) => JSON.parse(e.split("\n").find((l) => l.startsWith("data: ")).slice(6))).find((e) => e.type === "response.completed");
   return done.response.output[0];
 }
-
-// чьё: факт — коробка 21 дек. 2026: у модели Codex без режима кода apply_patch — инструмент свободной формы; вызов его функцией Codex
-// отбросил («aborted»), до хука запрета он не дошёл
-test("язык Responses без режима кода: инструмент свободной формы зовётся его формой — custom_tool_call с текстом, функция — function_call с полями", async () => {
-  const server = await serve(0);
-  const { port } = server.address();
-  try {
-    const tools = [{ type: "custom", name: "apply_patch" }, { type: "function", name: "shell" }];
-    const ask = (step) => ({ model: "gpt-5.5", tools, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: turn(step, say("готово")) }] }] });
-    const patch = "*** Begin Patch\n*** Add File: a.txt\n+слово\n*** End Patch";
-    const custom = await responses(port, ask(tool("apply_patch", { input: patch })));
-    assert.deepEqual([custom.type, custom.name, custom.input], ["custom_tool_call", "apply_patch", patch]);
-    const fn = await responses(port, ask(tool("shell", { command: ["ls"] })));
-    assert.deepEqual([fn.type, fn.name, JSON.parse(fn.arguments)], ["function_call", "shell", { command: ["ls"] }]);
-  } finally {
-    server.close();
-  }
-});
 
 // чьё: факт — проба матрицы смены 22 дек. 2026: у Codex история и новое сообщение приходят одним сообщением, и двойник исполнял сценарий
 // прошлого хода; строки истории, где был хоть один сценарий, контекстом не считались

@@ -10,7 +10,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,9 +23,6 @@ import (
 	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
-
-// redeemWait — ответ флота на приглашение: приглашение гасится до ответа, опоздавший ответ — потерянное приглашение.
-const redeemWait = 30 * time.Second
 
 // leaveWait — ответ флота на уход машины при снятии.
 const leaveWait = 30 * time.Second
@@ -150,18 +146,9 @@ func readInvite(in *bufio.Reader, named string) (invite, fleet string, err error
 
 // redeem — приглашение принято флотом: пропуск машины и её имя. На диск ничего не пишет.
 func redeem(base, invite, fleet string) (key, machine string, err error) {
-	var r reply
-	ctx, cancel := context.WithTimeout(context.Background(), redeemWait)
-	defer cancel()
-	if err := postCall(ctx, base, "", map[string]any{"type": "redeem", "invite": invite}, &r); err != nil {
-		return "", "", fmt.Errorf("приглашение не принято: %w", err)
-	}
-	if !r.OK {
-		return "", "", fmt.Errorf("приглашение не принято: %s %s", r.Error, r.Why)
-	}
 	var res struct{ Key, Addr string }
-	if err := json.Unmarshal(r.Result, &res); err != nil {
-		return "", "", fmt.Errorf("приглашение не принято: ответ не разобран: %w", err)
+	if err := (caller{base: base}).ask(map[string]any{"type": "redeem", "invite": invite}, &res); err != nil {
+		return "", "", fmt.Errorf("приглашение не принято: %w", err)
 	}
 	machine, ok := strings.CutPrefix(res.Addr, "@")
 	if !ok || !files.Name(machine) || strings.Contains(machine, "~") {
