@@ -10,7 +10,7 @@ import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions, usd } from "../../lib/time.ts";
 import { hostDown, isPlace, keeperOn, machineOfCall, type Power, powerOf, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
-import type { Keeper } from "../../lib/roll.ts";
+import type { Catalog, Keeper } from "../../lib/roll.ts";
 
 const HOST_WORD: Record<Keeper["parts"][number]["state"], string> = { ready: "работает", none: "остановлен", failed: "сбой", installing: "обновляется", started: "обновляется", stopping: "обновляется" };
 /** Host и Keeper машины словами: от её службы — read; служба не на связи — последнее известное. */
@@ -92,7 +92,7 @@ function MachineCard({ m }: { m: MachineRow }) {
   const tended = keeperOn(m), down = hostDown(m);
   const keeper = useCall(keeperState, tended ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
-  const scripts = m.kind === "scripts", late = lateHost(m, useCall(buildsList, {}, { quiet: true }).data);
+  const scripts = m.kind === "scripts", late = lateHost(m, useCall(buildsList, { full: true }, { quiet: true }).data as Catalog | undefined);
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
