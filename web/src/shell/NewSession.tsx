@@ -12,7 +12,7 @@ import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { nameOfRow } from "../lib/work.ts";
-import { RoutePage } from "./Page.tsx";
+import { RoutePage } from "../lib/Page.tsx";
 import { termEnd, TERMS } from "../session/index.ts";
 import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 

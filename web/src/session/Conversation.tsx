@@ -3,14 +3,14 @@
 import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
-import { Page } from "../shell/Page.tsx";
+import { confirmDanger, Page } from "../lib/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, usePower, usePress, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, Failed, MODES, useAble, useCall, useNow, usePower, usePress, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";

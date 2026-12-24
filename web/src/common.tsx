@@ -12,6 +12,9 @@ import type { Asked } from "./lib/asks.ts";
 import { shortPerson } from "./lib/names.tsx";
 import { ownerOf, type Picture, type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
 
+/** Клавиша, а не символ на ней: на русской раскладке символ другой, а сокращение то же. */
+export const KEY = { usePhysicalKeys: true };
+
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
 
@@ -20,8 +23,6 @@ export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
 export const PART: Record<string, string> = { web: "страница", services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
-
-export { confirmDanger } from "./shell/Page.tsx";
 
 /** Отложенное действие: уведомление с тем, что сделано, и отменой; по истечении срока действие уходит. */
 type Pending = { items: Record<string, string>; put(key: string, label: string | null): void };

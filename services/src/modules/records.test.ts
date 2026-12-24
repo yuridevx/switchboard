@@ -96,6 +96,14 @@ describe("журнал флота", () => {
     expect(await read({ what: "host.", machine: "laptop" })).toMatchObject([{ what: "host.updated", who: "@laptop", machine: "laptop", text: "сборка 412", data: { build: 412 }, trace: a.trace }]);
     expect((await read({}, "kanya1")).map((e) => e.what).sort()).toEqual(["host.updated", "login.done"]);
   });
+  // чьё: pmx6r0757-w1194 — предел считал и чужие события: страница пустела, а кнопки «Раньше» у неё не было
+  it("чужие события места в ответе не занимают: предел и «есть ещё» — о том, что видит спросивший", async () => {
+    const s = stand();
+    for (const what of ["host.first", "host.second"]) await s.ask("ledger.add", { what, machine: "laptop" }, "klaptop");
+    for (let i = 0; i < 4; i++) await s.ask("ledger.add", { what: "host.alien", machine: "oleg-mac" }, "kolegm");
+    const read = async (limit: number) => { const r = (await s.ask("ledger.read", { what: "host.", limit }, "kanya1")).result as { events: LedgerEvent[]; cut: boolean }; return [r.events.length, r.cut]; };
+    expect([await read(1), await read(2), await read(3)]).toEqual([[1, true], [2, false], [2, false]]);
+  });
 });
 
 describe("наблюдение", () => {

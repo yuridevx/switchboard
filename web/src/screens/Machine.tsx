@@ -2,7 +2,7 @@
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
 import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, partIn } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";

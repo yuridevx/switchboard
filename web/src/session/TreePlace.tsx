@@ -5,10 +5,10 @@ import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { act, sayError } from "../api.ts";
-import { confirmDanger, Undo } from "../common.tsx";
+import { Undo } from "../common.tsx";
 import { bySeat, rootsNow, seated, useRoots } from "../lib/roots.ts";
 import { nameOfRow, NO_PROJECT } from "../lib/work.ts";
-import { Page } from "../shell/Page.tsx";
+import { confirmDanger, Page } from "../lib/Page.tsx";
 import { holdsSessions, useFleet } from "../store/fleet.ts";
 
 /** Строки дерева, какими они стоят в этот миг: корневых проектов среди них нет. */

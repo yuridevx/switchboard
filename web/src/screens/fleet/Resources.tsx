@@ -70,7 +70,7 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: BarRow; no
       <span className={`rs-five${five?.full ? " full" : ""}`} data-five={five ? (five.full ? "full" : "open") : isCap(b) ? "keep" : "none"}>
         {isCap(b) && <Tooltip label="Беречь Fable: обычные модели не трогают его запас недели"><button type="button" role="switch" aria-checked={c.keep} aria-label={`${whoOf(c)}: беречь Fable`} className="rs-keep" disabled={!admin} onClick={() => onKeep(!c.keep)}><IconShield size={14} />беречь</button></Tooltip>}
         {five && <><i>5ч</i><WindowMeter small used={five.used} full={five.full} mark={passed(five.resets, FIVE_MS, now)} channel={b.channel} word={`Пять часов: потрачено ${Math.round(five.used * 100)}%`} />{five.resets && five.resets > now ? <i data-five-left>{five.full ? "закрыто " : ""}{leftWord(five.resets, now)}</i> : null}</>}
-        {hot !== undefined && !five?.full && <Tooltip label="Горяч: пять часов идут быстрее времени — новая сессия сюда не сядет, пока не остынет"><i className="rs-hot" data-hot><IconFlame size={13} />до {hhmm(hot)}</i></Tooltip>}
+        {hot !== undefined && !five?.full && <Tooltip label="Горяч: пять часов идут быстрее времени — новая сессия сядет сюда, только если горячи все"><i className="rs-hot" data-hot><IconFlame size={13} />до {hhmm(hot)}</i></Tooltip>}
       </span>
       {lever}
     </div>

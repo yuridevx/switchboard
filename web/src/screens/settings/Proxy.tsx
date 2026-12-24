@@ -5,8 +5,9 @@ import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack
 import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { confirmDanger } from "../../lib/Page.tsx";
 import { act } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { useModelWord } from "../../lib/ModelPicker.tsx";
 import { useRowDrag } from "../../lib/drag.ts";
 import { Moved, useDraft } from "../../lib/draft.tsx";

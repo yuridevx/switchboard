@@ -1,7 +1,7 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
 import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, partIn, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { Page } from "../../lib/Page.tsx";
 import { type ReactNode, useState } from "react";
 import { useNavigate } from "react-router";
 import { act, fleetBase, sayError } from "../../api.ts";
