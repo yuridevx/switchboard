@@ -95,6 +95,8 @@ describe("журнал флота", () => {
     expect((await read({})).map((e) => e.what).sort()).toEqual(["host.failed", "host.updated", "login.done"]);
     expect(await read({ what: "host.", machine: "laptop" })).toMatchObject([{ what: "host.updated", who: "@laptop", machine: "laptop", text: "сборка 412", data: { build: 412 }, trace: a.trace }]);
     expect((await read({}, "kanya1")).map((e) => e.what).sort()).toEqual(["host.updated", "login.done"]);
+    // событие без машины — его автору и админу
+    expect(await read({}, "koleg1")).toMatchObject([{ what: "host.failed" }]);
   });
   // чьё: pmx6r0757-w1194 — предел считал и чужие события: страница пустела, а кнопки «Раньше» у неё не было
   it("чужие события места в ответе не занимают: предел и «есть ещё» — о том, что видит спросивший", async () => {
@@ -127,6 +129,17 @@ describe("наблюдение", () => {
     expect(((await s.ask("obs.recent", {}, "kanya1")).result as { rows: ObsRow[] }).rows).toHaveLength(0);
     expect(((await s.ask("obs.recent", {}, "koleg1")).result as { rows: ObsRow[] }).rows).toMatchObject([{ type: "shell.wait", to: "@oleg-mac" }]);
     expect(await s.ask("obs.report", { part: "web", level: "error", msg: "экран упал", stack: "at Chat" }, "kanya1")).toMatchObject({ ok: true });
+  });
+
+  it("отказ службы — запрос без машины — видят его автор и админ; в счётах тоже", async () => {
+    const s = stand(), now = Date.now();
+    await s.ask("site.get", { name: "nope" }, "kanya1");
+    await expect.poll(async () => ((await s.ask("obs.recent")).result as { rows: ObsRow[] }).rows.length).toBe(1);
+    const count = async (key: string) => {
+      const [recent, health, stats] = await Promise.all([s.ask("obs.recent", {}, key), s.ask("obs.health", {}, key), s.ask("obs.stats", { since: now - 60_000, until: now + 60_000 }, key)]).then((all) => all.map((r) => r.result as any));
+      return [recent.rows.length, health.refused, stats.buckets.reduce((n: number, b: { failed: number }) => n + b.failed, 0)];
+    };
+    expect([await count("kanya1"), await count("kyura1"), await count("koleg1")]).toEqual([[1, 1, 1], [1, 1, 1], [0, 0, 0]]);
   });
 
   // находка: ошибки, пойманные на месте, видит админ и тот, чьё это устройство или машина

@@ -122,6 +122,19 @@ describe("заказ компьютера", () => {
   });
 
   // чьё: договор, раздел 4 — «править и отпускать чужой заказ вправе заказавший человек и админ»
+  it("участник заказывает в проекте, которому админ назвал предел денег; в общий предел флота — отказ, и правкой заказа тоже", async () => {
+    const w = await world();
+    w.s.state.projects = [{ id: "site", name: "Сайт", members: ["~anya@example.com"] }];
+    const order = (f: object = {}) => w.s.ask("hire.order", { driver: "cloud", ...f }, "kanya1");
+    for (const f of [{}, { project: "site" }]) expect(await order(f)).toMatchObject({ error: "forbidden", why: expect.stringContaining("предел") });
+    expect(w.did()).toEqual([]);
+    await w.s.ask("hire.set", { limit: { project: "site", month: 10 } });
+    expect(await order({ project: "site", name: "hers" })).toMatchObject({ ok: true });
+    expect(await order({ name: "hers", keep: "work" })).toMatchObject({ ok: true });
+    await w.s.ask("hire.set", { limit: { project: "site", month: null } });
+    expect(await order({ name: "hers", keep: "work" })).toMatchObject({ error: "forbidden" });
+  });
+
   it("чужой заказ не правят и не отпускают; провайдер отказал — заказа нет, причина его словами; настраивает только админ", async () => {
     const w = await world();
     await up(w);

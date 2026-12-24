@@ -225,7 +225,8 @@ export const github: Module = {
       if (!app) return { installed: false };
       const auth = jwt(app), given = await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list);
       const repos: string[] = [];
-      for (const { id } of given) {
+      // стоит ли приложение, видно всем, а имена открытых ему репозиториев — админу
+      for (const { id } of ctx.who.admin ? given : []) {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }

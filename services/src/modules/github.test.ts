@@ -58,7 +58,8 @@ describe("GitHub", () => {
     const s = stand();
     await github(s);
     expect((await s.ask("github.setup", { code: "code123" })).result).toMatchObject({ installed: true, url: "https://github.com/apps/switchboard-test/installations/new" });
-    expect((await s.ask("github.app", {}, "kanya1")).result).toEqual({ installed: true, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new", repos: ["yuri/base", "yuri/site"] });
+    const app = { installed: true, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new" };
+    expect([(await s.ask("github.app")).result, (await s.ask("github.app", {}, "kanya1")).result]).toEqual([{ ...app, repos: ["yuri/base", "yuri/site"] }, { ...app, repos: [] }]);
     // чьё: решение совета 3 дек. (2 из 3), дизайн «Служебные записи флота — у своих хозяев» — токен только репозиторию из списка флота:
     // приложение допущено к yuri/site и yuri/base, в списке флота их ещё нет
     s.seen.net.length = 0;

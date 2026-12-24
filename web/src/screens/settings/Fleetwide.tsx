@@ -29,7 +29,7 @@ export function pricesOfRows(rows: PriceRow[]): Prices {
 
 export function Fleetwide() {
   const admin = useFleet((f) => !!f.you?.admin);
-  const got = useCall(alertsGet, {});
+  const got = useCall(alertsGet, admin ? {} : null);
   const priced = useCall(pricesGet, {});
   const people = useCall(peopleList, {});
   // формы показывают ответ флота из кэша чтений; в черновике — только правки человека
@@ -39,28 +39,28 @@ export function Fleetwide() {
   if (priced.error) return <Failed error={priced.error} retry={priced.refetch} />;
   // значения службы для незаданного: числа знает она, страница своих не держит
   const defaults = got.data?.defaults;
-  if (!defaults) return null;
+  if (admin && !defaults) return null;
   const a = alerts.value ?? {};
   const rows = prices.value ?? [];
   const setAlerts = alerts.edit, setPrices = prices.edit;
-  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены")) alerts.sent(); };
+  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults!), "Оповещения сохранены")) alerts.sent(); };
   const savePrices = async () => { if (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены")) prices.sent(); };
   const setRow = (i: number, p: Partial<PriceRow>) => setPrices(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const admins = (people.data?.people ?? []).filter((p) => p.admin).map((p) => p.name ?? personWord(p.person));
   return (
     <Stack>
-      <div className="card">
+      {defaults && <div className="card">
         <Text fw={600}>Оповещения о сбоях</Text>
-        <Switch label="Звать людей, когда сбоит часть флота или отказов много" checked={!a.off} disabled={!admin} onChange={(e) => setAlerts({ ...a, off: !e.currentTarget.checked })} />
-        <NumberInput label="Сбоев за 5 минут" w={190} min={1} disabled={!admin || a.off} value={a.min ?? defaults.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
+        <Switch label="Звать людей, когда сбоит часть флота или сбоев много" checked={!a.off} onChange={(e) => setAlerts({ ...a, off: !e.currentTarget.checked })} />
+        <NumberInput label="Сбоев за 5 минут" w={190} min={1} disabled={a.off} value={a.min ?? defaults.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
         <Group align="end" gap="lg">
-          <Switch label="Машина без связи" checked={a.offline !== 0} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, offline: e.currentTarget.checked ? defaults.offline : 0 })} />
-          <NumberInput label="Дольше, минут" w={150} min={1} disabled={!admin || a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? defaults.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />
-          <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
+          <Switch label="Машина без связи" checked={a.offline !== 0} disabled={a.off} onChange={(e) => setAlerts({ ...a, offline: e.currentTarget.checked ? defaults.offline : 0 })} />
+          <NumberInput label="Дольше, минут" w={150} min={1} disabled={a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? defaults.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />
+          <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
-        <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : ["админов", admins.join(", ")].filter(Boolean).join(": ")} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
-        {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" disabled={!alerts.dirty} onClick={() => void saveAlerts()}>Сохранить</Button>)}
-      </div>
+        <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : ["админов", admins.join(", ")].filter(Boolean).join(": ")} disabled={a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
+        {alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" disabled={!alerts.dirty} onClick={() => void saveAlerts()}>Сохранить</Button>}
+      </div>}
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
         <StackTable verticalSpacing={5} horizontalSpacing="xs" wrap={{ border: 0 }} head={["Модель или начало имени", ...COLS.map(([, w]) => w), ""]}>

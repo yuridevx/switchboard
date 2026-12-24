@@ -444,6 +444,7 @@ export const sites: Module = {
       const got = await published(ctx.env, ctx.fleet, i.name);
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
+      if (s.project && !p) await member(ctx, s.project);
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
     }),
 

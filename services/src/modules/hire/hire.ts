@@ -453,6 +453,9 @@ export const hire: Module = {
         throw e;
       });
       const name = i.name ?? `p-${newId().slice(0, 4)}`, had = await mine(ctx, name);
+      // общий предел — деньги владельца флота: участник заказывает там, где админ назвал предел проекту
+      const pays = had && !i.project ? had.project : project;
+      if (!ctx.who.admin && !(pays && (await d.first("SELECT 1 FROM limits WHERE project = ?", pays)))) throw new Refusal("forbidden", "компьютер заказывает админ, а участник — в проекте, которому админ назвал предел денег");
       if (had) {
         if (had.state === "up" && had.driver !== i.driver) throw new Refusal("in_use", `компьютер ${name} сейчас у ${had.driver}: другой провайдер — когда он уснёт или после hire_release`);
         const next: Order = { ...had, driver: i.driver, size: i.size || had.driver !== i.driver ? size : had.size, keep: i.keep ?? had.keep, repos: i.repos ? JSON.stringify(i.repos) : had.repos, project: i.project ? project : had.project };

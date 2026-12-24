@@ -64,8 +64,8 @@ export const ledger: Module = {
       const params: (string | number)[] = [forward ? i.after! : (i.before ?? Number.MAX_SAFE_INTEGER)];
       if (i.what) (where.push("substr(what, 1, length(?)) = ?"), params.push(i.what, i.what));
       if (i.machine) (where.push("machine = ?"), params.push(i.machine));
-      // чужих машин не видно, и отбирает их запрос: предел и cut считают то, что спросивший увидит
-      where.push("(machine IS NULL OR machine IN (SELECT value FROM json_each(?)))"); params.push(JSON.stringify(ctx.who.machines));
+      // чужих машин не видно, а событие без машины видит его автор; отбирает запрос: предел и cut считают то, что спросивший увидит
+      if (!ctx.who.admin) where.push("(machine IN (SELECT value FROM json_each(?)) OR (machine IS NULL AND who = ?))"), params.push(JSON.stringify(ctx.who.machines), ctx.who.addr);
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY ${forward ? "at ASC, id ASC" : "at DESC, id DESC"} LIMIT ?`, ...params, limit + 1);
       return { events: got.slice(0, limit).map(event), cut: got.length > limit };
     }),
