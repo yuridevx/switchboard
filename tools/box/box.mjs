@@ -127,7 +127,6 @@ const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name
 let down = false;
 /** Снять коробку: службы машин, всё, что у держателей (Host и процессы сессий), и Worker'ы. */
 async function teardown() {
-  if (down) return;
   down = true;
   // сначала службы машин и Worker'ы: живая служба подняла бы снятый Host снова
   await Promise.all(parts.filter(({ child }) => child.exitCode === null).map(({ child }) => killTree(child.pid)));

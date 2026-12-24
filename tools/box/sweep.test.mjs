@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { alive, killHolders } from "./holders.mjs";
+import { alive, killHolders, killTree } from "./holders.mjs";
 import { sweep } from "./sweep.mjs";
 
 // чьё: факт 16 дек. 2026 — шесть красных прогонов подряд заняли 16 ГБ на машине прода; просьба: при старте убирать папки прежних
@@ -44,5 +44,19 @@ test("снятие машины: держатель уходит вместе с
   assert.deepEqual([alive(holder), alive(pid)], [true, true]);
   await killHolders(home);
   assert.deepEqual([alive(holder), alive(pid)], [false, false]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+// чьё: просьба хозяйки проверок 24 дек. 2026 — после перезагрузки номер из старой папки может достаться чужой живой сессии
+test("снятие машины: запись старше загрузки компьютера не трогает того, кому достался её номер", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb-box-holders-")), file = path.join(home, "procs", "host.json");
+  fs.mkdirSync(path.dirname(file));
+  const stranger = spawn(process.execPath, ["-e", "process.stdin.resume()"], { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true }).pid;
+  fs.writeFileSync(file, JSON.stringify({ id: "host", holder: stranger, pid: stranger }));
+  const before = Date.now() / 1000 - os.uptime() - 60;
+  fs.utimesSync(file, before, before);
+  await killHolders(home);
+  assert.equal(alive(stranger), true);
+  await killTree(stranger);
   fs.rmSync(home, { recursive: true, force: true });
 });
