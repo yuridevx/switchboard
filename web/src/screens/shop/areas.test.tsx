@@ -7,7 +7,7 @@ import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { shopOf } from "./model.ts";
 import { atlasOf, spotOf } from "./useMap.ts";
-import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
+import { all, open, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -192,21 +192,15 @@ describe("карта", () => {
     fireEvent.click(screen.getByRole("button", { name: "Что значат знаки карты" }));
     expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
   });
-  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
-  it("рядом с фразой — «Сказать проекту»: уходит корневой сессии; корневой нет — нет и поля; на остальных разделах его нет", async () => {
-    const { unmount } = open("/workshop/arena");
-    await row("fight");
-    expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull();
-    unmount();
-    seat("arena");
-    const m = apiModule.mock!;
-    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
-    reads.clear();
+  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; приёмка code-front 24 дек. — слово записано, есть у проекта корневая или нет
+  it("рядом с фразой — «Сказать проекту»: слово ложится тикетом и сразу стоит в «Вы просили», одним разом; на остальных разделах поля нет", async () => {
     open("/workshop/arena");
     const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.change(field, { target: { value: "сначала боссы" } });
+    const said = "сначала боссы: двери подождут";
+    fireEvent.change(field, { target: { value: said } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])).toEqual([{ to: "arena@server", text: "[Арена]\nсначала боссы" }]));
+    await waitFor(() => expect([text(".asks .deed b")[0], text(".asks .deed small")[0], text(".asks .deed > span")[0]]).toEqual([said, "сказано сейчас", "никто не взял"]));
+    expect(spy.mock.calls.filter(([d]) => ["board.do", "message"].includes((d as { name: string }).name)).map((c) => c[1])).toEqual([{ do: "post", project: "arena", title: said, line: said }]);
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
   });
@@ -269,12 +263,19 @@ describe("карта", () => {
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
     expect((await names(docs))[0]).toEqual(["born", "often", "used", "a", "d"]);
   });
-  it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
-    let asked = false;
-    served((def, r) => { if (def === "memory.book") asked = true; return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+  // чьё: слово владельца 24 дек. — «трудно понять … куда идем»; проба: чего хочет проект без карты, не назвал ни один из четырёх читателей
+  it("определение карты не назвало — первым стоят «Дела», над ними — куда идёт проект; память не ответила — нет ни фразы, ни отказа", async () => {
+    let down = false;
+    served((def, r) => { if (def === "memory.book" && down) throw new CallError("no_repo", "папки нет"); return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+    const first = open("/workshop/arena");
+    expect((await seen(".aim")).getAttribute("href")).toBe("/docs/arena/page/direction");
+    expect([text(".sh-head nav a"), all(".areas").length]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], 0]);
+    first.unmount();
+    reads.clear();
+    down = true;
     open("/workshop/arena");
     await seen('.road[aria-label="Роадмап"]');
     await still();
-    expect([text(".sh-head nav a"), asked]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], false]);
+    expect(all(".aim, .bad").length).toBe(0);
   });
 });

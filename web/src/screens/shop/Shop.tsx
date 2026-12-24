@@ -45,7 +45,7 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
-  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait && (!!tab || !map.wait));
+  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""}`, !wait && (!!tab || !map.wait));
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
     if (!s || !def || !boards || wait) return <div className="sh-wait" />;
@@ -56,11 +56,11 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
     if (tab === "setup") return <Setup project={project} root={root} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        {!tab && has && (map.atlas?.vision || root) && <div className="aim-row">{map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}<Say to={root} at={project} ask="Сказать проекту" head={own.name} /></div>}
+        {!tab && <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own.name} /></div>}
         {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} rows={map.atlas.areas.length + 1 + Number(map.atlas.rest.open.length > 0)} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
+        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
