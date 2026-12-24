@@ -178,10 +178,11 @@ const undelivered = (c: World, f: Frame, why: string) => tell(c, f.from ?? "", `
 
 /** Заказа больше нет: запись, ожидание, пропуск и строка машины вместе со строками её сессий. */
 async function forget(c: World, o: Order, why: string): Promise<void> {
-  await db(c.env, c.fleet).run("DELETE FROM orders WHERE name = ?", o.name);
-  await dismiss(c, o.name, `компьютер ${o.name} отпущен`);
   const me = asService(o.owner), got = await fleetAsk(c, passes, { kind: "machine" }, me);
   for (const p of got.passes.filter((x) => x.addr === `@${o.name}`)) await fleetAsk(c, revoke, { kid: p.kid }, me);
+  // запись — последней: объект флота не ответил — повтор просьбы доведёт
+  await db(c.env, c.fleet).run("DELETE FROM orders WHERE name = ?", o.name);
+  await dismiss(c, o.name, `компьютер ${o.name} отпущен`);
   await told(c, o, "hire.gone", `компьютер ${o.name} убран: ${why}`);
 }
 

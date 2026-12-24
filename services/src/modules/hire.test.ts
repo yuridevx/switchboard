@@ -817,6 +817,17 @@ describe("ничего не теряется и не стоит молча", () 
     await w.tick();
     expect(await w.s.ask("session.remove", { to: "site@box" })).toMatchObject({ ok: true });
   });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпускают, а объект флота не ответил, — повтор доводит: строки машины и пропуска не остаётся", async () => {
+    const w = await world(), fleet = w.s.state.fleetAnswer!;
+    await up(w);
+    w.s.state.fleetAnswer = (f, who) => (f.type === "passes" ? fail(f.id!, "timeout", "молчит") : fleet(f, who));
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: false });
+    w.s.state.fleetAnswer = fleet;
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    expect(w.machine("box")).toBeUndefined();
+  });
 });
 
 describe("драйвер container: место на своей машине", () => {
