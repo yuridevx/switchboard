@@ -8,11 +8,7 @@ import { say, tool, turn as script } from "./turn.mjs";
 const REFUSED = "вызов модели отклонён (4";
 
 await check(async (t) => {
-  let s;
-  await t.step("сессия на дешёвой модели открыта", async () => {
-    s = await t.session({ name: "err" });
-    return s.callsign;
-  });
+  const s = await t.session({ name: "err" });
 
   await t.step("провайдер отклонил вызов: причина его словами — бедой в истории сессии", async () => {
     // заголовок PDF настоящий, тело — нет: сессия отдаёт файл провайдеру документом, и тот его отклоняет

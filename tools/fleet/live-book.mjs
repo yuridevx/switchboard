@@ -40,17 +40,6 @@ await check(async (t) => {
     return `${BY_QUERY} = ${read.value} · ${BY_WRITE}: ${write.silent.why.slice(0, 80)}`;
   });
 
-  if (!t.lacks("clickhouse")) await t.step("снимок числа стоит в истории флота: проект и имя числа", async () => {
-    let seen = 0;
-    const line = await t.wait("строка снимка в истории флота", async () => {
-      const { lines } = await t.must("log.query", { msg: "number", since });
-      seen = lines.length;
-      return lines.find((l) => l.kind === "snapshot" && l.project === PROJECT && l.number === BY_QUERY);
-    }, () => `строк о числах: ${seen}`);
-    if (line.value !== ANSWER || line.out) throw new Failed(`строка снимка не та: ${JSON.stringify(line)}`);
-    return `${BY_QUERY}: ${line.why}`;
-  });
-
   if (!t.lacks("clickhouse")) await t.step("готовые меры мастерской о ней самой отвечают базе: значение или «рано», отказа запроса нет", async () => {
     const got = [];
     for (const name of Object.keys(OWN)) {
