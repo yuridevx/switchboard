@@ -334,10 +334,11 @@ describe("сайты: база и панель", () => {
     expect((await w.http(new URL("/_sb/page.css", url).href, { headers: { "if-none-match": '"c1"' } })).status).toBe(304);
     const art = await w.http(new URL("/_sb/art.css", url).href);
     expect([art.headers.get("content-type"), await art.text()]).toEqual(["text/css; charset=utf-8", "body {}"]);
+    expect((await w.http(new URL("/_sb/sheet.js", url).href)).headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     const font = await w.http(new URL("/_sb/onest-latin-wght-normal.woff2", url).href);
     expect([font.headers.get("content-type"), await font.text()]).toEqual(["font/woff2", "body {}"]);
     const no = await w.http(new URL("/_sb/other.css", url).href);
-    expect([no.status, await no.text(), seen]).toEqual([404, "такого адреса нет\n", ["/_sb/page.css", "/_sb/page.css", "/_sb/art.css", "/_sb/onest-latin-wght-normal.woff2"]]);
+    expect([no.status, await no.text(), seen]).toEqual([404, "такого адреса нет\n", ["/_sb/page.css", "/_sb/page.css", "/_sb/art.css", "/_sb/sheet.js", "/_sb/onest-latin-wght-normal.woff2"]]);
   });
 
   it("эталон 8 · отправить: 3 черновика — одно сообщение с 3 пунктами сессии, которая выложила сайт, строки помечены его номером; черновиков нет — сообщения нет", async () => {
