@@ -385,14 +385,14 @@ describe("доставка", () => {
     expect(await api.deliver(fleet, { type: "message", id: "m-2", to: "~a@b.c" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  it("Host ушёл посреди запроса — ждущий получает offline", async () => {
+  it("Host ушёл посреди запроса — ждущий получает offline, и слова говорят, что исход неизвестен", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     // эта подделка Host на запросы не отвечает
     const silent = await connect("/m/" + fleet + "/laptop", laptop, "host");
     const waiting = api.deliver(fleet, { type: "message", id: "m-9", to: "site@laptop", text: "x" });
     await silent.next((f) => f.type === "message");
     silent.ws.close(1000, "bye");
-    expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true });
+    expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true, why: "Host машины laptop ушёл со связи: дошла ли просьба, неизвестно" });
   });
 
   // чьё: факт 24 дек. 2026 — две меры книги спросили одну машину под одним номером, и одна получила ответ другой
