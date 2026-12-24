@@ -32,13 +32,13 @@ export async function machineFor(w: Pick<Outside, "platform">, fleet: string, { 
   return standing(w, fleet, members, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
-/** Проект сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. */
+/** Проект другой сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. Проект самой пришедшей несёт who. */
 export const projectOf = async (w: Pick<Outside, "platform">, fleet: string, callsign: string): Promise<string | undefined> =>
   (await sessionsOf(w, fleet)).find((s) => s.callsign === callsign)?.spec.project;
 
 /** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. */
 export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
-  const project = named || (kindOf(ctx.who.addr) === "session" ? await projectOf(ctx, ctx.fleet, ctx.who.addr) : undefined);
+  const project = named || ctx.who.project;
   if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   return member(ctx, project);
 }

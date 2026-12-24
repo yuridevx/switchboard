@@ -113,16 +113,17 @@ export class FleetObject extends DurableObject<Env> {
     if (!rec || rec.wait || rec.hash !== (await sha256hex(p.secret))) return { error: "bad_key", why: "пропуск не принят" };
     const now = Date.now();
     if (!rec.seen || now - rec.seen > HOUR) this.q("UPDATE passes SET seen = ? WHERE kid = ?", now, rec.kid);
-    let addr = rec.addr;
+    let addr = rec.addr, project: string | undefined;
     if (as !== undefined) {
       // машина говорит за свои сессии — и только за свои
       if (kindOf(rec.addr) !== "machine" || kindOf(as) !== "session" || machineOf(as) !== machineOf(rec.addr)) return { error: "forbidden", why: "позывной не этой машины" };
       addr = as;
+      project = this.sessionOf(as)?.spec?.project;
     }
     const machines = [...this.reach(rec.person)];
     // вид машин — тем же ответом: вход служб спрашивает право запроса (gate) только там, где оно может отказать
     const scripts = this.q<{ name: string }>("SELECT name FROM kinds WHERE kind = 'scripts'").map((r) => r.name).filter((n) => machines.includes(n));
-    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}), ...(kindOf(rec.addr) === "machine" && this.machine(machineOf(rec.addr)!)?.away ? { foreign: true as const } : {}) };
+    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), ...(project ? { project } : {}), machines, ...(scripts.length ? { scripts } : {}), ...(kindOf(rec.addr) === "machine" && this.machine(machineOf(rec.addr)!)?.away ? { foreign: true as const } : {}) };
   }
 
   /* ===== Запросы объекту флота ===== */
@@ -234,6 +235,10 @@ export class FleetObject extends DurableObject<Env> {
     return { machines, sessions, people };
   }
 
+  /** Строка одной сессии. */
+  private sessionOf(callsign: string): SessionRow | undefined {
+    return this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
+  }
   /** Строки сессий машин, которые отобрал seen. */
   private rowsOn(seen: (machine: string) => boolean): SessionRow[] {
     return this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
@@ -384,7 +389,7 @@ export class FleetObject extends DurableObject<Env> {
 
   /** Назначаемая корневая: сессия этого проекта, которая работает. */
   private rootOf(project: string, callsign: string): string {
-    const s = this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
+    const s = this.sessionOf(callsign);
     if (s?.spec?.project !== project) throw new Refusal("not_found", `${callsign}: такой сессии в проекте ${project} нет`);
     if (!s.serial) throw new Refusal("not_found", `${callsign}: постоянного номера у неё нет — на её машине старая сборка`);
     if (s.fresh) throw new Refusal("stopped", `${callsign} — папка, её ещё не запускали: корневая всегда живая`);
@@ -554,7 +559,7 @@ export class FleetObject extends DurableObject<Env> {
     if (change.kind === "delta") {
       if (machineOf(change.callsign) !== machine) return;
       const row = change.row && seated({ ...change.row, callsign: change.callsign });
-      const was = this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", change.callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
+      const was = this.sessionOf(change.callsign);
       if (row === null) this.q("DELETE FROM sessions WHERE callsign = ?", change.callsign);
       else this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", change.callsign, machine, JSON.stringify(row));
       this.emit(machine, { sessions: [{ callsign: change.callsign, row }] });
