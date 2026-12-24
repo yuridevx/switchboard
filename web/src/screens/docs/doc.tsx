@@ -67,7 +67,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
     const on = (e: MessageEvent) => {
       const m = e.data as FromPage;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
-      if (m.sb === "to") follow(now.current, m);
+      if (m.sb === "to") follow(now.current, m, row);
       else if (m.sb === "size" && m.h) setH(m.h);
       // листается колонка, а не рамка: пузырь у места страница сама на вид не подвинет
       else if (m.sb === "see" && box.current) { const at = frame.current.offsetTop, { scrollTop, clientHeight } = box.current, top = at + (m.top ?? 0) - 8, bottom = at + (m.bottom ?? 0) + 8; if (bottom > scrollTop + clientHeight) box.current.scrollTop = bottom - clientHeight; else if (top < scrollTop) box.current.scrollTop = top; }
@@ -76,7 +76,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id, wrote]);
+  }, [row, wrote]);
   useEffect(() => {
     if (!url) return;
     bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));

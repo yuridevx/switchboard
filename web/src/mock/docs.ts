@@ -147,7 +147,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       ];
     }
     // комментарии к документу — строки «имя места»: слова. Сессия правит документ и кладёт новую версию
-    const asked = [...words.matchAll(/^«(.+?)»: .+$/gm)].map((x) => `«${x[1]}»`);
+    const asked = [...words.matchAll(/^«(.+?)»(?: \(.+?\))?: .+$/gm)].map((x) => `«${x[1]}»`);
     if (row && asked.length) return [
       () => [reply([text(`Понял. Правлю в документе «${row.title}»: ${asked.join(", ")}.`)], now())],
       () => {

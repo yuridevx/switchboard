@@ -20,7 +20,7 @@ await check(async (t) => {
     tags: [{ name: "ядро", title: "Ядро", about: "То, на чём стоит остальное" }],
   };
   const record = (name, about, more = "") => `---\nname: "${name}"\ndescription: "${about}"\ntype: feature\ntags: [ядро]\n${more}---\n\n${about}.\n`;
-  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Форк сессии</title><link rel="stylesheet" href="/_sb/page.css"></head><body><header><h1>Форк сессии</h1><p>Копия разговора одним нажатием</p></header><section data-block id="how"><h2>Как это выглядит</h2><div class="way" data-pic><div class="win" data-tip="Здесь нажали."><span class="me">${words}</span></div></div></section></body></html>\n`;
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Форк сессии</title><link rel="stylesheet" href="/_sb/page.css"></head><body><header><h1>Форк сессии</h1><p>Копия разговора одним нажатием</p></header><section data-block id="how"><h2>Как это выглядит</h2><div class="way" data-pic><div class="win" data-tip="Здесь нажали."><span class="me">${words}</span></div></div></section><section data-block id="sheet"><svg data-sheet="" data-name="${words}" viewBox="0 0 600 400"><rect x="60" y="60" width="480" height="280" rx="20" fill="none" stroke="currentColor" stroke-width="4"/></svg></section></body></html>\n`;
   const files = {
     [`${P}/workshop.json`]: JSON.stringify(def, null, 2) + "\n",
     [`${P}/memory/direction.md`]: `---\nname: "Направление"\ndescription: "Куда идёт проба"\ntype: rules\ntags: []\n---\n\nПроба карты ${t.tag}.\n`,
@@ -28,7 +28,9 @@ await check(async (t) => {
     [`${P}/memory/system/talks/fork.md`]: `${record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`)}\n## Как это выходит\n\n1. Нажали у сообщения. Проба.\n2. Открылась копия ${t.tag}.\n`,
     [`${P}/memory/system/talks/fork.html`]: html,
     [`${P}/memory/system/talks/system-talks.md`]: record("Разговоры", "Говорить с сессией"),
-    [`${P}/memory/system/talks/system-talks.html`]: `<!doctype html><title>Разговоры</title><svg viewBox="0 0 1200 900" aria-label="проба"><g data-part="page/fork" data-at="600 450 200" data-tip="Проба"><circle cx="600" cy="450" r="200"/></g></svg>`,
+    [`${P}/memory/system/talks/system-talks.html`]: `<!doctype html><title>Разговоры</title><svg data-sheet="" viewBox="0 0 1200 900"><g data-to="page/fork" data-tip="Проба" aria-label="Форк сессии"><circle cx="600" cy="450" r="200"/></g></svg>`,
+    [`${P}/memory/system/system.md`]: record("Система", "Что есть"),
+    [`${P}/memory/system/system.html`]: `<!doctype html><title>Система</title><h1>Система</h1><svg data-sheet="" viewBox="0 0 1200 800" font-size="60"><g data-to="at/system/talks" data-tip="Говорить с сессией" aria-label="Разговоры"><rect x="300" y="200" width="600" height="380" rx="40" fill="none" stroke="currentColor" stroke-width="6"/><text x="360" y="330">Разговоры</text><text x="360" y="440" data-live="wait">ждёт <tspan data-value=""></tspan></text><text x="360" y="530" data-live="goal" data-value=""></text></g></svg>`,
     [`${P}/memory/system/files/share.md`]: record("Показать файл", "Файл прямо в ленте"),
   };
   // проект уходит раньше своей корневой: пока она корневая, флот её не уберёт
@@ -52,24 +54,25 @@ await check(async (t) => {
     return `${got.places.length} места · фича держит ${fork.code.length} файл · «${aim.say}»`;
   });
 
-  await t.step("страница: карта первым экраном — у области знаками её тикет, который назвал файл фичи в части для машин, и куда она идёт; внутри — рисунок её записи, у части — ход из текста", async () => {
+  // лист отдаёт сайт со своим адресом: в коробке его нет
+  await t.step("страница: карта первым экраном — лист корня с живыми числами: тикет, который назвал файл фичи в части для машин, и куда идёт область; вглубь — до листа записи, перезагрузка на нём, и назад", async () => {
     await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts" });
     page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
     await page.goto(`${t.base}/#/workshop/${P}`);
-    const star = (path) => page.locator(`.star[data-place="system/${path}"]`);
-    await t.wait("тикет и цель у области «Разговоры»", async () => (await star("talks").locator(".sg.wait b").textContent()) === "1" && (await star("talks").getByLabel(`Цель: ${way}`).isVisible()));
+    await t.wait("карта", () => page.locator(".mv-top h2").isVisible());
+    if (t.lacks("sites")) return "лист не показан: у сайтов нет своих адресов";
+    const sheet = page.frameLocator('iframe[name="sb-map"]'), name = (word) => t.wait(`лист «${word}»`, async () => (await page.locator(".mv-top h2").textContent()) === word && (await sheet.locator("html[data-still]").count()) === 1);
+    await name("Система");
+    await t.wait("тикет и цель области на листе", async () => (await sheet.locator('[data-live="wait"]').textContent()) === "ждёт 1" && (await sheet.locator('[data-live="goal"]').textContent()) === way);
     await page.screenshot({ path: path.join(t.shots(), "1-map.png") });
-    const places = await page.locator(".star").evaluateAll((l) => l.map((x) => x.dataset.place));
-    if (places.join() !== "system/talks,system/files" || (await star("files").locator(".sg.goal, .sg.wait").count())) throw new Failed(`области карты: ${places.join()}`);
-    // записи отдаёт сайт со своим адресом: в коробке его нет
-    if (!t.lacks("sites")) {
-      await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
-      await t.wait("предмет рисунка", () => page.locator(".star.open .at-thing", { hasText: "Форк сессии" }).isVisible());
-      await page.goto(`${t.base}/#/workshop/${P}?at=system/talks&in=fork`);
-      await t.wait("ход части", () => page.getByRole("button", { name: `Открылась копия ${t.tag}` }).isVisible());
-      await page.screenshot({ path: path.join(t.shots(), "2-flow.png") });
-    }
-    return places.join(" · ");
+    const into = async (word, next) => { await sheet.getByRole("button", { name: word }).click(); await sheet.getByText("Открыть", { exact: true }).click(); await name(next); };
+    await into("Разговоры", "Разговоры");
+    await into("Форк сессии", words);
+    await page.reload();
+    await name(words);
+    await page.screenshot({ path: path.join(t.shots(), "2-sheet.png") });
+    for (const up of ["Разговоры", "Система"]) { await page.getByRole("link", { name: "Выше" }).click(); await name(up); }
+    return `Система › Разговоры › ${words}`;
   });
 
   // браузер — только у флота в облаке
