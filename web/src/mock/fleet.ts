@@ -763,7 +763,7 @@ export function createMock(o: MockOptions = {}) {
     redeem: () => ({ key: "home:k1a2b3:mockmockmockmockmock", addr: MY_ADDR }),
     invite: (f) => {
       const kid = "k" + newId().slice(0, 6);
-      passes.unshift({ kid, addr: f.addr, person: f.owner ?? (String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME), wait: true, at: now() });
+      passes.unshift({ kid, addr: f.addr, person: String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME, wait: true, at: now() });
       return { kid, invite: `home:${kid}:${newId()}${newId()}` };
     },
     passes: () => ({ passes }),
