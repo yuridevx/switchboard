@@ -23,7 +23,7 @@ const YURI = "~yuri@example.com";
 const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string) => `---\nname: Запись ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## Порт стенда {#port}\nпорт 8799\n\n## Прод\nпорт 443");
-const PLAN = record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## Цвет {#color}\nсиний");
+const PLAN = record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n- [Бой](at/fight) — цвета окон\n\n## Цвет {#color}\nсиний");
 
 /** История ветки эталонов: начало; порт изменён; запись убрана. */
 const { remote, commit, commits, tip } = world([
@@ -58,7 +58,8 @@ async function ask<T = any>(st: Stand, type: string, fields: Record<string, unkn
   return r.result as T;
 }
 describe("машина читает память проекта из клона", () => {
-  it("реестр называет записи папки проекта и общей папки флота, ссылки записей", async () => {
+  // слова связи — чьё: дизайн d-atlas, кусок 2 (code-design-atlas), 24 дек. 2026: карта рисует, кому и что даёт область, словами её записи
+  it("реестр называет записи папки проекта и общей папки флота, ссылки записей и слова пункта, начатого ссылкой на место", async () => {
     const st = await machine();
     const book = await ask(st, "memory.book");
     expect(book.docs.map((d: any) => [d.id, d.place, d.shared ?? false])).toEqual([["queue", "", true], ["ports", "", false], ["plan", "ui", false]]);
@@ -66,7 +67,7 @@ describe("машина читает память проекта из клона"
     expect(book.docs[1]).toMatchObject({ id: "ports", kind: "fact", title: "Запись ports", about: "о чём ports", tags: ["ui"], page: "ports.html", hash: edit, rev: 2 });
     expect(book.docs[2]).toMatchObject({ page: "ui/plan.html", hash: start, rev: 1 });
     expect(book.docs[1].at).toBe(at(1));
-    expect(book.refs).toEqual([{ from: "plan", to: "page/ports" }]);
+    expect(book.refs).toEqual([{ from: "plan", to: "page/ports" }, { from: "plan", to: "at/fight", text: "цвета окон" }]);
   });
 
   // чьё: код — экран ждал сеть две секунды при каждом открытии, хотя клон получает ветку по сигналу о правке
