@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -309,9 +309,8 @@ export function make(): Module {
     },
     async offers() {
       const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
-      const names = [...KINDS.filter((kind) => keys.some((k) => k.protocol === kind)), ...keys.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
       // каталог одного провайдера не ответил — остальные в списке остаются
-      const lists = await Promise.all(names.map((n) => catalog(n).then((ms) => ms.map((m) => ({ key: n, model: m.id, ...(m.name ? { name: m.name } : {}) })), () => [])));
+      const lists = await Promise.all(providersOf(keys).map((n) => catalog(n).then((ms) => ms.map((m) => ({ key: n, model: m.id, ...(m.name ? { name: m.name } : {}) })), () => [])));
       return lists.flat();
     },
   };
