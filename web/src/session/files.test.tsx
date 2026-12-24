@@ -63,7 +63,7 @@ const gets = () => calls.filter((c) => c.name === "files.get");
 /** Лента из событий разговора — как её сворачивает страница. */
 const show = (events: readonly Event[]) => {
   const view = fold(events);
-  return page(<Rows rows={view.rows} view={view} />);
+  return page(<Rows rows={view.rows} />);
 };
 /** Лента из записей мока: места им ставятся по порядку, как у ядра Host. */
 const feed = (events: Ev[]) => show(seated(events, "docs@laptop"));

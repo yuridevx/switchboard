@@ -6,9 +6,10 @@ import {
   IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
-import { createContext, memo, useContext, useState, type ReactNode } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
+import { createContext, memo, useContext, useRef, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
-import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
+import { agentModel, todoProgress, type MeState, type Part, type Row, type Todo, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, answer, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
@@ -111,7 +112,7 @@ function Asked({ tool }: { tool: Tool }) {
 const ErrorText = ({ tool }: { tool: Tool }) => (tool.result?.error && !isDenied(tool) ? <pre className="tool-err"><Linked text={tool.result.text} /></pre> : null);
 const Hint = ({ text }: { text: unknown }) => (text ? <div className="toolhint"><Linked text={String(text)} /></div> : null);
 
-function ToolBody({ tool, view }: { tool: Tool; view: View }) {
+function ToolBody({ tool }: { tool: Tool }) {
   const look = toolLook(tool);
   const input = tool.input ?? {};
   // у отказа человека текст результата — слова харнеса модели, а не вывод: карточка называет отказ и причину
@@ -138,7 +139,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
     );
   } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.path ?? ""))?.[1] ?? "") + "\n" + out + "\n```"} /> : null;
   else if (look.body === "todos") body = <><TodoList todos={(input.todos as Todo[]) ?? []} /><ErrorText tool={tool} /></>;
-  else if (look.body === "agent") body = <>{input.prompt && <pre><Linked text={String(input.prompt)} /></pre>}<Rows rows={tool.steps} view={view} />{out && <Md text={out} />}</>;
+  else if (look.body === "agent") body = <>{input.prompt && <pre><Linked text={String(input.prompt)} /></pre>}<Rows rows={tool.steps} />{out && <Md text={out} />}</>;
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
   else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre><Linked text={JSON.stringify(input, null, 2)} /></pre>}{out && <pre><Linked text={out} /></pre>}</>;
@@ -187,11 +188,10 @@ const TOOL_STATE_WORD: Record<string, string> = { denied: "отклонено", 
 const WAIT_WORD: { [k in NonNullable<Tool["kind"]>]?: string } = { plan: "ждёт одобрения", ask: "ждёт ответа" };
 const stateWord = (state: string, tool: Tool) => (state === "wait" ? ((tool.kind && WAIT_WORD[tool.kind]) ?? "ждёт разрешения") : TOOL_STATE_WORD[state]);
 
-function ToolLine({ tool, view }: { tool: Tool; view: View }) {
+function ToolLine({ tool }: { tool: Tool }) {
   const env = useContext(Env);
   const [choice, setChoice] = useState<boolean | null>(null);
-  const look = toolLook(tool), agent = isAgent(tool), waiting = env.waiting === tool.id;
-  const task: Task | undefined = tool.task ? view.tasks[tool.task] : undefined;
+  const look = toolLook(tool), agent = isAgent(tool), waiting = env.waiting === tool.id, { task } = tool;
   const state = toolState(tool, task, waiting), running = state === "running", bg = state === "bg" || startedInBackground(tool, task);
   // сам раскрыт: правка, список дел; вопрос и ответ целиком показывает карточка вопроса, здесь — чем кончился; план — пока его не показывает карточка вопроса; шаги идущего субагента — в блоке «Идут сейчас» над полем ввода. Выбор человека главнее
   const open = choice ?? (look.body === "agent" ? false : look.body === "plan" ? !waiting : look.open);
@@ -222,7 +222,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
         )}
       </div>
       {tool.note && !open && <div className="toolnote muted"><Linked text={tool.note} /></div>}
-      {open && <div className="tool-body"><ToolBody tool={tool} view={view} /></div>}
+      {open && <div className="tool-body"><ToolBody tool={tool} /></div>}
     </div>
   );
 }
@@ -249,13 +249,13 @@ function Opened({ call, callsign }: { call: Tool; callsign: string }) {
 }
 
 /** Подряд идущие вызовы — одной стопкой; длинная стопка свёрнута до последних трёх. */
-function ToolStack({ ids, view }: { ids: string[]; view: View }) {
+function ToolStack({ tools }: { tools: Tool[] }) {
   const [all, setAll] = useState(false);
-  const shown = all || ids.length <= 4 ? ids : ids.slice(-3);
+  const shown = all || tools.length <= 4 ? tools : tools.slice(-3);
   return (
     <div>
-      {shown.length < ids.length && <button type="button" className="tool muted" onClick={() => setAll(true)}>ещё {nActions(ids.length - shown.length)}</button>}
-      {shown.map((id) => view.tools[id] && <ToolLine key={id} tool={view.tools[id]} view={view} />)}
+      {shown.length < tools.length && <button type="button" className="tool muted" onClick={() => setAll(true)}>ещё {nActions(tools.length - shown.length)}</button>}
+      {shown.map((tool) => <ToolLine key={tool.id} tool={tool} />)}
     </div>
   );
 }
@@ -274,7 +274,7 @@ function Fold({ icon: I, title, body = "think-body", children }: { icon: typeof 
 /** Модель думает; число токенов размышления харнес называет оценкой. */
 const Thinking = ({ tokens }: { tokens?: number | null }) => <>Размышляет…{!!tokens && <span className="muted"> {kilo(tokens)} токенов</span>}</>;
 /** Размышление: пока идёт — «Размышляет…»; без текста (модель его не отдала) — строкой без раскрытия. */
-const Think = ({ text, live, tokens }: { text: string; live?: boolean; /** оценка харнеса, сколько уже набрано */ tokens?: number | null }) => (!text.trim() && !live
+const Think = ({ text, live, tokens }: { text: string; live?: boolean; tokens?: number | null }) => (!text.trim() && !live
   ? <div className="sysline"><IconBrain size={14} /> Размышлял</div>
   : <Fold icon={IconBrain} title={live ? <Thinking tokens={tokens} /> : text.split("\n")[0]}><Md text={text} /></Fold>);
 
@@ -286,27 +286,27 @@ function typed(text: string): string {
   return lines.join("\n");
 }
 
-function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string; /** ответ кончает ход: до какой записи брать копию разговора */ end?: { upto?: number } }) {
+function Reply({ parts, row, end }: { parts: Part[]; /** ключ строки ленты: по нему лента находит ответ заново */ row: string; /** ответ кончает ход: до какой записи брать копию разговора */ end?: { upto?: number } }) {
   const env = useContext(Env);
   const out: ReactNode[] = [];
-  let stack: string[] = [];
+  let stack: Tool[] = [];
   const flush = () => {
-    if (stack.length) out.push(<ToolStack key={"s" + out.length} ids={stack} view={view} />);
+    if (stack.length) out.push(<ToolStack key={"s" + out.length} tools={stack} />);
     stack = [];
   };
   for (const p of parts) {
     if (p.k === "tool") {
       // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
-      const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
-      const asked = call && sent === "secret_ask" ? answer<Partial<SecretRow>>(call) : undefined;
+      const call = p.tool, sent = fleetTool(call.name), key = "f" + out.length, made = openedBy(call);
+      const asked = sent === "secret_ask" ? answer<Partial<SecretRow>>(call) : undefined;
       const card = asked?.project && asked.name && asked.about ? <SecretCard key={key} project={asked.project} name={asked.name} about={asked.about} asked={asked.ask?.at} /> : sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
       if (card) (flush(), out.push(card));
-      else stack.push(p.id);
+      else stack.push(call);
       continue;
     }
     flush();
     if (p.k === "text") out.push(<div key={"t" + out.length} className={p.live ? "live" : undefined}><Md text={p.live ? typed(p.text) : p.text} /></div>);
-    else out.push(<Think key={"h" + out.length} text={p.text} live={p.live} tokens={view.thinking} />);
+    else out.push(<Think key={"h" + out.length} text={p.text} live={p.live} tokens={p.tokens} />);
   }
   flush();
   // готовый ответ можно скопировать текстом
@@ -414,18 +414,18 @@ function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
   );
 }
 
-const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
+const RowView = memo(function RowView({ r }: { r: Item }) {
   const env = useContext(Env);
   switch (r.k) {
     case "steps":
-      return <Fold icon={IconChecklist} title={r.title} body="steps-body"><Rows rows={r.rows} view={view} /></Fold>;
+      return <Fold icon={IconChecklist} title={r.title} body="steps-body"><Rows rows={r.rows} /></Fold>;
     case "me":
       return <Mine r={r} />;
     case "in":
       // входящее от флота несёт вид — карточка вида; слова машины — строкой с отправителем
       return r.kind ? <PeerCard r={r} /> : <Incoming r={r} />;
     case "reply":
-      return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;
+      return <Reply parts={r.parts} row={r.key} end={r.end} />;
     case "cmd":
       return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} <Linked text={r.args} /></span>{r.out && <span className="trunc">— <Linked text={r.out} /></span>}</div>;
     case "asked":
@@ -451,8 +451,11 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
   }
 });
 
-export function Rows({ rows, view }: { rows: Item[]; view: View }) {
-  return <>{rows.map((r) => <RowView key={r.key} r={r} view={view} />)}</>;
+/** Свёртка на каждый кусок ленты собирает строки заново: та, в которой ничего не сменилось, остаётся прежней и не рисуется. */
+export function Rows({ rows }: { rows: Item[] }) {
+  const was = useRef(rows);
+  was.current = replaceEqualDeep(was.current, rows);
+  return <>{was.current.map((r) => <RowView key={r.key} r={r} />)}</>;
 }
 
 /** Хвост ленты: что сессия делает прямо сейчас, пока в записи этого ещё нет. */
