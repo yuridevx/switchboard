@@ -867,7 +867,10 @@ export class Session {
       this.setState("stopped");
       this.k.log.info("stop", { callsign: this.callsign, ...haltFields(this.rec.halt!) });
     }
-    if (this.rec.remove !== undefined && this.listed) this.k.forget(this);
+    if (this.rec.remove === undefined || !this.listed) return;
+    // и у той, что стояла: очередь ждала запуска, а его уже не будет
+    this.lose(this.messages(), "сессию убрали");
+    this.k.forget(this);
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
@@ -1007,8 +1010,7 @@ export class Session {
     // сессией. Команды Host харнесу — сжать, очистить — были о прежнем процессе. Что стало с отданным процессу, который не вышел по просьбе, судит следующий запуск
     const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.rec.stopped && this.rec.remove === undefined;
     if (down && (this.moving || this.rec.stopped)) this.regain();
-    if (down && this.rec.remove !== undefined) this.lose(this.messages(), "сессию убрали");
-    else if (down && !waits && !this.moving) this.drop([...this.waiting].flatMap(([id, w]) => (w.cmd ? [id] : [])));
+    if (down && !waits && !this.moving) this.drop([...this.waiting].flatMap(([id, w]) => (w.cmd ? [id] : [])));
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     if (state === "failed") this.k.roots.fell(this);
