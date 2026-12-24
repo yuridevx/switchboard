@@ -225,7 +225,7 @@ export const Live = z.discriminatedUnion("t", [
     tag: Tag.optional(), files: z.array(FileNote).optional(), voice: Voice.optional(),
   }),
   z.object({ t: z.literal("status"), compacting: z.boolean().optional(), thinking: z.number().nullable().optional() }),
-  z.object({ t: z.literal("note"), what: z.enum(["retry", "fallback", "limit", "info"]), text: z.string(), body: z.string().optional(), at: z.number().optional() }),
+  z.object({ t: z.literal("note"), what: z.enum(["retry", "fallback", "info"]), text: z.string(), body: z.string().optional() }),
   z.object({ t: z.literal("trouble"), ...TroubleShape }),
   z.object({ t: z.literal("hint"), text: z.string() }),
   z.object({ t: z.literal("mode"), mode: z.string() }),

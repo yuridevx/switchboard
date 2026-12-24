@@ -37,7 +37,7 @@ export const obsRecent = request("obs.recent", {
 export const obsStats = request("obs.stats", {
   owner: "obs", target: "service", reads: true,
   input: z.object({ since: z.number(), until: z.number() }),
-  output: z.object({ types: z.array(z.object({ type: z.string(), failed: z.number() })), buckets: z.array(z.object({ at: z.number(), failed: z.number() })) }),
+  output: z.object({ buckets: z.array(z.object({ at: z.number(), failed: z.number() })) }),
 });
 /** Сводка здоровья флота одним ответом: машины, отказы за час, последние сбои частей и ошибки, пойманные на месте. */
 export const obsHealth = request("obs.health", {

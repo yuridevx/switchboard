@@ -40,7 +40,7 @@ function usePlace(at: string, /** содержимое на экране: ран
 }
 
 function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
-  const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
+  const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
@@ -59,7 +59,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
         {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Road s={s} home={home} /></>}
+        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} rows={map.atlas.areas.length + 1 + Number(map.atlas.rest.open.length > 0)} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Road s={s} home={home} /></>}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
@@ -68,7 +68,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
     <div className="scroll" {...place}>
       <Peek s={s} map={map.atlas}>
         <div className="page shop">
-          <ProjectHead project={project} tab={tab} shop={shop} working={working} />
+          <ProjectHead project={project} tab={tab} shop={shop} />
           {body()}
         </div>
       </Peek>

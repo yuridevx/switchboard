@@ -2,7 +2,7 @@
 import { sessionName } from "@sb/protocol";
 import { daysTo, dueDay, resetWord } from "../../lib/time.ts";
 
-export const DAY = 86_400_000;
+export const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Сколько дней стоит своими столбцами: на широком — пять, на телефоне — сегодня и завтра; дальше — одним столбцом. */
 export const WIDE = 5, NARROW = 2;
 /** Столбец срока: сегодня — 0, завтра — 1 … near и дальше — near; срока нет — последний. */
@@ -15,6 +15,8 @@ export const colWord = (key: string, now: number) => (key === "live" ? "в пр�
 export const dueWord = (t: number, now: number) => (daysTo(t, now) > 1 ? dueDay(t, now) : resetWord(t, now));
 /** То же словами там, где над часом нет «не раньше»: голый час читали как срок сдачи. */
 export const afterWord = (t: number, now: number) => `после ${dueWord(t, now)}`.replace("после завтра", "завтра после");
+/** Час чужого тикета — когда его посмотрят, а не когда кончат: «до 22:12» читали как срок. */
+export const checkWord = (t: number, now: number) => `проверят ${dueWord(t, now)}`.replace(/ (?=\d\d:)/, " в ");
 /** Выбранное в ленте — на виду. Двигается сама лента: scrollIntoView листал бы и страницу под ней, и «Назад» терял место. */
 export const inView = (strip: HTMLElement | null, sel: string) => { const el = strip?.querySelector(sel)?.getBoundingClientRect(), box = strip?.getBoundingClientRect(); if (strip && el && box) strip.scrollLeft += el.left - box.left - (box.width - el.width) / 2; };
 export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "вы" : sessionName(holder)) : "");

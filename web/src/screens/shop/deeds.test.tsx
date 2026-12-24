@@ -15,11 +15,12 @@ const HOUR = 3_600_000, PAGE = "https://shield-a1b2c3d4e5f6g7h8-s.example.app";
 const boards = (tickets: object[], ended: object[], sites: object[] = []) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets, ended } : { ...b, tickets: [], ended: [] })) } : def === "sites.fresh" ? { sites } : r));
 const t = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "problems", title: `Кусок ${n}`, state: "taken", holder: "coder-2@server", since: Date.now() - HOUR, moved: Date.now() - HOUR, ...more }), id = (n: number) => `arena-w${n}`;
 const done = (n: number) => t(n, { state: "closed", outcome: "done", holder: undefined }), deed = (n: number, title: string, pieces: number[], more: object = {}) => t(n, { title, pieces: { all: pieces.map(id) }, ...more });
-/** Строка дела: имя, сколько прибавилось за сутки и счёт, когда. */
-const rows = () => all(".deed").map((x) => [x.querySelector("b")!.textContent, ...[...x.querySelectorAll(":scope > span")].map((y) => [y.querySelector("em")?.textContent, [...y.childNodes].flatMap((n) => (n.nodeName === "EM" ? [] : [n.textContent])).join("")].filter(Boolean).join(" "))]);
+/** Строка дела: имя, что осталось и чего ждёт, сколько прибавилось за сутки и счёт. */
+const rows = () => all(".deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, x.querySelector(":scope > span")!.textContent.replace(/^(\+\d+)(?=\d)/, "$1 ")]);
 
 describe("дела рядом с картой", () => {
-  it("строка — что с делом: в работе, стоит, раньше какого дня не кончится, готово; сколько частей и сколько из них за сутки; своя мера дела — его остаток; порядок — как у раздела «Дела»", async () => {
+  // чьё: свежий взгляд 24 дек. — «сегодня» у дела читали как «сегодня готово», а это час проверки: из 13 дел ни одно в свой день не кончалось; зелёное «готово» стояло у открытого дела
+  it("под именем — что осталось и чего ждут, дня нет; открытое дело готовым не бывает; сколько частей и сколько из них за сутки; порядок — как у раздела «Дела»", async () => {
     seat("coder", { state: "busy" });
     seat("coder-2");
     const T = Date.now();
@@ -30,8 +31,8 @@ describe("дела рядом с картой", () => {
     ], [...[1, 2, 3, 4, 7].map(done), { ...done(5), moved: T - 30 * HOUR }]);
     open("/workshop/arena");
     await seen(".deed");
-    expect(rows()).toEqual([["Щит", "+1 1/3", "сейчас"], ["Стоячее дело", "1/2", "стоит"], ["Дело с мерой", "+2 2/3", "завтра"], ["Готовое дело", "+2 2/2", "готово"]]);
-    expect(all(".deed > a:first-child > .tmk").map((x) => x.className)).toEqual(["tmk work", "tmk stuck", "tmk wait", "tmk done"]);
+    expect(rows()).toEqual([["Щит", "в работе: Кусок 8", "+1 1/3"], ["Стоячее дело", "стоит: никто не берёт 1 ч", "1/2"], ["Дело с мерой", "осталось: проверить итог", "+2 2/3"], ["Готовое дело", "ждёт итога", "+2 2/2"]]);
+    expect(all(".deed > a:first-child > .tmk").map((x) => x.className)).toEqual(["tmk work", "tmk stuck", "tmk wait", "tmk wait"]);
     expect(all(".deeds h2 b").map((x) => x.textContent)).toEqual(["4 дела"]);
     fireEvent.click(all(".deed > a:first-child")[0]);
     await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w903"));
@@ -49,10 +50,17 @@ describe("дела рядом с картой", () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [deed(905, "Архив", [11, 12])] : b.name === "human" ? [t(12, { board: "human", holder: undefined, state: "free", asker: "coder@server", due: Date.now() + 72 * HOUR, term: { at: Date.now() + 72 * HOUR, or: "оставляю как есть" } })] : [], ended: b.name === "problems" ? [done(11)] : [] })) } : r));
     const first = open("/workshop/arena");
     await seen(".deed");
-    expect(rows()).toEqual([["Архив", "+1 1/2", "ждёт вас"]]);
+    expect(rows()).toEqual([["Архив", "ждёт вас: Кусок 12", "+1 1/2"]]);
     first.unmount();
     open("/workshop/arena/deeds");
     expect((await seen('.rr[data-line="arena-w905"] .rr-when')).textContent).toBe("ждёт вас");
+  });
+  it("все части ждут чужого тикета — назван он, а не части: у пяти дел это бывает одна выкладка; ждёт только часть — названо, что осталось", async () => {
+    const T = Date.now(), held = (n: number) => t(n, { waits: [id(50)], root: id(50), due: T + 24 * HOUR });
+    boards([deed(906, "Сейф", [21, 22]), held(21), held(22), deed(907, "Карта", [23, 24]), held(23), t(24, { due: T + 2 * HOUR, term: { at: T + 2 * HOUR, or: "спрошу" } }), t(50, { title: "Выкладка: карта и сейф", due: T + 24 * HOUR, term: { at: T + 24 * HOUR, or: "выложить" } })], []);
+    open("/workshop/arena");
+    await seen(".deed");
+    expect(Object.fromEntries(rows().map(([name, left]) => [name, left]))).toEqual({ Сейф: "ждёт «Выкладка»", Карта: "осталось: Кусок 23 и ещё 1" });
   });
   it("дел у проекта нет — нет и пустой плашки рядом с картой", async () => {
     boards([t(9)], []);
@@ -60,12 +68,13 @@ describe("дела рядом с картой", () => {
     await seen(".areas [data-line]");
     expect(document.querySelector(".deeds")).toBeNull();
   });
-  it("дел много — шестнадцать и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
+  // чьё: приёмка code-front 24 дек. — список не длиннее карты слева
+  it("дел много — столько, сколько стоит рядом с картой, и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), said = () => [all(".deed").length, text(".deed-more"), document.querySelector(".deed-more")?.getAttribute("href")];
-    boards([...many(60), t(9)], [done(7)]);
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, places: [...r.def.places, ...Array.from({ length: 9 }, (_, i) => ({ path: `more${i}`, title: `Ещё ${i}` }))] } } : def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [...many(60), t(9)] : [], ended: b.name === "problems" ? [done(7)] : [] })) } : r));
     const first = open("/workshop/arena");
     await seen(".deed");
-    expect(said()).toEqual([16, ["ещё 44"], "/workshop/arena/deeds"]);
+    expect(said()).toEqual([11, ["ещё 49"], "/workshop/arena/deeds"]);
     first.unmount();
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
     const phone = open("/workshop/arena");
@@ -74,27 +83,27 @@ describe("дела рядом с картой", () => {
     phone.unmount();
     vi.restoreAllMocks();
     reads.clear();
-    boards([...many(17), t(9)], [done(7)]);
+    boards([...many(6), t(9)], [done(7)]);
     open("/workshop/arena");
-    await waitFor(() => expect([all(".deed").length, all(".deed-more").length]).toEqual([17, 0]));
+    await waitFor(() => expect([all(".deed").length, all(".deed-more").length]).toEqual([6, 0]));
   });
 });
 
 // чьё: первые слова владельца в девяти возвращениях из четырнадцати, 10–23 дек. — «какой успех за ночь, все тикеты закрыты?»; пределы и состав — приёмка code-front 24 дек.
 describe("готово за сутки", () => {
   const over = (n: number, title: string, pieces: number[], more: object = {}) => deed(n, title, pieces, { state: "closed", outcome: "done", holder: undefined, ...more }), said = (text: string) => ({ said: { at: Date.now() - HOUR, by: "coder@server", text } });
-  /** Доски: закрытое на «Проблемах» и на доске человека; out — сколько часов назад была выкладка. */
-  const night = (ended: object[], asks: object[] = [], out = 2) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [t(9)] : [], ended: b.name === "problems" ? ended : b.name === "human" ? asks : [] })) } : def === "book.get" ? { ...r, prod: Date.now() - out * HOUR } : r));
+  /** Доски: закрытое на «Проблемах» и на доске человека; out — сколько часов назад была выкладка; deeds — номера дел, как их назвала служба. */
+  const night = (ended: any[], asks: object[] = [], out = 2, deeds: string[] = ended.filter((x) => x.pieces).map((x) => x.id)) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [t(9)] : [], ended: b.name === "problems" ? ended : b.name === "human" ? asks : [] })), over: deeds.map((id) => ({ id, at: ended.find((x) => x.id === id).moved })) } : def === "book.get" ? { ...r, prod: Date.now() - out * HOUR } : r));
   const asked = (n: number, title: string, outcome: string, by: string) => t(n, { board: "human", title, state: "closed", outcome, holder: undefined, said: { at: Date.now() - HOUR, by, text: "не нужно" } });
   const strip = '[aria-label="Готово за сутки"]', lines = () => all(`${strip} > a`).map((x) => [...x.children].map((y) => y.textContent));
 
-  it("дело — чем кончилось и дошло ли до прода: крупное первым; часть другого дела, одиночный тикет и позавчерашнее — не строки; снятый сессией вопрос человеку назван отдельно, отвеченный и снятый им самим — нет", async () => {
+  it("дело — чем кончилось и дошло ли до прода, порядок — как назвала служба; чьи сутки вышли — не строка; снятый сессией вопрос человеку назван отдельно, отвеченный и снятый им самим — нет", async () => {
     const T = Date.now(), merged = (n: number, h: number) => ({ ...done(n), merged: T - h * HOUR });
     night([
       over(910, "Дизайн «форк»: копия с любого места", [11, 12], said("Копия открывается сразу")), merged(11, 5), merged(12, 3),
       over(920, "Дверь арены: бот входит с первого раза", [21, 22, 930], said("50 заходов из 50")), merged(21, 5), merged(22, 1), over(930, "Засов", [31, 32]), done(31), done(32),
       done(40), over(950, "Позавчерашнее", [51, 52], { moved: T - 30 * HOUR }),
-    ], [asked(940, "Модели Meta: ключ или убрать?", "dropped", "coder@server"), asked(941, "Отвеченный", "done", "coder@server"), asked(942, "Снял сам", "dropped", "~yuri@example.com")]);
+    ], [asked(940, "Модели Meta: ключ или убрать?", "dropped", "coder@server"), asked(941, "Отвеченный", "done", "coder@server"), asked(942, "Снял сам", "dropped", "~yuri@example.com")], 2, [920, 910, 950].map(id));
     open("/workshop/arena");
     await seen(strip);
     expect(lines()).toEqual([["Дверь арены", "50 заходов из 50", "ещё не в проде"], ["Форк", "Копия открывается сразу", "в проде"]]);

@@ -98,6 +98,8 @@ describe("ожидания тикета", () => {
     const term = { do: "add", ticket: id, in: "2h", or: "разобрать доску" };
     expect(await act(s, "coder@laptop", term)).toMatchObject({ ok: false, error: "not_yours" });
     expect(await act(s, "move-owner@laptop", { ...term, or: undefined })).toMatchObject({ ok: false, error: "bad_input" });
+    // чьё: разбор отказов 24 дек. — длинные слова срока приняты с замечанием, как любая длинная строка для людей: отказ стоил лишнего шага в 54 вызовах из 568
+    expect(await act(s, "move-owner@laptop", { ...term, or: "разобрать доску ".repeat(12).trim() })).toMatchObject({ ok: true, result: { notes: [{ sign: "длинно" }] } });
     expect(refused(await act(s, "move-owner@laptop", term))).toBe("ok");
     expect(pileOf((await rows(s)).get(id)!)).toBe("wait");
     for (const who of ["coder@laptop", "coder-2@laptop"]) busy(s, who);

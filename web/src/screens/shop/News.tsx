@@ -20,7 +20,7 @@ const Rows = ({ title, n, list, children }: { title: string; n: number; list: To
 
 /** Готово за сутки: крупные дела первыми, у каждого — чем кончилось. Вопросы, снятые без его ответа, — следом: на них у него вето. */
 export const Over = memo(function Over({ s, home, whole }: { s: Shop; home: string; /** своим списком — все */ whole?: boolean }) {
-  const { over, gone } = s, [seen, rest] = useCut(over, whole ? Infinity : 5, whole ? Infinity : 3);
+  const { gone } = s, over = s.over.flatMap((x) => s.items.get(x.id) ?? []), [seen, rest] = useCut(over, whole ? Infinity : 5, whole ? Infinity : 3);
   if (!over.length && !gone.length) return null;
   return (
     <Rows title="Готово за сутки" n={over.length} list={seen.map((x) => ({ to: ticketPath(x.t.id), ticket: x.t.id, name: nameParts(x.t.title)[0], words: x.t.said?.text, where: liveWord(x, s) || back(x.at!, s.now) }))}>

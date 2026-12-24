@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние папки — где уже работают сессии машины; своего списка мест у формы нет. Папку можно создать.
-import { CallError, CLAUDE, effortCarry, effortFresh, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, nameOfRow, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CallError, UNDELIVERED, CLAUDE, effortCarry, effortFresh, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, nameOfRow, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -12,7 +12,7 @@ import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "../lib/Page.tsx";
-import { termEnd, TERMS } from "../session/index.ts";
+import { firstRefused, termEnd, TERMS } from "../session/index.ts";
 import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
@@ -197,6 +197,8 @@ export function NewForm() {
     if (!callsign && driver) await act(hireRelease, { name: at });
     setBusy(asked.current = false);
     if (callsign) {
+      // открылась, а задачу не взяла: слова человека ждут его в поле ввода, причина — в ленте
+      if (said && r?.failed?.startsWith(UNDELIVERED)) firstRefused(callsign, said, r.failed.slice(UNDELIVERED.length));
       go(`/work/${callsign}`, { replace: true, state: { form: { ...form, project } } });
     }
   };

@@ -43,10 +43,10 @@ export function timeOf(s: SessionRow, st: St, now = Date.now()): string {
 }
 
 const Stands = () => <span className="tk stands" role="img" aria-label="тикет стоит"><IconTicket stroke={1.9} /></span>;
-/** Кто под свёрнутым: в первой клетке — самый важный из тех, кто зовёт, за ними — тикет: вопрос человеку с доски, а нет его — вставший; во второй — работает ли кто-то. Вопрос с доски висит днями и нового не закрывает. */
-const Lit = memo(function Lit({ sts, jam, asks }: { sts: St[]; /** у кого-то из них стоит тикет */ jam?: boolean; asks?: ReactNode }) {
+/** Кто под свёрнутым: в первой клетке — самый важный из тех, кто зовёт, за ними — вставший тикет; во второй — работает ли кто-то. */
+const Lit = memo(function Lit({ sts, jam }: { sts: St[]; /** у кого-то из них стоит тикет */ jam?: boolean }) {
   const calls = CALLS.find(([st]) => sts.includes(st)), busy = sts.some((x) => AT_WORK.has(x));
-  return <><span className="ic" title={calls?.[1]}>{calls ? <StateMark st={calls[0]} /> : asks || (jam && <Stands />)}</span><span className="ic" title={busy ? "работают" : undefined}>{busy && <StateMark st="busy" />}</span></>;
+  return <><span className="ic" title={calls?.[1]}>{calls ? <StateMark st={calls[0]} /> : jam && <Stands />}</span><span className="ic" title={busy ? "работают" : undefined}>{busy && <StateMark st="busy" />}</span></>;
 }, alike);
 
 /** Свойства те же — не рисуется: списки сверяются по содержимому, их складывают заново на каждый кадр. */
@@ -75,17 +75,17 @@ const Ticket = ({ s, stuck = [], holds = [], tells }: { s: SessionRow; stuck?: W
 };
 
 /** Имя, слова и клетки: одни у строки сессии и у заголовка проекта, где стоит его корневая; нет сессии — нет и её слов и клеток. */
-export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, tells, asks }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** вопросы человеку с досок проекта — на месте её тикета; у свёрнутого — после тех, кто зовёт */ asks?: ReactNode }) {
+export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, tells, brief }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** слово о проекте — вместо её слов и у свёрнутого; null — ещё не известно */ brief?: ReactNode }) {
   const folder = !!s && isFolder(s), lit = under.length > 0 && !!shut;
   return (
     <>
       <span className="nm">
         <span className="who"><span className="name">{name}</span>{(tag || (shows.call && s)) && <span className="tag">{shows.call && s ? s.callsign : tag}</span>}{s?.spec.persist && <IconInfinity stroke={1.9} className="inf" role="img" aria-label="непрерывный режим" />}</span>
-        {shows.doing && says && !shut && <span className="said">{says}</span>}
+        {shows.doing && (brief !== undefined ? brief : says && !shut && <span className="said">{says}</span>)}
       </span>
       {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
       <span className="end">
-        {lit ? <Lit sts={under} jam={jam} asks={shows.ticket && asks} /> : <>{shows.ticket && <span className="ic">{asks || (s && <Ticket s={s} stuck={stuck} holds={holds} tells={tells} />)}</span>}{shows.model && <span className="ic">{s && !folder && <ModelIcon model={s.spec.model} />}</span>}</>}
+        {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic">{s && <Ticket s={s} stuck={stuck} holds={holds} tells={tells} />}</span>}{shows.model && <span className="ic">{s && !folder && <ModelIcon model={s.spec.model} />}</span>}</>}
         {(shows.when || lit) && <span className={`tm${st && TIMED.has(st) ? " hot" : ""}`}>{lit ? under.length : folder ? "" : time}</span>}
       </span>
     </>

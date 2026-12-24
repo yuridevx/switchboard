@@ -61,7 +61,6 @@ async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[]): P
 function termIn(i: Input, now: number): Term | undefined {
   if ((i.in === undefined) !== (i.or === undefined)) throw bad("срок — час и что будет сделано, когда он придёт: in и or вместе");
   if (i.when && i.in === undefined) throw bad("when — к сроку: час, раньше которого команда может ответить, и что тогда сделаешь — in и or");
-  if (i.or && i.or.length > LINE_MAX) throw bad(`or — ${i.or.length} знаков при мере ${LINE_MAX}: одной фразой, что будет сделано в этот час`);
   return i.in === undefined ? undefined : { at: now + termMs(i.in), or: i.or!, ...(i.when ? { when: i.when } : {}) };
 }
 /** Строка хронологии о сроке. */
@@ -125,14 +124,14 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
  *  служебного — те же, что у страниц памяти. */
-function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
+function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string; or?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
   if (i.title && i.title.length > WS_TITLE_MAX) notes.push({ sign: "длинно", text: `заголовок — ${i.title.length} знаков при мере ${WS_TITLE_MAX}: в заголовке — что болит, одной фразой; остальное — в суть (gist) и часть для машин (machine). Переписать — do: "edit"` });
   const gist = (i.gist ?? "").split("\n").filter((l) => l.trim());
   if (gist.length > WS_GIST_LINES) notes.push({ sign: "длинно", text: `суть — ${gist.length} строк при мере ${WS_GIST_LINES}: в сути — что и зачем; журналы, шаги и сырьё — в часть для машин (machine). Переписать — do: "edit"` });
-  const people = [i.title, ...gist, i.ready, i.line].filter((l): l is string => !!l);
-  const long = [...gist, i.ready, i.line].find((l) => l !== undefined && l.length > LINE_MAX);
+  const people = [i.title, ...gist, i.ready, i.line, i.or].filter((l): l is string => !!l);
+  const long = [...gist, i.ready, i.line, i.or].find((l) => l !== undefined && l.length > LINE_MAX);
   if (long) notes.push({ sign: "длинно", text: `«${cut(long)}» — строка в ${long.length} знаков при мере ${LINE_MAX}: строка для людей — одна фраза; подробности — в часть для машин (machine)` });
   for (const l of people) {
     const hit = SERVICE.exec(l);
@@ -351,7 +350,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   if (is.state !== "closed" && !forHuman({ owner: ownerOf(sh, was.board) ?? "" }, was)) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, holder: is.holder }, term));
   if (turn.fellow) ctx.after(toHolder(sh, turn.fellow, "ticket"));
   // замечание — просьба поправить; переданное поручение уже не в руках автора: он отдал бы его второй раз и получил отказ
-  return { id, state: is.state, board: is.board, ...(to ? {} : noted(what === "edit" ? i : { line: i.line })) };
+  return { id, state: is.state, board: is.board, ...(to ? {} : noted(what === "edit" ? i : { line: i.line, or: i.or })) };
 }
 
 export const actionHandlers: Bound[] = [
