@@ -19,13 +19,13 @@ const DOC = `
 
 type Row = Record<string, unknown>;
 
-/** Как открыта страница: frame — имя окна рамки. */
-type Open = { frame?: string };
+/** Как открыта страница: frame — имя окна рамки; thumb — миниатюрой. */
+type Open = { frame?: string; thumb?: boolean };
 
 /** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
  *  В рамке родитель — поддельный пульт: он копит сообщения страницы (msgs) и шлёт свои (host). */
 async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}, open: Open = {}) {
-  const win = new Window({ url: "https://inbox-secret-t.sites.test/" });
+  const win = new Window({ url: `https://inbox-secret-t.sites.test/${open.thumb ? "?thumb=1" : ""}` });
   const doc = win.document;
   doc.body.innerHTML = html;
   const msgs: Row[] = [];
@@ -135,6 +135,36 @@ describe("панель сайта: комментарии", () => {
     click($(".sb-go"));
     await settle();
     expect(base.sent).toBe(2);
+  });
+
+  // чьё: карта на дев-флоте 24 дек. — на картинке записи стояла метка комментария
+  it("миниатюра — сама страница: ни панели, ни меток; та же страница целиком — с меткой", async () => {
+    const note = { id: 1, block: "step3", el: "", label: "Шаг", quote: null, text: "короче", ticket: null, reply: null }, pins = async (thumb: boolean) => (await site({ comments: true }, PAGE, { comments: [note] }, { frame: "sb-doc", thumb })).all(".sb-pin, .sb-bar").length;
+    expect([await pins(false), await pins(true)]).toEqual([1, 0]);
+  });
+
+  it("место для комментария выбирают — пульт знает: сказал он {sb: c} или нажали клавишу; выбрали или передумали — больше нет; в чужой рамке — ни слова", async () => {
+    const s = await site({ comments: true }, DOC, {}, { frame: "sb-doc" }), on = () => s.told("mode").map((m) => m.on);
+    s.host({ sb: "c" });
+    expect(on()).toEqual([true]);
+    s.click(s.$("#step3"));
+    expect([on(), !!s.$(".sb-pop textarea")]).toEqual([[true, false], true]);
+    s.key("Escape", "Escape", s.$(".sb-pop textarea"));
+    s.key("KeyC", "c");
+    s.key("Escape", "Escape");
+    expect(on().slice(-2)).toEqual([true, false]);
+    // чьё: проход в движке Safari 24 дек. — нажатие по абзацу в рамке до страницы не доходит, доходит только касание; повели палец — листают
+    s.host({ sb: "c" });
+    s.touch("touchstart", s.$("#step3"), 100, 100);
+    s.touch("touchmove", s.$("#step3"), 100, 130);
+    s.touch("touchend", s.$("#step3"));
+    expect([on().at(-1), s.$(".sb-pop textarea")]).toEqual([true, null]);
+    s.touch("touchstart", s.$("#step3"), 100, 100);
+    expect(s.touch("touchend", s.$("#step3")).defaultPrevented).toBe(true);
+    expect([on().at(-1), !!s.$(".sb-pop textarea")]).toEqual([false, true]);
+    const other = await site({ comments: true }, DOC, {}, { frame: "чужая" });
+    other.key("KeyC", "c");
+    expect(other.told("mode")).toEqual([]);
   });
 
   it("пишут комментарий — пульт знает: поле открыто → {sb: write, on: true}; закрыли — false; отправили — false, когда слова уже в базе", async () => {

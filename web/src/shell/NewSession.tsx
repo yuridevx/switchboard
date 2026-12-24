@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние папки — где уже работают сессии машины; своего списка мест у формы нет. Папку можно создать.
-import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, nameOfRow, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CallError, CLAUDE, effortCarry, effortFresh, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, nameOfRow, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -90,9 +90,8 @@ const WAY: Record<string, string> = {
 type Refused = { say: string; why?: string };
 /** Ответа не было — сессия могла и открыться. */
 function refusedWord(e: unknown): Refused {
-  if (!(e instanceof CallError)) return { say: sayError(e) };
-  if (e.word === "timeout") return { say: "Машина не ответила: сессия могла и открыться — посмотрите в «Работе», прежде чем повторить" };
-  const way = WAY[e.word];
+  if (e instanceof CallError && e.word === "timeout") return { say: "Машина не ответила: сессия могла и открыться — посмотрите в «Работе», прежде чем повторить" };
+  const way = e instanceof CallError && WAY[e.word];
   return way ? { say: `${sayWord(e.word)}: ${way}`, why: e.why } : { say: sayError(e) };
 }
 
@@ -155,7 +154,7 @@ export function NewForm() {
     : grant.kind === "none" ? (project ? "Проекту не даны аккаунты" : "Аккаунты даны только проектам")
     : keys!.keys.some((k) => k.protocol === model.key && (grant.kind === "all" || grant.names.has(k.name))) ? undefined : `У проекта нет аккаунтов ${KIND_WORD[model.key]}`;
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
-  const { models, levels, at: usual } = useEfforts(model?.key, model?.model);
+  const { models, levels } = useEfforts(model?.key, model?.model), usual = effortFresh(models.find((x) => x.id === model?.model));
   const line = !!model && models.some((m) => m.id === model.model && m.line);
   // выбранный уровень идёт с моделью, только если она его берёт: модель сменилась сама (другая машина) — правило договора его снимает
   const kept = model ? effortCarry(models, model.model, effort ?? undefined).effort : null;

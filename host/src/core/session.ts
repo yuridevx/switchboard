@@ -154,7 +154,7 @@ export class Session {
    *  фоновой работы, не назвав «свободна» между ходами). «Ответила» — о новом ходе; операция «после хода» ждёт его конца. */
   private turn(): Turn {
     const { rec } = this;
-    this.answered = false;
+    rec.answered = undefined;
     this.events.disarm("told");
     this.events.disarm("calm");
     return (rec.turn = { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) });
@@ -200,9 +200,6 @@ export class Session {
   /** в последнем ходе модель ответила: только такой ход двигает «закончила … назад», непрочитанное и зов человека */
   get answered(): boolean {
     return !!this.rec.answered;
-  }
-  set answered(yes: boolean) {
-    this.rec.answered = yes ? true : undefined;
   }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
@@ -891,22 +888,12 @@ export class Session {
     k.log[begun(this.rec.turn) ? "info" : "warn"]("session_exited", { callsign, stop: true, by: `@${k.machine}`, why: `процесс ${this.harness} вышел: ${how}`, exit: words(x) });
     k.meter.count("session.crash");
     if (this.undone(words(x))) return;
-    // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
-    if (/no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd)) {
-      this.falls = [];
-      return this.fail(`папки сессии нет: ${this.rec.cwd}`);
-    }
-    // процесс этой сессии жив у другого держателя, а записи о нём нет: подключиться не к чему, второй рядом не встал. Вторая попытка даст то же
-    if (x.word === LOCKED) {
-      this.falls = [];
-      return this.fail(HIDDEN);
-    }
     this.falls.push(words(x));
-    if (this.falls.length > 1) {
-      const why = `второй сбой до готовности: ${this.falls.join(" · ")}`;
-      this.falls = [];
-      return this.fail(why);
-    }
+    // вторая попытка ничего не даст: папки сессии больше нет; процесс жив у другого держателя, а записи о нём нет — подключиться не к чему, второй
+    // рядом не встал; либо вторая уже была
+    const end = /no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd) ? `папки сессии нет: ${this.rec.cwd}`
+      : x.word === LOCKED ? HIDDEN : this.falls.length > 1 ? `второй сбой до готовности: ${this.falls.join(" · ")}` : "";
+    if (end) return (this.falls = []), this.fail(end);
     // отданной вести процесс не пережил: она пошла бы по кругу
     const unheard = !!this.rec.broken?.told, first = this.breaks(how, works);
     if (this.rec.broken!.again || (unheard && !this.rec.broken!.human)) return this.fail(this.twiceWords(first, how));
@@ -1391,7 +1378,7 @@ export class Session {
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       const rec = recordOf(w);
       if (rec) this.record(rec);
-      if (w.rec?.kind === "in" && turn && turn.since === undefined) Object.assign(turn, { since: this.rec.seq, ...(w.rec.from ? { from: w.rec.from } : {}) } satisfies Turn);
+      if (w.rec?.kind === "in" && turn && turn.since === undefined) Object.assign(turn, { since: this.rec.seq } satisfies Turn);
       // письма встают за сообщением, с которым ушли: начало хода и место отката — его
       for (const a of w.carry ?? []) if (a.letter) this.record(a.letter);
       // прочие вложения записью разговора не становятся: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
@@ -1409,7 +1396,7 @@ export class Session {
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered && turn) (turn.order = undefined), (turn.since ??= (this.rec.seq ?? 0) + 1);
     if (step.answered && !this.answered && !turn?.service) {
-      this.answered = true;
+      this.rec.answered = true;
       this.save();
     }
     if (step.unfit && this.rec.turn) (this.rec.turn.unfit = step.unfit), this.save();

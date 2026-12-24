@@ -68,7 +68,7 @@ export type DocsCtx = {
 const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
-export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком */ h?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили */ on?: boolean } | null;
+export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком */ h?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили; место для него выбирают — или нет */ on?: boolean; /** номер написанного */ id?: number } | null;
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
