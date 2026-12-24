@@ -49,19 +49,19 @@ function cross(a: Tie, b: Tie, by: Map<string, Spot>): boolean {
 }
 
 /** Предметы рисунка: каждый отдельной картинкой — выделяется сам. */
-function Things({ scene, nameOf, picked }: { scene: Scene; nameOf: (t: Thing) => Named | undefined; picked?: string }) {
+function Things({ scene, nameOf, picked, deep }: { scene: Scene; nameOf: (t: Thing) => Named | undefined; picked?: string; /** лист глубже области: раскрывается не каждый предмет — у таких уголок, как у шага хода */ deep?: boolean }) {
   const dark = useComputedColorScheme("light") === "dark";
   return scene.things.map((t) => {
     const n = nameOf(t);
     if (!n) return null;
-    const src = scene.one(dark, t), body = <><i>{src ? <img src={src} alt="" draggable={false} style={{ width: `${CUT * 100}%`, margin: `${(1 - CUT) * 50}%` }} /> : <b className="at-dot" />}</i><span><b>{n.title}</b>{n.marks && <Signs m={n.marks} />}</span></>, own = { "data-part": t.id, className: `at-thing${picked === t.id ? " on" : ""}`, style: { left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties };
+    const src = scene.one(dark, t), body = <><i>{src ? <img src={src} alt="" draggable={false} style={{ width: `${CUT * 100}%`, margin: `${(1 - CUT) * 50}%` }} /> : <b className="at-dot" />}</i><span><b>{n.title}{deep && n.href && <i className="at-more" />}</b>{n.marks && <Signs m={n.marks} />}</span></>, own = { "data-part": t.id, className: `at-thing${picked === t.id ? " on" : ""}`, style: { left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties };
     return n.href ? <Link key={t.id} to={n.href} {...own}>{body}</Link> : <div key={t.id} role="button" tabIndex={0} {...own}>{body}</div>;
   });
 }
 /** Рисунок листом: глубже области он лежит на своём поле. */
 function Drawn({ scene, nameOf, picked, gap }: { scene: Scene; nameOf: (t: Thing) => Named | undefined; picked?: string; gap: number }) {
   const dark = useComputedColorScheme("light") === "dark";
-  return <div className="lf" style={{ width: W, height: H, "--w": `${W}px`, "--gap": `${gap}px` } as CSSProperties}><img src={scene.bare(dark)} alt="" draggable={false} /><Things scene={scene} nameOf={nameOf} picked={picked} /></div>;
+  return <div className="lf" style={{ width: W, height: H, "--w": `${W}px`, "--gap": `${gap}px` } as CSSProperties}><img src={scene.bare(dark)} alt="" draggable={false} /><Things scene={scene} nameOf={nameOf} picked={picked} deep /></div>;
 }
 
 function Star({ s, near, on, picked, scene, nameOf }: { s: Spot; near: boolean; /** выбрана она */ on: boolean; /** выбрана её часть */ picked?: string; /** в неё вошли: её рисунок с предметами */ scene?: Scene; nameOf: (t: Thing) => Named | undefined }) {

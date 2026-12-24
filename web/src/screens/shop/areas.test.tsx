@@ -263,6 +263,20 @@ describe("карта", () => {
     await waitFor(() => expect(at()).toBe("?at=fight&in=rewind"));
     expect(document.querySelector(".mv-doc")!.getAttribute("href")).toBe("/docs/arena/page/rewind");
   });
+  // чьё: замечание дизайнера 24 дек. — на рисунке не видно, какой предмет раскрывается
+  it("у части есть свой рисунок — показан он, а не ход; уголок стоит у предмета, который раскрывается, и второе нажатие ведёт в него", async () => {
+    const real = apiModule.mock!.text.bind(apiModule.mock);
+    vi.spyOn(apiModule.mock!, "text").mockImplementation((url) => (url.includes("page=chest") && url.includes(".html") ? '<svg data-sheet="" viewBox="0 0 1200 900"><g data-part="#side" data-name="Сторона" data-at="300 300 90"/><g data-part="wall" data-name="Стена" data-at="800 300 90" data-tip="Мимо неё"/><g data-part="page/work-list" data-at="600 600 90"/></svg>' : real(url)));
+    open("/workshop/arena?at=move&in=chest");
+    await seen(".lf .at-thing");
+    expect(all(".lf .at-thing").map((x) => [x.querySelector("span > b")!.textContent, x.getAttribute("href"), !!x.querySelector(".at-more")])).toEqual([["Сторона", "/workshop/arena?at=move&in=chest%7Eside", true], ["Стена", null, false], ["Проход через двери", "/workshop/arena?at=move&in=chest.work-list", true]]);
+    expect([all(".fl-step").length, all(".star.open .at-more").length]).toEqual([0, 0]);
+    const wall = all(".lf .at-thing > span")[1]!;
+    press(wall);
+    expect([picked(), text('.fd-tip[role="status"]')]).toEqual([["wall"], ["Мимо неё"]]);
+    for (let i = 0; i < 2; i++) press(all(".lf .at-thing > span")[0]!);
+    await waitFor(() => expect(at()).toBe("?at=move&in=chest%7Eside"));
+  });
   // чьё: слово владельца 24 дек. — «справа сессия чата, которая знает, где я сейчас»
   it("слово в разговоре уходит корневой сессии с местом первой строкой; команда — как есть", async () => {
     root();
