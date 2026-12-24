@@ -291,6 +291,10 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err := c.ask(f, &got); err != nil {
 		return 1, err
 	}
+	// сигнал слушается раньше, чем файл ляжет на диск: ушёл терминал или закрылся вывод (… | head) — команда кончается, а не этот процесс, и файл уходит с ней
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	defer signal.Stop(sig)
 	env, vars, hide, dir := os.Environ(), []string{}, []string{}, ""
 	defer func() {
 		if dir != "" {
@@ -330,15 +334,12 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err := cmd.Start(); err != nil {
 		return 127, err
 	}
-	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for s := range sig {
 			cmd.Process.Signal(s)
 		}
 	}()
 	err := cmd.Wait()
-	signal.Stop(sig)
 	so.end()
 	se.end()
 	var exit *exec.ExitError
@@ -347,6 +348,9 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	}
 	if code := cmd.ProcessState.ExitCode(); code >= 0 {
 		return code, nil
+	}
+	if ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus); ws.Signal() == syscall.SIGPIPE { // вывод закрыл тот, кто его читал: … | head
+		return 141, nil
 	}
 	return 1, errors.New("команда снята: " + cmd.ProcessState.String())
 }
