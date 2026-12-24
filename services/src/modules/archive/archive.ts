@@ -151,30 +151,32 @@ function machinesOf(ctx: Ctx, machine?: string): string[] {
   return [machine];
 }
 
-/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. point — запись,
+/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Позывной называет
+ *  машину, и его строки — только в её архиве; остальное ищется среди всех машин, до которых человек достаёт. point — запись,
  *  у которой эта точка есть: после отката разговора память у сессии новая, и её записей с этим именем уже две. */
 async function find(ctx: Ctx, i: { sid?: string; talk?: string; session?: string; point?: string }): Promise<{ machine: string; row: SessionRow }> {
-  const by = i.sid ? { sql: "WHERE sid = ?", arg: i.sid, none: `сессии ${i.sid} в архиве нет` }
+  const by: { sql: string; arg: string; none: string; home?: string | null } | null = i.sid ? { sql: "WHERE sid = ?", arg: i.sid, none: `сессии ${i.sid} в архиве нет` }
     : i.talk ? { sql: "WHERE sid IN (SELECT sid FROM places WHERE talk = ?)", arg: i.talk, none: `точек разговора ${i.talk} в архиве нет` }
-    : i.session ? { sql: "WHERE callsign = ?", arg: i.session, none: `сессии ${i.session} в архиве нет` } : null;
+    : i.session ? { sql: "WHERE callsign = ?", arg: i.session, none: `сессии ${i.session} в архиве нет`, home: machineOf(i.session) } : null;
   if (!by) throw new Refusal("bad_input", "сессию архива называют sid, talk или session");
   const has = i.point ? " AND sid IN (SELECT sid FROM points WHERE point = ?)" : "";
-  const [hit] = await everywhere(ctx, `SELECT * FROM sessions ${by.sql}${has} ORDER BY last DESC LIMIT 1`, by.arg, ...(i.point ? [i.point] : []));
+  const machines = by.home === undefined ? ctx.who.machines : ctx.who.machines.filter((m) => m === by.home);
+  const [hit] = await among(ctx, machines, `SELECT * FROM sessions ${by.sql}${has} ORDER BY last DESC LIMIT 1`, by.arg, ...(i.point ? [i.point] : []));
   if (hit) return hit;
   // сессия есть, а точки такой у неё нет — причина в точке
   if (i.point) await find(ctx, { ...i, point: undefined });
   throw new Refusal("not_found", i.point ? `точки ${i.point} у сессии ${by.arg} нет` : by.none);
 }
 
-/** Строки сессий со всех машин, до которых человек достаёт, новые первыми. Молчит архив одной — отказ с её именем: какая держит ответ, больше узнать неоткуда. */
-async function everywhere(ctx: Ctx, sql: string, ...args: string[]): Promise<{ machine: string; row: SessionRow }[]> {
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, ...args), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
+/** Строки сессий из архивов этих машин, новые первыми. Молчит архив одной — отказ с её именем: какая держит ответ, больше узнать неоткуда. */
+async function among(ctx: Ctx, machines: string[], sql: string, ...args: string[]): Promise<{ machine: string; row: SessionRow }[]> {
+  const got = await Promise.all(machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, ...args), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.last - a.row.last);
 }
 
 /** Записи архива, которые положила сессия с этим постоянным номером, новые первыми. Номер у сессии один на всю жизнь, а запись — своя у каждой
  *  памяти харнеса: очистка разговора и смена харнеса начинают новую. По позывному сессию здесь не узнают: его могла носить другая. */
-const bySerial = (ctx: Ctx, serial: string) => everywhere(ctx, "SELECT * FROM sessions WHERE sid IN (SELECT sid FROM serials WHERE serial = ?)", serial);
+const bySerial = (ctx: Ctx, serial: string) => among(ctx, ctx.who.machines, "SELECT * FROM sessions WHERE sid IN (SELECT sid FROM serials WHERE serial = ?)", serial);
 
 /** Место точек сессии в разговоре флота: точка → разговор и место его записи. */
 async function placesOf(env: Env, fleet: string, machine: string, sid: string): Promise<Map<string, { talk: string; seq: number }>> {
