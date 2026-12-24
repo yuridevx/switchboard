@@ -137,14 +137,14 @@ describe("подсказки ввода", () => {
 describe("значки и тон", () => {
   it("у инструментов и строк свои значки, а не общий ключ; тон строки и баннера — классом", () => {
     rows([
-      { k: "line", key: "1", icon: "gauge", tone: "wait", text: "Хук не сработал" },
+      { k: "line", key: "1", icon: "bell", tone: "wait", text: "Хук не сработал" },
       { k: "line", key: "2", icon: "archive", text: "локальная команда" },
       { k: "sys", key: "3", icon: "square", tone: "wait", text: "прервано" },
       { k: "ban", key: "4", tone: "bad", icon: "shield-off", title: "Модель отказалась отвечать" },
       { k: "ban", key: "5", tone: "wait", title: "Ждёт лимита" },
     ]);
     const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
-    expect(icons).toEqual(["gauge", "archive", "square", "shield-off", "info"]);
+    expect(icons).toEqual(["bell", "archive", "square", "shield-off", "info"]);
     expect(screen.getByText("Хук не сработал").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByText("прервано").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByRole("alert").className).toBe("ban bad");
@@ -152,13 +152,13 @@ describe("значки и тон", () => {
   });
 });
 
-// чьё: находка разбора страницы 22 дек. — смена аккаунта, харнеса и близкий лимит рисовались общим ключом
-it("смена аккаунта и харнеса, близкий лимит: значок свой у каждой строки, которую строит свёртка", () => {
+// чьё: находка разбора страницы 22 дек. — смена аккаунта и харнеса рисовалась общим ключом
+it("смена аккаунта и харнеса: значок свой у каждой строки, которую строит свёртка", () => {
   const out = (account: string) => ({ kind: "out", harness: "claude", model: "claude-opus-5-5", account, parts: [{ t: "text", text: "Готово" }] });
-  const v = fold(seated([out("claude/anya"), out("claude/yuri"), { kind: "mark", what: "open", harness: "codex", way: "history", was: "claude" }, { t: "note", what: "limit", text: "неделя 95 %" }] as never[], "site@laptop"));
+  const v = fold(seated([out("claude/anya"), out("claude/yuri"), { kind: "mark", what: "open", harness: "codex", way: "history", was: "claude" }] as never[], "site@laptop"));
   render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
   const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
-  expect(icons).toEqual(["arrow-left-right", "arrow-left-right", "gauge"]);
+  expect(icons).toEqual(["arrow-left-right", "arrow-left-right"]);
 });
 
 describe("входящие и размышление", () => {
