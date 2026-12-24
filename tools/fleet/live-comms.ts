@@ -130,7 +130,7 @@ await check(async (t: any) => {
     const r = answerOf((await s.turn(script(post, say("жду тикетом")))).records, "board_do");
     if (r.refused) throw new Failed(`board_do: ${short(r.text, 200)}`);
     const woke = await more(s, ".workshop", "wake", 0);
-    if (woke.length !== 1 || !woke[0].includes(`условие выполнено: ${or} — merged`)) throw new Failed(`побудка не одна, без намерения или не по команде: ${short(woke.join(" | "), 200)}`);
+    if (woke.length !== 1 || !woke[0].includes(`условие выполнено раньше срока (на срок было: ${or}) — merged`)) throw new Failed(`побудка не одна, без намерения или не по команде: ${short(woke.join(" | "), 200)}`);
     // тикет снимет уход сессии
     return `${JSON.parse(r.text).id}: разбужена командой раньше часа`;
   });
