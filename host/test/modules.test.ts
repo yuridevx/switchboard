@@ -165,6 +165,9 @@ describe("points", () => {
       files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocksServer.url}/b/${hash}` }] }],
     });
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [] }] });
+    // проект назвал сам просивший, а его во флоте нет: отказ, а не копия без проекта
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy", project: "нет" }, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "no_project" });
+    expect(st.kernel.sessions.has("docs-copy@laptop")).toBe(false);
     // чьё: факт переноса 15 нояб. — в документе точки прежней системы нет провайдера и точной модели: их называют при подъёме
     const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy", model: "glm-5.3" }, source: { session: "docs@server" } });
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });

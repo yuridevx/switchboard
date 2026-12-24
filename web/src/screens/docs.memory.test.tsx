@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны экрана «Документы»: он читает память проекта — записи папки в git — у службы памяти; текст, журнал и поиск — оттуда же.
 // Мок флота: проект Switchboard; у проекта «Сайт» папки в git нет.
-import { CallError, peopleList, memoryBook, memoryGrep, memoryLog, memoryText, workDictionary, type OutputOf } from "@sb/protocol";
+import { CallError, peopleList, memoryBook, memoryGrep, memoryLog, memoryText, siteGet, workDictionary, type OutputOf } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,25 +72,58 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
   });
 
+  // чьё: замер на дев-флоте 24 дек. — запись по ссылке открывалась тремя секундами чистого листа: экран ждал реестра, а его читают из git (w1286)
+  it("реестр ещё читается: шапка проекта, места и поиск уже стоят, адрес страниц спрошен; о записях экран молчит — ни «нет документов», ни «такого нет»", async () => {
+    const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<unknown>; let answer: () => void = () => {};
+    const gate = new Promise<void>((go) => (answer = go)), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === memoryBook) await gate; return real(def, input); }) as never);
+    docs("/docs/sb/page/d-memory");
+    await waitFor(() => expect(one(".sh-head .sh-proj")?.textContent).toBe("Switchboard"));
+    await waitFor(() => expect(document.querySelectorAll('nav[aria-label="Структура"] .tname').length).toBeGreaterThan(0));
+    expect([one(".tfind input"), one(".tmain .sh-wait"), one(".tmain .hole"), one(".tmain iframe"), one(".tnochat")].map(Boolean)).toEqual([true, true, false, false, false]);
+    expect(called(spy, siteGet)).toEqual([{ name: "docs-sb" }]);
+    answer();
+    await waitFor(() => expect(one("iframe[name=sb-doc]")).toBeTruthy());
+    expect([called(spy, siteGet).length, one(".sh-wait")]).toEqual([1, null]);
+  });
   // чьё: слово владельца 23 дек. — «надо снять фичу закрепа, она только мешает»
   it("на записи, на месте и в журнале нет ни замков, ни слов «да» и «снять», ни состояний; остались виды записи, журнал и рабочая сессия", async () => {
     docs("/docs/sb/page/d-memory");
     await waitFor(() => expect(one("iframe.siteframe")).toBeTruthy());
     const words = () => [...document.querySelectorAll(".tmain button, .tmain [role=tab], .tviews button")].map((x) => x.getAttribute("aria-label") ?? x.textContent);
-    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Комментарий к месту", "Страница", "Версия для агента", "Связи и журнал"]);
+    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "Комментарий к месту", "Страница", "Версия для агента", "Связи и журнал"]);
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one(".jrow")).toBeTruthy());
-    expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["записал"]);
-    // строка журнала ведёт в разговор, где запись положена
+    expect([...new Set([...document.querySelectorAll(".jrow > :last-child")].map((x) => x.firstChild!.textContent))]).toEqual(["записал"]);
     expect(one(".pane.list")!.textContent).not.toMatch(/закреп|жд[её]т слова|нарушен/i);
   });
-  it("строка журнала называет, что положено и убрано, и ведёт в разговор, где это было", async () => {
-    // чьё: договор журнала памяти — drew и gone, у строки сессия, которая положила запись
-    const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (what: string, at: number) => ({ id: `c${at}`, at, doc: "d-memory", who: "design@server", what, text: `строка ${what}`, session: "docs@laptop" });
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log: [line("gone", 2), line("drew", 1)] } : real(def, input))) as never);
+  // чьё: настоящие данные 24 дек. — один проход хранительницы дал 58 строк подряд с одним и тем же текстом коммита
+  it("журнал проекта — строка на коммит: какие записи положены, какая убрана, сколько ещё; имя живой сессии ведёт в разговор", async () => {
+    const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (at: number, doc: string, what = "drew", text = "docs@laptop: d-memory, charter и ещё 8", who = "docs@laptop") => ({ id: `c${at}:${doc}`, at, doc, who, what, text });
+    const log = [...["d-memory", "charter", "gone-page", "a", "b", "c", "d", "e", "f", "g"].map((doc) => line(2, doc, doc === "gone-page" ? "gone" : "drew")), line(1, "d-memory", "drew", "Рубеж: вышла сборка", "Юрий Д.")];
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log, more: 3 } : real(def, input))) as never);
     docs("/docs/sb/page/log");
-    await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "записалстрока drew"]));
-    expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop");
+    await waitFor(() => expect(document.querySelectorAll(".jrow")).toHaveLength(2));
+    const [first, second] = [...document.querySelectorAll(".jrow")], parts = (r: Element) => [...r.lastElementChild!.children].map((x) => `${x.tagName.toLowerCase()} ${x.textContent}`);
+    await waitFor(() => expect(parts(first)).toEqual(["button d-memory", "button Устав репозитория", "s gone-page", "button a", "button b", "button c", "button d", "button e", "span и ещё 2"]));
+    // имя сессии — без машины, человека — целиком; слова — только у коммита, который писала не машина
+    expect([first, second].map((r) => r.children[1].textContent)).toEqual(["docs", "Юрий Д."]);
+    expect(parts(second)).toEqual(["button d-memory", "em Рубеж: вышла сборка"]);
+    expect([first.querySelector<HTMLElement>("[data-talk]")?.dataset.talk, second.querySelector("[data-talk]")]).toEqual(["docs@laptop", null]);
+    expect(one(".jlog")!.textContent).toMatch(/ещё 3 раньше$/);
+    fireEvent.click(first.querySelector('[data-doc="charter"]')!);
+    await waitFor(() => expect(at().textContent).toBe("/docs/sb/page/charter"));
+  });
+  // чьё: приёмка code-front, 24 дек. — страница тега ушла, её вопрос держит поиск: он работает и там, где карты нет
+  it("тег записи — в её сведениях, нажатие ищет все записи с ним: слово уходит службе строкой шапки", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    docs("/docs/sb/page/d-memory");
+    fireEvent.click(await screen.findByRole("tab", { name: "Связи и журнал" }));
+    const tag = await waitFor(() => { const el = one('.ttags [data-tag="проект"]'); expect(el).toBeTruthy(); return el!; });
+    fireEvent.click(tag);
+    await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
+    expect([screen.getByLabelText<HTMLInputElement>("Найти в документах").value, called(spy, memoryGrep).at(-1)]).toEqual(["#проект", { project: "sb", pattern: "^tags: .*проект" }]);
+    expect(inTree("d-memory")).toBeTruthy();
+    expect(at().textContent).toBe("/docs/sb/page/d-memory");
   });
   // чьё: слово владельца 23 дек. — «на телефоне раздел открывается записями, а не разбором» (задание code-design-shop)
   it("телефон: «Документы» открываются записями проекта; рабочей сессии на экране нет, выбор её — в шапке места", async () => {
@@ -98,7 +131,7 @@ describe("память проекта на экране", () => {
     setLocal("project.last", "sb");
     page(<><At /><Docs /></>, "/docs", "/docs/:project?");
     await waitFor(() => expect(at().textContent).toBe("/docs/sb"));
-    await waitFor(() => expect(one('[aria-label="Документы места"] [data-view="direction"]')).toBeTruthy());
+    await waitFor(() => expect(one('.gal [data-page="direction"]')).toBeTruthy());
     expect(one(".tchat")).toBeNull();
     expect(one(".thead .tsess")).toBeTruthy();
   });
@@ -253,11 +286,9 @@ describe("память проекта на экране", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("У текста проекта один дом — папка в git"));
     expect(one(".tagent")!.textContent).toContain("Память читает и пишет машина из своего клона");
-    // шапка файла — не текст для человека; целиком файл виден исходником
+    // шапка файла — не текст для человека; целиком — сам файл, по ссылке
     expect(one(".tagent")!.textContent).not.toContain("description:");
-    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
-    expect(one(".tagent")!.textContent).toContain("description:");
-    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
+    expect(one<HTMLAnchorElement>(".tagent .tfile-raw")!.href).toMatch(/\.md(\?|$)/);
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
@@ -269,8 +300,7 @@ describe("память проекта на экране", () => {
     expect(one('.jlog [data-doc="charter"]')).toBeTruthy();
     expect(called(spy, memoryLog)).toContainEqual({ project: "sb" });
     fireEvent.click(one('.tviews [data-page="session"]')!);
-    await waitFor(() => expect(one('[data-layer="memory"] .spre')?.textContent).toContain("Память проекта — папка в git"));
+    await waitFor(() => expect(one("[data-session] .mdshow")?.textContent).toContain("Память проекта — папка в git"));
     expect(called(spy, memoryText).at(-1)).toEqual({ project: "sb", tags: [] });
-    expect([...document.querySelectorAll<HTMLElement>("[data-layer]")].map((x) => x.dataset.layer)).toEqual(["memory"]);
   });
 });
