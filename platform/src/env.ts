@@ -28,8 +28,13 @@ export const health = (env: Env): Response => Response.json({ ok: true, part: "p
 /** Соединение, которое не представилось за это время, закрывается. */
 export const HELLO_MS = 10_000;
 
-/** Предел ожидания `hello`: соединение без входа не висит. */
-export function helloLimit(ws: WebSocket, env: Env): void {
+/** Вход в объект — один у флота и машины: соединение с карточкой «ещё не представилось»; без `hello` до предела оно не висит. Запрос без подъёма до
+ *  WebSocket — вопрос об отпечатке кода: так выкладка видит, что объект уже отвечает новым. */
+export function entry(ctx: DurableObjectState, env: Env, request: Request, card: Omit<Extract<Card, { role: "new" }>, "role">): Response {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(env);
+  const { 0: webSocket, 1: ws } = new WebSocketPair();
+  ctx.acceptWebSocket(ws);
+  ws.serializeAttachment({ role: "new", ...card } satisfies Card);
   setTimeout(() => {
     try {
       if (cardOf(ws).role === "new") shut(ws, "hello_timeout");
@@ -37,6 +42,7 @@ export function helloLimit(ws: WebSocket, env: Env): void {
       // соединение уже закрыто
     }
   }, Number(env.HELLO_MS) || HELLO_MS);
+  return new Response(null, { status: 101, webSocket });
 }
 
 /** Проверочное слово PKCE: base64url от SHA-256. */
