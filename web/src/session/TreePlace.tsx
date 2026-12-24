@@ -1,13 +1,13 @@
 // Место сессии в дереве: поставить и вернуть, на строку выше или ниже, ветку в другой проект, завести и убрать папку. Место держит документ сессии — его же
 // меняют сами сессии своим инструментом. Страница называет верхнюю или соседа, число места считает машина.
-import { aboveOf, atBefore, atLast, branchOf, CLAUDE, machineOf, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { aboveOf, atBefore, atLast, branchOf, CLAUDE, machineOf, nameOfRow, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { act, sayError } from "../api.ts";
 import { Undo } from "../common.tsx";
 import { bySeat, rootsNow, seated, useRoots } from "../lib/roots.ts";
-import { nameOfRow, NO_PROJECT } from "../lib/work.ts";
+import { NO_PROJECT } from "../lib/work.ts";
 import { confirmDanger, Page } from "../lib/Page.tsx";
 import { holdsSessions, useFleet } from "../store/fleet.ts";
 

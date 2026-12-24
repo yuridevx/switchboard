@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, partIn } from "@sb/protocol";
+import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, nameOfRow, partIn } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../lib/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -12,7 +12,6 @@ import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
 import { byUrgency, stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
-import { nameOfRow } from "../lib/work.ts";
 import { awayWord, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord, POWER_LAMP } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";

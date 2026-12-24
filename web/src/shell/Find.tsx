@@ -1,5 +1,5 @@
 // Разделы оболочки страницами: «Найти» (сессии, тикеты, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
-import { boardGet, hasWords, peopleList, type Project } from "@sb/protocol";
+import { boardGet, hasWords, nameOfRow, peopleList, type Project } from "@sb/protocol";
 import { Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
@@ -52,7 +52,7 @@ export function Find() {
       ...Object.values(sessions).map((s) => {
         const project = names[s.spec.project ?? ""];
         return {
-          id: "s:" + s.callsign, label: s.title ?? s.spec.name,
+          id: "s:" + s.callsign, label: nameOfRow(s),
           about: `${s.callsign} · ${wordOf(s, stIn({ machines, you }, s))} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
           // находится по папке, проекту и по обращению, которое сессия разбирает (вид и ключ инцидента)
           words: [s.spec.cwd, project ?? "", s.spec.name],
