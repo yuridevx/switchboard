@@ -1,8 +1,8 @@
 // Markdown ответа модели: отдельный кусок сборки, грузится при первом тексте.
 // Таблицы и сноски; сырой HTML — через очистку; блок кода — с копированием; HTML — с просмотром в песочнице, SVG — картинкой; ссылки открываются в новой вкладке.
-import { CopyButton } from "@mantine/core";
 import { isValidElement, memo, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
+import { Copy } from "./Here.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Page } from "../lib/Page.tsx";
 import { Mermaid } from "./Md.tsx";
@@ -95,7 +95,7 @@ function Code({ lang, code, children }: { lang: string; code: string; children: 
       <div className="codebar">
         <span className="muted mono">{lang}</span>
         {shown && <button type="button" className="linkbtn" aria-pressed={view} onClick={() => setView((v) => !v)}>{view ? "Код" : scheme ? "Схема" : "Просмотр"}</button>}
-        <CopyButton value={code}>{({ copied, copy }) => <button type="button" className="linkbtn" onClick={copy}>{copied ? "Скопировано" : "Копировать"}</button>}</CopyButton>
+        <Copy text={code} still />
       </div>
       <Page name="file" wide opened={whole} onClose={() => setWhole(false)} title="Схема"><Suspense><Mermaid code={code} /></Suspense></Page>
       {view && scheme ? <Suspense><Mermaid code={code} onClick={() => setWhole(true)} /></Suspense> : view && kind === "image" ? <SvgView code={code} /> : view && kind === "html" ? <HtmlFrame html={code} /> : <pre>{children}</pre>}
