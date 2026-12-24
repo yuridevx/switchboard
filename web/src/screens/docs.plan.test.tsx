@@ -18,7 +18,7 @@ import { NewForm } from "../shell/NewSession.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
-import { all, at, called, crown, docs, go, one, redrawn } from "../test-docs.tsx";
+import { all, at, called, crown, docs, go, one, redrawn, frameOf } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -165,6 +165,13 @@ describe("эталоны «Скилы из документов» — экран
     expect(open).not.toHaveBeenCalled();
   });
 
+  // чьё: page/d-sheet, «Договор рамки» — лист показывает карта, откуда бы на него ни вели
+  it.each([["#side", "at=fight~side"], ["page/rewind#row", "at=fight.rewind~row"], ["up", ""]])("страница записи ведёт на лист «%s» — открывается карта на нём", async (to, on) => {
+    docs("/docs/arena/page/fight");
+    const { post } = await frameOf('iframe[name="sb-doc"]');
+    post({ sb: "to", to });
+    await waitFor(() => expect(decodeURIComponent(at().textContent)).toBe(`/workshop/arena${on && `?${on}`}`));
+  });
   it("эталон 42 · комментарий сразу уходит сессии: строка о документе и «метка»: текст, затем комментарий помечен её именем и второй раз не уходит", async () => {
     // чьё: код — Docs: неотправленные комментарии базы сайта (site.db) → message рабочей сессии → UPDATE sb_comments SET ticket
     const charter = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
@@ -181,7 +188,7 @@ describe("эталоны «Скилы из документов» — экран
     const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]; });
     const [head, ...body] = sent.split("\n");
     expect(head).toBe(`[Бот / ${charter.title} · page/charter]`);
-    expect(body).toEqual(["«Путь работы»: добавь шаг дедупа"]);
+    expect(body).toEqual(["«Путь работы» (#b1 h2): добавь шаг дедупа"]);
     // отправленное помечено именем рабочей сессии: неотправленных в базе нет
     await waitFor(() => expect(called(spy, siteDb).filter((x) => /^UPDATE sb_comments SET ticket = \? WHERE ticket IS NULL AND id IN \(\?\)$/.test(x.sql))).toHaveLength(1));
     expect(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params).toEqual(["show@server", expect.any(Number)]);
@@ -258,7 +265,7 @@ describe("эталоны «Скилы из документов» — экран
     expect([says.textContent, toChat(spy)]).toEqual(["Комментарий не отправлен Выбрать сессию", []]);
     fireEvent.click(within(says).getByRole("button", { name: "Рабочая сессия" }));
     fireEvent.click(await waitFor(() => { const el = one('[data-session="show@server"]'); expect(el).toBeTruthy(); return el!; }));
-    await waitFor(() => expect(toChat(spy)).toEqual([`[Бот / ${row.title} · page/charter]\n«Путь работы»: короче`]));
+    await waitFor(() => expect(toChat(spy)).toEqual([`[Бот / ${row.title} · page/charter]\n«Путь работы» (#b1 h2): короче`]));
     await waitFor(() => expect(one(".tunsent")).toBeNull());
   });
 

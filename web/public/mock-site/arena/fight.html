@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бой</title>
+<!-- Страница записи с листами карты для прототипа: главный лист области и пять вложенных, один в другом. Договор листа — page/d-sheet. -->
+<link rel="stylesheet" href="/_sb/page.css">
+<link rel="stylesheet" href="/_sb/art.css">
+</head>
+<body>
+<h1>Бой</h1>
+<section id="whole" data-block>
+<svg data-sheet="" viewBox="0 0 1200 760" font-size="26" fill="var(--fg)" text-anchor="middle">
+  <path d="M40 640Q600 540 1160 640V740H40Z" fill="var(--art-land)" stroke="var(--art-ink)" stroke-width="3"/>
+  <g id="shield" data-to="#side" data-tip="Щит: на нём записано, что умеет босс" aria-label="Щит"><path d="M220 170L370 115L520 170Q520 470 370 570Q220 470 220 170Z" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="5"/><text x="370" y="630" font-weight="650">Щит<tspan data-live="wait" data-of="at/fight" fill="var(--muted)"> · ждут <tspan data-value></tspan></tspan></text></g>
+  <g id="arrow" data-to="page/fork" data-tip="Стрела выбирает, кого бить первым" aria-label="Стрела"><path d="M700 330H960M910 280L970 330L910 380" fill="none" stroke="var(--art-ink)" stroke-width="14"/><text x="835" y="450" font-weight="650">Стрела</text></g>
+  <g id="chest" data-to="at/farm" aria-label="Ферма"><rect x="1010" y="560" width="120" height="80" rx="10" fill="var(--art-gold, #d9a441)" stroke="var(--art-ink)" stroke-width="4"/></g>
+</svg>
+</section>
+<section id="b-side" data-block>
+<svg data-sheet="side" data-name="Куда отойти" viewBox="0 0 900 600" font-size="26" fill="var(--fg)" text-anchor="middle"><rect x="60" y="60" width="780" height="480" rx="26" fill="none" stroke="var(--art-ink)" stroke-width="4"/><g id="to-wall" data-to="#wall" aria-label="Стена"><rect x="250" y="200" width="280" height="190" rx="18" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="4"/><text x="390" y="305">Стена</text></g></svg>
+</section>
+<section id="b-wall" data-block>
+<svg data-sheet="wall" data-name="Стена" viewBox="0 0 900 600" font-size="26" fill="var(--fg)" text-anchor="middle"><rect x="60" y="60" width="780" height="480" rx="26" fill="none" stroke="var(--art-ink)" stroke-width="4"/><g id="to-door" data-to="#door" aria-label="Дверь"><rect x="290" y="200" width="280" height="190" rx="18" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="4"/><text x="430" y="305">Дверь</text></g></svg>
+</section>
+<section id="b-door" data-block>
+<svg data-sheet="door" data-name="Дверь" viewBox="0 0 900 600" font-size="26" fill="var(--fg)" text-anchor="middle"><rect x="60" y="60" width="780" height="480" rx="26" fill="none" stroke="var(--art-ink)" stroke-width="4"/><g id="to-lock" data-to="#lock" aria-label="Замок"><rect x="330" y="200" width="280" height="190" rx="18" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="4"/><text x="470" y="305">Замок</text></g></svg>
+</section>
+<section id="b-lock" data-block>
+<svg data-sheet="lock" data-name="Замок" viewBox="0 0 900 600" font-size="26" fill="var(--fg)" text-anchor="middle"><rect x="60" y="60" width="780" height="480" rx="26" fill="none" stroke="var(--art-ink)" stroke-width="4"/><g id="to-key" data-to="#key" aria-label="Ключ"><rect x="370" y="200" width="280" height="190" rx="18" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="4"/><text x="510" y="305">Ключ</text></g></svg>
+</section>
+<section id="b-key" data-block>
+<svg data-sheet="key" data-name="Ключ" viewBox="0 0 900 600" font-size="26" fill="var(--fg)" text-anchor="middle"><rect x="60" y="60" width="780" height="480" rx="26" fill="none" stroke="var(--art-ink)" stroke-width="4"/><text x="450" y="310">Ключ</text></svg>
+</section>
+<script>
+window.sbPage = { site: "arena", page: "fight", title: "Бой" };
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

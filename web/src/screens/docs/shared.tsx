@@ -16,7 +16,7 @@ export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
 ];
 
 /** Комментарий человека к элементу страницы, который он ещё не отправил сессии: строка базы сайта. */
-export type Note = { id: number; page: string; label: string; text: string };
+export type Note = { id: number; page: string; /** блок и путь элемента в нём; вся страница — пусто */ block?: string; el?: string; label: string; text: string };
 export type DocsCtx = {
   project: string;
   /** документы проекта и его места — места называет словарь проекта */
@@ -33,6 +33,8 @@ export type DocsCtx = {
   /** открыть адрес документа («page/имя») или места («at/путь») */
   toAddr: (addr: string) => void;
   toPage: (id: string) => void;
+  /** страница записи ведёт на лист карты — свой, чужой или выше: лист показывает карта */
+  toSheet: (row: MemoryDoc, to: string) => void;
   /** все документы проекта с этим тегом — поиском слева */
   toTag: (tag: string) => void;
   /** разговор, в котором сессия положила документ; talks — разговоры, которые можно открыть */
@@ -52,7 +54,8 @@ export type FromPage = { sb?: string; to?: string; href?: string; /** высот
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
  *  она открывается документом реестра, незнакомая — в новой вкладке. */
-export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
+export function follow(t: DocsCtx, m: NonNullable<FromPage>, row: MemoryDoc) {
+  if (m.to === "up" || m.to?.includes("#")) return t.toSheet(row, m.to);
   if (m.to?.startsWith("talk/")) t.toTalk(m.to.slice(5));
   else if (m.to) t.toAddr(m.to);
   else if (m.href) {
