@@ -80,8 +80,8 @@ export type Talk = {
   send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
   cancel(id: string): Promise<string | null>;
-  /** отправить ещё раз то, что не ушло */
-  resend(id: string): void;
+  /** отправить ещё раз то, что не ушло; ушло — его текст */
+  resend(id: string): Promise<string | undefined>;
   /** убрать из ленты то, что не ушло */
   drop(id: string): void;
   asides: Aside[]; aside(q: string): void; dropAside(id: string): void;
@@ -124,7 +124,7 @@ const reach = (list: readonly Event[], at = firstRecord(list)?.seq === 1 ? 0 : u
 /** Сессия открылась, а её первое сообщение не приняли — до того, как у разговора появилась лента: причину он покажет, когда откроется. */
 const refused = new Map<string, Pick<Local, "text" | "why">>();
 /** Текст встаёт в поле ввода неотправленным, в ленте — «не ушло» с причиной, как у обычного сообщения. */
-export const firstRefused = (callsign: string, text: string, why: string): void => (draft.set(callsign, text), void refused.set(callsign, { text, why }));
+export const firstRefused = (callsign: string, text: string, why: string): void => (draft.hold(callsign, text), void refused.set(callsign, { text, why }));
 
 let asideSeq = 0;
 const HISTORY = 80;
@@ -351,15 +351,15 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     }
   }, [callsign, drop, get]);
 
-  const resend = useCallback((id: string) => {
+  const resend = useCallback(async (id: string) => {
     const was = get().events.find((e): e is Local => isLocal(e) && e.local === id), put = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === id ? { ...e, ...p } : e)));
     // второе нажатие приходит раньше, чем строка перерисуется: просьба одна
     if (was?.state !== "lost") return;
-    const go = () => (drop(id), void send(was.text, was.files as FileOut[] | undefined, was.priority, was.voice, id));
+    const go = async () => (drop(id), (await send(was.text, was.files as FileOut[] | undefined, was.priority, was.voice, id)) ? was.text : undefined);
     if (!driver) return go();
     // компьютер не встал, и сама служба его больше не поднимает: сначала он заказан снова под своим именем — размер, срок и сессии прежние
     put({ state: "sending", why: undefined });
-    api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => put({ state: "lost", why: sayError(e) }));
+    return api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => void put({ state: "lost", why: sayError(e) }));
   }, [callsign, change, drop, get, send, driver]);
 
   const aside = useCallback((q: string) => {
@@ -393,7 +393,10 @@ export function useMarkRead(callsign: string) {
 
 /** Черновик на каждую сессию: хранится в браузере, переживает уход со страницы. */
 const DRAFT = "sb2.draft.";
+/** Отвергнутое первое сообщение: в нём бывает ключ, и на устройство оно не ложится, пока человек его не правил. */
+const held = new Map<string, string>();
 export const draft = {
-  get: (callsign: string): string => kept.get(DRAFT + callsign) ?? "",
-  set: (callsign: string, text: string): void => kept.set(DRAFT + callsign, text || null),
+  get: (callsign: string): string => held.get(callsign) ?? kept.get(DRAFT + callsign) ?? "",
+  set: (callsign: string, text: string): void => (held.delete(callsign), kept.set(DRAFT + callsign, text || null)),
+  hold: (callsign: string, text: string): void => void held.set(callsign, text),
 };
