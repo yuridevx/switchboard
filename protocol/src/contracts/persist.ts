@@ -19,9 +19,12 @@ export const sessionRest = request("session.rest", {
   output: z.object({ until: z.number() }),
 });
 
-/** Сводка непрерывного режима — для страницы: файл, который ведёт сама сессия. Сводки ещё нет — пустая строка. */
+/** Сводка непрерывного режима — файл, который ведёт сама сессия: читают страница и другие сессии. Сводки ещё нет — пустая строка. Живёт, пока сессию не убрали,
+ *  и после снятия режима. */
 export const sessionSheet = request("session.sheet", {
   owner: "host-persist", target: "session", reads: true,
+  tool: "Прочитать сводку сессии непрерывного режима: к чему она пришла, что сделано, что не сработало, что дальше. Бери раньше, чем спрашивать её письмом или читать разговор. У кого сводка есть — sheet: true в fleet_list. Ведёт её сама сессия. Ответ: text; пусто — ещё не написана. Отказы: not_persist — сводки у сессии нет; offline — её машина без связи: разговор читает session_history.",
+  example: { to: "site@laptop" },
   input: z.object({ to: Callsign }),
   output: z.object({ text: z.string() }),
 });

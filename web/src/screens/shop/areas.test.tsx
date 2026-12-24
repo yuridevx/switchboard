@@ -97,17 +97,19 @@ describe("карта", () => {
     expect(screen.queryByRole("button", { name: "Убрать отбор: Бой" })).toBeNull();
   });
   // чьё: дела владельца руками, 24 дек. — «253 в проде» открывало 312 сделанных, а сверху стояло 311
-  it("сделанное: «в проде» и «ещё нет» открывают ровно своё, вместе — число сверху; закрытый вопрос человеку в них не входит", async () => {
+  it("сделанное: «в проде» — слитое и выложенное, «сделано» — остальное; открывают ровно своё, вместе — число сверху; закрытый вопрос человеку в них не входит", async () => {
     const T = Date.now(), over = (n: number, more: object) => ({ id: `arena-w${n}`, board: "problems", title: `Готово ${n}`, refs: ["page/rewind"], state: "closed", outcome: "done", since: T - 7_200_000, moved: T - 60_000, ...more });
-    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, ended: [...(b.ended ?? []), ...(b.name === "problems" ? Array.from({ length: 5 }, (_, i) => over(810 + i, { merged: T - 60_000 })) : b.owner === "human" ? [over(820, { board: b.name })] : [])] })) } : r));
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, ended: [...(b.ended ?? []), ...(b.name === "problems" ? [...Array.from({ length: 5 }, (_, i) => over(810 + i, { merged: T - 60_000 })), over(816, {})] : b.owner === "human" ? [over(820, { board: b.name })] : [])] })) } : r));
     open("/workshop/arena");
     const top = await waitFor(() => { const n = Number(text('.ps[aria-label="Скорость"] h2 b')[0]); expect(n).toBeGreaterThan(5); return n; }), line = await row("all");
     const live = line.querySelector<HTMLAnchorElement>(".rr-live a")!, made = line.querySelector<HTMLAnchorElement>(".rr-done a.pack")!;
     expect([Number(live.textContent) + Number(made.textContent), live.getAttribute("href"), live.title, made.getAttribute("href")]).toEqual([top, "/workshop/arena/boards?p=done&d=live", `В проде за сутки: ${live.textContent}`, "/workshop/arena/boards?p=done&d=made"]);
     fireEvent.click(made);
     await seen(".bd .tr");
-    expect([all(".bd .tr[data-ticket]").length, text(".bd-picks > *")]).toEqual([Number(made.textContent), ["ещё не в проде", `сделано за сутки${made.textContent}`]]);
-    fireEvent.click(screen.getByRole("button", { name: "Убрать отбор: ещё не в проде" }));
+    expect([all(".bd .tr[data-ticket]").length, text(".bd-picks > *")]).toEqual([Number(made.textContent), ["сделано", `сделано за сутки${made.textContent}`]]);
+    // чьё: проба 24 дек. — сделанное без запроса стояло «в проде», хотя прод тут ни при чём
+    expect(document.querySelector('.bd .tr[data-ticket="arena-w816"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Убрать отбор: сделано" }));
     await waitFor(() => expect(all(".bd .tr[data-ticket]").length).toBe(top));
   });
   // чьё: свежий взгляд и дела владельца руками, 24 дек. — «завтра 40» вело к 84, «в проде 253» к 312: число проверяли по одному, а не все
