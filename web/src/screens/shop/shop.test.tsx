@@ -88,7 +88,7 @@ describe("каркас", () => {
     open("/workshop/arena");
     await waitFor(() => expect(text(".sh-word")).toHaveLength(1));
     await waitFor(() => expect(reads.isFetching()).toBe(0));
-    const spy = vi.spyOn(apiModule.api, "call"), asked = async (after: () => void) => { spy.mockClear(); await flush(async () => { after(); for (let i = 0; i < 20; i++) await null; }); await waitFor(() => expect(reads.isFetching()).toBe(0)); return spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, x]) => (x as { project: string }).project); }, changed = (project: string) => () => staleBy({ type: "changed", from: ".workshop", what: `workshop/${project}` } as never, false);
+    const spy = vi.spyOn(apiModule.api, "call"), asked = async (after: () => void) => { spy.mockClear(); await flush(async () => { after(); for (let i = 0; i < 20; i++) await null; }); await waitFor(() => expect(reads.isFetching()).toBe(0)); return spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, x]) => (x as { project: string }).project); }, changed = (project: string) => () => staleBy({ type: "changed", from: ".workshop", what: `workshop/${project}` }, false);
     expect(await asked(changed("arena"))).toEqual(["arena"]);
     expect(await asked(changed("sb"))).toEqual([]);
     expect(await asked(menu)).toEqual(["sb"]);
