@@ -36,10 +36,12 @@ async function heal(ctx: Out, s: Stored, c: Cure, bounded?: Parameters<typeof cu
   else await drop(ctx.env, ctx.fleet, { id: ruleOf(c.name) });
   return got;
 }
-/** Канал аккаунта включили: у выключенного вход не меняет никто, и отвергнутый ждал бы слова человека дальше. */
-export async function resume(ctx: Out, name: string): Promise<void> {
+/** Аккаунт включили, выключили или удалили. Включённому с отвергнутым входом попытка нужна сразу: у выключенного его не менял никто. Прочим она не нужна,
+ *  а имя свободно: оставленная досталась бы другому аккаунту. */
+export async function replan(ctx: Out, name: string): Promise<void> {
   const d = db(ctx.env, ctx.fleet), s = await keyOf(d, name), now = Date.now();
   if (s && hasLogin(s.provider) && !isOff(s) && markOf(await marksOf(d), s)) await plan(ctx, now, { name, since: now, tries: 0 });
+  else await drop(ctx.env, ctx.fleet, { id: ruleOf(name) });
 }
 /** Вход ещё не умер, а сменить его сейчас не вышло: служба пробует сама в этот час. */
 async function later(ctx: Out, at: number, c: Cure): Promise<void> {

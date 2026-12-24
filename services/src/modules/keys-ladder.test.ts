@@ -561,6 +561,19 @@ describe("аккаунты флота для страницы — служба �
       expect([await hours(s, T + HOUR), of(await ladder(s), G)]).toMatchObject([[1], { ok: true, tail: "tok3" }]);
     });
 
+    // чьё: совет prod75 (Astra, Neon) — переименование судило по записи, прочитанной раньше
+    it.each([
+      ["канал включили", (s: Stand) => s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "auto" } } }), { error: "busy", why: expect.stringContaining("запись только что сменилась") }],
+      ["ключ удалили", (s: Stand) => s.ask("keys.remove", { name: G }), { error: "not_found" }],
+    ])("посреди переименования %s: отказ называет причину", async (_name, act, refusal) => {
+      const { s } = await fleet();
+      await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } });
+      let done: Reply | undefined;
+      onRecords(s, async (ops) => { if (ops.includes("UPDATE keys SET name") && !done) done = await act(s); });
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" })).toMatchObject({ ok: false, ...refusal });
+      expect(done).toMatchObject({ ok: true });
+    });
+
     it("сервер входа отказал и сам: переименование говорит, что вход умер; вход заменили — имя меняется", async () => {
       const { s, spent, server } = await fleet(), rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" });
       server.answer = () => Response.json({ error: { code: "refresh_token_expired", message: "expired" } }, { status: 401 });
@@ -608,10 +621,10 @@ describe("аккаунты флота для страницы — служба �
       server.answer = silent;
       await dead(s, "tok1");
       expect(await mode("off")).toMatchObject({ ok: true });
-      expect(await hours(s, T + 3 * HOUR)).toEqual([1]);
+      expect(await hours(s, T + 3 * HOUR)).toEqual([]);
       server.answer = () => Response.json(token(spent.length));
       expect(await mode("auto")).toMatchObject({ ok: true });
-      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), G)]).toMatchObject([[180], { ok: true, tail: "tok3" }]);
+      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), G)]).toMatchObject([[180], { ok: true }]);
       // у здорового аккаунта включение канала попыток не заводит
       for (const m of ["off", "auto"]) await mode(m);
       expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
@@ -619,10 +632,10 @@ describe("аккаунты флота для страницы — служба �
 
     // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»
     it.each([
-      ["канал выключен", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } }],
-      ["ключ удалён", undefined],
-      ["человек записал новый вход", { name: G, protocol: "chatgpt", value: "rt-human" }],
-    ])("сервер входа молчит, и посреди серии %s: попыток больше нет, события нет", async (_name, patch) => {
+      ["канал выключен", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } }, []],
+      ["ключ удалён", undefined, []],
+      ["человек записал новый вход", { name: G, protocol: "chatgpt", value: "rt-human" }, [7]],
+    ])("сервер входа молчит, и посреди серии %s: попыток больше нет, события нет", async (_name, patch, last) => {
       const { s, spent, server } = await fleet();
       server.answer = silent;
       await dead(s, "tok1");
@@ -633,8 +646,8 @@ describe("аккаунты флота для страницы — служба �
       const n = spent.length;
       // серия кончена — имя свободно: попытки прежнему имени больше не нужны
       if (patch) for (const [name, rename] of [[G, "chatgpt/fox@example.com"], ["chatgpt/fox@example.com", G]]) expect(await s.ask("keys.set", { name, protocol: "chatgpt", rename })).toMatchObject({ ok: true });
-      // назначенная раньше попытка срабатывает последней и к серверу входа не идёт
-      expect([await hours(s, T + 9 * HOUR), spent.length - n, await timers(s.env, s.fleet, "keys.cure"), await board(s)]).toEqual([[7], 0, [], []]);
+      // у выключенного и удалённого попытка снята; при новом входе назначенная раньше срабатывает последней и к серверу входа не идёт
+      expect([await hours(s, T + 9 * HOUR), spent.length - n, await timers(s.env, s.fleet, "keys.cure"), await board(s)]).toEqual([last, 0, [], []]);
       if (patch && "value" in patch) expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "tok5" });
     });
 
