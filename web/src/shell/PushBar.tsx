@@ -2,7 +2,7 @@
 import { parsePass } from "@sb/protocol";
 import { Button, CloseButton } from "@mantine/core";
 import { useEffect, useState } from "react";
-import { api, isMock, keyStore, sayError, sayRefused } from "../api.ts";
+import { api, isMock, keyStore, sayError, sayRefused, unrefused } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { enablePush, pushState, renewPush, type PushState } from "../lib/push.ts";
 import { Bar } from "./FailedBar.tsx";
@@ -19,10 +19,10 @@ export const PUSH_WORD: Record<PushState, string> = {
 export async function turnOnPush(): Promise<PushState> {
   try {
     const s = await enablePush(api);
-    sayRefused(s === "on" ? "" : PUSH_WORD[s]);
+    s === "on" ? unrefused("push") : sayRefused(PUSH_WORD[s], "push");
     return s;
   } catch (e) {
-    sayRefused(`Уведомления не включились: ${sayError(e)}`);
+    sayRefused(`Уведомления не включились: ${sayError(e)}`, "push");
     return "off";
   }
 }

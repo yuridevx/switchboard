@@ -9,7 +9,7 @@ import { nameOf } from "./words.ts";
 
 type Do = Omit<InputOf<typeof boardDo>, "ticket">;
 /** Набранное к тикету, пока служба его не приняла: отказ и уход с экрана его не стирают. */
-const useSaid = create<{ said: Record<string, string>; put: (id: string, text: string) => void }>((set) => ({ said: {}, put: (id, text) => set((s) => { const said = { ...s.said, [id]: text }; if (!text) delete said[id]; return { said }; }) }));
+const useSaid = create<{ said: Record<string, string>; /** дела, чей ответ службы ещё идёт: уход с экрана их не открывает */ sent: Record<string, boolean>; put: (id: string, text: string) => void }>((set) => ({ said: {}, sent: {}, put: (id, text) => set((s) => { const said = { ...s.said, [id]: text }; if (!text) delete said[id]; return { said }; }) }));
 /** Между чтением и нажатием тикет закрыли, изменили или слили: карточку обновит кадр, а человеку — что случилось. У слов closed и changed в общем
  *  словаре другой смысл — заметка к тикету и архив, — здесь они о тикете. */
 const REFUSED: Record<string, string> = { closed: "Тикет уже закрыт", changed: "Тикет изменился — нажмите ещё раз", no_ticket: sayWord("no_ticket") };
@@ -20,7 +20,7 @@ const later24 = (at: number) => `${Math.max(0, Math.round((at - Date.now()) / 60
 
 /** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». */
 export function Act({ t, human, said }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean; /** после вопроса сказано ещё: совет в нём мог устареть */ said?: boolean }) {
-  const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), [waits, wait] = useState(false), line = text.trim(), asked = human && !!t.asker, [why, ask] = useState(false), field = useRef<HTMLInputElement>(null);
+  const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = useSaid((s) => !!s.sent[t.id]), wait = (on: boolean) => useSaid.setState((s) => ({ sent: { ...s.sent, [t.id]: on } })), line = text.trim(), asked = human && !!t.asker, [why, ask] = useState(false), field = useRef<HTMLInputElement>(null);
   const now = async (f: Do) => { wait(true); if (await act(boardDo, { ticket: t.id, ...f }, own) && f.line) put(t.id, ""); wait(false); };
   const answer = (said: string) => now({ do: "add", line: said });
   const over = (outcome: "done" | "dropped") => now({ do: "close", outcome, ...(line || outcome === "dropped" ? { line: line || "не нужно" } : {}) });

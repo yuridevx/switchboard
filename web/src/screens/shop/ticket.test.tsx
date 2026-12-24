@@ -221,6 +221,22 @@ describe("действия человека", () => {
   });
 
   // чьё: слово владельца 24 дек. (w1467); набранное одному делу другим нажатием не стирается
+  // чьё: совет о поезде 85 (w1475)
+  it("ушёл с тикета, пока ответ летит, и вернулся — поле заперто, второго набранного терять нечего", async () => {
+    let free!: () => void;
+    const held = new Promise<void>((ok) => (free = ok)), real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { if (def.name === "board.do") await held; return real(def, input, o); }) as never);
+    const first = open(57);
+    await read();
+    type("сперва дверь");
+    fireEvent.click(button("Отправить"));
+    first.unmount();
+    open(57);
+    await read();
+    expect([field().value, field().closest("fieldset")!.disabled]).toEqual(["сперва дверь", true]);
+    free();
+    await waitFor(() => expect([field().value, field().closest("fieldset")!.disabled]).toEqual(["", false]));
+  });
   it("«Срочно» набранного слова не трогает", async () => {
     const sent = served();
     open(57);

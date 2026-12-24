@@ -24,7 +24,7 @@ export const belowOf = (rows: SessionRow[], s: SessionRow): SessionRow[] => bran
 /** Просьба о месте. Машина называет применённое: слова place в ответе нет — она на прежней сборке и поле молча отбросила. */
 async function put(to: string, place: Spot, patch: SpecEdit = {}, failed?: (e: unknown) => string): Promise<boolean> {
   const r = await act(sessionUpdate, { to, patch, place }, failed);
-  if (r && !r.now.includes("place")) sayRefused(`Место не принято: ${machineOf(to)} на прежней сборке`);
+  if (r && !r.now.includes("place")) sayRefused(`Место не принято: ${machineOf(to)} на прежней сборке`, `${sessionUpdate.name} `);
   return !!r?.now.includes("place");
 }
 /** Поставить сессию на место. */
@@ -63,7 +63,7 @@ export async function moveBranch(c: string, project: string, place: Spot): Promi
 export async function newFolder(project: string, title: string, top?: string): Promise<boolean> {
   const { sessions, machines } = useFleet.getState(), mates = Object.values(sessions).filter((s) => (s.spec.project ?? NO_PROJECT) === project).sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since));
   const near = [...(top && sessions[top] ? [sessions[top]] : []), ...mates].find((s) => { const m = machines[machineOf(s.callsign)!]; return !!s.spec.model && !!m?.online && m.kind !== "hired" && holdsSessions(m); });
-  if (!near) return sayRefused("Папку завести негде: своей машины на связи у проекта нет"), false;
+  if (!near) return sayRefused("Папку завести негде: своей машины на связи у проекта нет", `${sessionOpen.name} `), false;
   const { cwd, key = CLAUDE, model } = near.spec;
   return !!(await act(sessionOpen, { to: `@${machineOf(near.callsign)}`, spec: { name: "folder", title, cwd, key, model, ...(project ? { project } : {}) }, number: true, stopped: true, ...(top ? { place: { under: top } } : {}) }));
 }

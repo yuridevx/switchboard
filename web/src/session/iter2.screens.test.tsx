@@ -41,7 +41,7 @@ describe("ввод: вложения и возврат текста", () => {
   it("картинка до отправки видна превью, документ — именем; крестик убирает вложение", async () => {
     page(<Composer s={session("docs@laptop")} talk={fakeTalk()} />);
     const box = screen.getByLabelText("Сообщение сессии");
-    const pic = new File([new Uint8Array([137, 80, 78, 71])], "снимок.png", { type: "image/png" }), svg = new File(["<svg/>"], "схема.svg", { type: "image/svg+xml" });
+    const pic = new File([new Uint8Array([137, 80, 78, 71])], "снимок.png", { type: "image/png" }), svg = new File(["<svg/>"], "схема.svg", { type: "image/svg+xml;charset=utf-8" });
     const doc = new File(["текст"], "заметки.txt", { type: "text/plain" });
     fireEvent.paste(box, { clipboardData: { files: [pic, doc, svg] } });
     await waitFor(() => expect(screen.getByAltText("снимок.png")).toBeTruthy());

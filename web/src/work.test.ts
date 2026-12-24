@@ -52,5 +52,7 @@ describe("«Идут сейчас»", () => {
     ];
     const ids = (more: Ev[] = []) => runningOf(feed([...events, ...more])).map((r) => r.id);
     expect([ids(), ids([{ t: "task", id: "t1", bg: true }])]).toEqual([["ta"], ["ta", "t1"]]);
+    // чьё: совет о поезде 85 (w1475) — Monitor идёт полчаса, а фоновым себя не называет: без строки его не остановить
+    expect(ids([reply([use("m1", "Monitor", "other", { command: "tail -f" })], T + 6), started("tm", "m1", false, false, T + 7)])).toEqual(["ta", "tm"]);
   });
 });

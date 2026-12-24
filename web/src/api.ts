@@ -93,9 +93,11 @@ export async function acceptInvite(invite: string): Promise<void> {
 
 export { sayError, sayWord };
 
-/** Отказ действия — строкой наверху (FailedBar): что не вышло, у кого и почему. Она одна: стоит последний отказ, уходит со следующим удачным действием или по нажатию. */
-export const useRefused = create<{ text: string }>(() => ({ text: "" }));
-export const sayRefused = (text: string): void => useRefused.setState({ text });
+/** Отказ действия — строкой наверху (FailedBar): что не вышло, у кого и почему. Она одна: стоит последний отказ, уходит по нажатию или с удачей того же действия (by): чужая удача его не стирает. */
+export const useRefused = create<{ text: string; by?: string }>(() => ({ text: "" }));
+export const sayRefused = (text: string, by?: string): void => useRefused.setState({ text, by });
+/** То же действие вышло — его прежний отказ снят. */
+export const unrefused = (by: string): void => { if (useRefused.getState().by === by) sayRefused(""); };
 
 /** Действие — запрос вне кэша чтений: удача видна на самом экране, об отказе говорит строка; ответа тогда нет.
  *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: ответ строкой — свои слова вместо общих, true — говорить не о чем. */
@@ -106,14 +108,16 @@ export const act = <D extends Asked>(def: D, input: InputOf<D>, failed?: Failed)
 export const actSession = <M extends SdkMethod>(to: string, method: M, args?: unknown): Promise<CallReply<M> | undefined> =>
   told(sessionCall.name, { to, method }, () => callSession(api, to, method, args));
 async function told<T>(name: AskName, input: unknown, run: () => Promise<T>, failed?: Failed): Promise<T | undefined> {
+  // у действия над сессией и у действия с тикетом дел много, а запрос один
+  const { method, do: what } = input as { method?: string; do?: string }, by = `${name} ${method ?? what ?? ""}`;
   try {
     const r = await run();
-    sayRefused("");
+    unrefused(by);
     return r;
   } catch (e) {
     const own = failed?.(e), offline = e instanceof CallError && e.word === "offline" && useFleet.getState().link !== "open";
-    if (typeof own === "string") sayRefused(own);
-    else if (!own && !offline) sayRefused(`Не получилось: ${askSays(name, input)} — ${sayError(e)}`);
+    if (typeof own === "string") sayRefused(own, by);
+    else if (!own && !offline) sayRefused(`Не получилось: ${askSays(name, input)} — ${sayError(e)}`, by);
     return undefined;
   }
 }
