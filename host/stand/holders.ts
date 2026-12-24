@@ -37,6 +37,8 @@ export class FakeProc extends FakeHeld {
   helper = false;
   private stops = false;
   private halted = false;
+  /** сообщения, о которых процесс уже сказал «взято» */
+  private started = new Set<string>();
   /** не отвечать на initialize: процесс выйдет до готовности */
   failInit = false;
   /** состояние хода, как его показал тест: на interrupt процесс сам отдаёт result и idle */
@@ -116,8 +118,21 @@ export class FakeProc extends FakeHeld {
     this.send(shape(name, pick, { session_id: this.session, uuid: randomUUID(), ...put }));
   }
 
+  /** Ход взял сообщение (запись настоящей программы 0.3.357). */
+  start(id: string): void {
+    this.started.add(id);
+    this.write({ type: "command_lifecycle", command_uuid: id, state: "started", uuid: randomUUID(), session_id: this.session });
+  }
+
+  /** О взятом процесс сказал раньше, прежней сборке: она этого события не читала, и номер остался только в списке на кадрах хода. */
+  told(ids: string[]): void {
+    for (const id of ids) this.started.add(id);
+  }
+
   /** Сообщение SDK из процесса (system, assistant, result…). Вид, которого закреплённая версия SDK не знает, — ошибка стенда. */
   send(msg: Record<string, unknown>): void {
+    // как настоящий процесс: о каждом взятом сообщении — своё событие, раньше ответа или итога, который его называет
+    for (const id of (msg.user_message_uuids as string[] | undefined) ?? []) if (!this.started.has(id)) this.start(id);
     const off = unknownKind(msg);
     if (off) throw new Error(`стенд: вида сообщения «${off}» нет в закреплённой версии SDK`);
     if (msg.type === "system" && msg.subtype === "session_state_changed") this.busy = msg.state !== "idle";
