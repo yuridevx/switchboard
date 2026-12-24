@@ -11,7 +11,7 @@ export function Flow({ runs, laid, on, pick }: { runs: Run[]; laid: Laid; /** в
           <text className="fl-head" x={r.w / 2} y={-14}>{r.title}</text>
           {r.ways.map((w, n) => <path key={n} className={`fl-way${w.dash ? " dash" : ""}`} d={w.d} markerEnd="url(#fl-tip)" />)}
           {r.steps.map((s) => { const key = `${i} ${s.id}`; return (
-            <g key={s.id} className={`fl-step ${s.kind ?? ""}${on === key ? " on" : ""}`} data-step={key} role="button" tabIndex={0} aria-label={s.lines.map((l) => l.t).join(" ")} onClick={(e) => { e.stopPropagation(); pick(on === key ? undefined : key); }} onKeyDown={(e) => { if (e.key === "Enter") pick(key); }}>
+            <g key={s.id} className={`fl-step ${s.kind ?? ""}${on === key ? " on" : ""}`} data-step={key} data-tip={s.tip} role="button" tabIndex={0} aria-label={s.lines.map((l) => l.t).join(" ")} onClick={(e) => { e.stopPropagation(); pick(on === key ? undefined : key); }} onKeyDown={(e) => { if (e.key === "Enter") pick(key); }}>
               <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={s.kind === "ask" ? Math.min(s.h / 2, 24) : 10} />
               {s.lines.map((l, n) => <text key={n} x={l.x} y={l.y}>{l.t}</text>)}
               {s.kind && <><circle className="fl-dot" cx={s.x + 3} cy={s.y + 3} r={9} /><text className="fl-sign" x={s.x + 3} y={s.y + 7.5}>{SIGN[s.kind]}</text></>}

@@ -28,7 +28,7 @@ export function MapView({ map, project, root, name }: { map: Atlas; project: str
   const names = useMemo(() => area && new Map(area.feats.map((f): [string, Named] => { const own = area.open.filter((x) => map.at(x).feat === f.id), m = countOf(own), trip = trips(f) ? f.use!.stuck : 0; return [f.id, { title: f.doc.title, href: partPath(area, f.id), marks: { ...m, bad: m.bad + Number(trip > 0), why: trip ? `люди спотыкаются: ${trip}` : undefined } }]; })), [area, map, project]); // eslint-disable-line react-hooks/exhaustive-deps
   const back = feat ? areaPath(project, area!.path) : home, here = [area?.title, feat?.doc.title].filter(Boolean) as string[], marks: Marks = feat ? names!.get(feat.id)!.marks : area ? marksOf(area) : countOf([...areas, map.rest].flatMap((a) => a.open));
   const text = useText({ urlOf: (p) => urlOf(p) }, feat?.doc ?? { ...areas[0].feats[0].doc, page: null }), runs = useMemo(() => (feat && text.data !== undefined ? runsOf(text.data, feat.doc.title) : undefined), [feat, text.data]);
-  const key = feat && step?.of === feat.id ? step.key : undefined, said = key && runs ? (() => { const [i, id] = key.split(" "), r = runs[Number(i)]; return r && { step: r.steps.find((x) => x.id === id)?.lines.map((l) => l.t).join(" ") }; })() : undefined;
+  const key = feat && step?.of === feat.id ? step.key : undefined, said = key && runs ? (() => { const [i, id] = key.split(" "), r = runs[Number(i)]; return r && (({ lines, tip }) => ({ step: lines.map((l) => l.t).join(" "), tip }))(r.steps.find((x) => x.id === id) ?? { lines: [], tip: undefined }); })() : undefined;
   const words = [...(here.length ? here : [name]), ...(said?.step ? [said.step] : [])], addr = feat ? `page/${feat.id}` : area ? `at/${area.path}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
   const live = useFleet((f) => !!root && !!f.sessions[root]);
   const chat = live && root && <Chat callsign={root} slot={{
@@ -40,10 +40,10 @@ export function MapView({ map, project, root, name }: { map: Atlas; project: str
     <div className="mv">
       <section className="mv-map" aria-label="Карта проекта">
         <Field places={places} open={area?.page ? area.path : undefined} part={feat?.id} wide={wide} names={names} runs={runs} step={key} onStep={(k) => setStep(k && feat ? { of: feat.id, key: k } : undefined)} back={back} />
-        {(wide || area) && <header className={`mv-top${area ? "" : " far"}`}>{area && <Link to={back} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}{here.length > 0 && <h2>{here.at(-1)}</h2>}<Signs m={marks} />{feat && <Link to={docsPath(project, `page/${feat.id}`)} className="mv-doc" title="Запись целиком" aria-label="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}</header>}
+        {(wide || area) && <header className={`mv-top${area ? "" : " far"}`}>{area && <Link to={back} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}{here.length > 0 && <h2>{here.at(-1)}</h2>}<Signs m={marks} />{feat && <Link to={docsPath(project, `page/${feat.id}`)} className="mv-doc" aria-label="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}</header>}
         {feat && runs?.length === 0 && <p className="mv-none">Хода у этой части ещё нет</p>}
       </section>
-      {wide ? <aside className="mv-chat" aria-label="Разговор о карте">{chat}</aside> : <>{live && <button type="button" className="mv-say" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /><span className="trunc">{here.at(-1) ?? name}</span></button>}{talk && <aside className="mv-chat up" aria-label="Разговор о карте">{chat}</aside>}</>}
+      {wide ? <aside className="mv-chat" aria-label="Разговор о карте">{chat}</aside> : <><div className="mv-foot"><p>{said?.tip ?? ""}</p>{!area && <Signs m={marks} />}{live && <button type="button" className="mv-say" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /><span className="trunc">{here.at(-1) ?? name}</span></button>}</div>{talk && <aside className="mv-chat up" aria-label="Разговор о карте">{chat}</aside>}</>}
     </div>
   );
 }

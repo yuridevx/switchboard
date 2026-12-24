@@ -5,7 +5,9 @@ import { getText } from "../../api.ts";
 
 /** Предмет сцены — запись области: id — её имя, x, y, r — где стоит, tip — что он значит. Стоят по порядку обхода. */
 export type Thing = { id: string; x: number; y: number; r: number; tip?: string };
-export type Scene = { things: Thing[]; /** «это там, где…» */ mark?: string; /** адрес картинки; near — с мелкими предметами */ paint: (dark: boolean, near: boolean) => string };
+export type Scene = { things: Thing[]; /** «это там, где…» */ mark?: string; /** адрес картинки; near — с мелкими предметами */ paint: (dark: boolean, near: boolean) => string; /** сцена без предметов и предмет отдельно — чтобы выделялся сам рисунок, а не круг поверх него */ bare: (dark: boolean) => string; one: (dark: boolean, t: Thing) => string };
+/** Во сколько раз вырез предмета больше его радиуса: рисунок выходит за круг. */
+export const CUT = 1.5;
 /** Рамка сцены. */
 export const W = 1200, H = 900;
 /** Издали предмет меньше этого — сор: остаются силуэт и крупное. */
@@ -16,16 +18,22 @@ export function sceneOf(page: string, inks: string): Scene | undefined {
   if (!svg) return undefined;
   const things = [...svg.querySelectorAll<SVGElement>("[data-part]")].map((e, i) => { const [x, y, r] = (e.dataset.at ?? "").split(/[\s,]+/).map(Number); return { part: e.dataset.part!, id: e.dataset.part!.replace(/^page\//, ""), x, y, r, n: Number(e.dataset.n ?? i), tip: e.dataset.tip }; }).filter((t) => t.r > 0).sort((a, b) => a.n - b.n);
   const far = [".d2", ".d3", ...things.filter((t) => t.r < SMALL).map((t) => `[data-part=${JSON.stringify(t.part)}]`)].join(), made = new Map<string, string>();
-  const paint = (dark: boolean, near: boolean) => {
-    const key = `${dark} ${near}`;
+  const part = (id: string) => `[data-part=${JSON.stringify(`page/${id}`)}]`;
+  const draw = (key: string, dark: boolean, css: string, crop?: string) => {
     if (!made.has(key)) {
       const one = svg.cloneNode(true) as SVGSVGElement, style = one.ownerDocument.createElementNS(one.namespaceURI, "style");
-      one.style.colorScheme = dark ? "dark" : "light"; style.textContent = near ? inks : `${inks} ${far} { display: none; }`; one.prepend(style);
+      one.style.colorScheme = dark ? "dark" : "light"; style.textContent = `${inks} ${css}`; one.prepend(style);
+      if (crop) { one.setAttribute("viewBox", crop); one.removeAttribute("width"); one.removeAttribute("height"); }
       made.set(key, URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(one)], { type: "image/svg+xml" })));
     }
     return made.get(key)!;
   };
-  return { things, mark: svg.getAttribute("aria-label") ?? undefined, paint };
+  const paint = (dark: boolean, near: boolean) => draw(`${dark} ${near}`, dark, near ? "" : `${far} { display: none; }`);
+  return {
+    things, mark: svg.getAttribute("aria-label") ?? undefined, paint,
+    bare: (dark) => draw(`${dark} bare`, dark, things.map((t) => part(t.id)).join() + "{ display: none; }"),
+    one: (dark, t) => draw(`${dark} ${t.id}`, dark, `* { visibility: hidden; } ${part(t.id)}, ${part(t.id)} * { visibility: visible; }`, `${t.x - t.r * CUT} ${t.y - t.r * CUT} ${2 * t.r * CUT} ${2 * t.r * CUT}`),
+  };
 }
 
 // сцен столько, сколько областей: прочитанная живёт, пока открыта страница

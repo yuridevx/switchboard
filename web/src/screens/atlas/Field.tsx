@@ -6,7 +6,7 @@ import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Link, useNavigate } from "react-router";
 import { Flow } from "./Flow.tsx";
 import { layOf, type Run } from "./flow.ts";
-import { H, useScene, W } from "./scene.ts";
+import { CUT, H, useScene, W } from "./scene.ts";
 import { type Marks, Signs } from "./Signs.tsx";
 import "./atlas.css";
 
@@ -48,18 +48,34 @@ function Star({ s, near, open, dim, word, names }: { s: Spot; near: boolean; ope
   const { p } = s, scene = useScene(p.scene), dark = useComputedColorScheme("light") === "dark";
   return (
     <article className={`star${dim ? " dim" : ""}${open ? " open" : ""}`} data-place={p.path} style={{ left: s.x, top: s.y, "--w": `${s.w}px`, "--h": `${s.h}px` } as CSSProperties}>
-      <div className="star-pic">{scene ? <img src={scene.paint(dark, near)} alt="" draggable={false} /> : <i />}
-        {open && names && scene?.things.filter((t) => names.has(t.id)).map((t) => { const n = names.get(t.id)!; return <Link key={t.id} to={n.href} title={t.tip} className={`at-thing${n.marks.work ? " work" : ""}${n.marks.bad ? " stuck" : ""}`} style={{ left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties}><i /><span><b>{n.title}</b><Signs m={n.marks} /></span></Link>; })}
+      <div className="star-pic">{scene ? <img src={open ? scene.bare(dark) : scene.paint(dark, near)} alt="" draggable={false} /> : <i />}
+        {open && names && scene?.things.filter((t) => names.has(t.id)).map((t) => { const n = names.get(t.id)!; return <Link key={t.id} to={n.href} data-tip={t.tip} className="at-thing" style={{ left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties}><i><img src={scene.one(dark, t)} alt="" draggable={false} style={{ width: `${CUT * 100}%`, margin: `${(1 - CUT) * 50}%` }} /></i><span><b>{n.title}</b><Signs m={n.marks} /></span></Link>; })}
       </div>
-      <div className="star-say"><Link to={p.href} className="at-name" title={p.about} tabIndex={near ? -1 : undefined}>{p.title}</Link>{word ? <p className="star-word">{word}</p> : <Signs m={p.marks} />}</div>
+      <div className="star-say"><Link to={p.href} className="at-name" tabIndex={near ? -1 : undefined}>{p.title}</Link>{word ? <p className="star-word">{word}</p> : <Signs m={p.marks} />}</div>
     </article>
   );
 }
 /** Сосед открытой области: портрет вместо имени. */
-function Portrait({ p, text }: { p: Place; text: string }) { const scene = useScene(p.scene), dark = useComputedColorScheme("light") === "dark"; return <Link to={p.href} title={`${p.title}: ${text}`} aria-label={p.title}>{scene ? <img src={scene.paint(dark, false)} alt="" /> : p.title}</Link>; }
+function Portrait({ p, text }: { p: Place; text: string }) { const scene = useScene(p.scene), dark = useComputedColorScheme("light") === "dark"; return <Link to={p.href} data-tip={`${p.title}: ${text}`} aria-label={p.title}>{scene ? <img src={scene.paint(dark, false)} alt="" /> : p.title}</Link>; }
+
+/** Слова о том, что под указателем, — рядом и никогда на рисунке: ближайшее место поля, где они никого не накрывают. Издали рисунки — области с именами, внутри — вся
+ *  сцена, у хода — его шаги и слова стрелок. Свободного нет — где накрывают меньше всего. */
+type Tip = { text: string; x: number; y: number; w: number };
+const BUSY = ".star:not(.open) .star-pic, .star:not(.open) .star-say, .star.open .star-pic, .star.open .at-thing > span, .fl-step rect, .fl-head, .fl-word, .fd-near, .fd-zoom, .mv-top, .mv-chat .dock, .mv-chat .in, .mv-chat .out";
+function tipAt(box: HTMLElement, el: Element, text: string): Tip {
+  const o = box.getBoundingClientRect(), t = el.getBoundingClientRect(), /* тесно — можно выйти за поле, на пустое место рядом */ edge = innerWidth, near = box.classList.contains("near"), flow = box.classList.contains("in-part");
+  const busy = [...box.closest(".mv")!.querySelectorAll(BUSY)].flatMap((e) => { if (flow ? e.closest(".fd-world") : near && e.closest(".star:not(.open)")) return []; const r = e.getBoundingClientRect(); return r.width && r.right > o.left && r.left < edge && r.bottom > o.top && r.top < o.bottom ? [r] : []; });
+  const probe = box.querySelector<HTMLElement>(".fd-probe")!; probe.textContent = text;
+  let best: (Tip & { cost: number }) | undefined;
+  for (const w of text.length > 150 ? [420, 270, 640] : [270, 200, 150]) { probe.style.width = `${w}px`; const h = probe.offsetHeight; for (let y = o.top + 6; y <= o.bottom - h - 6; y += 10) for (let x = o.left + 6; x <= edge - w - 6; x += 12) {
+    const gap = Math.hypot(Math.max(t.left - x - w, x - t.right, 0), Math.max(t.top - y - h, y - t.bottom, 0)), over = [...busy, t].reduce((n, r) => n + Math.max(0, Math.min(x + w, r.right + 4) - Math.max(x, r.left - 4)) * Math.max(0, Math.min(y + h, r.bottom + 4) - Math.max(y, r.top - 4)), 0), cost = over * 10 + gap + Math.abs(x + w / 2 - t.x - t.width / 2) * 0.15 + (x + w > o.right ? 60 : 0);
+    if (!best || cost < best.cost) best = { text, x, y, w, cost };
+  } }
+  return best ?? { text, x: o.left + 6, y: o.top + 6, w: 200 };
+}
 
 export function Field({ places, open, part, wide, names, runs, step, onStep, back }: { places: Place[]; /** область, в которую вошли */ open?: string; /** часть, в которую вошли */ part?: string; wide: boolean; names?: Map<string, Named>; /** ходы части; ещё читаются — нет */ runs?: Run[]; step?: string; onStep: (key?: string) => void; /** на уровень выше */ back: string }) {
-  const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), view = useRef<View>({ x: 0, y: 0, k: 1 }), rest = useRef(0), goal = useRef<{ s: Aim; at: number }>(undefined), go = useNavigate(), [size, setSize] = useState<{ w: number; h: number }>(), [near, setNear] = useState(false), [on, pick] = useState<string>();
+  const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), view = useRef<View>({ x: 0, y: 0, k: 1 }), rest = useRef(0), goal = useRef<{ s: Aim; at: number }>(undefined), go = useNavigate(), [size, setSize] = useState<{ w: number; h: number }>(), [near, setNear] = useState(false), [on, pick] = useState<string>(), [tip, setTip] = useState<Tip>();
   useLayoutEffect(() => { const el = box.current!, see = () => setSize((s) => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight })), eye = new ResizeObserver(see); see(); eye.observe(el); return () => eye.disconnect(); }, []);
   const spots = useMemo(() => (size ? places.map((p, i): Spot => { const [x, y] = slot(i, wide), w = Math.min((size.w * (wide ? PIC.wide : PIC.slim)) / 100, size.h * 0.24) * (i ? 1 : PIC.first); return { p, x: (x * size.w) / 100, y: (y * size.h) / 100 - (wide ? 14 : 12), w, h: (w * H) / W }; }) : []), [places, size, wide]), by = useMemo(() => new Map(spots.map((s) => [s.p.path, s])), [spots]);
   const ties = useMemo(() => places.flatMap((p) => p.gives.flatMap((g): Tie[] => (places.some((o) => o.path === g.to) ? [{ from: p.path, to: g.to, text: g.text }] : []))), [places]);
@@ -76,6 +92,7 @@ export function Field({ places, open, part, wide, names, runs, step, onStep, bac
     view.current = { x, y, k }; el.classList.toggle("fly", fly); for (const [n, q] of [["--x", `${x}px`], ["--y", `${y}px`], ["--k", `${k}`]]) el.style.setProperty(n, q);
     if (!deep) setNear(k > ENTER);
     if (k > 1.05) pick(undefined);
+    setTip(undefined);
   };
   const base = into ? full(into) : 1, whole = (s: Spot): View => { const k = full(s); return { x: size!.w / 2 - s.x * k, y: size!.h * 0.49 - s.y * k, k }; };
   // адрес сменился — поле летит туда; первый показ и новый размер окна — сразу на месте
@@ -119,16 +136,21 @@ export function Field({ places, open, part, wide, names, runs, step, onStep, bac
   }, []);
   const look = ({ target }: { target: EventTarget }) => { const cell = (target as Element).closest<HTMLElement>(".star"); if (wide && !into && view.current.k < 1.05) pick(cell?.dataset.place); }, lit = on ? ties.filter((t) => t.from === on || t.to === on) : [], ways = [...main, ...lit.filter((t) => !main.includes(t))];
   const centre = (f: number) => { rest.current = 0; if (f < 1 && (part || (into && view.current.k <= base * 1.01))) { void go(back); return; } zoom(f, size!.w / 2, size!.h * 0.47, true); };
-  const chosen = step !== undefined && laid && runs ? (() => { const [i, id] = step.split(" "), s = runs[Number(i)]?.steps.find((q) => q.id === id), a = laid.at[Number(i)]; return s?.tip ? { x: a.x + s.x + s.w / 2, y: a.y + s.y + s.h, tip: s.tip } : undefined; })() : undefined;
+  // выбранный шаг держит слова у себя, под указателем — пока он там
+  const said = (el?: Element | null) => { const t = el?.getAttribute("data-tip"); setTip(t && wide ? tipAt(box.current!, el!.querySelector("i, rect") ?? el!, t) : undefined); };
+  const settle = () => said(step === undefined ? undefined : box.current?.querySelector(`[data-step="${CSS.escape(step)}"]`));
+  useEffect(settle, [step, laid, open, part]); // eslint-disable-line react-hooks/exhaustive-deps
   const p = into?.p, around = (word: string, l: Array<[Place, string]>) => l.length > 0 && <span className={word}>{l.map(([q, t]) => <Portrait key={q.path} p={q} text={t} />)}</span>;
   return (
-    <div className={`fd-box${near ? " near" : ""}${inPart ? " in-part" : ""}`} ref={box} onPointerOver={look} onPointerLeave={() => pick(undefined)} onFocus={look} onBlur={() => pick(undefined)} onDragStart={(e) => e.preventDefault()} onClickCapture={(e) => { if (box.current!.classList.contains("held")) { e.preventDefault(); e.stopPropagation(); } }}>
+    <div className={`fd-box${near ? " near" : ""}${inPart ? " in-part" : ""}`} ref={box} onPointerOver={(e) => { look(e); if (e.pointerType === "mouse") { const el = (e.target as Element).closest("[data-tip]"); if (el) said(el); else settle(); } }} onPointerLeave={() => { pick(undefined); settle(); }} onFocus={look} onBlur={() => pick(undefined)} onDragStart={(e) => e.preventDefault()} onClickCapture={(e) => { if (box.current!.classList.contains("held")) { e.preventDefault(); e.stopPropagation(); } }}>
       <div className="fd-world" ref={world} inert={inPart}>
         {size && spots.length > 0 && <svg className="fd-ways" aria-hidden width={size.w} height={size.h}><defs><marker id="at-tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L9 5L0 9Z" /></marker></defs>{ways.map((t) => <path key={`${t.from} ${t.to}`} className={on ? (lit.includes(t) ? "on" : "off") : ""} d={arc(by.get(t.from)!, by.get(t.to)!)} markerEnd="url(#at-tip)" />)}</svg>}
         <div style={into ? { "--gap": `${(tight / W) * into.w}px` } as CSSProperties : undefined}>{spots.map((s) => { const tie = on && on !== s.p.path ? lit.filter((t) => t.from === s.p.path || t.to === s.p.path) : undefined; return <Star key={s.p.path} s={s} near={near} open={s === into} dim={!!tie && !tie.length} word={tie?.map((t) => t.text).join("; ")} names={s === into ? names : undefined} />; })}</div>
       </div>
-      {inPart && laid && runs && <div className="fd-sheet" ref={sheet} key={part}><div className="fd-in"><Flow runs={runs} laid={laid} on={step} pick={onStep} />{chosen && <p className="fl-tip" style={{ left: chosen.x, top: chosen.y }}>{chosen.tip}</p>}</div></div>}
+      {inPart && laid && runs && <div className="fd-sheet" ref={sheet} key={part}><div className="fd-in"><Flow runs={runs} laid={laid} on={step} pick={onStep} /></div></div>}
       {p && !part && <nav className="fd-near" aria-label="Соседи">{around("in", places.flatMap((o) => o.gives.filter((g) => g.to === p.path).map((g): [Place, string] => [o, g.text])))}<IconArrowRight size={16} /><b className="fd-self" /><IconArrowRight size={16} />{around("out", p.gives.flatMap((g) => { const o = places.find((q) => q.path === g.to); return o ? [[o, g.text] as [Place, string]] : []; }))}</nav>}
+      <p className="fd-tip fd-probe" aria-hidden />
+      {tip && <p className="fd-tip" role="status" style={{ left: tip.x, top: tip.y, width: tip.w }}>{tip.text}</p>}
       <div className="fd-zoom"><button type="button" aria-label="Ближе" onClick={() => centre(1.5)}><IconPlus size={17} /></button><button type="button" aria-label="Дальше" onClick={() => centre(1 / 1.5)}><IconMinus size={17} /></button></div>
     </div>
   );
