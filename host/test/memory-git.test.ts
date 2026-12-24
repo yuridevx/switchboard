@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OUTER_MS } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
@@ -895,16 +896,39 @@ describe("ключ, проект и копия", () => {
     st!.services.handlers["work.dictionary"] = async (f: any) => { await asked; return (dictionary as any)(f); };
     const tokens = () => st!.services.of("github.token").length, was = tokens();
     const next = st!.request("session.open", { to: "@laptop", spec: { name: "next", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
-    // вход спрошен дважды — под ветку и под копию второй: её шаг в очереди идёт, право писать ещё не названо. За ним встаёт раздача первой
-    await until(() => tokens() === was + 2, "копия второй сессии создаётся");
+    // вход под ветку второй спрошен: её получение идёт, право писать ещё не названо. За ним встаёт раздача первой
+    await until(() => tokens() === was + 1, "ветка для второй сессии получается");
     hold = true;
     changed();
-    await until(() => tokens() === was + 3, "получение ветки висит");
+    await until(() => tokens() === was + 2, "получение ветки висит");
     answer();
     expect(await next).toMatchObject({ ok: true });
     await until(() => told("start").some((l) => l.callsign === NEXT), "память во вводе");
     hold = false;
     free();
+  });
+
+  // чьё: находка code-4, 24 дек. — открытие ждало сеть, пока его не снимал предел вклада в запуск
+  it("получение ветки висит, а клон на машине есть: новая сессия встаёт на том, что он несёт; пришла ветка — разница у неё без сигнала флота", async () => {
+    await fleet();
+    let hold = false, free = () => {};
+    const gate = new Promise<void>((r) => (free = r)), NEXT = "next@laptop";
+    st!.services.handlers["github.token"] = async () => { if (hold) await gate; return { token: "t", expires: 0 }; };
+    await open(CLAUDE);
+    // чужая правка уже в ветке, а этой машине о ней не сказали
+    push({ "site/memory/late.md": record("late", ["ui"], "Пришло позже.") });
+    hold = true;
+    const next = st!.request("session.open", { to: "@laptop", spec: { name: "next", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
+    await until(() => st!.clock.pending().includes(OUTER_MS), "открытие ждёт ветку");
+    st!.clock.advance(OUTER_MS);
+    expect(await next).toMatchObject({ ok: true });
+    await until(() => told("start").some((l) => l.callsign === NEXT), "память во вводе");
+    const late = join(st!.home, "memory", "copies", st!.kernel.sessions.get(NEXT)!.rec.serial, "site", "memory", "late.md");
+    expect(existsSync(late)).toBe(false);
+    hold = false;
+    free();
+    await until(() => told("changed").some((l) => l.callsign === NEXT), "разница дошла до новой сессии");
+    expect(existsSync(late)).toBe(true);
   });
 
   // чьё: тикет pmx6r0757-w477 — в сохранённых записях сессий остались ключи memory и pieces, хозяина у них больше нет

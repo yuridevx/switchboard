@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { OUTER_MS } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
@@ -715,6 +716,27 @@ describe("гонка правок и остановка", () => {
     st.link.deliver({ type: "changed", what: `memory/${REPO}` });
     await written(a, "sent");
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+  });
+
+  // чьё: находка code-4, 24 дек. — поезд 62 на Windows: запись соседа шла 10,5 с, и открытие отказано пределом вклада в запуск
+  it("отправка соседа стоит: новая сессия открывается, не дожидаясь её, и получает память; ушедшую правку соседа ей приносит раздача", async () => {
+    const m = await machine(), a = await open(m, "a");
+    const at = (name: string) => join(root, name).replaceAll("\\", "/"), hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, `#!/bin/sh\ntouch "${at("pushing")}"\nwhile [ ! -f "${at("go")}" ]; do sleep 0.2; done\n`, { mode: 0o755 });
+    writeFileSync(join(a.dir, "site", "memory", "stand.md"), record("stand", ["ui"], "Стенд на машине s1."));
+    const seen = watch(root, () => signal());
+    await m.turn(a.cs, [called("toolu_w", "Bash", { command: "echo" }), callEnd(), result("toolu_w")]);
+    await until(() => existsSync(at("pushing")), "отправка стоит");
+    const opening = open(m, "b");
+    // срок внешнего: ветку держит чужая отправка
+    await until(() => m.clock.pending().includes(OUTER_MS), "открытие ждёт ветку");
+    m.clock.advance(OUTER_MS);
+    const b = await opening;
+    expect(existsSync(join(b.dir, "site", "memory", "stand.md"))).toBe(false);
+    expect(existsSync(at("go"))).toBe(false);
+    writeFileSync(at("go"), "");
+    await until(() => existsSync(join(b.dir, "site", "memory", "stand.md")), "правка соседа в копии");
+    seen.close();
   });
 
   it("остановка Host посреди отправки: идущая отправка доходит до конца, ждавшая очереди запись отказана словом", async () => {
