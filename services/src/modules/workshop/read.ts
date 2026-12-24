@@ -97,7 +97,7 @@ export const readHandlers: Bound[] = [
     if (i.board !== undefined) boardIn({ def }, i.board);
     // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было; списку проектов — только чем оно кончилось: дела за сутки и час последнего.
     // Номера недавних называет тот же счёт: второй проход по закрытым удвоил бы цену чтения
-    const page = i.full && i.find === undefined, whole = kindOf(ctx.who.addr) === "device" && i.board === undefined && i.find === undefined, now = Date.now();
+    const page = i.full && i.find === undefined, whole = (kindOf(ctx.who.addr) === "device" || i.full) && i.board === undefined && i.find === undefined, now = Date.now();
     const closed = await d.all<{ board: string; outcome: WsOutcome; c: number; late: string; past: string | null; self: string | null }>(
       // тикеты себе вычитаются своим счётом: условие у каждого закрытого удорожило бы чтение доски в полтора раза
       `SELECT board, outcome, sum(c) AS c, max(late) AS late, max(past) AS past, max(self) AS self FROM (SELECT board, outcome, count(*) AS c, json_group_array(n) FILTER (WHERE moved > ?) AS late,

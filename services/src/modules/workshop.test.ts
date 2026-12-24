@@ -614,7 +614,7 @@ describe("мастерская: доски и тикет", () => {
     });
 
     // чьё: page/d-project-map, «Правда о сроках» — вопрос владельца 22 дек. «какой прогноз по времени»: срок по истории проекта, без неё — ничего
-    it("обычный срок конца дела — по делам месяца; тикет себе, тикет службы и старое не в счёт; только устройству и только у страницы", async () => {
+    it("обычный срок конца дела — по делам месяца; тикет себе, тикет службы и старое не в счёт; только в полном ответе всех досок — его читает страница, и на снимке сессии тоже", async () => {
       const { s } = await shop();
       await apply(s);
       const usual = async (more: Record<string, unknown> = { full: true }, by?: string) => ((await (by ? as(s, by, "board.get", more) : s.ask("board.get", { project: "site", ...more }))).result as { usual?: number[] }).usual;
@@ -630,7 +630,7 @@ describe("мастерская: доски и тикет", () => {
       await shopDb(s).run("INSERT INTO errands (n, asker, passes, told) SELECT n, 's-x', 0, 0 FROM tickets WHERE n > 4000 AND n % 10 = 2");
       // из 25 дел 80 % — двадцатое: кончилось через 20 часов после второй части и через 21 после первой
       expect(await usual()).toEqual([20 * H, 21 * H]);
-      expect([await usual({}), await usual({ board: "problems", full: true }), await usual({ find: "т", full: true }), await usual({ full: true }, "coder@laptop")]).toEqual([undefined, undefined, undefined, undefined]);
+      expect([await usual({}), await usual({ board: "problems", full: true }), await usual({ find: "т", full: true }), await usual({ full: true }, "coder@laptop")]).toEqual([undefined, undefined, undefined, [20 * H, 21 * H]]);
     });
 
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
