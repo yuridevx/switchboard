@@ -7,7 +7,7 @@
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
 import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList, sitesFresh } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -19,7 +19,13 @@ const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
 const FROM = ".sites";
 
-const NAMES = ["CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)"];
+/** made — последняя выкладка папкой: чья, как зовут для человека и когда; её показывает страница мастерской. */
+const NAMES = [
+  "CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS made (name TEXT PRIMARY KEY, project TEXT, title TEXT, by TEXT NOT NULL, at INTEGER NOT NULL)",
+];
+/** Сколько дней выкладка свежая и сколько их видно. */
+const FRESH_MS = 3 * 86_400_000, FRESH_MAX = 12;
 /** Таблицы панели в базе сайта: комментарий привязан к элементу блока своей страницы, метка — страница, блок и правки, которые человек в нём видел. */
 const KIT = [
   "CREATE TABLE IF NOT EXISTS sb_comments (id INTEGER PRIMARY KEY, page TEXT NOT NULL, block TEXT NOT NULL, el TEXT NOT NULL, label TEXT NOT NULL, quote TEXT, text TEXT NOT NULL, ticket TEXT, reply TEXT, at INTEGER NOT NULL)",
@@ -248,7 +254,7 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
 async function erase(env: Env, fleet: string, name: string, label: string): Promise<void> {
   await base(env, { fleet }, label).wipe();
   await env.FILES.delete(siteKey(label));
-  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", name);
+  await names(env, fleet).batch([["DELETE FROM sites WHERE name = ?", name], ["DELETE FROM made WHERE name = ?", name]]);
 }
 
 /** Снять сайт проекта из git — вход для службы памяти: проект убран из флота (сайт его записей) либо папки сайта в ветке больше нет. Адрес
@@ -422,6 +428,7 @@ export const sites: Module = {
           ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}), files,
         };
       });
+      await names(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO made (name, project, title, by, at) VALUES (?, ?, ?, ?, ?)", i.name, project ?? null, i.title ?? null, i.callsign, Date.now());
       await changed(ctx, NAME);
       // «сайт выложен» — событие работы автора: будит роли, которые назвали его в будильниках
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
@@ -468,6 +475,12 @@ export const sites: Module = {
     handle(siteList, async (i, ctx) => {
       // сайт записей проекта и сайт из папки в git сессия перевести не может: исполнителя их комментариев ведёт не выкладка
       return { sites: (await all(ctx.env, ctx.fleet)).filter(({ name, site }) => !site.git && !name.startsWith(DOCS_SITE) && (site.feedback ?? site.callsign) === i.to).map(({ name }) => ({ name })) };
+    }),
+
+    handle(sitesFresh, async (i, ctx) => {
+      await member(ctx, i.project);
+      const rows = await names(ctx.env, ctx.fleet).all<{ name: string; label: string; title: string | null; by: string; at: number }>("SELECT m.name, s.label, m.title, m.by, m.at FROM made m JOIN sites s ON s.name = m.name WHERE m.project = ? AND m.at > ? ORDER BY m.at DESC LIMIT ?", i.project, Date.now() - FRESH_MS, FRESH_MAX);
+      return { sites: rows.map((r) => ({ name: r.name, ...(r.title ? { title: r.title } : {}), url: `https://${r.label}${tail(ctx.env)}/`, by: r.by, at: r.at })) };
     }),
 
     handle(siteDb, async (i, ctx) => {

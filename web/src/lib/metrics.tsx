@@ -85,7 +85,7 @@ export function HostNow({ machine }: { machine: string }) {
   return last ? <div className="card"><Text fw={600}>Числа Host</Text><HostNumbers m={last} /></div> : null;
 }
 
-const COLORS = { p50: "#5f7a71", p95: "#c77700", busy: "#2f6fde", waiting: "#c77700", idle: "#2e8b62", other: "#8a9692", crashes: "#c5352b", resumes: "#5f7a71", failed: "#8a6fd1" };
+const COLORS = { p50: "var(--muted)", p95: "var(--st-waiting)", busy: "var(--st-busy)", waiting: "var(--st-waiting)", idle: "var(--st-idle)", other: "var(--st-stopped)", crashes: "var(--st-failed)", resumes: "var(--muted)", failed: "var(--tier-5x)" };
 
 /** Ряды машины за период: время ответа провайдера, сессии по состояниям, сбои процессов и отказы провайдера.
  *  memo: график после каждой отрисовки пишет своё состояние. Экран машины рисуется с каждым кадром картины, и пачка кадров с такими записями
