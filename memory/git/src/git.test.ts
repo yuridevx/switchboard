@@ -644,6 +644,17 @@ describe("устройство записи: копия своих коммит�
     expect(sh(remote, "log", "-2", "--format=%s", "main").split("\n")).toEqual(["запись второй", "запись первой"]);
   });
 
+  // чьё: раздача пропускает копию, чьи папки ветка не меняла (pmx6r0757-w1108): «дано» не должно обгонять файлы копии
+  it("чужая правка файла, который автор правит в миг отправки: запись ушла, файлы на новую ветку не встали — base не назван", async () => {
+    const OTHER = "memory/code/other.md";
+    put(b, OTHER, record("other", "чужое\n"));
+    expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+    put(a, NOTE, PORTS.replace("порт 443", "порт 1"));
+    const out = await write(a, { message: () => "запись a", judge: () => (put(a, OTHER, record("other", "своё\n")), { ok: true }) });
+    expect(out).toMatchObject({ state: "sent", base: undefined });
+    expect(get(a, OTHER)).toContain("своё");
+  });
+
   it("спор, пока автор правит тот же файл: его текст цел, меток нет; запись этой правки сводит", async () => {
     put(b, NOTE, PORTS.replace("порт 8080", "порт 7070"));
     expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");

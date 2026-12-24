@@ -19,7 +19,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, type Note, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, undoes, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
+import { addCopy, agreed, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
 import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
@@ -70,6 +70,8 @@ type Passed = Extract<Verdict, { ok: true }>;
 
 /** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром, и чьи строки между ними ушли; key — папки и оба коммита. */
 type Compared = Record<"was" | "now", Folder> & { key: string; gone: Replaced[] };
+/** Ветка, какой её знает клон, и те же ли на ней папки, что на коммите сессии: ключ — папки и коммит. */
+type Tip = { to: string; still: Map<string, boolean> };
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
 /** Внешнее запуска под одним сроком — см. outerOf; late — срок вышел. */
@@ -124,7 +126,7 @@ export function make(o: { /** адрес репозитория для git; те
   type Turn = "first" | "screen" | "later";
   type Job = { key?: string; run: () => Promise<void>; answer: Promise<unknown> };
   /** branch — последнее получение ветки, поставленное в очередь (fetched) */
-  type Line = { busy: boolean; empty: Array<() => void>; branch?: Promise<Branch>; compared?: Compared } & Record<Turn, Job[]>;
+  type Line = { busy: boolean; empty: Array<() => void>; branch?: Promise<Branch>; tip?: Tip; compared?: Compared } & Record<Turn, Job[]>;
   const lines = new Map<string, Line>();
   const lineOf = (repo: string): Line => lines.get(repo) ?? lines.set(repo, { busy: false, first: [], screen: [], later: [], empty: [] }).get(repo)!;
   /** Операция — в очередь клона. key — что она делает: ждущая с тем же ключом сделает и эту просьбу, ответ у них один. Начатая не в счёт:
@@ -186,11 +188,11 @@ export function make(o: { /** адрес репозитория для git; те
     };
   }
   /** Команда git, которая ходит в сеть: отказала — токен репозитория не держим до его срока, следующая возьмёт новый. Доступ приложения к
-   *  репозиторию мог смениться, а со словами git это не различить. */
+   *  репозиторию мог смениться, а со словами git это не различить. Ветку в клоне двигают только они. */
   const online = <T>(repo: string, work: Promise<T>): Promise<T> => work.catch((e: unknown) => {
     if (e instanceof GitError) tokens.delete(repo);
     throw e;
-  });
+  }).finally(() => (lineOf(repo).tip = undefined));
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
@@ -335,12 +337,19 @@ export function make(o: { /** адрес репозитория для git; те
     const g = s.store<Given>().get();
     if (!g || !isReady(s.state)) return;
     const c = await copyOf(s, g);
-    const got = await receive(c, host.signal, { held: g.held?.tree }), { unsent } = got;
+    const got = await receive(c, host.signal, { held: g.held?.tree, ...(await ahead(c, g)) }), { unsent } = got;
     // отказанная правка легла поверх новой ветки — она та же; спорит с ней — дальше ведёт запись: метки в файле и письмо автору с обоими текстами
     if (unsent?.held && g.torn !== MARKED) s.store<Given>().update((cur) => cur && { ...cur, held: got.at ? { ...g.held!, tree: unsent.tree } : undefined });
     if (got.at) await advance(s, c, got.at);
     // правка осталась в копии: ветка не отвечала, Host останавливался, гонка. Хода нет — своей записи ей не дождаться; отказанную отправит автор
     if (unsent && !s.store<Given>().get()?.held && (unsent.held || !s.info.turn)) await sent(s, undefined, true);
+  }
+  /** Куда ветка ушла и менялись ли с коммита сессии её папки: нет — копия без правок остаётся как есть. Копий у репозитория десятки, ветка одна, и
+   *  стоят они почти всегда на одном коммите: ответ лежит при очереди клона, пока он не сходит в сеть. Зовут его только из этой очереди. */
+  async function ahead(c: Copy, { repo, roots, at }: Given): Promise<{ to: string; still: boolean }> {
+    const { to, still } = (lineOf(repo).tip ??= { to: await tipOf(c, host.signal), still: new Map() }), key = JSON.stringify([roots, at]);
+    if (!still.has(key)) still.set(key, await alike(c, roots, at, to, host.signal));
+    return { to, still: still.get(key)! };
   }
   /** Папки на двух коммитах — на том, что сессии дан, и на нынешнем. Сессии репозитория почти всегда стоят на одном, поэтому сравнение у раздачи одно:
    *  лежит при очереди клона и уходит, когда она опустела. Зовут его только из этой очереди. */

@@ -15,7 +15,7 @@ import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -294,6 +294,31 @@ describe("после сжатия и когда ветка ушла вперёд
     // чьё: разбор журнала 23 дек. (pmx6r0757-w1096) — каждая шестая строка флота говорила, что сказать нечего
     expect(told("changed")).toHaveLength(1);
     expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+  });
+
+  // чьё: тикет pmx6r0757-w1108 — журнал 23 дек.: 87 % раздач не дали сессии ни строки, а git на каждую копию шёл трижды
+  it("ветка папок сессии не меняла: её копия остаётся на своём коммите, а неушедшая правка в ней уходит; следующая правка папки приходит", async () => {
+    await fleet();
+    await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    const head = () => sh(copy(), ["rev-parse", "HEAD"]), was = head();
+    push({ "other/memory/more.md": record("more", [], "Чужая запись.") });
+    const receive = vi.mocked(git.receive).getMockImplementation()!;
+    const dealt = new Promise((done) => vi.mocked(git.receive).mockImplementationOnce(async (...a) => { const r = await receive(...a); done(r); return r; }));
+    changed();
+    expect(await dealt).toEqual({});
+    // правка появилась мимо хода: своей записи ей ждать неоткуда, кроме сигнала о ветке
+    writeFileSync(join(copy(), "site", "memory", "own.md"), record("own", ["ui"], "Своя запись."));
+    expect(head()).toBe(was);
+    push({ "other/memory/more2.md": record("more2", [], "Ещё чужая.") });
+    changed();
+    await until(() => told("write").length === 1, "неушедшая правка отправлена");
+    expect(told("write")[0]).toMatchObject({ state: "sent" });
+    const next = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === next, "правка папки получена");
+    expect([head(), existsSync(join(copy(), "site", "memory", "stand.md"))]).toEqual([next, true]);
   });
 
   // чьё: дизайн «Скилы — одна система», секция «Правка скила доходит вдвое быстрее»: сравнение версий — одно на все сессии
