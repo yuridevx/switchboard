@@ -1099,7 +1099,7 @@ export function createMock(o: MockOptions = {}) {
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
     "builds.list": () => ({ ...builds, programs: [] }),
-    "reach.devices": () => ({ devices }),
+    "reach.devices": () => ({ devices, key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),
     "use.get": () => ({ of: 30, rows: useOf(T, ME, false) }),
