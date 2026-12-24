@@ -1147,14 +1147,12 @@ export function createMock(o: MockOptions = {}) {
     },
     "obs.stats": (f) => {
       const inRange = obs.filter((r) => r.at >= f.since && r.at <= f.until && r.type !== "report");
-      const by = new Map<string, number>();
-      for (const r of inRange) by.set(r.type, (by.get(r.type) ?? 0) + 1);
       const step = Math.max(MIN, (f.until - f.since) / 24);
       const buckets = Array.from({ length: 24 }, (_, i) => {
         const a = f.since + i * step;
         return { at: a, failed: inRange.filter((r) => r.at >= a && r.at < a + step).length };
       });
-      return { types: [...by].map(([type, failed]) => ({ type, failed })).sort((a, b) => b.failed - a.failed), buckets };
+      return { buckets };
     },
   };
 
