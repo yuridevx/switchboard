@@ -98,7 +98,7 @@ describe("десятки субагентов читают картинки", ()
       toolu_agent_1: { id: "msg_1_0", first: usage, rec: out("первый", "toolu_agent_1"), after: [{ kind: "tool", id: "toolu_1_0", text: "итог", under: "toolu_agent_1" }], n: 0, agent: "agent_1" },
     };
     for (const [name, keep] of Object.entries(flows)) disk.section(`core.keep/${name}`, serial).set({ start, keep });
-    disk.section("core.keep", serial).set({ start, keep: { v: 1, t: { v: 1, kinds: [], compacted: { size: 9_000 }, refused: null }, denied: [], summary: "говорили о шапке" } });
+    disk.section("core.keep", serial).set({ start, keep: { v: 1, t: { v: 1, kinds: [["toolu_run", "command"]], compacted: { size: 9_000 }, refused: null }, denied: [], summary: "говорили о шапке" } });
     const said = (from: Stand) => from.talk().map((r) => (r.kind === "out" ? (r.usage?.out ?? (r.parts[0] as { text: string }).text) : r.kind === "tool" ? r.text : r.kind === "mark" ? (r as { text?: string }).text : r.kind));
     const next = keep(await crashed(st, { modules: [chat()] })), held = ["первый", "итог", "жду", "нулевой", "говорили о шапке"];
     await proc.settle();
@@ -107,8 +107,10 @@ describe("десятки субагентов читают картинки", ()
     // ещё одна смена Host: второй раз прежнее не пишется
     const last = keep(await crashed(next, { modules: [chat()] }));
     proc.send(callEnd({ output_tokens: 42 }));
+    // команда шла в миг подмены: её вывод — не чтение файла, номера строк в нём свои
+    proc.send({ type: "user", uuid: "u-run", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_run", content: "     1\tстрока" }] } });
     await proc.settle();
-    expect(said(last)).toEqual([...held, 42]);
+    expect(said(last)).toEqual([...held, 42, "     1\tстрока"]);
   });
 
   // чьё: то же слово 11 дек. и приёмка pmx6r0757-w1004 — после смены Host последние ответы субагентов вставали в ленту по имени потока, а не по порядку

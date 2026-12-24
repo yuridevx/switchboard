@@ -172,7 +172,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const content = m.message?.content;
     const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] => {
       if (b.type !== "tool_result" || !b.tool_use_id) return [];
-      const read = kinds.has(b.tool_use_id) && !b.is_error;
+      const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
       kinds.delete(b.tool_use_id);
       const raw = resultText(b.content);
       const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
