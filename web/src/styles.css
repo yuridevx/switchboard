@@ -3,19 +3,25 @@
   --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eaeeec; --line: #dce2df; --muted: #5e6b66;
   --st-busy: #2f6fde; --st-waiting: #c77700; /* слова: знаку хватает 3:1, тексту — нет */ --st-waiting-text: #985a00; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692; --tier-5x: #6b4fc4;
   --st-busy-weak: #e4edfc; --st-waiting-weak: #faeed8; --st-failed-weak: #f9e1df; --st-idle-weak: #dff1e8;
+  /* лента разговора: пузыри и код — на --surface-2, и фон под ними тот, на котором они видны */ --feed: var(--surface);
   --ic: 14px; --rail: 48px; --list: 384px; --insp: 336px;
-  --mantine-color-body: var(--bg);
 }
 [data-mantine-color-scheme="dark"] {
   --bg: #0f1413; --surface: #161d1b; --surface-2: #1d2624; --line: #26302d; --muted: #94a29c;
   --st-busy: #7aa7ff; --st-waiting: #e8b55e; --st-waiting-text: #e8b55e; --st-failed: #ff8a80; --st-idle: #62c897; --st-stopped: #6f7c77; --tier-5x: #b39dff;
   --st-busy-weak: #18294a; --st-waiting-weak: #3a2c12; --st-failed-weak: #3f1c19; --st-idle-weak: #14301f;
-  --mantine-color-body: var(--bg);
+  --feed: var(--bg);
 }
 html, body, #root { height: 100%; }
 body { overflow: hidden; }
 /* Голая кнопка — просто нажимаемый текст: рамку, фон и отступы даёт свой класс. Правило без веса: перебивает его любое */
 :where(button:not([class*="mantine-"])) { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+/* меню и списки выбора висят над поверхностью: в тёмной теме тени не видно, их отличает цвет */
+[data-mantine-color-scheme="dark"] [class*="mantine-"][class*="-dropdown"] { background: var(--surface-2); }
+/* переключатель стоит и на фоне, и на поверхности: дорожка — темнее обоих, выбранное — светлее дорожки */
+.mantine-SegmentedControl-root { background: var(--surface-2); }
+[data-mantine-color-scheme="dark"] .mantine-SegmentedControl-indicator { background: color-mix(in srgb, var(--muted) 30%, var(--surface-2)); }
 /* полосы прокрутки в цвет темы: тонкие, без дорожки, бегунок скруглён и под курсором плотнее */
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -39,6 +45,7 @@ body { overflow: hidden; }
 .rail a.active::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--mantine-color-text); }
 .dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--st-waiting); }
 .main, .pane, .conv { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane.detail { background: var(--feed); }
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); }
 .pane.list { border-right: 1px solid var(--line); background: var(--surface); container: list / inline-size; }
 /* узкий список: имя не теряется, лампа остаётся; время уходит первым */
@@ -133,7 +140,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   :root { --ic: 15px; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .rail { display: none; }
-  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .tabbar { display: grid; grid-template-columns: repeat(6, auto); border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); }
   .tabbar a, .tabbar button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; font-size: 10.5px; color: var(--muted); text-decoration: none; border: 0; background: none; position: relative; font-family: inherit; }
   .tabbar a.active { color: var(--mantine-color-text); font-weight: 600; }
   .tabbar .dot { right: calc(50% - 16px); }
