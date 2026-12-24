@@ -121,7 +121,7 @@ export async function catalog(ctx: Out, base: string, headers: Record<string, st
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
   const text = await res.text();
-  if (!res.ok) return { status: res.status, why: `провайдер ответил ${res.status}: ${text.slice(0, 200)}` };
+  if (!res.ok) return { status: res.status, why: `провайдер ответил ${res.status}${/^\s*</.test(text) ? "" : `: ${text.slice(0, 200)}`}` };
   try {
     const list = (JSON.parse(text) as { data?: Listed[] }).data;
     if (!Array.isArray(list)) return { status: res.status, why: "в ответе провайдера нет списка моделей" };

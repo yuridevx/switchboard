@@ -177,7 +177,7 @@ describe("отбор и поиск", () => {
     await screen.findByText("Такого нет");
     down = true;
     find("кувырок в стену");
-    await screen.findByText(/записи не ответили/);
+    await screen.findByText(/Записи флота не ответили/);
     down = false;
     fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
     expect((await line("w49")).className).toBe("tr done");

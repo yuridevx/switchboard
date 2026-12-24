@@ -2,7 +2,7 @@
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
 import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
 import { whyOf } from "./log.ts";
-import { sayWord } from "./refusals.ts";
+import { type RefusalWord, sayWord } from "./refusals.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
@@ -32,12 +32,14 @@ export class CallError extends Refusal {
   }
 }
 
+/** Отказы, причина которых написана машинам — имя поля, слова среды: человеку её не показывают, она в журнале. */
+const MACHINE_WHY = new Set<string>(["module_failed", "records_failed", "old_workshop"] satisfies RefusalWord[]);
 /** Ошибка запроса — человеку: слово отказа по-русски и причина. offline без отрезков частей сказал не вход, а сам провод: до флота запрос не
  *  дошёл или ответ потерялся. */
 export function sayError(e: unknown): string {
   if (!(e instanceof CallError)) return e instanceof Error ? e.message : String(e);
   if (e.word === "offline" && !e.spans) return "Нет связи с флотом";
-  return sayWord(e.word) + (e.why ? `: ${e.why}` : "");
+  return sayWord(e.word) + (e.why && !MACHINE_WHY.has(e.word) ? `: ${e.why}` : "");
 }
 
 export interface Api {

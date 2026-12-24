@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { reads } from "../../reads.ts";
+import { useFleet } from "../../store/fleet.ts";
 import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
@@ -40,6 +41,20 @@ describe("каркас", () => {
     setLocal("project.last", "arena");
     open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
+  });
+
+  // чьё: рабочий флот 20 дек. 2026 — коллеге первым открылся чужой проект: «проект — не ваш»
+  it("без проекта в адресе не админу открывается свой, а не первый из всех; своих нет — «Проектов нет»", async () => {
+    setLocal("project.last", "bot");
+    await waitFor(() => expect(useFleet.getState().you).toBeTruthy());
+    const be = (person: string) => flush(() => useFleet.setState((f) => ({ you: { ...f.you!, admin: false, person } })));
+    be("~anya@example.com");
+    const first = open("/workshop");
+    await waitFor(() => expect(path()).toBe("/workshop/site"));
+    first.unmount();
+    be("~nobody@example.com");
+    open("/workshop");
+    await waitFor(() => expect(text(".hole")).toEqual(["Проектов нет"]));
   });
   // чьё: page/d-project-map, 24 дек. — карта у проекта, который назвал её корень; у остальных на первом адресе — дела
   it("определение корня карты не назвало — «Карты» в шапке нет, дела — на адресе проекта", async () => {

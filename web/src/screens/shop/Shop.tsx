@@ -8,7 +8,7 @@ import { Areas } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
 import { Deeds, looksOf } from "./Deeds.tsx";
 import { useHands } from "./hands.ts";
-import { ProjectHead, useLastProject } from "./Head.tsx";
+import { ProjectHead, useLastProject, useMine } from "./Head.tsx";
 import { Look } from "./Look.tsx";
 import { News, Over } from "./News.tsx";
 import { Numbers } from "./Numbers.tsx";
@@ -23,10 +23,10 @@ import { useShop } from "./useShop.ts";
 import "./shop.css";
 
 export function Workshop() {
-  const { project, tab } = useParams(), go = useNavigate(), people = useCall(peopleList, {}), pick = useLastProject(project, people.data?.projects);
+  const { project, tab } = useParams(), go = useNavigate(), people = useCall(peopleList, {}), mine = useMine(people.data?.projects), pick = useLastProject(project, mine);
   useEffect(() => { if (!project && pick) go(shopPath(pick), { replace: true }); }, [project, pick, go]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
-  if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
+  if (!project || !people.data) return <div className="hole">{mine && !pick ? "Проектов нет" : null}</div>;
   const own = people.data.projects.find((p) => p.id === project);
   return own ? <Screen key={project} project={project} own={own} tab={tab ?? ""} /> : <div className="hole">Проекта {project} нет</div>;
 }

@@ -1,7 +1,8 @@
 /// <reference types="node" />
 // Непрерывный режим на странице: знак ∞ со сроком, строка и сводка над вводом, отдых в ленте, лампа, поле формы.
 // чьё: дизайн «Непрерывный режим», закреплён словом владельца 22 дек. 2026.
-import { sessionOpen, sessionSheet, sessionUpdate } from "@sb/protocol";
+import { CallError, sessionOpen, sessionRead, sessionSheet, sessionUpdate } from "@sb/protocol";
+import { notifications } from "@mantine/notifications";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -206,6 +207,13 @@ it("шапка разговора: фраза «сейчас» с возраст
   expect(says({ now: undefined })).toBe(`${PLAIN} · свободна`);
   // разговор открыт — он прочитан: конец хода не мелькает в шапке словом «не прочитано»
   expect(says({ unread: [useFleet.getState().you!.person] })).toBe(`${PLAIN} · свободна`);
+  // машина в этот миг ушла со связи — отметка не удалась, а человеку говорить не о чем
+  const toast = vi.spyOn(notifications, "show"), call = vi.mocked(apiModule.api.call).getMockImplementation() as any, spy = vi.mocked(apiModule.api.call).mockImplementation(((def: any, input: any) => (def === sessionRead ? Promise.reject(new CallError("offline", "Host машины ушёл со связи", undefined, [])) : call(def, input))) as never);
+  says({ unread: [] }), says({ unread: [useFleet.getState().you!.person] });
+  await waitFor(() => expect(spy.mock.calls.filter(([def]) => (def as unknown) === sessionRead).length).toBeGreaterThan(0));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(toast).not.toHaveBeenCalled();
+  spy.mockImplementation(call);
   expect(says({ now: { text: "жду весов", at: Date.now() - 7 * 60_000 } })).toBe(`${PLAIN} · свободна · жду весов · 7 мин`);
   expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин`);
   expect(says({ background: true })).toBe(`${PLAIN} · жду весов · 7 мин`);

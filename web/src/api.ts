@@ -114,8 +114,8 @@ async function told<T>(name: AskName, input: unknown, run: () => Promise<T>, don
   }
 }
 
-/** Запросы, чей отказ человеку не нужен: отчёт о самой ошибке страницы, отписка от ленты при уходе с экрана и счёт действий. Список один. */
-const QUIET = new Set(["obs.report", "session.unwatch", "use.add"]);
+/** Запросы, чей отказ человеку не нужен: отчёт о самой ошибке страницы, отписка от ленты при уходе с экрана, «прочитано» и счёт действий. Список один. */
+const QUIET = new Set(["obs.report", "session.unwatch", "session.read", "use.add"]);
 export function quietly<D extends RequestDef<any, any>>(def: D, input: InputOf<D>): void {
   if (!QUIET.has(def.name)) throw new Error(`${def.name}: молчать об отказе этого запроса нельзя — act или чтение с кэшем`);
   api.call(def, input).catch(() => {});

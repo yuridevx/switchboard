@@ -184,6 +184,9 @@ describe("ключи флота: каталог моделей", () => {
     // Claude отказал не из-за токена — отказ словом, без перебора
     s.state.net = () => new Response("overloaded", { status: 529 });
     expect(await models(s, "claude")).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("529") });
+    // ответила страница защиты, а не провайдер: разметка человеку не нужна
+    s.state.net = () => new Response("<!DOCTYPE html>\n<html>Attention Required!</html>", { status: 403 });
+    expect((await models(s, "claude")).why).toMatch(/: провайдер ответил 403$/);
     // аккаунт Claude — не провайдер со своим каталогом
     expect(await models(s, "claude/a@example.com")).toMatchObject({ ok: false, error: "no_key" });
     expect(await models(s, "нет")).toMatchObject({ ok: false, error: "no_key" });

@@ -1,11 +1,12 @@
 // Вторая итерация на моке флота: вложения, итог вопроса, «Работа» и «Вам» — как их видит человек.
-import { pointsList, sessionOpen, sessionRemove, sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
+import { CallError, pointsList, sessionOpen, sessionRemove, sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { reads } from "../reads.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -181,6 +182,18 @@ describe("разговор и инспектор", () => {
     page(<TaskOutput callsign="site@laptop" id="big-1" />);
     await waitFor(() => expect(document.querySelector(".bg-out")!.textContent).toContain("конец вывода, всего 47 КБ"));
     expect(document.querySelector(".bg-out pre")!.textContent).toContain("localhost:5173");
+    cleanup();
+    // чьё: рабочий флот 20 дек. 2026 — работа кончилась, пока вывод открывали: «get_task_output: no shell or Monitor task with that task_id»
+    vi.spyOn(apiModule.api, "call").mockRejectedValue(new CallError("sdk_error", "site@laptop: taskOutput — get_task_output: no shell or Monitor task with that task_id in this session", undefined, []));
+    page(<TaskOutput callsign="site@laptop" id="gone" />);
+    await waitFor(() => expect(document.querySelector(".bg-out pre")!.textContent).toBe("Работа кончилась: вывода её больше нет"));
+    cleanup();
+    reads.clear();
+    // прочая ошибка Claude концом работы не называется: поломку должны заметить
+    vi.mocked(apiModule.api.call).mockRejectedValue(new CallError("sdk_error", "site@laptop: taskOutput — ответ харнеса мимо формы договора", undefined, []));
+    page(<TaskOutput callsign="site@laptop" id="gone" />);
+    await waitFor(() => expect(document.querySelector(".bg-out pre")!.textContent).toBe("Ошибка Claude: site@laptop: taskOutput — ответ харнеса мимо формы договора"));
+    vi.mocked(apiModule.api.call).mockRestore();
   });
 });
 

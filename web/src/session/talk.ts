@@ -330,18 +330,13 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
 
   const drop = useCallback((id: string) => change((l) => l.filter((e) => !(isLocal(e) && e.local === id))), [change]);
   const cancel = useCallback(async (id: string) => {
-    try {
-      const r = await api.call(messageCancel, { to: callsign, uuid: id });
-      if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
-      // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
-      const was = get().events.find((e) => (isLocal(e) ? e.local === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
-      // письмо спящему сняла служба: машина о нём не знала и не скажет
-      if (was && "local" in was) drop(id);
-      return was?.text || null;
-    } catch (err) {
-      notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });
-      return null;
-    }
+    const r = await act(messageCancel, { to: callsign, uuid: id });
+    if (!r?.cancelled) return r && notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
+    // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
+    const was = get().events.find((e) => (isLocal(e) ? e.local === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
+    // письмо спящему сняла служба: машина о нём не знала и не скажет
+    if (was && "local" in was) drop(id);
+    return was?.text || null;
   }, [callsign, drop, get]);
 
   const resend = useCallback((id: string) => {
@@ -380,7 +375,7 @@ export function useMarkRead(callsign: string) {
   useLayoutEffect(() => {
     if (!unread) return;
     useFleet.getState().read(callsign);
-    void act(sessionRead, { to: callsign });
+    quietly(sessionRead, { to: callsign });
   }, [callsign, unread]);
 }
 
