@@ -155,7 +155,10 @@ export const defineHandlers: Bound[] = [
       left.set(have.get(callsign)!, def.roles[role] ? "держатель ушёл: работник лишний по числу роли" : "держатель ушёл: роль убрана из определения");
       const r = await toMachine({ type: "session.stop", to: callsign });
       if (r.ok) closed.push(callsign);
-      else ctx.log.warn("работник убранной роли не остановлен", { module: NAME, fleet: ctx.fleet, callsign, why: r.why });
+      else {
+        ctx.log.warn("работник убранной роли не остановлен", { module: NAME, fleet: ctx.fleet, callsign, why: r.why });
+        failed.push({ worker: callsign, why: `не остановлен: ${r.why}` });
+      }
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
