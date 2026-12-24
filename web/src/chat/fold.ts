@@ -7,9 +7,9 @@ import { haltSays } from "../lib/names.tsx";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
 
-/** Своя строка страницы: сообщение, которое ещё уходит или не ушло. id — номер сообщения у сессии, когда она его приняла:
- *  дальше о нём говорит машина — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
-export type Local = { local: string; id?: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice; priority?: Priority };
+/** Своя строка страницы: сообщение, которое ещё уходит или не ушло. local — его номер: принятое сессией, оно под ним же придёт от
+ *  машины — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
+export type Local = { local: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice; priority?: Priority };
 /** Событие ленты страницы: запись разговора, живой кусок или своя строка. */
 export type Event = FeedEvent | Local;
 export const isLocal = (e: Event): e is Local => "local" in e;
@@ -405,7 +405,7 @@ const LIVE: { [T in Live["t"]]: (w: Work, e: Chunk<T>) => void } = {
 
 /** Своя строка страницы: сообщение уходит, принято или не ушло. */
 function local(w: Work, e: Local) {
-  const row = push(w, { key: `m${e.id ?? e.local}`, k: "me", uuid: e.id ?? e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
+  const row = push(w, { key: `m${e.local}`, k: "me", uuid: e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
   w.mine.push(row as Extract<Row, { k: "me" }>);
 }
 
