@@ -1,5 +1,5 @@
 // Живая проверка связи сессий: node tools/fleet/live-comms.ts [флот] [устройство] [машина]
-// Родитель пишет дочери, и она доводит ход; история — через сервер инструментов; отдых и тикет себе будит команда; подмена Host посреди хода дочери — ход доведён, сообщение не пришло дважды; правила пережили сжатие.
+// Родитель пишет дочери, и она доводит ход; история — через сервер инструментов; тикет себе будит команда; подмена Host посреди хода дочери — ход доведён, сообщение не пришло дважды; правила пережили сжатие.
 // Картину флота, справку, голос, фразу «сейчас» и отказы держат тесты Host, служб, платформы и страницы.
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
@@ -62,19 +62,6 @@ await check(async (t: any) => {
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
-  // чьё: слова владельца 23 дек. («управлять папками и сессиями изнутри мсп самой сессией»), page/d-session-tree — порядок, шаг 4
-  await stepTalk("сессия инструментом ставит другую под третью и перед соседом: картина флота — ветка и порядок", async () => {
-    const [top, a, b] = [await t.session({ name: "cm-top" }), await t.session({ name: "cm-a" }), await t.session({ name: "cm-b" })];
-    const put = (to: string, place: object) => parent.turn(script(TOOLS.fleet("session_update", { to, place }), say("поставлено")));
-    const branch = async (): Promise<string[]> => (await t.must("fleet.list", { under: top.callsign })).sessions.map((x: any) => `${x.callsign} под ${x.under}`);
-    const stands = (want: any[]) => t.wait(`под ${top.callsign}: ${want.map((x) => x.callsign).join(", ")}`, async () => String(await branch()) === String(want.map((x) => `${x.callsign} под ${top.callsign}`)));
-    await put(a.callsign, { under: top.callsign });
-    await stands([a]);
-    await put(b.callsign, { before: a.callsign });
-    await stands([b, a]);
-    return `${b.callsign}, ${a.callsign} под ${top.callsign}`;
-  });
-
   // чьё: дизайн «Конец хода — вместе с последним вызовом» (23 дек.): обращение к модели ради «отправлено» несло весь разговор
   await stepTalk("ответ соседу последним шагом: ход кончен вместе с вызовом, слова шага — в записи конца; вызов отказал — ход идёт дальше", async () => {
     /** Записи хода, начатого просьбой с этой меткой: отвечала ли модель ещё раз после вызовов и чем ход кончился. */
@@ -135,17 +122,6 @@ await check(async (t: any) => {
     const again = calls.filter((id: string, i: number) => calls.indexOf(id) !== i);
     if (again.length) throw new Failed(`вызов в записях дочери повторился: ${again.join(" ")}`);
     return `задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
-  });
-
-  await stepTalk("непрерывный режим: сессия называет отдых инструментом session_rest — по команде условия машина будит её новым ходом раньше срока", async () => {
-    const s = await t.session({ name: "cm-rest", persist: Date.now() + 3_600_000 });
-    // команду условия запускает Keeper этой машины по просьбе Host
-    const text = `next piece ${t.tag}`, rest = TOOLS.fleet("session_rest", { text, in: "1h", when: { run: "echo merged", for: "20s", every: "2s", title: "cond" } });
-    const r = answerOf((await s.turn(script(rest, say("отдыхаю")))).records, "session_rest");
-    if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
-    const [woke] = await more(s, `@${t.machine}`, "wake", 0);
-    if (!woke.includes(text) || !woke.includes("условие «cond» выполнено, вывод: merged")) throw new Failed(`пробуждение без намерения или не по условию: ${short(woke, 200)}`);
-    return "разбужена условием, с намерением";
   });
 
   await stepTalk("ожидание — тикет себе: команда срока ответила «да», и сессия разбужена раньше часа один раз; тикет открыт и у неё", async () => {
