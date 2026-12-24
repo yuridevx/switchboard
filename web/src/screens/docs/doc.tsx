@@ -9,7 +9,7 @@ import { fileOf, useLog, useText } from "./book.ts";
 import { MdText } from "./md.tsx";
 import { Journal, LogPage, SessionPage } from "./pages.tsx";
 import { UsePage } from "./use.tsx";
-import { Crumbs, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
+import { Crumbs, FEATURE, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
 
 /** Виды документа: страница — для человека; текст, который читает сессия; сведения — о чём запись, её теги, связи и журнал. */
 const VIEWS = [["page", "Страница", IconPhoto], ["agent", "Текст", IconMarkdown], ["info", "Сведения", IconInfoCircle]] as const;
@@ -54,7 +54,7 @@ const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc[
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** кому ушёл комментарий, написанный здесь */ sent?: string; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
+export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** кому ушёл комментарий, написанный здесь */ sent?: string; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: куда идём — над страницей */ over?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -92,12 +92,13 @@ export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: M
         {unsent ? <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span> : sent && !aiming && <Link to={`/work/${sent}`} className="tsent" role="status">Ушло, ответит {sessionName(sent)}</Link>}
         {/* то же, что клавиша C и долгое нажатие: следующее нажатие на странице выбирает место */}
         {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
-        <span className="tforms" role="tablist" aria-label="Вид">{VIEWS.map(([id, word, Icon]) => <button key={id} type="button" role="tab" aria-selected={view === id} title={word} onClick={() => setView(id)}><Icon size={16} stroke={1.6} /><span>{word}</span></button>)}</span>
+        <span className="tforms" role="tablist" aria-label="Вид">{VIEWS.map(([id, w, Icon]) => { const word = id === "page" && row.kind === FEATURE ? "Как сейчас" : w; return <button key={id} type="button" role="tab" aria-selected={view === id} title={word} onClick={() => setView(id)}><Icon size={16} stroke={1.6} /><span>{word}</span></button>; })}</span>
       </header>
       {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
       {/* страница стоит в полный рост: прокрутка одна — у колонки. Высоту называет сама страница; пока не назвала — рамка во всю колонку */}
       <div ref={box} className="scroll trec" hidden={view !== "page"}>
         {name}
+        {over && <>{over}{url && <h3 className="aim-now">Как сейчас</h3>}</>}
         {url && <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} style={h ? { height: h } : undefined} />}
         {under}
       </div>

@@ -1,6 +1,6 @@
 // Живая проверка «карта проекта»: node tools/fleet/live-map.mjs [флот] [устройство] [машина]
-// Поток между четырьмя частями. Определение с картой, запись фичи с нарисованной страницей и «Направление» лежат в папке проекта в git; машина проекта
-// отдаёт из них реестр памяти — пути кода, новость, час страницы, куда идёт область; службы применяют определение и вынимают имена из части тикета для машин;
+// Поток между четырьмя частями. Определение с картой, запись фичи с нарисованной страницей, «Направление» и дизайн с одобренной схемой лежат в папке проекта в git;
+// машина проекта отдаёт из них реестр памяти — пути кода, новость, час страницы, куда идут проект и область; службы применяют определение и вынимают имена из части тикета для машин;
 // страница складывает из этого карту. Тест каждой части видит только свою половину: здесь — что имена и поля у всех одни.
 // Проект у проверки свой: запись проекта и папка уходят с ней. Нарисованную страницу в рамке открывает только живой флот: в коробке поддоменов нет.
 import path from "node:path";
@@ -8,7 +8,7 @@ import { check, Failed } from "./harness.mjs";
 import { commit } from "./memory-repo.mjs";
 
 await check(async (t) => {
-  const P = `map-${t.tag}`, lead = `map-lead-${t.tag}`, cs = `${lead}@${t.machine}`, today = new Date().toISOString().slice(0, 10), words = `нарисовано ${t.tag}`;
+  const P = `map-${t.tag}`, lead = `map-lead-${t.tag}`, cs = `${lead}@${t.machine}`, today = new Date().toISOString().slice(0, 10), words = `нарисовано ${t.tag}`, way = "Ничто не обрывает разговор";
   const [repo] = (await t.must("repos.get")).repos, cwd = `${await t.tmp()}/${lead}`;
   const def = {
     project: P, map: "system",
@@ -22,7 +22,8 @@ await check(async (t) => {
   const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Форк сессии</title><link rel="stylesheet" href="/_sb/page.css"></head><body><header><h1>Форк сессии</h1><p>Копия разговора одним нажатием</p></header><section data-block id="how"><h2>Как это выглядит</h2><div class="way" data-pic><div class="win" data-tip="Здесь нажали."><span class="me">${words}</span></div></div></section></body></html>\n`;
   const files = {
     [`${P}/workshop.json`]: JSON.stringify(def, null, 2) + "\n",
-    [`${P}/memory/direction.md`]: `---\nname: "Направление"\ndescription: "Куда идёт проба"\ntype: rules\ntags: []\n---\n\nПроба карты ${t.tag}.\n\n- [Разговоры](at/system/talks) — ничто не обрывает\n`,
+    [`${P}/memory/direction.md`]: `---\nname: "Направление"\ndescription: "Куда идёт проба"\ntype: rules\ntags: []\n---\n\nПроба карты ${t.tag}.\n`,
+    [`${P}/memory/d-talks.md`]: `---\nname: "Дизайн: разговоры"\ndescription: "Как разговор переживает обновление"\ntype: rules\ntags: [ядро]\naim: at/system/talks ${today} проба «ок» ${way}\n---\n\n<svg viewBox="0 0 200 40"><g data-tip="Разговор стоит."><rect x="4" y="4" width="192" height="32"/><text x="100" y="25" text-anchor="middle">схема ${t.tag}</text></g></svg>\n\n${words}.\n`,
     [`${P}/memory/system/talks/fork.md`]: record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`),
     [`${P}/memory/system/talks/fork.html`]: html,
     [`${P}/memory/system/files/share.md`]: record("Показать файл", "Файл прямо в ленте"),
@@ -43,8 +44,9 @@ await check(async (t) => {
     const book = await t.wait("запись фичи в реестре памяти", async () => { const r = await t.call("memory.book", { project: P }); seen = r; return r.ok && r.result.docs.some((d) => d.id === "fork" && d.drawn) ? r.result : null; }, () => JSON.stringify(seen).slice(0, 400));
     const fork = book.docs.find((d) => d.id === "fork"), share = book.docs.find((d) => d.id === "share");
     if (fork.news?.text !== "копия открывается одним нажатием" || !fork.code?.includes("web/src/probe-fork.ts") || share.drawn || share.news) throw new Failed(`реестр назвал не то: ${JSON.stringify({ fork, share })}`);
-    if (book.direction?.vision !== `Проба карты ${t.tag}.` || book.direction.to[0]?.place !== "system/talks") throw new Failed(`«Направление» прочитано не так: ${JSON.stringify(book.direction)}`);
-    return `${got.places.length} места · фича держит ${fork.code.length} файл · «${book.direction.to[0].text}»`;
+    const [aim] = book.aims;
+    if (book.vision !== `Проба карты ${t.tag}.` || aim?.doc !== "d-talks" || aim.place !== "system/talks" || aim.say !== way) throw new Failed(`куда идём прочитано не так: ${JSON.stringify({ vision: book.vision, aims: book.aims })}`);
+    return `${got.places.length} места · фича держит ${fork.code.length} файл · «${aim.say}»`;
   });
 
   await t.step("тикет назвал файл фичи в части для машин — служба вынула имя для страницы, другим чтениям его не шлёт", async () => {
@@ -54,12 +56,12 @@ await check(async (t) => {
     return `${ticket}: ${full.refs.join(", ")}`;
   });
 
-  await t.step("страница: карта первым экраном — тикет в своей области, под именем — куда она идёт, ниже — новое за неделю", async () => {
+  await t.step("страница: карта первым экраном — тикет в своей области, под именем — куда она идёт, а не сказано — что это; ниже — новое за неделю", async () => {
     page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
     await page.goto(`${t.base}/#/workshop/${P}`);
     const area = page.locator('.areas .rr[data-line="system/talks"]');
     await t.wait("тикет в области «Разговоры»", () => area.locator(`[data-ticket="${ticket}"]`).first().isVisible());
-    await t.wait("куда идёт область", async () => (await area.locator(".rr-aim").textContent()) === "ничто не обрывает");
+    await t.wait("куда идёт область", async () => (await area.locator(".rr-aim").textContent()) === way && (await page.locator('.areas [data-line="system/files"] .rr-what').textContent()) === "Файлы сессий");
     await t.wait("новость фичи под картой", () => page.locator('.nw [data-page="fork"]', { hasText: "копия открывается одним нажатием" }).isVisible());
     await page.screenshot({ path: path.join(t.shots(), "1-map.png") });
     const lines = await page.locator(".areas [data-line]").evaluateAll((l) => l.map((x) => x.dataset.line));
@@ -80,10 +82,15 @@ await check(async (t) => {
   });
 
   // рамке грузиться неоткуда, где у сайтов нет своих адресов
-  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст", async () => {
+  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; у области от дизайна — одна его схема", async () => {
     const frame = page.frameLocator('iframe[name="sb-doc"]');
     await t.wait("слова нарисованной страницы в рамке", () => frame.locator('section[data-block][id="how"]', { hasText: words }).isVisible());
     await page.screenshot({ path: path.join(t.shots(), "3-drawn.png") });
+    await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
+    const scheme = page.frameLocator('.scheme[data-aim="d-talks"] iframe');
+    await t.wait("схема дизайна в рамке", () => scheme.getByText(`схема ${t.tag}`).isVisible());
+    if (await scheme.getByText(words).count()) throw new Failed("в рамке схемы стоит и текст дизайна");
+    await page.screenshot({ path: path.join(t.shots(), "4-aim.png") });
     return words;
   });
 });

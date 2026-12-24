@@ -1,5 +1,5 @@
 // «Документы» — общее для экрана и его страниц: контекст экрана, обзоры и разговор со страницей в рамке.
-import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
+import type { KindDef, MemoryAim, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
@@ -27,6 +27,8 @@ export type DocsCtx = {
   tagDefs: TagDef[];
   /** связи: на что ссылаются записи */
   refs: Ref[];
+  /** куда идут места и записи: схемы, которые одобрил человек */
+  aims: MemoryAim[];
   toPlace: (place: string) => void;
   /** открыть адрес документа («page/имя») или места («at/путь») */
   toAddr: (addr: string) => void;
@@ -94,4 +96,4 @@ export function Crumbs({ up }: { up: string[] }) {
   return <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>;
 }
 /** Раздел колонки «О ней»: имя и то, что под ним. Пустого раздела нет — его не рисует тот, кому сказать нечего. */
-export const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="ab-part"><h3>{title}</h3>{children}</section>;
+export const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="ab-part" aria-label={title}><h3>{title}</h3>{children}</section>;

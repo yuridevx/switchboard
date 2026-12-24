@@ -5,14 +5,14 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson } from "./responses/handle.ts";
+import { countTokens, isLong, messages, sendJson, tokensOf, tooLong } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
 import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.ts";
@@ -20,7 +20,6 @@ import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
-const ANTHROPIC = "https://api.anthropic.com";
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
 const CLAUDE_NAME = `${CLAUDE}-`;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
@@ -63,11 +62,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
   /** Вызов ключом провайдера: значение — у службы ключей, адрес — поле ключа; любой вызов уходит на модель пары. */
   async function keyRoute(pair: ProxyPair): Promise<Route> {
     const v = await o.keys.take(pair.key);
-    return { to: v.base ?? ANTHROPIC, protocol: pair.protocol, key: v.value, name: pair.key, model: pair.model, ...(pair.window ? { window: pair.window } : {}) };
+    return { to: v.base ?? BASE_OF[CLAUDE], protocol: pair.protocol, key: v.value, name: pair.key, model: pair.model, ...(pair.window ? { window: pair.window } : {}) };
   }
   const accountRoute = async (name: string, kind: AccountKind): Promise<Omit<Route, "fly">> => {
     const v = await o.keys.take(name), egress = v.proxy ? { proxy: v.proxy } : {};
-    return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
+    return { to: v.base ?? BASE_OF[kind], protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
   };
 
   /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
@@ -87,8 +86,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       try {
         const route = await accountRoute(d.account, pair.key);
         d.commit();
-        // у Antigravity модель называет сам вызов, у ChatGPT — пара; на пути Claude модели Claude идут как есть, чужое имя (вызов, начатый до смены модели) — на модель пары
-        const named = pair.key === CHATGPT || (pair.key === CLAUDE && !!asked && !asked.startsWith(CLAUDE_NAME));
+        // у Antigravity модель называет сам вызов, у ChatGPT — пара; у Claude Code имена своего провайдера идут как есть, чужое (вызов, начатый до смены
+        // модели, помощник процесса, запущенного до неё) — на модель пары: имя Claude Kimi принял бы молча и ответил бы неизвестно чем
+        const named = pair.key === CHATGPT || (pair.key !== GEMINI && !!asked && asked.startsWith(CLAUDE_NAME) !== (pair.key === CLAUDE));
         return { ...route, fly: o.seats.fly(d.account, s.serial), ...(named ? { model: pair.model } : {}) };
       } catch (e) {
         // значение аккаунта не прочитано: в этом вызове он пропущен, место сессии не меняется
@@ -209,7 +209,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const line = (status: number, ms: number, why?: string) => ({ path, status, ms, hops: tried.size, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(status >= 400 ? { why: `вызов модели отклонён (${status})${why ? `: ${why}` : ""}` } : {}) });
         const t1 = o.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого, а оценку посредник даёт сам — одну для любого стороннего пути
-        if (route.key && call && path.startsWith("/v1/messages/count_tokens")) {
+        if (route.kind !== CLAUDE && call && path.startsWith("/v1/messages/count_tokens")) {
           countTokens(res, call);
           return called(200);
         }
@@ -237,8 +237,14 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         // время провайдера — до заголовков ответа: у потока это время до первого слова
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
-        const refused = up.status >= 400 ? await bytesOf(up) : null;
-        const why = refused ? refusalText(up.headers, refused) : undefined, mends = !!why && !!d.mends?.(up.status, why);
+        let refused = up.status >= 400 ? await bytesOf(up) : null, why = refused ? refusalText(up.headers, refused) : undefined;
+        // Claude Code сжимает разговор по словам Anthropic, а Kimi говорит своими
+        if (route.kind === KIMI && call && why && isLong(up.status, why)) {
+          const said = tooLong(tokensOf(call), s?.pair.window, why).body;
+          refused = Buffer.from(JSON.stringify(said)), why = said.error.message;
+          delete up.headers["content-encoding"];
+        }
+        const mends = !!why && !!d.mends?.(up.status, why);
         let verdict: Verdict = { act: "pass" };
         if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why, mends } : {}), line: line(up.status, ms, why) });
         else {

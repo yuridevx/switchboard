@@ -18,6 +18,13 @@ const PING_MS = 10_000;
 /** Конверт ошибки Anthropic: claude повторяет по коду HTTP и сжимает разговор по словам «prompt is too long». */
 export const anthropicError = (status: number, type: string, message: string) => ({ status, body: { type: "error", error: { type, message } } });
 
+/** Сколько токенов в вызове — оценка посредника. */
+export const tokensOf = (anth: Json): number => estimateTokens(toResponses(anth).body);
+/** Отказ провайдера разговору, который в модель не влезает: длиннее окна или больше предела сообщения. */
+export const isLong = (status: number, said: string): boolean => status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(said);
+/** Тот же отказ словами, по которым claude сжимает разговор; said — как он пришёл. */
+export const tooLong = (tokens: number, window: number | undefined, said: string) => anthropicError(400, "invalid_request_error", `prompt is too long: ${tokens} tokens > ${window ?? UNKNOWN_WINDOW} maximum (${said})`);
+
 function mapUpstreamError(status: number, text: string, sent: Json, creds: Creds) {
   const who = creds.label;
   let msg = text;
@@ -28,7 +35,7 @@ function mapUpstreamError(status: number, text: string, sent: Json, creds: Creds
     // ответ не JSON — как есть
   }
   msg = String(msg || `HTTP ${status}`).slice(0, 2000);
-  if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(sent)} tokens > ${creds.window ?? UNKNOWN_WINDOW} maximum (${who}: ${msg})`);
+  if (isLong(status, msg)) return tooLong(estimateTokens(sent), creds.window, `${who}: ${msg}`);
   if (status === 400 || status === 422) return anthropicError(400, "invalid_request_error", `${who} rejected the request: ${msg}`);
   if (status === 401) return anthropicError(401, "authentication_error", `${who} API key rejected (${msg})`);
   if (status === 403) return anthropicError(403, "permission_error", msg);
@@ -73,8 +80,7 @@ export async function* sseEvents(body: Readable, heard: (bytes: number) => void 
 
 /** count_tokens: у Responses счёта нет — оценка. */
 export function countTokens(res: ServerResponse, anth: Json): void {
-  const { body } = toResponses(anth);
-  sendJson(res, 200, { input_tokens: estimateTokens(body) });
+  sendJson(res, 200, { input_tokens: tokensOf(anth) });
 }
 
 /** Вызов модели. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping; heard — пришёл кусок ответа.

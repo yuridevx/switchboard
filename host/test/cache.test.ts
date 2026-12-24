@@ -40,11 +40,10 @@ const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg);
 const CATALOG = [{ id: FABLE, window: 1_000_000, protocol: "claude" }, { id: "claude-haiku-5-5", window: 200_000, protocol: "claude" }];
 const ORCA = [{ id: "grok-4.5", window: 200_000, protocol: "openai" }];
 
-/** Стенд с хозяином пары: каталог Claude и провайдер orca; cache — срок кэша на ключе orca, минуты. */
-async function fleet(o: { home?: string; sessions?: Array<{ callsign: string; spec: Record<string, unknown> }>; cache?: number } = {}): Promise<void> {
+/** Стенд с хозяином пары: каталог Claude и провайдер orca. */
+async function fleet(o: { home?: string; sessions?: Array<{ callsign: string; spec: Record<string, unknown> }> } = {}): Promise<void> {
   st = await stand({ modules: [model()], ...(o.home ? { home: o.home } : {}), ...(o.sessions ? { sessions: o.sessions as never } : {}), start: false });
-  // срок кэша — настройка ключа в списке ключей флота: значения ключа Host не читает
-  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail", base: "https://api.orca.example", ...(o.cache ? { cache: o.cache } : {}) }] });
+  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail", base: "https://api.orca.example" }] });
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
   await st.kernel.start();
 }
@@ -185,13 +184,9 @@ describe("час кэша в строке сессии", () => {
 });
 
 describe("кэш на любой модели", () => {
-  // эталон 11 — чьё: слово пользователя 17 нояб. — «на всех моделях должен работать горячий кэш-индикатор»; факт опыта — сторонние называют чтения из кэша, срок — нет
-  it("ответ стороннего с чтением из кэша: срок на ключе задан — тёплый на этот срок; не задан — в строке только размер и прочитанное", async () => {
-    await fleet({ cache: 10 });
-    await open({ key: "orca", model: "grok-4.5" });
-    await st!.turn(CS, [foreign(40_000, 38_000)]);
-    expect(row().cache).toEqual({ until: T0 + 10 * MIN, size: 40_000, read: 38_000 });
-    await st!.stop();
+  // эталон 11 — чьё: слово пользователя 17 нояб. — «на всех моделях должен работать горячий кэш-индикатор»; факт опыта — сторонние называют чтения из кэша, срок — нет;
+  // слово пользователя 24 дек. — убрать неиспользуемое, в том числе срок кэша на ключе провайдера: «тёплый до» — только у Claude
+  it("ответ стороннего с чтением из кэша: в строке размер и прочитанное, срока нет", async () => {
     await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     await st!.turn(CS, [foreign(40_000, 38_000)]);
@@ -200,11 +195,11 @@ describe("кэш на любой модели", () => {
 
   // эталон 11, путь с переводом — чьё: факт живой проверки 17 нояб. — у OpenAI-протокола и Meta ответ приходит без размера, размер называет конец вызова
   it("путь с переводом: ответ без размера запись кэша не трогает, размер и прочитанное берутся из события конца вызова", async () => {
-    await fleet({ cache: 10 });
+    await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     const empty = { ...foreign(0, 0), message: { ...foreign(0, 0).message, usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } };
     await st!.turn(CS, [empty, { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { input_tokens: 2_000, cache_read_input_tokens: 38_000, cache_creation_input_tokens: 0, output_tokens: 10 } } }]);
-    expect(row().cache).toEqual({ until: T0 + 10 * MIN, size: 40_000, read: 38_000 });
+    expect(row().cache).toEqual({ size: 40_000, read: 38_000 });
   });
 
   // эталон 12 — чьё: факт опыта 17 нояб. — срок кэша доставался новой модели от прежней
@@ -219,17 +214,16 @@ describe("кэш на любой модели", () => {
     expect(row().cache).toEqual({ size: 121_000, read: 0 });
   });
 
-  // эталон 13 — чьё: слово пользователя 17 нояб. — «правильный размер контекста и сжатия на всех моделях»; правило 11 нояб. — от 200 К, за 6 минут до конца срока
-  it("сторонний провайдер, срок кэша 30 минут, разговор 212 К: «/compact» уходит на 24-й минуте", async () => {
-    await fleet({ cache: 30 });
+  // эталон 13 — чьё: слово пользователя 17 нояб. — «правильный размер контекста и сжатия на всех моделях»; правило 11 нояб. — от 200 К, за 6 минут до конца срока;
+  // слово пользователя 24 дек. — убрать неиспользуемое, в том числе срок кэша на ключе провайдера: сжатие при простое — только у Claude
+  it("сторонний провайдер, разговор 212 К: размер верный, «/compact» при простое не уходит", async () => {
+    await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     await st!.turn(CS, [foreign(212_000, 200_000)]);
-    expect(row().cache).toEqual({ until: T0 + 30 * MIN, compact: T0 + 24 * MIN, size: 212_000, read: 200_000 });
-    st!.clock.advance(23 * MIN);
+    expect(row().cache).toEqual({ size: 212_000, read: 200_000 });
+    st!.clock.advance(60 * MIN);
     await st!.settle(CS);
     expect(compacts()).toBe(0);
-    st!.clock.advance(MIN);
-    await until(() => compacts() === 1, "/compact во вводе");
   });
 });
 

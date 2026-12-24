@@ -236,6 +236,18 @@ describe("мастерская: сосед ответил отказом", () =>
     expect((await ticket(s, b)).fact).toBe("запрос team/site#12 слит");
   });
 
+  // чьё: разбор отказов 20–24 дек. — слитый запрос или снятое ожидание называли прямо в «закрыть» и получали no_fact, хотя факт лежал в самом вызове
+  it("ссылки, названные самим «закрыть», — уже его: слитый запрос даёт факт, снятое ожидание не держит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const net = s.state.net, other = await take(s, "coder-2@laptop", "Чужой кусок"), id = await take(s, "coder@laptop", "Свести ветку", [other]);
+    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init));
+    const done = { do: "close", ticket: id, outcome: "done", links: ["team/site#12"] };
+    expect(await act(s, "coder@laptop", done)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${other}`) });
+    expect(await act(s, "coder@laptop", { ...done, unlink: [other] })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await ticket(s, id)).toMatchObject({ links: ["team/site#12"], fact: "запрос team/site#12 слит" });
+  });
+
   // чьё: приёмка code-trim — исход теперь живёт у всех тикетов разом, поэтому «открыт снова» снимает его у всех
   it("запрос закрыли без слияния и открыли снова: держит опять, и держателя этим не будят; событие потеряно — исход снимает ответ GitHub на новую ссылку", async () => {
     const { s } = await shop();

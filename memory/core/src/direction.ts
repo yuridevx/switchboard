@@ -1,17 +1,19 @@
-// «Направление» проекта для карты: фраза и куда идут места. Разбор — здесь: где в записи что стоит, знает тот же проект памяти, что и её формат;
-// страница получает готовое. Что важно и зачем, читают в самой записи.
-import { parse } from "./record.ts";
+// Куда идём: проект — фразой «Направления», место и запись — схемой дизайна, которую одобрил человек (aim в шапке его записи).
+import { type Aim, parse } from "./record.ts";
 
-/** vision — куда проект идёт: первый абзац записи; to — куда идёт место: пункт, начатый ссылкой на него [слово](at/место). */
-export type Direction = { vision: string; to: { place: string; text: string }[] };
+/** Первый абзац записи; начата она заголовком или списком — фразы нет. */
+export function visionOf(text: string): string {
+  const said = parse(text).lead.body.split(/\n\s*\n/).find((p) => p.trim() && !p.trim().startsWith("#")) ?? "";
+  return /^\s*[-*+] +/.test(said) ? "" : said.replace(/\*\*/g, "").replace(/\s*\n\s*/g, " ").trim();
+}
 
-const ITEM = /^\s*[-*+] +/, plain = (s: string) => s.replace(/\*\*/g, "").replace(/\s*\n\s*/g, " ").trim();
-
-export function directionOf(text: string): Direction {
-  const { lead, sections } = parse(text);
-  const vision = lead.body.split(/\n\s*\n/).find((p) => p.trim() && !p.trim().startsWith("#")) ?? "";
-  // пункт продолжают строки с отступом
-  const items = [lead, ...sections].flatMap((s) => s.body.replace(/\n[ \t]+(?![-*+] )(?=\S)/g, " ").split("\n")).filter((l) => ITEM.test(l));
-  const to = items.flatMap((l) => { const m = /^\[[^\]]*\]\(at\/([^)\s]+)\)\s*[—–:-]?\s*(.*)$/.exec(l.replace(ITEM, "")); return m ? [{ place: m[1]!, text: plain(m[2]!) }] : []; });
-  return { vision: ITEM.test(vision) ? "" : plain(vision), to };
+/** Какие схемы ведут: на одно место или запись — последняя по дню, прежнюю снимать не нужно. path — файл записи, чья схема; place у записи — место, где она стоит
+ *  сейчас: перенос схему не снимает. */
+export function aimsOf(records: { path: string; text: string }[]): (Aim & { place: string; path: string })[] {
+  const homes = new Map(records.flatMap(({ path }) => { const at = /(?:^|\/)memory\/(?:(.*)\/)?([^/]+)\.md$/.exec(path); return at ? [[at[2], at[1] ?? ""] as const] : []; })), out = new Map<string, Aim & { place: string; path: string }>();
+  for (const { path, text } of records) {
+    const aim = parse(text).head?.aim, place = homes.get(aim?.page) ?? aim?.place, on = aim?.page ?? `at/${place}`;
+    if (aim && place !== undefined && !(out.get(on)?.at! > aim.at)) out.set(on, { ...aim, place, path });
+  }
+  return [...out.values()];
 }
