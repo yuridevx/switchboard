@@ -31,7 +31,7 @@ const pause = (s: Stand, on: boolean) => s.ask("workshop.pause", { project: "sit
 /** Машина не ответила на запрос type; during — что случилось, пока ждали. Ответ — связь снова есть. */
 const offline = (s: Stand, type: string, during?: () => Promise<unknown>) => {
   const { answer } = s.state;
-  s.state.answer = ((f: { type: string; id?: string }) => (f.type !== type || !f.id ? answer(f as never) : Promise.resolve(during?.()).then(() => fail(f.id!, "offline", "связь оборвалась до ответа")))) as never;
+  s.state.answer = ((f: { type: string; id?: string }) => (f.type !== type || !f.id ? answer(f) : Promise.resolve(during?.()).then(() => fail(f.id!, "offline", "связь оборвалась до ответа")))) as never;
   return () => void (s.state.answer = answer);
 };
 
@@ -116,7 +116,7 @@ describe("строка службы и чужая правка", () => {
     s.state.net = (async (url: string, init?: RequestInit) => {
       if (once && url.endsWith("/pulls/13")) (once = false, await github(s, 12, true));
       return net(url, init);
-    }) as never;
+    });
     expect(refused(await act(s, KID, { do: "add", ticket: id, line: "открыла второй", links: ["team/site#13"] }))).toBe("ok");
     expect(await ticket(s, id)).toMatchObject({ links: ["team/site#12", "team/site#99", "team/site#13"], waits: ["team/site#99", "team/site#13"] });
   });
