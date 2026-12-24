@@ -20,12 +20,12 @@ const DOC = `
 type Row = Record<string, unknown>;
 
 /** Как открыта страница: frame — имя окна рамки; thumb — миниатюрой. */
-type Open = { frame?: string; thumb?: boolean; /** от страницы — только её схема */ scheme?: boolean };
+type Open = { frame?: string; thumb?: boolean; /** от страницы — только её схема */ scheme?: boolean; /** который по счёту рисунок */ n?: number };
 
 /** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
  *  В рамке родитель — поддельный пульт: он копит сообщения страницы (msgs) и шлёт свои (host). */
 async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}, open: Open = {}) {
-  const win = new Window({ url: `https://inbox-secret-t.sites.test/${open.scheme ? "?thumb=scheme" : open.thumb ? "?thumb=1" : ""}` });
+  const win = new Window({ url: `https://inbox-secret-t.sites.test/${open.scheme ? `?thumb=scheme${open.n ? `&n=${open.n}` : ""}` : open.thumb ? "?thumb=1" : ""}` });
   const doc = win.document;
   doc.body.innerHTML = html;
   const msgs: Row[] = [];
@@ -149,6 +149,12 @@ describe("панель сайта: комментарии", () => {
     expect(await left(`<header><h1>Дизайн</h1></header><section data-block id="a"><p>Слова</p><svg id="main" viewBox="0 0 360 200"></svg></section><svg id="more"></svg>`)).toEqual(["main"]);
     expect(await left(`<section data-block><div id="way" data-pic><svg id="in"></svg></div></section>`)).toEqual(["way"]);
     expect(await left("<p>Рисунка нет</p>")).toEqual([]);
+  });
+  // чьё: page/d-atlas, «Вижу так» — первым в дизайне стоит рисунок человека, вторым «понято так»
+  it("схема с n=2 — второй рисунок страницы; рисунок внутри рисунка в счёт не идёт; второго нет — пусто", async () => {
+    const second = async (html: string) => (await site({ comments: true }, html, {}, { frame: "x", scheme: true, n: 2 })).all("body > *").map((x) => x.id);
+    expect(await second(`<div id="see" data-pic><svg id="in"></svg></div><section data-block><svg id="got" viewBox="0 0 1200 900"></svg></section><svg id="more"></svg>`)).toEqual(["got"]);
+    expect(await second(`<svg id="see"></svg>`)).toEqual([]);
   });
 
   it("место для комментария выбирают — пульт знает: сказал он {sb: c} или нажали клавишу; выбрали или передумали — больше нет; в чужой рамке — ни слова", async () => {

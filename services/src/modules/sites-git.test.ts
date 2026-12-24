@@ -97,9 +97,19 @@ describe("сайт записей проекта: страница записи 
     const url = await address(s, { name: "docs-site" });
     const md = await get(s, url, "/code/d-queue.md");
     expect([md.status, md.headers.get("content-type"), await md.text()]).toEqual([200, "text/markdown; charset=utf-8", RECORD]);
-    // текст записи читает экран «Документы» с адреса флота: файлу записи чтение с другого источника разрешено, странице — нет
     expect(md.headers.get("access-control-allow-origin")).toBe("*");
-    expect((await get(s, url, "/code/d-queue.html")).headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  // чьё: page/d-atlas, «Сцена» — карта на адресе флота берёт нарисованную сцену со страницы записи
+  it("страницу и текст записи отдаёт и чужому источнику — и повтором с отпечатком; сайту папки того же проекта и выложенному такого разрешения нет", async () => {
+    const { s } = await fleet({ "site/memory/code/d-queue.md": RECORD, "site/memory/system.md": RECORD, "site/memory/system.html": "<svg></svg>", "site/sites/report/index.html": "<h1>Отчёт</h1>", "site/sites/report/data.json": "[1]" });
+    const docs = await address(s, { name: "docs-site" }), report = await address(s, { name: "report", project: "site" }), from = { origin: "https://fleet.example" };
+    const open = async (url: string, path: string, more = {}) => { const r = await get(s, url, path, { ...from, ...more }); await r.text(); return [r.status, r.headers.get("access-control-allow-origin")]; };
+    expect(await open(docs, "/system.html")).toEqual([200, "*"]);
+    expect(await open(docs, "/code/d-queue.html")).toEqual([200, "*"]);
+    expect(await open(docs, "/code/d-queue.md")).toEqual([200, "*"]);
+    expect(await open(docs, "/system.html", { "if-none-match": (await get(s, docs, "/system.html")).headers.get("etag")! })).toEqual([304, "*"]);
+    expect([await open(report, "/"), await open(report, "/data.json")]).toEqual([[200, null], [200, null]]);
   });
 
   it("эталон 8 · файлы подряд — один выпуск токена на экземпляр: страница записи стоит два запроса к GitHub — нарисованная и текст разом", async () => {

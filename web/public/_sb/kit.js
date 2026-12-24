@@ -14,7 +14,7 @@
 // скрипта пояснений страница не несёт.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель расставляет метки заново.
 // У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
-// Миниатюра — та же страница с ?thumb=1 в адресе (?thumb=scheme — от неё остаётся один главный рисунок, первый): кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
+// Миниатюра — та же страница с ?thumb=1 в адресе (?thumb=scheme — от неё остаётся один главный рисунок, первый; с n=2 — второй): кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
 // у страницы в рамке — sb-framed: по ним страница прячет второстепенное и свой заголовок.
 (() => {
   const SB = window.sbSite ?? { name: "", comments: false, marks: false };
@@ -31,12 +31,12 @@
   const DOC = window.name === "sb-doc" || SB.name.startsWith("docs-");
   /** Эта страница на сайте: путь файла. */
   const PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
-  const thumb = new URLSearchParams(location.search).get("thumb"), SCHEME = thumb === "scheme";
+  const asked = new URLSearchParams(location.search), thumb = asked.get("thumb"), SCHEME = thumb === "scheme";
   if (thumb) SB.thumb = true;
   if (SB.thumb) document.documentElement.classList.add("sb-thumb");
   // один главный рисунок страницы — её общая схема: остальное со страницы уходит, высоту узнаёт тот, кто её показал
   if (SCHEME) {
-    const main = document.querySelector("svg, [data-pic]"), wide = main?.viewBox?.baseVal.width;
+    const PIC = "svg, [data-pic]", main = [...document.querySelectorAll(PIC)].filter((x) => !x.parentElement.closest(PIC))[(asked.get("n") ?? 1) - 1], wide = main?.viewBox?.baseVal.width;
     document.body.replaceChildren(...(main ? [main] : []));
     if (wide) Object.assign(main.style, { maxWidth: `${Math.round(wide * 1.12)}px`, margin: "0 auto" }); // в широкой колонке растягивать его незачем: стоит посередине
   }
