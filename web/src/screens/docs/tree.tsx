@@ -1,5 +1,5 @@
 // Структура проекта слева на экране «Документы»: места и документы на своих местах, а при поиске — найденное.
-import type { MemoryDoc } from "@sb/protocol";
+import { type MemoryDoc, under } from "@sb/protocol";
 import { IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconRobot, IconSearch, IconUsers, IconX } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { Failed } from "../../common.tsx";
@@ -51,7 +51,8 @@ function Tree({ at, sel, find }: { at: string; /** выбранная строк
   const walk = (parent: string, level: number) => {
     for (const p of docs) if (p.place === parent) out.push(docRow(p, level));
     for (const g of t.places) {
-      if (parentOf(g.path) !== parent) continue;
+      // записей в месте нет ни одной — вести туда незачем; реестр ещё не пришёл — места стоят все
+      if (parentOf(g.path) !== parent || (docs.length > 0 && !docs.some((p) => under(g.path, p.place)))) continue;
       out.push(placeRow(g.path, g.title, level));
       if (opened.includes(g.path)) walk(g.path, level + 1);
     }
@@ -65,8 +66,8 @@ const VIEW_ICON: Record<Overview["id"], typeof IconHistory> = { log: IconHistory
 
 /** Левая колонка: поиск, обзоры проекта и структура. Шапка — сам поиск: проект и раздел названы в шапке над экраном. Слова поиска
  *  держит экран: колонку убирают и возвращают, а они остаются. failed — реестр не перечитался, а записи на экране есть. */
-export function Side({ at, sel, page, find, setFind, hide, failed }: {
-  at: string; sel: string; /** открытый документ или обзор */ page: string | undefined; find: string; setFind: (words: string) => void; hide: () => void; failed: React.ReactNode;
+export function Side({ at, sel, page, find, setFind, ready, hide, failed }: {
+  at: string; sel: string; /** открытый документ или обзор */ page: string | undefined; find: string; setFind: (words: string) => void; /** открыта, чтобы искать */ ready: boolean; hide: () => void; failed: React.ReactNode;
 }) {
   const t = useDocs();
   return (
@@ -75,7 +76,7 @@ export function Side({ at, sel, page, find, setFind, hide, failed }: {
         <button type="button" className="ttoggle" aria-label="Убрать структуру" title="Убрать структуру" onClick={hide}><IconLayoutSidebarLeftCollapse size={18} stroke={1.6} /></button>
         <label className="tfind">
           <IconSearch size={15} stroke={1.7} />
-          <input value={find} onChange={(e) => setFind(e.currentTarget.value)} placeholder="Найти" aria-label="Найти в документах" />
+          <input value={find} onChange={(e) => setFind(e.currentTarget.value)} placeholder="Найти" aria-label="Найти в документах" autoFocus={ready} />
           {find && <button type="button" aria-label="Сбросить поиск" onClick={() => setFind("")}><IconX size={14} /></button>}
         </label>
         {/* обзоры проекта — страницы, которые пульт собирает сам: значками в шапке структуры, в самой структуре — только места и документы */}

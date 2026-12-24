@@ -51,7 +51,7 @@ describe("карта", () => {
     open("/workshop/arena");
     const fight = await row("fight");
     await still();
-    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
+    expect([all(".ft").length, screen.queryByRole("link", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
   });
   // чьё: дев-флот 24 дек. — первый день после выкладки: «никто за 0 дней» под каждой записью
   it("счёт включили, а записей в нём ещё нет ни за один день — столбиков нет: никого не считали, а не «никто»", async () => {
@@ -59,12 +59,12 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("fight");
     await still();
-    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" })]).toEqual([0, null]);
+    expect([all(".ft").length, screen.queryByRole("link", { name: "чем пользуются" })]).toEqual([0, null]);
   });
   it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
     const { unmount } = open("/workshop/arena");
     await row("fight");
-    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > span > a")]).toEqual([["что есть → куда идём"], null]);
+    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > :first-child > a")]).toEqual([["что есть → куда идём"], null]);
     unmount();
     served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : def === "memory.book" ? { ...r, docs: [...r.docs, { id: "move", place: "move", kind: "view", title: "Как бот ходит" }] } : r));
     reads.clear();
@@ -164,7 +164,9 @@ describe("карта", () => {
     await row("fight");
     const of = (id: string) => all(`.areas [data-line="${id}"] .ft`).map((x) => [x.dataset.feat, x.className]);
     await waitFor(() => expect(of("fight")).toEqual([["rewind", "ft l1 trip"], ["fork", "ft l0"], ["rules-fight", "ft un"]]));
-    fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
+    // слова над столбиками ведут к тому же поимённо, знак рядом говорит, что столбики значат
+    expect(screen.getByRole("link", { name: "чем пользуются" }).getAttribute("href")).toBe("/docs/arena/page/use");
+    fireEvent.click(screen.getByRole("button", { name: "Что значат знаки карты" }));
     expect(await screen.findByText("спотыкаются: отказы и повторы")).toBeTruthy();
   });
   it("столбик безымянный: под мышью — что это за запись и чем пользуются; сколько дней есть счёт, говорит служба", async () => {
@@ -173,7 +175,7 @@ describe("карта", () => {
     const tile = await seen(".ft.trip");
     fireEvent.pointerOver(tile, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe("Карточки боссовЧто умеет босс и как от этого уйти7 раз за 3 дня · споткнулись 3 раза");
-    fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
+    fireEvent.click(screen.getByRole("button", { name: "Что значат знаки карты" }));
     expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
   });
   // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
@@ -201,7 +203,7 @@ describe("карта", () => {
     await row("fight");
     await still();
     expect(all(".ft")).toEqual([]);
-    expect(screen.queryByRole("button", { name: "чем пользуются" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "чем пользуются" })).toBeNull();
   });
   it("память не ответила — причина и «Повторить» на месте областей, числа и разделы целы", async () => {
     let down = true;

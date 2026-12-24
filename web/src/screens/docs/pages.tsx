@@ -1,5 +1,7 @@
 // «Документы» — обзоры: страницы, которые пульт собирает сам. Журнал — кто и когда положил и убрал документы; здесь же — память сессии текстом.
 import type { LogEntry } from "@sb/protocol";
+import { useState } from "react";
+import { Link } from "react-router";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { byDay, hhmm, num, plural } from "../../lib/time.ts";
@@ -9,10 +11,10 @@ import { useDocs } from "./shared.tsx";
 
 /** Сколько записей одного коммита называет строка: хранительница правит их десятками, дальше — счёт. */
 const NAMED = 8;
-/** Строка на коммит: кто и когда, какие записи положил и какие убрал. Имя живой сессии ведёт в разговор, где это было. Слова — у коммита, который писала
- *  не машина: она перечисляет в нём записи. own — журнал одного документа: его имя в строках не нужно. */
+/** Строка на коммит: кто и когда, какие записи положил и какие убрал. Имя живой сессии ведёт в её разговор. Слова — у коммита, который писала не машина:
+ *  она перечисляет в нём записи. own — журнал одного документа: его имя в строках не нужно. */
 export function Journal({ log, more, own }: { log: LogEntry[]; /** сколько коммитов постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
-  const t = useDocs(), commits = log.reduce<LogEntry[][]>((all, e) => { const last = all.at(-1); if (last?.[0].at === e.at && last[0].who === e.who) last.push(e); else all.push([e]); return all; }, []);
+  const t = useDocs(), [whole, open] = useState(""), commits = log.reduce<LogEntry[][]>((all, e) => { const last = all.at(-1); if (last?.[0].at === e.at && last[0].who === e.who) last.push(e); else all.push([e]); return all; }, []);
   return (
     <div className="jlog">
       {byDay(commits, (l) => l[0].at).map(([day, list]) => (
@@ -23,10 +25,10 @@ export function Journal({ log, more, own }: { log: LogEntry[]; /** скольк�
             return (
               <div key={id} className="jrow" data-log={id}>
                 <time>{hhmm(at)}</time>
-                {t.talks.includes(who) ? <button type="button" data-talk={who} onClick={() => t.toTalk(who)}>{name}</button> : <span>{name}</span>}
+                {t.talks.includes(who) ? <Link to={`/work/${who}`} data-talk={who}>{name}</Link> : <span>{name}</span>}
                 <span>
-                  {own ? (l[0].what === "gone" ? "убрал" : "записал") : l.slice(0, NAMED).map((e) => (e.what === "gone" ? <s key={e.id} data-doc={e.doc}>{e.doc}</s> : <button key={e.id} type="button" data-doc={e.doc} onClick={() => t.toPage(e.doc)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>))}
-                  {!own && l.length > NAMED && <span>и ещё {l.length - NAMED}</span>}
+                  {own ? l[0].what === "gone" && "убрал" : l.slice(0, whole === id ? undefined : NAMED).map((e) => (e.what === "gone" ? <s key={e.id} data-doc={e.doc}>{e.doc}</s> : <button key={e.id} type="button" data-doc={e.doc} onClick={() => t.toPage(e.doc)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>))}
+                  {!own && whole !== id && l.length > NAMED && <button type="button" className="muted" onClick={() => open(id)}>и ещё {l.length - NAMED}</button>}
                   {!text.startsWith(`${who}: `) && <em>{text}</em>}
                 </span>
               </div>

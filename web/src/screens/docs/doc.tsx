@@ -1,6 +1,6 @@
 // Документ или обзор в середине экрана «Документы»: шапка, страница, версия для агента, связи и журнал.
 import { type MemoryDoc, sessionName } from "@sb/protocol";
-import { IconHistory, IconMarkdown, IconMessagePlus, IconPhoto } from "@tabler/icons-react";
+import { IconInfoCircle, IconMarkdown, IconMessagePlus, IconPhoto } from "@tabler/icons-react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Failed } from "../../common.tsx";
@@ -11,18 +11,9 @@ import { Journal, LogPage, SessionPage } from "./pages.tsx";
 import { UsePage } from "./use.tsx";
 import { Crumbs, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
 
-/** Виды документа: страница — для человека; версия для агента — текст; связи и журнал. */
-type View = "page" | "agent" | "info";
-
-function Views({ value, pick }: { value: View; pick: (v: View) => void }) {
-  return (
-    <span className="tforms" role="tablist" aria-label="Вид">
-      <button type="button" role="tab" aria-selected={value === "page"} aria-label="Страница" title="Страница — для человека" onClick={() => pick("page")}><IconPhoto size={16} stroke={1.6} /></button>
-      <button type="button" role="tab" aria-selected={value === "agent"} aria-label="Версия для агента" title="Версия для агента — текст, который читает сессия" onClick={() => pick("agent")}><IconMarkdown size={16} stroke={1.6} /></button>
-      <button type="button" role="tab" aria-selected={value === "info"} aria-label="Связи и журнал" title="Связи и журнал: что показывает, где показан, схема вида, версии, откуда что взялось" onClick={() => pick("info")}><IconHistory size={16} stroke={1.6} /></button>
-    </span>
-  );
-}
+/** Виды документа: страница — для человека; текст, который читает сессия; сведения — о чём запись, её теги, связи и журнал. */
+const VIEWS = [["page", "Страница", IconPhoto], ["agent", "Текст", IconMarkdown], ["info", "Сведения", IconInfoCircle]] as const;
+type View = (typeof VIEWS)[number][0];
 
 /** Обзор на месте документа: шапка — только место и имя. Ни версий, ни вида для агента у обзора нет. */
 export function OverviewPage({ v }: { v: Overview }) {
@@ -101,7 +92,7 @@ export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: M
         {unsent ? <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span> : sent && !aiming && <Link to={`/work/${sent}`} className="tsent" role="status">Ушло, ответит {sessionName(sent)}</Link>}
         {/* то же, что клавиша C и долгое нажатие: следующее нажатие на странице выбирает место */}
         {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
-        <Views value={view} pick={setView} />
+        <span className="tforms" role="tablist" aria-label="Вид">{VIEWS.map(([id, word, Icon]) => <button key={id} type="button" role="tab" aria-selected={view === id} title={word} onClick={() => setView(id)}><Icon size={16} stroke={1.6} /><span>{word}</span></button>)}</span>
       </header>
       {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
       {/* страница стоит в полный рост: прокрутка одна — у колонки. Высоту называет сама страница; пока не назвала — рамка во всю колонку */}
@@ -110,7 +101,7 @@ export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: M
         {url && <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} style={h ? { height: h } : undefined} />}
         {under}
       </div>
-      {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <div className="scroll tagent"><MdText id={row.id} md={text.data ?? ""} />{url && <a href={fileOf(url)} target="_blank" rel="noreferrer" className="tfile-raw">Сам файл</a>}</div>)}
+      {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <div className="scroll tagent">{name}<MdText id={row.id} md={text.data ?? ""} />{url && <a href={fileOf(url)} target="_blank" rel="noreferrer" className="tfile-raw">Сам файл</a>}</div>)}
       {view === "info" && <InfoView row={row} head={name} />}
       {say}
     </>

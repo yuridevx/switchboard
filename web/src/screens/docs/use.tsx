@@ -72,7 +72,7 @@ export function UsePage() {
                     <b>{r.title}</b>
                     {people.map((p) => {
                       const u = r.people.find((x) => x.person === p);
-                      return u ? <span key={p} className="ucell" data-who={who(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{num(u.n)}{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
+                      return u ? <span key={p} className="ucell" data-who={who(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{daysWord(u.days)}<small>{times(u.n)}</small>{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
                     })}
                     <span className={`ustuck${group === "stuck" ? " bad" : ""}`}>{stumbles(r)}</span>
                   </button>

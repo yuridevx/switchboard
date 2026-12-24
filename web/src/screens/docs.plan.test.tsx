@@ -140,7 +140,7 @@ describe("эталоны «Скилы из документов» — экран
     const title = md.split("\n").find((l) => l.startsWith("# "))!;
     expect(md).toContain("\n## ");
     docs("/docs/bot/page/charter");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const shown = await waitFor(() => { const el = one('.tagent [data-agent="charter"] .md'); expect(el?.querySelector("h1")).toBeTruthy(); return el!; });
     expect(shown.querySelector("h1")!.textContent).toBe(title.slice(2));
     expect(shown.querySelector("h2")).toBeTruthy();
@@ -154,14 +154,14 @@ describe("эталоны «Скилы из документов» — экран
     // чьё: код — адрес делает ссылкой общий показ текста (эталоны — session/addr.test.tsx), MdText ведёт по ней пульт
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     docs("/docs/bot/page/deps-fight");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const shown = await waitFor(() => { const el = one('[data-agent="deps-fight"]'); expect(links(el)).toContainEqual(["page/flow-bug", "page/flow-bug"]); return el!; });
     expect(links(shown)).toContainEqual(["at/campaign", "at/campaign"]);
     fireEvent.click(shown.querySelector('a[href="page/flow-bug"]')!);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/flow-bug"));
     cleanup();
     docs("/docs/bot/page/deps-fight");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const place = await waitFor(() => { const el = one('[data-agent="deps-fight"] a[href="at/campaign"]'); expect(el).toBeTruthy(); return el!; });
     fireEvent.click(place);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/at/campaign"));

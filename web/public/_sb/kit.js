@@ -184,9 +184,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       if (!writing()) tell({ sb: "write", on: false });
     };
     text.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); void keep(); } });
-    // под пальцем клавиши Enter может не быть: отправляет кнопка
+    // поле без кнопки отправляли наугад, а под пальцем клавиши Enter может и не быть
     const go = el("button", "sb-yes sb-send", "Отправить"); go.type = "button"; go.onclick = () => void keep();
-    pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text, ...(navigator.maxTouchPoints > 0 ? [go] : []));
+    pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text, go);
     place(e); text.focus();
     tell({ sb: "write", on: true });
   };
@@ -204,7 +204,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     closePop();
     const kids = [...(n.quote ? [el("div", "sb-dim", "«" + n.quote + "»")] : []), el("p", "", n.text)];
     if (n.reply) kids.push(el("p", "sb-dim", "↳ " + n.reply));
-    if (n.ticket) kids.push(el("div", "sb-dim", n.ticket));
+    if (n.ticket) kids.push(el("div", "sb-dim", n.ticket.includes("@") ? "Ушло: " + n.ticket.split("@")[0] : n.ticket));
     else { const b = el("button", "", "Удалить"); b.type = "button"; b.onclick = async () => { closePop(); await db("DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", n.id).catch(fail); await load(); }; kids.push(b); }
     pop.replaceChildren(...kids);
     place(find(blockOf(n.block) ?? document.body, n.el));
