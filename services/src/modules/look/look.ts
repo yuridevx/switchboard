@@ -33,7 +33,7 @@ window.WebSocket = class extends EventTarget {
 const turnTo = (n: number) => `(() => {
   const box = [...document.querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 40 && e.clientWidth > innerWidth / 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)).sort((a, b) => b.clientHeight - a.clientHeight)[0];
   if (!box) return 1;
-  box.scrollTop = ${n - 1} * box.clientHeight; return Math.ceil(box.scrollHeight / box.clientHeight);
+  box.scrollTop = ${Math.floor(n) - 1} * box.clientHeight; return Math.ceil(box.scrollHeight / box.clientHeight);
 })()`;
 /** То, что так написано или названо и нажимается: слова — те же, что видит человек, об устройстве страницы снимок не знает. Одинаковых несколько — последнее: шапка стоит раньше содержимого. */
 const named = (word: string) => `[...document.querySelectorAll("*")].filter((e) => (e.getAttribute("aria-label") === ${JSON.stringify(word)} || (!e.children.length && e.textContent.trim() === ${JSON.stringify(word)})) && (e.closest("a, button, [role=button]") || getComputedStyle(e).cursor === "pointer") && e.getBoundingClientRect().width).at(-1)`;
