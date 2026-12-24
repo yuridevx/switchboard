@@ -126,7 +126,7 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
-  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места; не названо — карты у проекта нет */
+  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места, но хозяина такой карте не назвать; не названо — карты у проекта нет */
   map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),

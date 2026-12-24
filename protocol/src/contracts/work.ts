@@ -11,8 +11,9 @@ export const KindDef = z.strictObject({
   states: z.record(z.string(), z.string()).optional(), many: z.boolean().optional(),
 });
 export type KindDef = z.infer<typeof KindDef>;
-/** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы. */
-export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional() });
+/** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы. owner — роль, которая за место отвечает:
+ *  ей человек пишет о нём с карты; у места карты (map) это хозяин самой карты. Не назван — «никто не отвечает»: у места выше его не берут. */
+export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional(), owner: Name.optional() });
 export type PlaceDef = z.infer<typeof PlaceDef>;
 /** Тег проекта — словарь устава: имя (им помечают документы и его выбирает сессия), слово для людей и одна строка, что он значит.
  *  Записи тега стоят в индексе сессии с этим тегом; запись, нужная каждой
