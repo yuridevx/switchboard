@@ -90,9 +90,9 @@ await check(async (t: any) => {
   // Отказ по заказу умеет только двойник (флот в коробке): заказ — сам токен аккаунта. Настоящему аккаунту токен не меняем:
   // шаг идёт, только когда адрес аккаунта — этот компьютер.
   const tame = (name: string, keys: Array<{ name: string; base?: string }>) => /^http:\/\/127\.0\.0\.1[:/]/.test(keys.find((k) => k.name === name)?.base ?? "");
-  // вход Antigravity служба ключей меняет при записи — у сервера входа по адресу ключа: негодный аккаунт Antigravity заводится только у двойника
+  // негодный токен в коробке встречает двойник, а не настоящий провайдер; аккаунта Antigravity иначе и не завести: его вход служба ключей меняет при записи
   const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
-  const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
+  const twin = keysNow.find((k) => k.protocol === KIND && tame(k.name, [k]))?.base;
   // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: вызовы моделей ведёт машина, обмен токена
   // и каталог служба ключей просит у неё же. Настоящему аккаунту прокси не меняем: шаг идёт только у двойников коробки. Прокси остаётся у
   // аккаунтов до уборки: следующие шаги части идут через него
@@ -104,7 +104,7 @@ await check(async (t: any) => {
       t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: KIND, proxy: null }));
     }
     const was = asks().length;
-    if (twin) {
+    if (KIND === GEMINI && twin) {
       // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
       const VIA = `gemini/${t.tag}-via@agy.test`;
       await t.reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
