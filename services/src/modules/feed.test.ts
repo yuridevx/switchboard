@@ -63,14 +63,14 @@ describe("кадр «изменилось» страницам: хозяева �
   });
 
   // чьё: факт 23 дек. 2026, рабочий флот — страница перечитывала доски всех 14 проектов на перемену в одном
-  it("мастерская: тикет и пауза называют страницам свой проект; машинам — ни кадра", async () => {
+  it("мастерская: тикет называет страницам свой проект, пауза говорит обо всём, что они у неё читали; машинам — ни кадра", async () => {
     const { s } = await appliedShop();
-    for (const [type, input] of [["board.do", { do: "post", board: "events", title: "Падает сборка" }], ["workshop.pause", { on: true }]] as const) {
+    for (const [type, input, about] of [["board.do", { do: "post", board: "events", title: "Падает сборка" }, { what: "workshop/site" }], ["workshop.pause", { on: true }, {}]] as const) {
       s.pages();
       expect(await s.ask(type, { project: "site", ...input }), type).toMatchObject({ ok: true });
       // машинам — до страниц: счёт кадров страницами сбрасывается
       expect(s.sent("host"), type).toEqual([]);
-      expect(s.pages(), type).toEqual([{ type: "changed", from: ".workshop", what: "workshop/site" }]);
+      expect(s.pages(), type).toEqual([{ type: "changed", from: ".workshop", ...about }]);
     }
   });
 });

@@ -1255,7 +1255,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, f.type === "board.do" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.at(-1)!.ms, spans });
     return r;
   };

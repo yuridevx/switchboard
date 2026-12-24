@@ -2,7 +2,7 @@
 // Хозяин записей сказал «изменилось» (кадр changed) — устарели чтения его модуля; снимок картины пришёл повторно —
 // связь рвалась, кадры могли пройти мимо — устарели все чтения договора. Открытые чтения перечитываются сами, обычным запросом:
 // на странице, которую видно, — сразу, а в скрытой вкладке — когда её снова откроют: забытая на ночь перечитывала бы доски на каждую правку.
-import { changedKind, contract, type Frame, passes, type RequestDef, serviceOf } from "@sb/protocol";
+import { boardGet, changedKind, contract, type Frame, passes, type RequestDef, serviceOf } from "@sb/protocol";
 import { type Query, QueryClient } from "@tanstack/react-query";
 
 export const reads = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, refetchOnWindowFocus: false } } });
@@ -25,8 +25,9 @@ export function staleBy(f: Frame, again: boolean): void {
     const module = serviceOf(f.from), what = changedKind(f.what);
     // присутствие — не записи: устарело «на связи» у пропусков и отказ того, на что отвечает машина, — она могла вернуться
     if (what?.kind === "presence") return stale((q) => q.queryKey[0] === passes.name || (q.state.status === "error" && !["service", "fleet"].includes(defOf(q)?.target ?? "service")));
-    // мастерская назвала проект — чтения других проектов прежние; чтение, которое проекта не называет, устаревает как раньше
-    const other = (q: Query) => { const project = what?.kind === "workshop" ? projectOf(q) : undefined; return project !== undefined && project !== what?.name; };
-    if (module) stale((q) => { const d = defOf(q); return !!d && (d.owner === module || !!d.uses?.includes(module)) && !other(q); });
+    // мастерская назвала проект — сменились его тикеты: устарели доски, а у других проектов они прежние; чтение, которое проекта не
+    // называет, устаревает как раньше. Определение, словарь и пауза меняются редко — о них кадр без проекта, как у прочих служб
+    if (what?.kind === "workshop") return stale((q) => q.queryKey[0] === boardGet.name && [undefined, what.name].includes(projectOf(q)));
+    if (module) stale((q) => { const d = defOf(q); return !!d && (d.owner === module || !!d.uses?.includes(module)); });
   } else if (f.type === "roster" && again) stale((q) => !!defOf(q));
 }
