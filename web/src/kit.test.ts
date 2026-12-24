@@ -520,6 +520,10 @@ describe("рамка карты", () => {
     const doc = await site({ comments: true, marks: false }, PAGES["/system.html"].replace(/^.*<body>|<\/body>.*$/g, ""), s.base, { frame: "sb-doc" });
     doc.click(doc.$(".sb-pin"));
     expect(doc.$('[data-to="at/work"]').classList.contains("sb-hot")).toBe(true);
+    // и подпись та же: имя листа, а не заголовок страницы перед ним
+    const say = async (s: Awaited<ReturnType<typeof site>>) => { s.host({ sb: "c" }); s.click(s.$("[data-to] text")); s.$(".sb-pop textarea").value = "Так"; s.key("Enter", "Enter", s.$(".sb-pop textarea")); await s.settle(); return s.base.comments.at(-1)!.label; };
+    expect(await say(doc)).toBe("Проект · Работа");
+    expect(await say(await site({ comments: true, marks: false }, PAGES["/work.html"].replace(/^.*<body>|<\/body>.*$/g, "").replace("<p>текст</p>", "<h2>Чужая секция</h2>"), {}, { frame: "sb-doc" }))).toBe("Сессии · Назад");
     await sheet(s, { sb: "sheet", page: "work.html", name: "" });
     expect(s.all(".sb-pin")).toHaveLength(0);
   });
