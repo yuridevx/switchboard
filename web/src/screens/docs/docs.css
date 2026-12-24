@@ -3,9 +3,7 @@
 /* три панели; их границы тянутся (lib/Split): ширины структуры и сессии — доли экрана, странице — остальное */
 .tspace { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--ttree, 17%) minmax(0, 1fr) var(--tchat, 26%); position: relative; }
 .tspace.notree { grid-template-columns: minmax(0, 1fr) var(--tchat, 26%); }
-.tspace.pulling { cursor: col-resize; user-select: none; }
 .tspace.pulling iframe { pointer-events: none; }
-.tspace > .pane-edge:hover::after, .tspace > .pane-edge:focus-visible::after, .tspace.pulling > .pane-edge::after { background: var(--st-busy); }
 .ttoggle { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 6px; color: var(--muted); margin-left: -6px; }
 .ttoggle:hover, .ttoggle:focus-visible, .mdsrc:hover, .mdsrc:focus-visible, .tfull:hover, .tfull:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
 .ttoggle.out { position: absolute; top: 6px; left: 10px; z-index: 3; margin: 0; }
@@ -47,6 +45,8 @@
 .tfind { cursor: text; }
 @container (max-width: 290px) { .tfind input:not(:focus)::placeholder { color: transparent; } }
 .tviews .ttoggle { margin: 0; position: relative; }
+/* пять обзоров в узкой колонке: значкам — тесно, поиску остаётся его значок */
+@container (max-width: 290px) { .tviews .ttoggle { width: 23px; } }
 .tviews .tmark { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; }
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
 .tnode.top { font-weight: 600; min-height: 34px; }
@@ -74,7 +74,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .thead-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; }
 .thead h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; overflow-wrap: anywhere; }
 .tdesc { margin: 5px 0 0; font-size: 14px; color: var(--muted); max-width: 720px; }
-.thead .grow, .tsview .lwhere .grow, .dkhead .grow { flex: 1; }
+.tsview .lwhere .grow, .dkhead .grow { flex: 1; }
 .tcrumbs { display: flex; flex-wrap: wrap; }
 .tcrumbs button { font-size: 12.5px; color: var(--muted); padding: 1px 0; }
 .tcrumbs button:hover { color: var(--mantine-color-text); }
@@ -128,9 +128,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .vtext { place-self: stretch; display: flex; flex-direction: column; gap: 7px; padding: 13px 14px; text-align: left; overflow: hidden; font-size: 11.5px; line-height: 1.32; color: var(--mantine-color-text); -webkit-mask: linear-gradient(#000 78%, transparent); mask: linear-gradient(#000 78%, transparent); }
 .vtext p { margin: 0; font-weight: 600; }
 .vtext p.free { font-weight: 400; color: var(--muted); }
-.vtext .tlock, .vtext .tmark { margin-right: 6px; }
-.vtext .tlock { width: 8px; height: 10px; vertical-align: -1px; }
-.vtext .tmark { width: 7px; height: 7px; }
+.vtext .tmark { width: 7px; height: 7px; margin-right: 6px; }
 .vframe { position: absolute; top: 0; left: 0; width: 900px; height: 563px; border: 0; transform: scale(.3023); transform-origin: 0 0; pointer-events: none; }
 .vcard.ask .vthumb { border-color: var(--st-waiting); box-shadow: 0 0 0 3px var(--st-waiting-weak); }
 .drow:hover .vthumb, .drow:focus-visible .vthumb { border-color: var(--mantine-color-text); }
@@ -140,7 +138,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .schip { display: inline-flex; align-items: center; font-size: 12px; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--surface-2); white-space: nowrap; }
 .schip.ask { background: var(--st-waiting-weak); }
 .schip.bad { background: var(--st-failed-weak); }
-.schip.ok { background: var(--st-idle-weak); }
 .schip.work { background: var(--st-busy-weak); }
 
 /* шапка документа: вид, «да» на все предложения и два вида документа — страница для человека и версия для агента */
@@ -159,13 +156,9 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tlinks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 .tlink-g { display: flex; flex-direction: column; padding: 8px 6px 6px; min-width: 0; }
 .tlink-g > b { font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 0 8px 4px; }
-.tlink { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: baseline; border-radius: 7px; font-size: 14px; text-align: left; padding: 6px 8px; }
+.tlink { display: grid; border-radius: 7px; font-size: 14px; text-align: left; padding: 6px 8px; }
 .tlink:hover, .tlink:focus-visible, .tkid:hover, .tkid:focus-visible, .tsess:hover, .tsess:focus-visible, .tsess[aria-expanded="true"], .tnew:hover, .tnew:focus-visible { background: var(--surface-2); outline: none; }
-.tlink > .tlock { align-self: center; }
-.tlink:not(:has(.tlock)) .tlink-t { grid-column: 1 / -1; }
 .tlink-t { font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
-.tlink .muted { grid-column: 1 / -1; font-size: 12.5px; overflow-wrap: anywhere; }
-.tlink:has(.tlock) .muted { grid-column: 2; }
 .jlog { display: flex; flex-direction: column; gap: 12px; }
 .jlog .lgroup { padding-bottom: 4px; }
 .jlog span.lwhere { cursor: default; }
@@ -177,7 +170,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jrow[data-what="drop"] .jwhat { color: var(--st-failed); font-weight: 600; }
 .jrow[data-what="offer"] .jwhat { color: var(--st-waiting); font-weight: 600; }
 .jbody b { font-weight: 600; }
-.jbody q { flex-basis: 100%; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .jmore { color: var(--muted); font-size: 13.5px; padding: 8px 2px; }
 .jlinks { grid-column: 3; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
 .jlinks:empty { display: none; }
@@ -192,7 +184,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tsview .lwhere { display: flex; gap: 10px; align-items: center; align-self: stretch; cursor: default; }
 .tsview .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
 .spre { margin: 0; padding: 8px 10px 10px; min-width: 0; }
-.spage + .spage { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 .tsview > .ttags { flex-wrap: wrap; }
 /* версия документа для агента: текст как есть */
 .tagent { background: var(--surface); }
@@ -376,4 +367,39 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .tspace.notree .thead > :first-child { padding-left: 34px; }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
+}
+
+/* чем пользуются люди: строка в записи фичи и обзор */
+.tuse { flex: none; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 7px 16px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.tuse b { color: var(--mantine-color-text); font-weight: 600; }
+.tuse svg { vertical-align: -2px; margin-left: 4px; }
+.tuse .bad, .ustuck.bad { color: var(--st-failed); }
+.tuses { padding: 14px 20px 40px; }
+.uspan { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.tuses section { max-width: 980px; margin-bottom: 26px; }
+.tuses h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.tuses h3 span { color: var(--muted); font-weight: 400; }
+.uhead, .urow { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(var(--people), minmax(92px, .7fr)) minmax(150px, 1.3fr); gap: 14px; align-items: center; width: 100%; text-align: left; }
+.uhead { padding: 0 8px 4px; font-size: 12.5px; color: var(--muted); }
+.uhead span { overflow: hidden; text-overflow: ellipsis; }
+.urow { padding: 7px 8px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 13.5px; }
+.urow b { font-weight: 500; }
+.ucell { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.ucell.no { color: var(--muted); }
+.ucell > i { flex: none; width: 40px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.ucell > i > i { display: block; min-width: 3px; height: 100%; background: var(--st-idle); }
+.ucell svg { flex: none; color: var(--muted); }
+.ustuck { font-size: 12.5px; color: var(--muted); }
+.tnobody { display: flex; flex-wrap: wrap; gap: 6px; }
+.tnobody button { padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; }
+:is(.urow, .tnobody button):enabled { cursor: pointer; }
+:is(.urow, .tnobody button):enabled:hover { background: var(--surface-2); }
+@media (max-width: 860px) {
+  .tuses { padding: 12px 14px 36px; }
+  .uhead { display: none; }
+  .urow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 2px; }
+  .urow b, .ustuck { flex: 1 0 100%; }
+  .ustuck:empty, .ucell.no { display: none; }
+  .ucell::before { content: attr(data-who); color: var(--muted); font-size: 12.5px; }
+  .tnobody button { min-height: 34px; }
 }

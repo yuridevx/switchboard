@@ -2,7 +2,7 @@
 // standing.ts; здесь — кому и когда сказать. Каждому — один раз, пока тикет не тронут, человеку — раз в сутки; кончается очередь всегда
 // человеком. Кто услышать не может — остановлен, без связи, занят человеком, — пропущен сразу, и строка ждать его не кладётся: она
 // копилась бы каждый проход.
-import { bySerial, errFields, HUMAN } from "@sb/protocol";
+import { bySerial, errFields, HUMAN, shopPath } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
 import { history, holderName, idOf, NAME, peopleOf, said, type Shop, type Stored } from "./base.ts";
@@ -87,7 +87,7 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
     const named = new Set([...people].sort((a, b) => heardAt(a) - heardAt(b)).slice(0, LINES_MAX)), mine = people.filter((x) => named.has(x));
     const lines = mine.map(({ r, why }) => `${span(now - r.stands)} — «${r.t.title}»${r.chain.length ? `, за ним ${r.chain.length}` : ""}${why ? `: ${why}` : ""}`);
     for (const to of await peopleOf(sh))
-      await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: `Стоит без движения: ${people.length}`, text: lines.join("\n"), kind: "alert", force: true })
+      await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: `Стоит без движения: ${people.length}`, text: lines.join("\n"), kind: "alert", subject: `stand/${sh.project}`, path: shopPath(sh.project), force: true })
         .catch((e: unknown) => sh.w.log.warn("человеку о стоящем не сказано", { module: NAME, fleet: sh.fleet, project: sh.project, to, ...errFields(e) }));
     await sh.d.batch([mark(0, PERSON), ...mine.map((x) => mark(x.r.t.n, PERSON))]);
     for (const [i, x] of mine.entries()) await log(x.r, "human", HUMAN, lines[i]!);
