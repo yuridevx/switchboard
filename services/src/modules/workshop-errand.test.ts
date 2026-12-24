@@ -55,7 +55,7 @@ describe("поручение: дать, вернуть, принять", () => {
     const done = await ticket(s, id);
     expect(done).toMatchObject({ state: "closed", outcome: "done", fact: `принял поручивший ${LEAD}: проверено дважды` });
     expect([done.asker, done.passes]).toEqual([undefined, undefined]);
-    expect(done.lines.map((l) => l.text)).toEqual([`поручил ${KID}`, `вернул ${LEAD} — держит: 0 из 10`, expect.stringMatching(/^закрыл: сделано/)]);
+    expect(done.lines.map((l) => l.text)).toEqual([`поручил ${KID}`, `вернул ${LEAD} — держит: 0 из 10`, "проверено дважды", "закрыл: сделано"]);
   });
 
   // чьё: замер 22 дек. на дев-флоте: замечание «длинно» к возврату — и модель возвращала второй раз, 5 пар из 5; отказ not_yours и до половины цены поручения

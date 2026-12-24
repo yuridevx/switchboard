@@ -175,10 +175,11 @@ describe("вопрос человеку", () => {
     expect((await ticket(s, deal)).waits).toEqual([review]);
     wakes(s);
     busy(s, "coder@laptop");
-    const at = (await ticket(s, question)).term!.at, words = `возражений нет до ${utcWord(at)} — так и сделано: выкладываю в пятницу`;
+    const at = (await ticket(s, question)).term!.at, why = `возражений нет до ${utcWord(at)}`, words = `${why} — так и сделано: выкладываю в пятницу`;
     await tick(s, at);
     expect(await ticket(s, question)).toMatchObject({ state: "closed", outcome: "dropped" });
-    expect((await ticket(s, question)).lines.at(-1)!.text).toBe(`закрыл: снято — ${words}`);
+    // вариант — словом спросившей: им кончился вопрос, и на странице он стоит вместо служебной строки
+    expect((await ticket(s, question)).lines.slice(-2).map((l) => [l.by, l.text, !!l.sys])).toEqual([["coder@laptop", "так и сделано: выкладываю в пятницу", false], [".workshop", `закрыл: снято — ${why}`, true]]);
     // спросившая держит тикет со ссылкой на вопрос: исход пришёл его строкой, один раз
     expect(wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines).filter((l) => l.includes(question))).toEqual([expect.stringContaining(`твой ${deal} «Выкладка»: .workshop — тикет ${question} «Какой срок у выкладки?» закрыт: снято — ${words}`)]);
     expect((await ticket(s, review)).state).toBe("free");

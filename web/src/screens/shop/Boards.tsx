@@ -10,6 +10,7 @@ import { Failed, useCall } from "../../common.tsx";
 import { daysTo, lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { FATE_WORD, type Fate, isOut, type Item, type Shop, workOf } from "./model.ts";
+import { Over } from "./News.tsx";
 import { Goals } from "./Numbers.tsx";
 import { boardOf, type Hand } from "./hands.ts";
 import { Crew, Holds, Speed } from "./Pulse.tsx";
@@ -22,13 +23,13 @@ import { colWord, DAY, inCol, inView } from "./words.ts";
 
 const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
-const PICKS: Array<[string, string, Fate, (x: Item, now: number) => boolean]> = [
+const PICKS: Array<[string, string, Fate, (x: Item, s: Shop) => boolean]> = [
   ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
-  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["done", "сделано за сутки", "done", (x, now) => x.fate === "done" && x.at! > now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
+  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["over", "дела готовы", "done", (x, s) => s.over.includes(x)], ["done", "сделано за сутки", "done", (x, s) => x.fate === "done" && x.at! > s.now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 
 /** Клетка, с которой пришли: у сделанного — в проде оно или ещё нет, у остального — день. */
-const isMade = (col: string) => col === "live" || col === "made", inCell = (col: string, x: Item, s: Shop) => (isMade(col) ? x.fate === "done" && isOut(x, s.prod) === (col === "live") : inCol(col, x.at, s.now));
+const isMade = (col: string) => col === "live" || col === "made", inCell = (col: string, x: Item, s: Shop) => (isMade(col) ? x.fate === "done" && isOut(x, s) === (col === "live") : inCol(col, x.at, s.now));
 /** Тихие тикеты доски — те, кому сейчас ничего не нужно: одной строкой, сколько и когда; нажал — списком. */
 function Quiet({ list, fate, now, to }: { list: Item[]; fate: Fate; now: number; to: string }) {
   const days = ["сегодня", "завтра", "дальше", "без срока"].flatMap((w, i) => { const n = list.filter((x) => (x.at === undefined ? 3 : Math.min(2, Math.max(0, daysTo(x.at, now)))) === i).length; return n ? [`${w} ${n}`] : []; });
@@ -65,7 +66,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
   const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = (board ? [...s.items.values()].filter((x) => x.t.board === board) : [...s.open, ...workOf(s).filter((x) => x.t.state === "closed")]).filter((x) => (!area || (map?.at(x).area ?? REST) === area) && (!col || inCell(col, x, s))), chosen = PICKS.find(([p]) => p === pick);
   // вопросы владельцу сами его не встречают: их открывают счёт в шапке, отбор и поиск
   const open = mine.filter((x) => x.t.state !== "closed" && (x.fate !== "you" || !!board));
-  const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : chosen ? mine.filter((x) => chosen[3](x, s.now)) : open;
+  const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : chosen ? mine.filter((x) => chosen[3](x, s)) : open;
   const sort = (a: Item, b: Item) => Number(!!b.t.urgent) - Number(!!a.t.urgent) || RANK.indexOf(a.fate) - RANK.indexOf(b.fate) || (a.t.state === "closed" ? b.at! - a.at! : (a.at ?? Infinity) - (b.at ?? Infinity)) || (b.t.behind ?? 0) - (a.t.behind ?? 0) || a.t.since - b.t.since;
   const roles = boards.filter((b) => b.owner !== HUMAN), one = !find && roles.find((b) => b.name === board), of = one && s.of(board), whole = !!(find || chosen || board || area || col), link = (b: string, p = "") => `?${new URLSearchParams({ b, ...(p ? { p } : {}) })}`, here = hands.filter((h) => boardOf(h, def) === board);
   const groups = [...roles, ...boards.filter((b) => b.owner === HUMAN)].map((b) => ({ b, list: list.filter((x) => x.t.board === b.name).sort(sort) })).filter((g) => g.list.length);
@@ -76,7 +77,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
       {one && of && (
         <>
           <header className="bd-one"><Link to="?" aria-label="Все доски"><IconArrowLeft size={18} stroke={2} /></Link><h2>{one.title}</h2><span>{one.about}</span></header>
-          <div className="pulse"><Crew hands={here} owner={one.owner} s={of} home={home} /><Speed s={of} to={link(one.name, "done")} /><Goals list={numbers.filter((n) => n.owner === one.owner || n.board === board)} points={points} home={home} now={s.now} /><Holds s={of} home={home} hands={here} def={def} /></div>
+          <div className="pulse"><Crew hands={here} owner={one.owner} s={of} home={home} /><Speed s={of} home={home} board={one.name} /><Goals list={numbers.filter((n) => n.owner === one.owner || n.board === board)} points={points} home={home} now={s.now} /><Holds s={of} home={home} hands={here} def={def} /></div>
           {of.deeds.length > 0 && <Road s={of} home={home} deedsOnly />}
         </>
       )}
@@ -86,11 +87,12 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
           {/* с клетки карты приходят к её тикетам: область и день снимаются нажатием */}
           {([["a", area && (area === REST ? "Вне областей" : map?.areas.find((x) => x.path === area)?.title ?? area)], ["d", col && colWord(col, s.now)]] as const).map(([k, w]) => w && <button key={k} type="button" className="bd-cut" aria-label={`Убрать отбор: ${w}`} onClick={() => put(k, "")}>{w}<IconX size={13} stroke={2.2} /></button>)}
           {!isMade(col) && <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>}
-          {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
+          {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
       </div>
       {board === boards.find((b) => b.owner === HUMAN)?.name && !find && <SafeAsks project={project} />}
-      {groups.map(({ b, list: l }) => {
+      {/* готовые дела читают, а не разбирают по доскам: строкой с тем, чем кончилось */}
+      {pick === "over" && !find ? <Over s={of || s} home={home} whole /> : groups.map(({ b, list: l }) => {
         const quiet = whole || l.length < 9 ? [] : (["free", "wait"] as const).map((f) => ({ f, list: l.filter((x) => x.fate === f && !x.t.urgent) })).filter((x) => x.list.length > 2), hidden = new Set(quiet.flatMap((x) => x.list));
         return (
           <section key={b.name} aria-label={b.title}>
