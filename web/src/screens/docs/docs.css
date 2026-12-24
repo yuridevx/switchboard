@@ -15,8 +15,6 @@
 .tchat .feed { padding: 14px 14px 8px; }
 .tchat .dock { padding: 8px 10px 10px; }
 
-.tglyph { flex: none; color: var(--muted); }
-
 /* слева: шапка структуры — сам поиск, одной строкой с шапкой документа; под ней структура, как файлы */
 .ttop { display: flex; align-items: center; gap: 6px; flex: none; height: 40px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
 .ttop:has(.tfind input:focus) { border-bottom-color: var(--mantine-color-text); }
@@ -26,7 +24,6 @@
 .tfind input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: inherit; font-size: 13px; color: var(--mantine-color-text); }
 .tfind button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; color: var(--muted); }
 .tfind button:hover, .tviews .ttoggle[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
-.thit { display: grid; padding: 5px 0; line-height: 17px; overflow-wrap: anywhere; } .thit small { font-size: 12px; color: var(--muted); }
 .tnofound { padding: 10px 14px; }
 .ttree { display: flex; flex-direction: column; padding: 6px 0 20px; }
 /* обзоры — страницы пульта без своего содержания: своим блоком под структурой, структура — только места и документы */
@@ -43,8 +40,8 @@
 /* пять обзоров в узкой колонке: значкам — тесно, поиску остаётся его значок */
 @container (max-width: 290px) { .tviews .ttoggle { width: 23px; } }
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
-.tnode.tfile { gap: 7px; }
-.tnode.tfile .trunc { flex: 1; }
+/* имя записи — целиком, в две строки, если не помещается: по обрезанному её не узнать */
+.tfile > span { padding: 5px 0; line-height: 17px; overflow-wrap: anywhere; } .tfile small { display: block; font-size: 12px; color: var(--muted); }
 .tnode:hover { background: var(--surface-2); }
 .tnode.sel { background: var(--surface-2); border-left-color: var(--mantine-color-text); font-weight: 600; }
 .tchev { display: grid; place-items: center; width: 18px; height: 24px; flex: none; border: 0; background: none; padding: 0; color: var(--muted); border-radius: 4px; }
@@ -54,7 +51,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 
 /* центр: шапка — путь и имя */
 .thead { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.thead-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; }
 .thead h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; overflow-wrap: anywhere; }
 .tdesc { margin: 5px 0 0; font-size: 14px; color: var(--muted); max-width: 720px; }
 .tcrumbs { display: flex; flex-wrap: wrap; }
@@ -94,7 +90,9 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jlog { display: flex; flex-direction: column; gap: 12px; }
 .jrow { display: grid; grid-template-columns: 38px 150px minmax(0, 1fr); gap: 2px 10px; align-items: start; padding: 5px 8px; font-size: 14px; line-height: 20px; } .jrow time { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; } .jrow button { text-align: left; } .jrow button:hover { text-decoration: underline; text-underline-offset: 3px; } .jrow > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; color: var(--muted); } .jrow > :last-child { display: flex; flex-wrap: wrap; gap: 0 14px; } .jrow :is(s, em, span span) { color: var(--muted); font-style: normal; }
 .tforms { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-right: -6px; }
-.tforms button { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 5px; color: var(--muted); }
+.tforms button { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 5px; color: var(--muted); } .tforms button > span { display: none; }
+/* есть место — виды названы словами: по знаку «сведения» принимали за историю */
+@container tphead (min-width: 700px) { .tforms button { width: auto; padding: 0 9px; } .tforms svg { display: none; } .tforms button > span { display: inline; } }
 .tnote { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border-radius: 8px; font-size: 13px; color: var(--muted); } .tnote:hover, .tnote:focus-visible { color: var(--mantine-color-text); background: var(--surface-2); } .tnote[aria-pressed="true"] { background: var(--st-busy-weak); color: var(--st-busy-text); font-weight: 550; }
 .tsent { font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); min-width: 0; overflow: hidden; text-overflow: ellipsis; } .tsent:hover { color: var(--mantine-color-text); }
 .tforms button:hover, .tforms button:focus-visible { color: var(--mantine-color-text); outline: none; }
@@ -148,7 +146,8 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
   .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
   .tspace > .pane.list { border-right: 0; }
   .ttoggle { width: 36px; height: 36px; }
-  .ttoggle.out { top: 2px; left: 6px; }
+  /* корень «Документов»: поле поиска над записями */
+  .tspace:has(> .ttoggle.out) { grid-template-rows: auto minmax(0, 1fr); } .ttoggle.out { position: static; display: flex; align-items: center; gap: 8px; width: auto; height: 44px; margin: 10px 14px 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 15px; }
   .tphead .tsess { max-width: 46vw; }
   /* имя — первой строкой, действия — второй: в одну на телефоне они не помещаются */
   .tphead { height: auto; min-height: 44px; padding: 2px 10px 2px 8px; gap: 2px 8px; } .tphead:has(.tunsent, .tsent) { flex-wrap: wrap; } .tnote { min-width: 44px; height: 40px; justify-content: center; } .tphead .tforms { margin: 0; }
@@ -160,8 +159,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 @media (max-width: 860px) {
   .thub, .tspace.notree .thub { padding: 14px 14px 36px; } .tlistp { padding: 14px 14px 36px; }
   .jrow { grid-template-columns: 38px minmax(0, 1fr); } .jrow > :last-child { grid-column: 2; }
-  /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
-  .tspace.notree .thead.narrow-only .thead-row { padding-left: 34px; }
 }
 
 /* страница отстала от текста: над ней — что стало иначе */
@@ -173,12 +170,12 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tuses section { max-width: 980px; margin-bottom: 26px; }
 .tuses h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .tuses h3 span { color: var(--muted); font-weight: 400; }
-.uhead, .urow { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(var(--people), minmax(92px, .7fr)) minmax(150px, 1.3fr); gap: 14px; align-items: center; width: 100%; text-align: left; }
+.uhead, .urow { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(var(--people), minmax(170px, 1fr)) minmax(130px, 1.1fr); gap: 14px; align-items: center; width: 100%; text-align: left; }
 .uhead { padding: 0 8px 4px; font-size: 12.5px; color: var(--muted); }
 .uhead span { overflow: hidden; text-overflow: ellipsis; }
 .urow { padding: 7px 8px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 13.5px; }
 .urow b { font-weight: 500; }
-.ucell { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.ucell { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; } .ucell small { color: var(--muted); }
 .ucell.no { color: var(--muted); }
 .ucell > i { flex: none; width: 40px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .ucell > i > i { display: block; min-width: 3px; height: 100%; background: var(--st-idle); }

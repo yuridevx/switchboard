@@ -2,7 +2,7 @@
 // Экран «Документы» на моке флота (проект «Бот»): обзоры значками в шапке структуры, обзор «Сессия» по тегам; нарисованное сессией
 // открывается само; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии; теги сессии — в
 // ряду значков под полем чата и в форме открытия сессии.
-import { docsSite, message, memoryBook, memoryLog, memoryText, sessionOpen, sessionUpdate, siteDb, siteGet, workDictionary, keysRoute } from "@sb/protocol";
+import { docsSite, message, memoryBook, memoryLog, memoryText, sessionOpen, sessionUpdate, siteDb, workDictionary, keysRoute } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,7 +18,7 @@ import { NewForm } from "../shell/NewSession.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
-import { all, at, called, docs, go, one, redrawn } from "../test-docs.tsx";
+import { all, at, called, crown, docs, go, one, redrawn } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -38,7 +38,7 @@ async function write(file: string, text: string, here = true): Promise<void> {
   if (here) dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: rows.at(-1)!.id }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow }));
 }
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => (void (mock = await fleetUp("sample")), crown(mock, "bot", "show@server")));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталон «Расход Cloudflare и список документов» — экран «Документы»", () => {
@@ -82,6 +82,16 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
     await waitFor(() => expect(one('nav.tviews [data-page="session"]')!.getAttribute("aria-pressed")).toBe("true"));
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  // чьё: взгляд на настоящих записях 24 дек. — раскрытое место выше увело открытую запись за край колонки
+  it("открыли запись — её строка в структуре на виду; место раскрыли рукой — колонку не двигают", async () => {
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    docs("/docs/bot/page/deps-fight");
+    await waitFor(() => expect(into.mock.contexts.map((x) => (x as HTMLElement).dataset.page)).toEqual(["deps-fight"]));
+    fireEvent.click(one('[data-place="move"] .tchev')!);
+    await waitFor(() => expect(one('[data-place="move"] .tchev')!.getAttribute("aria-expanded")).toBe("true"));
+    expect(into).toHaveBeenCalledTimes(1);
   });
 
   it("эталон 25 · обзор «Сессия»: нажать тег — в тексте памяти появляются его записи; записи корня остаются", async () => {
@@ -130,7 +140,7 @@ describe("эталоны «Скилы из документов» — экран
     const title = md.split("\n").find((l) => l.startsWith("# "))!;
     expect(md).toContain("\n## ");
     docs("/docs/bot/page/charter");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const shown = await waitFor(() => { const el = one('.tagent [data-agent="charter"] .md'); expect(el?.querySelector("h1")).toBeTruthy(); return el!; });
     expect(shown.querySelector("h1")!.textContent).toBe(title.slice(2));
     expect(shown.querySelector("h2")).toBeTruthy();
@@ -144,14 +154,14 @@ describe("эталоны «Скилы из документов» — экран
     // чьё: код — адрес делает ссылкой общий показ текста (эталоны — session/addr.test.tsx), MdText ведёт по ней пульт
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     docs("/docs/bot/page/deps-fight");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const shown = await waitFor(() => { const el = one('[data-agent="deps-fight"]'); expect(links(el)).toContainEqual(["page/flow-bug", "page/flow-bug"]); return el!; });
     expect(links(shown)).toContainEqual(["at/campaign", "at/campaign"]);
     fireEvent.click(shown.querySelector('a[href="page/flow-bug"]')!);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/flow-bug"));
     cleanup();
     docs("/docs/bot/page/deps-fight");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Текст" }));
     const place = await waitFor(() => { const el = one('[data-agent="deps-fight"] a[href="at/campaign"]'); expect(el).toBeTruthy(); return el!; });
     fireEvent.click(place);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/at/campaign"));
@@ -189,10 +199,9 @@ describe("эталоны «Скилы из документов» — экран
 
   // чьё: слово владельца 23 дек. — комментарий остаётся его путём поправить что угодно и хуже стать не должен
   // чьё: приёмка code-design-shop 24 дек. — выбирать сессию ради комментария — лишняя работа владельцу
-  it("сессия не выбрана, а та, что вела сайт, не работает — комментарий уходит корневой проекта", async () => {
-    const root = mock.state.sessions["cto@server"];
-    mock.state.projects.find((p) => p.id === "bot")!.root = root.serial;
-    mock.setRow("show@server", { state: "stopped" });
+  // чьё: приёмка code-front 24 дек. — сайт записей ведёт кто угодно, а «всё уходит корневой сессии»
+  it("сессия не выбрана — комментарий уходит корневой проекта, а не той, что ведёт сайт записей", async () => {
+    crown(mock, "bot", "cto@server");
     const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to);
     docs("/docs/bot/page/charter");
     const page = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!.page;
@@ -241,7 +250,8 @@ describe("эталоны «Скилы из документов» — экран
     expect(to().length).toBe(n);
   });
   it("рабочей сессии нет — запись говорит, что комментарий не отправлен, и даёт выбрать кому; выбрали — ушёл, слова больше нет", async () => {
-    const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { const r = await (real as any)(def, input); return def === siteGet ? { ...r, by: undefined } : r; }) as never);
+    delete mock.state.projects.find((p) => p.id === "bot")!.root;
+    const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot/page/charter");
     const row = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
     await waitFor(() => expect(one(".siteframe")).toBeTruthy());
@@ -332,6 +342,7 @@ describe("словарь проекта — общим запросом рабо
   });
 
   it("экран и чат его сессии просят словарь один раз", async () => {
+    crown(mock, "sb", "show@laptop");
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/sb/at");
     await waitFor(() => expect(document.querySelector('.docval[aria-label="Теги"]')).toBeTruthy());

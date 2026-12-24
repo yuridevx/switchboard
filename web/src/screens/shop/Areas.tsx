@@ -18,12 +18,12 @@ const Tiles = ({ feats }: { feats: Feat[] }) => <span className="fts" role="img"
 
 const MARKS = ["work", "wait", "free", "stuck", "done"] as const;
 const legend = (of = 0) => [["l4", "пользуются часто"], ["l1", "редко"], ["l0", `никто за ${count(of, "день", "дня", "дней")}`], ["un", "не считаем"], ["l3 trip", "спотыкаются: отказы и повторы"]];
-/** Что значат знаки карты — по нажатию на слова над столбиками; поимённо — своей страницей. */
+/** Слова над столбиками ведут к тому же поимённо; что значат знаки карты — по нажатию на знак рядом. */
 const Legend = ({ of, project }: { of?: number; project: string }) => (
-  <Popover position="bottom-start" shadow="md" width={290}>
-    <Popover.Target><button type="button" className="rr-key">чем пользуются<IconInfoCircle size={13} stroke={1.7} /></button></Popover.Target>
-    <Popover.Dropdown className="shop"><p className="lg-say">Столбик — одна запись</p>{legend(of).map(([c, t]) => <span key={c} className="lg"><i className={`ft ${c}`} />{t}</span>)}<Link to={docsPath(project, "page/use")} className="lg-all">По именам</Link><p className="lg-say">Прямоугольник — тикет</p>{MARKS.map((f) => <span key={f} className="lg"><i className={`tmk ${f}`} />{FATE_WORD[f]}</span>)}</Popover.Dropdown>
-  </Popover>
+  <span className="rr-key"><Link to={docsPath(project, "page/use")}>чем пользуются</Link><Popover position="bottom-start" shadow="md" width={290}>
+    <Popover.Target><button type="button" aria-label="Что значат знаки карты"><IconInfoCircle size={15} stroke={1.7} /></button></Popover.Target>
+    <Popover.Dropdown className="shop"><p className="lg-say">Столбик — одна запись</p>{legend(of).map(([c, t]) => <span key={c} className="lg"><i className={`ft ${c}`} />{t}</span>)}<p className="lg-say">Прямоугольник — тикет</p>{MARKS.map((f) => <span key={f} className="lg"><i className={`tmk ${f}`} />{FATE_WORD[f]}</span>)}</Popover.Dropdown>
+  </Popover></span>
 );
 
 export const Areas = memo(function Areas({ s, map, home, project }: { s: Shop; map: Atlas; home: string; project: string }) {

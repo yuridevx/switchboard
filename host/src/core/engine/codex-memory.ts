@@ -56,19 +56,18 @@ export function codexMemory(dir: string) {
   }).map((p) => p.talk))];
 
   /** Цепочка разговора от головы к началу: у оснований — только относящееся к нему начало. lost — кусок, которого на диске нет. */
-  function chain(talk: string): { files: MemoryFile[]; talks: Set<string>; lost?: string } {
-    const all = pieces(), files: MemoryFile[] = [], talks = new Set<string>();
+  function chain(talk: string): { files: MemoryFile[]; lost?: string } {
+    const all = pieces(), files: MemoryFile[] = [];
     let at = headOf(all, talk), bytes: number | undefined;
     while (at) {
       files.push({ path: at.path, ...(bytes === undefined ? {} : { bytes }) });
-      talks.add(at.talk);
       const base = (JSON.parse(firstLine(join(dir, at.path))) as { payload?: { history_base?: { thread_id: string; end_byte_offset: number } } }).payload?.history_base;
       if (!base) break;
       at = all.find((p) => p.id === base.thread_id);
       bytes = base.end_byte_offset;
-      if (!at) return { files, talks, lost: base.thread_id };
+      if (!at) return { files, lost: base.thread_id };
     }
-    return { files, talks };
+    return { files };
   }
 
   return {
@@ -79,8 +78,6 @@ export function codexMemory(dir: string) {
       if (lost) throw new Error(`память разговора ${talk} не целая: куска ${lost}, на котором она стоит, на диске нет`);
       return files;
     },
-    /** Чужие разговоры, на кусках которых стоит этот. */
-    under: (talk: string): string[] => [...chain(talk).talks].filter((t) => t !== talk),
     /** Снимок памяти разговора на этой машине: что положить и под каким номером он встал. Кусок, в котором нужное начало уже есть, не трогается:
      *  на нём стоят копии, и сам разговор мог уйти дальше. Голова снимка на диске осталась последней и короче не стала — номер прежний. Иначе
      *  разговор ушёл от снимка, а вернуть его к прежнему куску Codex не умеет: снимок встаёт новым разговором — кусок из одной первой строки с

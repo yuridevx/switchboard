@@ -4,9 +4,9 @@
 // делали. Экран — три колонки одной работы.
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
-// с тем, кто рисует страницы.
-import { bySerial, docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary, workshopGet } from "@sb/protocol";
-import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
+// с корневой проекта или с той, кого выбрал человек.
+import { bySerial, docsSite, type KindDef, peopleList, sessionName, siteGet, workDictionary, workshopGet } from "@sb/protocol";
+import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconSearch, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
@@ -49,8 +49,7 @@ export function Docs() {
   const { rows, refs } = book, has = rows.length > 0;
   // адрес страниц спрашивают вместе с реестром, а не после него: реестр читает git две секунды, и страница записи ждала бы дважды
   const site = useCall(siteGet, mem ? { name: siteName } : null);
-  // рабочая сессия: какую выбрал человек; не выбрал — та, что ведёт сайт документов, а не работает она — корневая проекта: она всегда живая.
-  // Ей идут сообщения и комментарии
+  // рабочая сессия: какую выбрал человек; не выбрал — корневая проекта: она всегда живая. Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии или она рисует сама — на виду разговор
@@ -59,8 +58,7 @@ export function Docs() {
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from) (setPicked(from), setSide("talk")); }, [from, setPicked, setSide]);
   const root = bySerial(Object.values(sessions), people.data?.projects.find((x) => x.id === pick)?.root)?.callsign;
-  const lead = site.data?.by ? sessions[site.data.by] : undefined, asked = !!site.data || !!site.error;
-  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? root : undefined;
+  const chat = picked && sessions[picked] ? picked : root;
   const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
@@ -90,12 +88,12 @@ export function Docs() {
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id) => go(`${base}/page/${id}`),
       toTag: (x) => { setFind(`#${x}`); setTree(true); },
-      toTalk: (session) => { setSide("talk"); if (session !== chat) setPicked(session); },
+      toTalk: (session) => go(`/work/${session}`),
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide, setTree]);
+  }, [pick, rows, refs, words, talks, name, site.data, base, go, setTree]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
@@ -120,13 +118,14 @@ export function Docs() {
   const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
-  const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
-  // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
-  const deep = !!pageId || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
+  // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
+  const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
+  // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
+  const deep = !!pageId || !!at, over = (row ? row.place : pathUp(at).at(-2)) ?? "";
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
   const bar = !wide && deep && (
     <>
-      <Up project={pick} name={name} over={over ? [over, ctx.titleOf(over)] : undefined} />
+      <Up project={pick} name={name} over={[over, over ? ctx.titleOf(over) : "Документы"]} />
       <button type="button" className="ttoggle" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>
       {row && from && chat && sessions[chat] && <Link to={`/work/${chat}`} className="tback" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link>}
     </>
@@ -137,7 +136,7 @@ export function Docs() {
     : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -147,9 +146,10 @@ export function Docs() {
       <div ref={space} className={`tspace${tree ? "" : " notree"}${!wide && tree ? " menu" : ""}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
         {left.edge}
         {right.edge}
-        {!tree && !bar && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>}
+        {/* на телефоне это поле поиска: структура встаёт на весь экран, и слово набирают сразу */}
+        {!tree && !bar && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}>{wide ? <IconLayoutSidebarLeftExpand size={18} stroke={1.6} /> : <><IconSearch size={16} stroke={1.8} />Найти запись</>}</button>}
         {tree && (
-          <Side at={at} sel={row ? "page:" + row.id : view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
+          <Side at={at} sel={row ? "page:" + row.id : view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} ready={!wide && !deep} hide={() => setTree(false)}
             failed={book.error && has && <Failed error={book.error} retry={book.refetch} />} />
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
@@ -169,7 +169,7 @@ export function Docs() {
               asks: words.asks,
             }} />
           ) : (
-            // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
+            // рабочей сессии нет: корневой у проекта ещё нет — выбрать другую или открыть новую в этом проекте
             <div className="hole tnochat">
               <SessionPick value="" project={pick} onPick={choose} />
               <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>

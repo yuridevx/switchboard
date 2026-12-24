@@ -27,6 +27,8 @@ export const docs = (to: string, more: ReactNode = null) => page(
 export const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 export const one = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T & HTMLElement>(sel);
 export const all = <T extends Element = HTMLElement>(sel: string) => [...document.querySelectorAll<T & HTMLElement>(sel)];
+/** Корневая проекта: ей идут слова и комментарии, пока человек не выбрал другую. */
+export const crown = (mock: Mock, project: string, callsign: string) => void (mock.state.projects.find((p) => p.id === project)!.root = mock.state.sessions[callsign].serial);
 /** Рабочая сессия «Бота» поправила запись по комментарию человека: у записи новая версия, служба сказала «изменилось». */
 export async function redrawn(mock: Mock, id: string) {
   await waitFor(() => apiModule.api.call(message, { to: "show@server", text: `[Бот / ${id} · page/${id}]\n«Начало»: короче` }));
