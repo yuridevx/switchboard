@@ -126,7 +126,7 @@ describe("ожидания тикета", () => {
     expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: true });
     expect((await ticket(s, id)).fact).toBe("запрос team/site#7 слит");
     expect(await github(s, 9, true)).toBe(200);
-    expect((await rows(s)).get(open)!.waits).toBeUndefined();
+    expect((await ticket(s, open)).state).toBe("closed");
   });
 });
 
@@ -300,7 +300,7 @@ describe("вопрос человеку", () => {
     await apply(s);
     const piece = await taken(s, "Кусок", { links: ["team/site#5"] });
     expect(await github(s, 5, true)).toBe(200);
-    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" }))).toBe("ok");
+    expect((await ticket(s, piece)).state).toBe("closed");
     const q = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос", ...TERM })), deal = await taken(s, "Дело", { links: [piece, q] });
     expect(refused(await act(s, "coder@laptop", { do: "close", ticket: deal, outcome: "done" }))).toBe("ok");
     expect((await ticket(s, deal)).fact).toBe(`тикеты из ссылок закрыты: ${piece} — сделано`);

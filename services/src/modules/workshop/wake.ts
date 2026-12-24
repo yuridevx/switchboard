@@ -122,6 +122,11 @@ export async function put(sh: Shop, box: string, text: string, key = EVENT + new
   await sh.d.run("INSERT INTO pending (role, key, text) VALUES (?1, ?2, ?3) ON CONFLICT (role, key) DO UPDATE SET text = ?3", box, key, text);
   return key;
 }
+/** Держателю — к сведению: строка ляжет в его ящик, но сама хода не начнёт — ни сразу, ни тактом: придёт со следующей сводкой. Ключ — слово:номер. */
+export async function mention(sh: Shop, holder: string | null | undefined, key: `${string}:${string}`, text: string): Promise<void> {
+  const me = workerOf(sh, bySerial(await sh.sessions(), holder));
+  if (me) await put(sh, boxOf(me), text, key);
+}
 /** Строка в пути: «ящик метка-отправки», метка начинается часом отправки. В имени роли и номере сессии пробела нет. */
 const SENT = "substr(role, instr(role, ' ') + 1)", HOME = "substr(role, 1, instr(role || ' ', ' ') - 1)";
 /** Дольше этого отправка не живёт: каталог моделей и машина ждут не дольше CALL_MS каждый. Строка в пути старше — её Worker умер. */
@@ -132,8 +137,8 @@ const back = (which: string, param: string | number): Op[] => [
   [`DELETE FROM pending WHERE instr(role, ' ') > 0 AND ${which}`, param],
 ];
 /** Ящики после применения определения. Строки чисел — копия состояния книги по прежнему определению: число вне цели положит свою на
- *  следующем проходе. События — принятые стуки и события на адрес — не копия: они остаются и будут сказаны; роль убрана — сняты и её. */
-export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key NOT LIKE '${EVENT}%' OR (${HOME} NOT GLOB '${SERIAL_GLOB}' AND ${HOME} NOT IN (SELECT value FROM json_each(?)))`, JSON.stringify(roles)];
+ *  следующем проходе; ключ числа — его имя, без двоеточия. События — принятые стуки и события на адрес — не копия: они остаются и будут сказаны; роль убрана — сняты и её. */
+export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key NOT LIKE '%:%' OR (${HOME} NOT GLOB '${SERIAL_GLOB}' AND ${HOME} NOT IN (SELECT value FROM json_each(?)))`, JSON.stringify(roles)];
 
 /* ===== Сводка ===== */
 

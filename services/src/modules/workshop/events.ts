@@ -1,10 +1,10 @@
 // Что приходит мастерской от соседей по службам и снаружи: пост службы, число книги, запрос на слияние, событие на адрес роли, работа автора.
-import { errFields, HUMAN, kindOf, linkOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
+import { errFields, HUMAN, kindOf, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, ownOf, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
@@ -77,15 +77,31 @@ export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: stri
 
 const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
 
+/** Тикеты, которые запрос закрывает: строка «Закрывает: проект-w41, проект-w42» его описания. Номера в прочем тексте — не в счёт. */
+const closes = (body = ""): string[] => [...new Set([...body.matchAll(/^Закрывает:(.*)$/gm)].flatMap((m) => m[1]!.split(/[\s,;]+/).filter(Boolean)))];
+/** Названные тикеты проекта получают ссылку на запрос и дальше идут общим путём. Тикета нет или он закрыт — строка журнала. */
+async function named(sh: Shop, pr: string, ids: string[]): Promise<void> {
+  for (const id of ids) {
+    const n = ownOf(sh.project, id);
+    if (n === undefined) continue;
+    const t = await sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ? AND state <> 'closed'", n), links = t ? (JSON.parse(t.links) as string[]) : [];
+    if (t && (links.some((l) => prOf(l) === pr) || (await change(sh, t, { kind: "add", by: WORKSHOP, source: "pr", set: { links: JSON.stringify([...links, pr]) }, text: `запрос ${pr} закрывает тикет` })))) continue;
+    sh.w.log.warn("тикет из описания запроса не закрыт", { module: NAME, fleet: sh.fleet, ticket: id, pr, why: t ? "тикет сменился" : "открытого тикета нет" });
+  }
+}
+
 /** Событие запроса на слияние от приложения GitHub флота: строка-факт в открытые тикеты мастерских флота со ссылкой на этот запрос и
- *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт; «открыт снова» исход снимает, и делать держателю нечего — его не будят. */
+ *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт; «открыт снова» исход снимает, и делать держателю нечего — его не будят. Слитый
+ *  запрос сам называет тикеты, которые закрывает: ссылки на него у них может ещё не быть. */
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
     // определение прежней формы у одного проекта событие остальным не срывает
     const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
-    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome === "reopened" ? null : e.outcome }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
+    const sh = shopOf(placeOf(env, w, fleet, p.id, trace), def);
+    await named(sh, e.pr, closes(e.body));
+    await linked(sh, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome === "reopened" ? null : e.outcome }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
   }
 }
 
