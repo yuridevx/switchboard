@@ -41,4 +41,14 @@ describe("правка ключа меняет только названное",
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://orca.example.com" });
     expect(await s.ask("keys.set", { name: "orca", protocol: "openai" })).toMatchObject({ ok: true });
   });
+  // чьё: pmx6r0757-w1194, проба code-think 24 дек. — «Провайдер сохранён», а стёртые адрес, настройки и окружение оставались
+  it("не названное остаётся как было, названное пустым — снято", async () => {
+    const { s } = await fleet(), own = async () => { const k = ((await s.ask("keys.list")).result as { keys: Array<{ name: string; base?: string | null; settings?: object; env?: object; cache?: number }> }).keys.find((x) => x.name === "orca")!; return [k.base ?? null, k.settings, k.env, k.cache]; };
+    const full = { base: "https://orca.example.com", settings: { a: 1 }, env: { X: "1" }, cache: 60 };
+    await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-1", ...full });
+    await s.ask("keys.set", { name: "orca", protocol: "anthropic", cache: 30 });
+    expect(await own()).toEqual([full.base, full.settings, full.env, 30]);
+    expect(await s.ask("keys.set", { name: "orca", protocol: "anthropic", base: "", settings: {}, env: {}, cache: 0 })).toMatchObject({ ok: true });
+    expect(await own()).toEqual([null, undefined, undefined, undefined]);
+  });
 });

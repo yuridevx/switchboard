@@ -454,6 +454,9 @@ describe("экран «План»: оплата", () => {
     fireEvent.click(paidWord(GPT)!);
     await waitFor(() => expect(info().querySelector("[data-bill]")).toBeTruthy());
     expect(info().querySelector("[data-bill]")!.textContent).toMatch(/· ChatGPT Pro · \$200 ·/);
+    // подпись, карточка срока и период в ней называют один день — тот, что в счёте
+    expect(info().querySelector("b")!.textContent).toMatch(new RegExp(`продление ${till}$`));
+    expect(info().querySelector("[data-bill]")!.textContent).toMatch(new RegExp(`— ${till}$`));
     expect(info().querySelector('input[type="datetime-local"], [data-act]')).toBeNull();
     // ресурс без счёта
     expect(paidWord("chatgpt/team@example.com")).toBeNull();

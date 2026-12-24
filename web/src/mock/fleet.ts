@@ -1246,7 +1246,10 @@ export function createMock(o: MockOptions = {}) {
     let r: Reply;
     try {
       if (!h) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
-      const result = structuredClone(h(f)), shape = contract.request(f.type)?.output.safeParse(result);
+      // ввод — тот, что отдаёт обработчику вход служб: поля мимо договора до него не доходят, негодный — отказ
+      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, asked = contract.request(f.type)?.input.safeParse(fields);
+      if (asked && !asked.success) throw new Refusal("bad_input", asked.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = contract.request(f.type)?.output.safeParse(result);
       // ответ мимо договора — ошибка мока, а не страницы: отказ называет поле, и краснеет любой тест, который об этом спросил
       if (shape && !shape.success) throw new Error(`мок: ответ ${f.type} не по договору — ${shape.error.issues.map((i) => `${i.path.join(".") || "ответ"}: ${i.message}`).join("; ")}`);
       r = ok(f.id!, result);

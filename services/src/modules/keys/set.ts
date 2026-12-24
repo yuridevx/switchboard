@@ -27,6 +27,9 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   await d.batch([...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
 }
 
+/** Свойство записи после правки: названо — новое, пустое — снято, не названо — прежнее. */
+const given = <V extends object>(now: V | undefined, was: V | undefined): V | undefined => { const v = now ?? was; return v && Object.keys(v).length ? v : undefined; };
+
 export const setHandlers: Bound[] = [
   handle(keysSet, async (i, ctx) => {
     // эти имена заняты провайдерами «аккаунты флота»
@@ -58,7 +61,7 @@ export const setHandlers: Bound[] = [
     if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
     // проверка входа идёт с адреса, с которого аккаунт будет работать: прокси из этой же записи, иначе — уже стоящий у аккаунта
     const via = i.proxy === undefined ? (was ? egress(was).proxy : undefined) : proxy;
-    const base = i.base ?? was?.base, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
+    const base = i.base === undefined ? was?.base : i.base || undefined, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
     const login = swap && (await exchange(ctx, i.name, swap, via));
     const before = was ? optsOf(was) : {};
     const now = Date.now();
@@ -74,9 +77,9 @@ export const setHandlers: Bound[] = [
       const pull = set?.pull ? now : old?.pull;
       return [[ch, { mode: set?.mode ?? old?.mode ?? "auto", ...(pull ? { pull } : {}) }]];
     })) as Partial<Record<Channel, ChannelUse>>;
+    const settings = given(i.settings, before.settings), env = given(i.env, before.env);
     const opts: Opts = {
-      ...(i.settings ?? before.settings ? { settings: i.settings ?? before.settings } : {}),
-      ...(i.env ?? before.env ? { env: i.env ?? before.env } : {}),
+      ...(settings ? { settings } : {}), ...(env ? { env } : {}),
       // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
       ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
       // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и срок оплаты — у аккаунта Claude

@@ -586,13 +586,16 @@ describe("рядом с ресурсами", () => {
       swap(1, 200), swap(2, 400), row(3, { msg: "account.moved", callsign: "docs@laptop", account: GPT, why: `docs@laptop: ${E("yuri")} → ${GPT} · сменилась модель` }),
       row(4, { msg: "account.limits", account: GPT, why: "yuri: неделя GPT 58 %" }), row(5, { msg: "account.closed", account: "claude/gone@example.com", why: "claude/gone@example.com: неделя — закрыто" }),
       row(6, { msg: "account.use", account: E("work"), kind: "first", why: `work · обычные: первым · ~${E("yuri")}` }),
+      row(7, { msg: "account.use", account: E("work"), kind: "plan", why: "work: 10x · оплачено до 2027-01-08 18:33 UTC" }),
     ] }));
     page(<Accounts part="history" />);
     await waitFor(() => expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => x.textContent)).toEqual([
       "yuri.g: обмен токена — напрямую, ответ 400", "docs@laptop: yuri → yuri · сменилась модель", "yuri: неделя GPT 58 %", "gone: неделя — закрыто", `work · обычные: первым · ~${E("yuri")}`,
+      // чьё: pmx6r0757-w1194 — служба пишет час по UTC, человек читает свой
+      `work: 10x · оплачено до ${new Date(Date.UTC(2027, 0, 8, 18, 33)).toLocaleDateString("ru-RU", { day: "numeric", month: "short" })} ${new Date(Date.UTC(2027, 0, 8, 18, 33)).toTimeString().slice(0, 5)}`,
     ]));
     // у имени, общего двум видам, — значок провайдера; у остальных имён его нет
-    expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => [...x.querySelectorAll(".rs-kindicon")].map((k) => k.getAttribute("aria-label")))).toEqual([[], ["Claude", "ChatGPT"], ["ChatGPT"], [], []]);
+    expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => [...x.querySelectorAll(".rs-kindicon")].map((k) => k.getAttribute("aria-label")))).toEqual([[], ["Claude", "ChatGPT"], ["ChatGPT"], [], [], []]);
   });
 
   it("22б · история не прочиталась — сказано почему, а не пустая рамка; событий нет — так и сказано", async () => {

@@ -1,4 +1,6 @@
 // Время и числа словами.
+import { utcOf } from "@sb/protocol";
+
 const two = (n: number) => String(n).padStart(2, "0");
 
 export function hhmm(t: number | Date = new Date()) {
@@ -6,6 +8,8 @@ export function hhmm(t: number | Date = new Date()) {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 export const day = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+/** Слова службы, где час назван по UTC (utcWord), — часом того, кто их читает. */
+export const localWord = (text: string) => text.replace(/\d{4}-\d\d-\d\d \d\d:\d\d UTC/g, (w) => { const t = utcOf(w)!; return `${day(t)} ${hhmm(t)}`; });
 
 /** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
 export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;
