@@ -11,9 +11,9 @@ import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, I
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../api.ts";
-import { KEY, useCall, usePress, useSessionCall } from "../common.tsx";
+import { KEY, NONE, useCall, usePress, useSessionCall } from "../common.tsx";
 import { speech } from "../speech/index.ts";
-import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
+import { draft, type FileOut, type Priority, type Talk, useAttached } from "./talk.ts";
 import { useVoice } from "./voice.ts";
 
 type Pick = { label: string; about?: string; insert: string };
@@ -61,7 +61,7 @@ export const returned = (typed: string, text: string): string => (typed.trim() ?
 
 export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа; ask — «/model слова»: открыть список моделей с этим поиском */ values?: (ask?: { q: string }) => ReactNode; acts?: ReactNode; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
-  const [files, setFiles] = useState<File[]>([]);
+  const files = useAttached((all) => all[s.callsign] ?? NONE), setFiles = (to: (list: File[]) => File[]) => useAttached.setState((all) => ({ [s.callsign]: to(all[s.callsign] ?? NONE) }));
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
   const [ask, setAsk] = useState<{ q: string }>();

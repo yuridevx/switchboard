@@ -412,3 +412,5 @@ export const draft = {
   set: (callsign: string, text: string): void => (held.delete(callsign), kept.set(DRAFT + callsign, text || null)),
   hold: (callsign: string, text: string): void => void held.set(callsign, text),
 };
+/** Приложенное к черновику: живёт, пока открыта страница, — поле ввода уходит с экрана и вместе со связью машины. */
+export const useAttached = create<Record<string, File[]>>(() => ({}));
