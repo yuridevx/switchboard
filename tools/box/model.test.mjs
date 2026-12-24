@@ -88,6 +88,24 @@ test("язык Antigravity: обмен входа отдаёт токен на �
   }
 });
 
+// чьё: слово владельца 24 дек. 2026 (pmx6r0757-w1339); формы — живые ответы api.kimi.ai и справка Kimi Code об ошибках
+test("аккаунт Kimi: свой каталог; лимит посреди хода — 429 словами без часа, и квота этого аккаунта называет пять часов выбранными", async () => {
+  const server = await serve(0);
+  const at = (path, token, body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { headers: { authorization: `Bearer ${token}` }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }).then(async (r) => [r.status, await r.json()]);
+  try {
+    assert.deepEqual((await at("/v1/models", "sk-kimi-1"))[1].data.map((m) => [m.id, m.think_efforts.default_effort]), [["k3.2-flash", "high"], ["k3.1-pro", "high"]]);
+    assert.equal((await at("/v1/usages", "sk-kimi-not-a-token"))[0], 401);
+    const five = async (token) => (await at("/v1/usages", token))[1].usages.limit_5h.used_ratio;
+    assert.equal(await five("sk-kimi-full-after-1"), 0.1);
+    const [status, said] = await at("/v1/messages", "sk-kimi-full-after-1", { model: "k3.2-flash", messages: [{ role: "user", content: "а" }, { role: "assistant", content: "б" }, { role: "user", content: "в" }] });
+    assert.equal(status, 429);
+    assert.match(said.error.message, /5-hour usage limit/);
+    assert.deepEqual([await five("sk-kimi-full-after-1"), await five("sk-kimi-2")], [1, 0.1]);
+  } finally {
+    server.close();
+  }
+});
+
 // чьё: факт — тикет 344, прогон CI 47361618051: двойник, закрывший простаивающее соединение по сроку, терял уже пришедший запрос службы
 test("двойник простаивающее соединение сам не закрывает: срока простоя в ответе нет", async () => {
   const server = await serve(0);

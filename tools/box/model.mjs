@@ -23,6 +23,11 @@ export const CLAUDE_MODELS = [
   { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", max_input_tokens: 500_000, capabilities: effort("low", "medium", "high", "max") },
   { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000, capabilities: effort("low", "medium", "high", "xhigh", "max") },
 ];
+/** Каталог Kimi — его строками: окно и уровни усилия зовутся по-своему. */
+const KIMI_MODELS = [["k3.2-flash", "K3.2 Flash", 1_048_576], ["k3.1-pro", "K3.1 Pro", 262_144]]
+  .map(([id, display_name, context_length]) => ({ id, display_name, context_length, think_efforts: { support: true, valid_efforts: ["low", "high", "max"], default_effort: "high" } }));
+/** Аккаунт Kimi узнаётся по началу ключа. */
+const isKimi = (token) => token?.startsWith("sk-kimi-");
 const SEARCH = "ToolSearch";
 /** Ответ «обрыв …»: первый вызов кончается обрывом соединения на середине текста, повтор программы отвечает целиком. Половина стоит секунду:
  *  Codex копит куски, и обрыв вплотную за ними унёс бы их — человек не увидел бы ничего. torn — ответы, уже оборванные раз. */
@@ -43,13 +48,15 @@ const week = (used, rejected) => ({
 });
 /** Отказ Claude аккаунту вместо ответа модели. Заказ — в самом токене аккаунта, состояния у двойника нет:
  *    …not-a-token    — 401: токен не принят;
- *    …full-after-N   — 429 «лимит недели», когда в разговоре уже есть N ответов модели: лимит кончился посреди хода.
+ *    …full-after-N   — 429 «лимит недели» (у Kimi — пяти часов), когда в разговоре уже есть N ответов модели: лимит кончился посреди хода.
  *  И без заказа, как сам Claude: документ PDF без таблицы ссылок (startxref) — 400 со словами. */
 function refusal(token, body) {
   if (token.includes("not-a-token")) return { status: 401, headers: {}, type: "authentication_error", message: "OAuth token is not valid" };
   if (documents(body?.messages ?? []).some((d) => d.source?.media_type === "application/pdf" && !Buffer.from(String(d.source.data ?? ""), "base64").includes("startxref"))) return { status: 400, headers: {}, type: "invalid_request_error", message: "Could not process PDF: the document is not a valid PDF file" };
-  const after = /full-after-(\d+)/.exec(token);
-  if (after && (body?.messages ?? []).filter((m) => m.role === "assistant").length >= Number(after[1])) return { status: 429, headers: week(1, true), type: "rate_limit_error", message: "This request would exceed your account's rate limit" };
+  const after = /full-after-(\d+)/.exec(token), full = after && (body?.messages ?? []).filter((m) => m.role === "assistant").length >= Number(after[1]);
+  // Kimi окно называет словами, а час сброса — только ответом о квоте
+  if (full && isKimi(token)) return exhausted.set(token, "limit_5h"), { status: 429, headers: {}, type: "rate_limit_error", message: "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends." };
+  if (full) return { status: 429, headers: week(1, true), type: "rate_limit_error", message: "This request would exceed your account's rate limit" };
   return null;
 }
 /** Блоки-документы запроса: в сообщениях и в итогах инструментов. */
@@ -329,6 +336,11 @@ function agyQuota(token) {
     { displayName: "Claude and GPT models", buckets: [bucket("3p-weekly", "weekly", 100, 0.8), bucket("3p-5h", "5h", 3, 0.9)] },
   ] };
 }
+/** Квота аккаунта Kimi: пять часов и месяц подписки; месяц кода — часть того же месяца. */
+function kimiUsages(token) {
+  const w = (name, used, hours) => ({ used_ratio: exhausted.get(token) === name ? 1 : used, reset_time: new Date(Date.now() + hours * HOUR).toISOString() });
+  return { usages: { limit_5h: w("limit_5h", 0.1, 3), limit_month_total: w("limit_month_total", 0.2, 300), limit_month_code: w("limit_month_code", 0.15, 300) } };
+}
 /** Отказ Antigravity аккаунту — заказ в самом токене, как у Claude: …not-a-token — 401; …full-after-N — 429, когда в разговоре уже N ответов модели. */
 function agyRefusal(token, body) {
   if (token.includes("not-a-token")) return { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." };
@@ -466,7 +478,9 @@ export function serve(port, log = () => {}) {
         log(`аккаунт …${account.slice(-16)} → отказ ${no.status} ${no.type}`);
         return void res.writeHead(no.status, { ...no.headers, "content-type": "application/json", "request-id": "req_box_" + Date.now().toString(36) }).end(JSON.stringify({ type: "error", error: { type: no.type, message: no.message } }));
       }
-      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
+      const kimi = isKimi(account);
+      if (kimi && url.pathname === "/v1/usages") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(kimiUsages(account)));
+      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: kimi ? KIMI_MODELS : account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
       if (req.method === "POST" && url.pathname === "/v1/responses") {
         const b = replyResponses(res, body);
         return void log(`${body.model} · язык Responses · элементов ${body.input?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`);
@@ -477,7 +491,7 @@ export function serve(port, log = () => {}) {
         const last = a.type === "text" && a.text === "ок" && body.tools?.length ? (body.messages ?? []).filter((m) => m.role === "user").at(-1) : undefined;
         const seen = last ? ` · последнее от человека: ${JSON.stringify(textOf(last).slice(0, 160))}` : "";
         log(`${body.model} · сообщений ${body.messages?.length} · инструментов ${body.tools?.length ?? 0} → ${a.type === "text" ? a.text.slice(0, 60) : `${a.name} ${JSON.stringify(a.input).slice(0, 80)}`}${seen}`);
-        return reply(res, body, account);
+        return reply(res, body, kimi ? null : account);
       }
       log(`нет такого: ${req.method} ${url.pathname}`);
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: `${req.method} ${url.pathname}` } }));
