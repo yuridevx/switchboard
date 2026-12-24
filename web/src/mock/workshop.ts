@@ -207,7 +207,7 @@ export function workshopHandlers(c: MockCtx): H {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   };
   /** как у служб: тикеты работника — взятые им с досок */
-  const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ ...row(x), waits: waits[x.id] ?? [] }));
+  const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ id: x.id, title: x.title, ...(x.urgent ? { urgent: true } : {}), waits: waits[x.id] ?? [], ...(x.term ? { term: x.term.at } : {}) }));
   const worker = (role: string | undefined, name: string, state: NonNullable<PanelRow["state"]>, text: string, minAgo: number): PanelRow => ({ ...(role ? { role } : {}), callsign: `${name}${M}`, state, now: { text, at: at(minAgo) }, last: at(minAgo), tickets: held(`${name}${M}`) });
   return {
     "panel.get": (f: { project?: string }): OutputOf<typeof panelGet> => {

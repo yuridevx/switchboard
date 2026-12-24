@@ -320,13 +320,14 @@ export const PanelRow = z.object({
   role: z.string().optional(), callsign: Callsign.optional(), state: SessionState.optional(), doing: z.string().optional(), now: SessionNow.optional(), last: z.number().optional(),
   /** с работником говорит этот человек: побудки роли идут мимо него, пока человек не скажет «дальше сама» */
   human: z.string().optional(),
-  tickets: z.array(WsRow.extend({ waits: z.array(z.string()) })),
+  /** то, чего строка работника ещё не сказала: держатель — он сам, состояние — «взят»; остальное — в самом тикете. term — час срока */
+  tickets: z.array(WsRow.pick({ id: true, title: true, urgent: true }).extend({ waits: z.array(z.string()), term: z.number().optional() })),
 });
 export type PanelRow = z.infer<typeof PanelRow>;
 
 export const panelGet = request("panel.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт. Строка без callsign — у роли нет сессий. Вне ролей — сессии с тикетом или с человеком.",
+  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — что он держит: waits — чего ждёт, term — час срока. Строка без callsign — у роли нет сессий. Вне ролей — сессии с тикетом или с человеком.",
   example: {},
   input: z.object({ project: z.string().optional() }),
   output: z.object({ project: z.string(), workers: z.array(PanelRow) }),
