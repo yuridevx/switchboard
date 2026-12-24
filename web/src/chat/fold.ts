@@ -73,10 +73,9 @@ type Work = {
   queued: Map<string, Extract<Row, { k: "me" | "in" }>>;
   /** вызовы, у которых итога ещё нет: номер → вызов субагента, под которым он идёт */
   going: Map<string, string | undefined>;
-  /** чего сессия ещё не взяла — своё отправленное и очередь ввода: место таких строк — конец ленты, под всем, что уже сказано */
+  /** чего сессия ещё не взяла: очередь ввода, а под ней — своё, о котором машина ещё не сказала. Место таких строк — конец ленты, под всем, что уже сказано */
   waiting: Row[];
-  /** строки, поставленные страницей */
-  mine: Array<Extract<Row, { k: "me" }>>;
+  mine: Row[];
   /** аккаунт последнего ответа основного разговора */
   account?: string;
   /** ход: вызовы модели в основном разговоре (начало хода не прочитано — NaN: сколько их, лента не знает), контекст по последнему из них, последнее сообщение человека */
@@ -223,7 +222,7 @@ function ended(w: Work, r: Rec<"end">) {
   v.thinking = null;
   v.open = false;
   // ход кончился — своё сообщение, о котором машина ещё не сказала, ушло в сессию
-  for (const m of w.mine) if (m.state === "queued") m.state = "sent";
+  for (const m of w.mine) if (m.k === "me" && m.state === "queued") m.state = "sent";
   if (writing(w)) {
     // сути нет, если ход прерван, кончился ошибкой или ничего не сказал: сколько перенесено, скажет отметка смены
     const text = gistOf([...w.gist!.turn, r]);
@@ -415,8 +414,7 @@ const LIVE: { [T in Live["t"]]: (w: Work, e: Chunk<T>) => void } = {
 
 /** Своя строка страницы: сообщение уходит, принято или не ушло. */
 function local(w: Work, e: Local) {
-  const row = push(w, { key: `m${e.local}`, k: "me", uuid: e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
-  w.mine.push(row as Extract<Row, { k: "me" }>);
+  push(w, { key: `m${e.local}`, k: "me", uuid: e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.mine);
 }
 
 /** Живое, которое без своих записей ничего не значит: печать, слова о ходе, подсказка ввода. */
@@ -448,7 +446,7 @@ export function fold(events: readonly Event[], turn = true): View {
     }
   }
   settle(w, !turn);
-  w.v.rows.push(...w.waiting);
+  w.v.rows.push(...w.waiting, ...w.mine);
   ends(w.v.rows, records);
   return w.v;
 }
