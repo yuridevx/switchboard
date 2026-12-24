@@ -3,7 +3,7 @@ import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, k
 import { type Bound, changed, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { list, on, set } from "../clock/contract.ts";
+import { drop, list, on, set } from "../clock/contract.ts";
 import { serviceEvent } from "../workshop/contract.ts";
 import { cured, inLogin, joined, pausedUntil, pauseOf, refuse } from "./login.ts";
 import { type Out } from "./out.ts";
@@ -26,13 +26,28 @@ const CURE_MS = 3_600_000;
 const JOIN_MS = 7_000;
 const CURE = "keys.cure";
 type Cure = { name: string; project?: string; /** с какого часа вход не меняется */ since: number; tries: number; told?: true };
-/** Вход ещё не умер, а сменить его сейчас не вышло: служба пробует сама в этот час. Без часа аккаунт ждал бы слова человека. */
+const ruleOf = (name: string) => `${CURE}/${name}`;
+/** Назначить попытку. Встаёт раньше отметки «вход отвергнут» и раньше обмена: умри служба посреди них, без часа аккаунт ждал бы слова человека. */
+const plan = (ctx: Out, at: number, c: Cure) => set(ctx.env, ctx.fleet, { id: ruleOf(c.name), kind: CURE, at, input: c });
+/** Сменить отвергнутый вход; попытка на случай сбоя уже назначена (plan). Сервер входа ответил — серия кончена, не ответил — следующая в свой час. */
+async function heal(ctx: Out, s: Stored, c: Cure, bounded?: Parameters<typeof cured>[2]): ReturnType<typeof cured> {
+  const got = await cured(ctx, s, bounded);
+  if (got === "later") await silent(ctx, s, c);
+  else await drop(ctx.env, ctx.fleet, { id: ruleOf(c.name) });
+  return got;
+}
+/** Канал аккаунта включили: у выключенного вход не меняет никто, и отвергнутый ждал бы слова человека дальше. */
+export async function resume(ctx: Out, name: string): Promise<void> {
+  const d = db(ctx.env, ctx.fleet), s = await keyOf(d, name), now = Date.now();
+  if (s && hasLogin(s.provider) && !isOff(s) && markOf(await marksOf(d), s)) await plan(ctx, now, { name, since: now, tries: 0 });
+}
+/** Вход ещё не умер, а сменить его сейчас не вышло: служба пробует сама в этот час. */
 async function later(ctx: Out, at: number, c: Cure): Promise<void> {
   ctx.log.info("account.later", { module: NAME, account: c.name, tries: c.tries, at, why: `${c.name}: вход не сменён, следующая попытка — ${utcWord(at)}` });
-  await set(ctx.env, ctx.fleet, { id: `${CURE}/${c.name}`, kind: CURE, at, input: c });
+  await plan(ctx, at, c);
 }
 /** Назначена ли попытка: у отвергнутого входа без неё сервер входа уже отказал — вход умер. */
-export const curing = async (ctx: Out, name: string): Promise<boolean> => (await list(ctx.env, ctx.fleet, `${CURE}/${name}`)).some((t) => t.id === `${CURE}/${name}`);
+export const curing = async (ctx: Out, name: string): Promise<boolean> => (await list(ctx.env, ctx.fleet, ruleOf(name))).some((t) => t.id === ruleOf(name));
 /** Причина у аккаунта — её человек видит в «Ресурсах»; меняется у отметки о нынешнем входе. */
 const because = (d: Db, s: Stored, why: string) => d.run("UPDATE refused SET why = ? WHERE name = ? AND tail = ?", why, s.name, tailOf(s));
 /** Сервер входа не ответил (429 — тоже): когда спросить снова и что об этом сказать. Пауза обмена — одна на флот, её и ждём; у входа без неё — та же
@@ -52,15 +67,16 @@ async function fell(ctx: Out, name: string, why: string, project: string | undef
     .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: name, project, ...errFields(e) }));
 }
 on(CURE, async (env, fleet, input, w) => {
-  const c = input as Cure, work: Promise<unknown>[] = [];
+  const last = input as Cure, c: Cure = { ...last, tries: last.tries + 1 }, work: Promise<unknown>[] = [];
   const ctx: Out = { env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (x) => void work.push(x) }, d = db(env, fleet), s = await keyOf(d, c.name);
   // ключ убрали либо вход сменили без нас: пробовать нечего, машины перечитают лестницу
-  const got = s && markOf(await marksOf(d), s) ? await cured(ctx, s) : "new";
+  if (!s || !markOf(await marksOf(d), s)) return told(ctx);
+  await plan(ctx, w.now + pauseOf(1), c);
+  const got = await heal(ctx, s, c);
   if (got === "new") await told(ctx);
-  else if (got === "later") await silent(ctx, s!, { ...c, tries: c.tries + 1 });
-  else if (!isOff(s!)) {
+  else if (got === "dead" && !isOff(s)) {
     const why = `сервер входа не принял вход аккаунта — замените вход во «Флоте»`;
-    await because(d, s!, why);
+    await because(d, s, why);
     await fell(ctx, c.name, `${c.name}: ${why}`, c.project, `.${NAME}`);
   }
   await Promise.all(work);
@@ -111,7 +127,9 @@ export const ladderHandlers: Bound[] = [
     await d.run("DELETE FROM swaps WHERE at = 0");
     const marks = await marksOf(d);
     for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => markOf(marks, x))) {
-      if ((await cured(ctx, s, (work) => inLogin(ctx, s.name, work))) === "later") await silent(ctx, s, { name: s.name, since: t, tries: 1 });
+      const c: Cure = { name: s.name, since: t, tries: 1 };
+      await plan(ctx, Date.now() + pauseOf(1), c);
+      await heal(ctx, s, c, (work) => inLogin(ctx, s.name, work));
     }
     await changed(ctx, NAME, changedWhat("limits"), t);
     return {};
@@ -150,13 +168,13 @@ export const ladderHandlers: Bound[] = [
     if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
     const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
-    const fresh = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
-    // отметка — раньше обмена: остальные машины и вызовы второго не просят, а ждут итога этого. Новый вход отвергнут в тот же час — следующий обмен через час
+    // новый вход отвергнут в тот же час — следующий обмен через час
     const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), project = i.dead?.project;
-    const cure = fresh && !soon ? await cured(ctx, s, (work) => inLogin(ctx, i.name, work)) : undefined, died = fresh && (soon || cure === "dead");
-    const plan: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };
-    if (fresh && soon && hasLogin(s.provider)) await later(ctx, due, { ...plan, since: due, tries: 0 });
-    if (cure === "later") await silent(ctx, s, plan);
+    const c: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };
+    if (now && hasLogin(s.provider) && before?.tail !== i.dead!.tail) await (soon ? later(ctx, due, { ...c, since: due, tries: 0 }) : plan(ctx, Date.now() + pauseOf(1), c));
+    const fresh = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
+    // отметка — раньше обмена: остальные машины и вызовы второго не просят, а ждут итога этого
+    const died = fresh && (soon || (await heal(ctx, s, c, (work) => inLogin(ctx, i.name, work))) === "dead");
     if (now && !fresh && hasLogin(s.provider)) await joined(d, s, JOIN_MS);
     if (i.dead && !now) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
     const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;

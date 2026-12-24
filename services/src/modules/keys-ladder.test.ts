@@ -588,6 +588,35 @@ describe("аккаунты флота для страницы — служба �
       expect(((await value()).result as { value: string }).value).toMatch(/\.tok\d+$/);
     });
 
+    // чьё: совет prod73 и prod74 (Opus, Neon), воспроизведено на стенде — отметка есть, часа попытки нет: за одиннадцать часов обменов 0
+    it.each([
+      ["служба умерла сразу после отметки «вход отвергнут»", "INSERT INTO refused", [1]],
+      ["часы не записали попытку", "INTO timers", []],
+    ])("%s: аккаунт возвращается без человека", async (_name, last, at) => {
+      const { s, spent } = await fleet();
+      let down = false, up = false;
+      onRecords(s, async (ops) => { if (up) return; if (down) throw new Error("записи молчат"); down = ops.includes(last); if (down && last === "INTO timers") throw new Error("записи молчат"); });
+      expect((await dead(s, "tok1")).ok).toBe(false);
+      up = true;
+      // отметки нет — о том же отказе машина скажет снова, и он снова первый
+      if (!at.length) expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: true });
+      expect([await hours(s, T + 2 * HOUR), of(await ladder(s), G), spent]).toMatchObject([at, { ok: true, tail: "tok2" }, ["rt-0", "rt-1"]]);
+    });
+
+    it("канал отвергнутого аккаунта выключили и через часы включили: служба пробует снова, аккаунт возвращается без человека", async () => {
+      const { s, spent, server } = await fleet(), mode = (m: string) => s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: m } } });
+      server.answer = silent;
+      await dead(s, "tok1");
+      expect(await mode("off")).toMatchObject({ ok: true });
+      expect(await hours(s, T + 3 * HOUR)).toEqual([1]);
+      server.answer = () => Response.json(token(spent.length));
+      expect(await mode("auto")).toMatchObject({ ok: true });
+      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), G)]).toMatchObject([[180], { ok: true, tail: "tok3" }]);
+      // у здорового аккаунта включение канала попыток не заводит
+      for (const m of ["off", "auto"]) await mode(m);
+      expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
+    });
+
     // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»
     it.each([
       ["канал выключен", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } }],

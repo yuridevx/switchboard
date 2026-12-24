@@ -4,7 +4,7 @@ import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
-import { curing } from "./ladder.ts";
+import { curing, resume } from "./ladder.ts";
 import { type Out } from "./out.ts";
 import { setTier } from "./plan.ts";
 import { channelsOf, db, egress, hasLogin, inPools, isOff, keyOf, kindOf, NAME, type Opts, optsOf, OWNED, putOpts, type Stored, tailOf, told } from "./store.ts";
@@ -121,6 +121,7 @@ export const setHandlers: Bound[] = [
       Object.keys(opts).length ? putOpts(i.name, opts) : ["DELETE FROM keyopts WHERE name = ?", i.name],
     ]);
     if ("stopped" in r) throw new Refusal("not_found", `ключа ${i.name} нет: его удалили`);
+    if (was && isOff(was)) await resume(ctx, i.name);
     await told(ctx);
     // тариф — своей записью: её же зовёт план подписок
     if (i.tier !== undefined) await setTier(ctx.env, ctx.fleet, ctx, i.name, i.tier);
