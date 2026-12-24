@@ -7,7 +7,7 @@
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
 import { FLEET, home, layout, page as recordPage } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, within, sitesPut, siteRemove, siteGet, siteDb, siteList, sitesFresh } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, within, sitesPut, siteRemove, siteGet, siteDb, sitesFresh } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -447,11 +447,6 @@ export const sites: Module = {
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
-    }),
-
-    handle(siteList, async (i, ctx) => {
-      // сайт записей проекта и сайт из папки в git сессия перевести не может: исполнителя их комментариев ведёт не выкладка
-      return { sites: (await all(ctx.env, ctx.fleet)).filter(({ name, site }) => !site.git && !name.startsWith(DOCS_SITE) && (site.feedback ?? site.callsign) === i.to).map(({ name }) => ({ name })) };
     }),
 
     handle(sitesFresh, async (i, ctx) => {
