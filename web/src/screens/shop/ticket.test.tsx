@@ -183,7 +183,7 @@ describe("что видно", () => {
     await waitFor(() => expect(at(".pane-head")).toBeTruthy());
     expect(at(".tp")).toBeNull();
     go(new CallError("records_failed", "записи не ответили"));
-    await screen.findByText(/записи не ответили/);
+    await screen.findByText(/Записи флота не ответили/);
     gate = undefined;
     fireEvent.click(button("Повторить"));
     await read();

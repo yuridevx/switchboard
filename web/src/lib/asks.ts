@@ -5,7 +5,7 @@ import { machineOfCall, useFleet } from "../store/fleet.ts";
 
 const ASKS = {
   // сессии
-  answer: "ответ на вопрос", message: "сообщение", "session.call": "просьба к сессии", "session.history": "разговор", "session.open": "открытие сессии", "session.read": "отметка о прочитанном",
+  answer: "ответ на вопрос", message: "сообщение", "message.cancel": "отмена сообщения", "session.call": "просьба к сессии", "session.history": "разговор", "session.open": "открытие сессии", "session.read": "отметка о прочитанном",
   "session.remove": "удаление сессии", "session.rewind": "откат разговора", "session.sheet": "сводка сессии", "session.start": "запуск сессии", "session.stop": "остановка сессии", "session.update": "правка сессии",
   "memory.skills": "список скилов", "talk.find": "поиск по архиву", "points.list": "точки архива", "points.stats": "размер архива", "points.save": "сохранение в архив",
   // проект

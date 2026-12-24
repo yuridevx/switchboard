@@ -39,7 +39,7 @@ async function machine(): Promise<Stand> {
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });
-  h["people.list"] = () => ({ people: [{ person: YURI, name: "Юрий", admin: true, projects: ["site"], at: 1, machines: [] }], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] });
+  h["people.list"] = () => ({ people: [{ person: YURI, name: "Юрий", admin: true, at: 1, machines: [] }], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });

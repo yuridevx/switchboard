@@ -66,14 +66,11 @@ export const whoami = request("whoami", {
   output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()) }),
 });
 
+/** Человек флота. В каких он проектах, говорит состав проекта; его устройства и «на связи» — пропуска. */
 export const PersonRow = z.object({
-  person: Person, name: z.string().optional(), admin: z.boolean(), projects: z.array(z.string()), at: z.number(),
+  person: Person, name: z.string().optional(), admin: z.boolean(), at: z.number(),
   /** до каких машин флота он достаёт — из тех, до которых достаёт спросивший */
   machines: z.array(z.string()),
-  /** открыта ли у человека страница */
-  online: z.boolean().optional(),
-  /** устройства и машины человека: на связи, ждёт входа (приглашение не принято) */
-  devices: z.array(z.object({ kid: z.string(), addr: z.string(), wait: z.boolean(), online: z.boolean(), at: z.number(), seen: z.number().optional() })).optional(),
 });
 export type PersonRow = z.infer<typeof PersonRow>;
 /** Папка репозитория по её адресу: владелец/имя/папка → владелец/имя и папка. Короткий адрес и выход из папки — null. */
@@ -90,12 +87,12 @@ export const Project = z.object({ id: Name, name: z.string(), members: z.array(P
 export type Project = z.infer<typeof Project>;
 
 export const peopleList = request("people.list", {
-  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; root — постоянный номер корневой сессии (в fleet_list у её строки root: true); people — люди, их проекты и кто админ.", example: {}, reads: true,
+  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; root — постоянный номер корневой сессии (в fleet_list у её строки root: true); members — участники проекта; people — люди и кто админ.", example: {}, reads: true,
   input: Empty, output: z.object({ people: z.array(PersonRow), projects: z.array(Project) }),
 });
 export const peopleSet = request("people.set", {
   owner: "fleet", target: "fleet", admin: true,
-  input: z.object({ person: Person, name: z.string().optional(), admin: z.boolean().optional(), projects: z.array(z.string()).optional() }),
+  input: z.object({ person: Person, name: z.string().optional(), admin: z.boolean().optional() }),
   output: Done,
 });
 export const peopleRemove = request("people.remove", {

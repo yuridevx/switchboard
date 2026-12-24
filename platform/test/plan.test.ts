@@ -204,13 +204,11 @@ describe("люди и проекты: кто что видит после пра
   });
 
   // находка: проверки — до первой записи, отказ ничего не оставляет
-  it("отказ project.set и people.set не оставляет частичной записи: проект не создан, человек не заведён", async () => {
+  it("отказ project.set не оставляет частичной записи: проект не создан", async () => {
     const t = await trio();
     expect(await ask(t.fleet, t.yuri, { type: "project.set", project: "fresh", name: "Новый", members: ["~ghost@example.com"] })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await ask(t.fleet, t.yuri, { type: "people.set", person: "~new@example.com", name: "Новый", admin: true, projects: ["nope"] })).toMatchObject({ ok: false, error: "not_found" });
-    const list = (await ask(t.fleet, t.yuri, { type: "people.list" })).result as { projects: Array<{ id: string }>; people: Array<{ person: string }> };
+    const list = (await ask(t.fleet, t.yuri, { type: "people.list" })).result as { projects: Array<{ id: string }> };
     expect(list.projects.some((p) => p.id === "fresh")).toBe(false);
-    expect(list.people.some((p) => p.person === "~new@example.com")).toBe(false);
   });
 });
 

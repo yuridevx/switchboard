@@ -40,7 +40,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     p.by = p.addr === "pult" + ME ? undefined : p.person === ME ? MY_ADDR : MY_ADDR;
     p.online = !p.wait && (p.addr.startsWith("@") ? online(p.addr.slice(1)) : p.addr === MY_ADDR || (p.seen ?? 0) > T - 30 * MIN);
   }
-  const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
   // метка «беречь Fable» — у четырёх аккаунтов; тариф — из счёта: у Claude 10x, у четырёх 5x; у bot счёта не было — тариф не записан
   for (const k of keys) if (k.protocol === CLAUDE && ["yuri", "anya", "work", "core"].includes(resourceLabel(k.name))) k.keep = true;
   for (const k of keys) if (k.protocol === CLAUDE && resourceLabel(k.name) !== "bot") k.tier = ["night", "sales", "dev", "docs"].includes(resourceLabel(k.name)) ? "5x" : "10x";
@@ -63,13 +62,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     invite: (f) => {
       const person = String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME;
       if (f.fresh && people.some((p) => p.person === person)) throw new Refusal("exists", `${person.slice(1)} уже во флоте`);
-      if (!people.some((p) => p.person === person)) people.push({ person, admin: false, projects: [], machines: [], at: now() });
+      if (!people.some((p) => p.person === person)) people.push({ person, admin: false, machines: [], at: now() });
       const kid = "k" + newId().slice(0, 6);
       passes.unshift({ kid, addr: f.addr, person, wait: true, at: now(), by: MY_ADDR, online: false });
       return { kid, invite: `home:${kid}:${newId()}${newId()}` };
     },
     passes: (f) => ({ passes: passes.filter((p) => (!f.kind || (f.kind === "machine") === p.addr.startsWith("@")) && (!f.kids || f.kids.includes(p.kid))) }),
-    "people.list": () => ({ people: people.map((p) => ({ ...p, machines: Object.values(machines).filter((m) => p.admin || m.owner === p.person || projects.some((x) => x.members.includes(p.person) && x.members.includes(m.owner))).map((m) => m.name), online: p.person === ME || devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@")), devices: devicesOf(p.person) })), projects: projects.map(({ root, ...p }) => ({ ...p, ...(root && Object.values(sessions).some((s) => s.serial === root && s.spec.project === p.id) ? { root } : {}) })) }),
+    "people.list": () => ({ people: people.map((p) => ({ ...p, machines: Object.values(machines).filter((m) => p.admin || m.owner === p.person || projects.some((x) => x.members.includes(p.person) && x.members.includes(m.owner))).map((m) => m.name) })), projects: projects.map(({ root, ...p }) => ({ ...p, ...(root && Object.values(sessions).some((s) => s.serial === root && s.spec.project === p.id) ? { root } : {}) })) }),
     "people.remove": (f) => {
       people.splice(people.findIndex((p) => p.person === f.person), 1);
       for (let i = passes.length - 1; i >= 0; i--) if (passes[i]!.person === f.person) passes.splice(i, 1);
