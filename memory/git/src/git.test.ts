@@ -688,6 +688,18 @@ describe("устройство записи: копия своих коммит�
     await expect(fetch(a)).rejects.toThrow(/bad object worktrees\/half\/HEAD/);
   });
 
+  // чьё: журнал рабочего флота 22 и 23 дек. 2026 — ссылку ветки тем временем сдвинул другой git той же папки, и правка не дошла до всех сессий машины
+  it("ссылку ветки посреди получения сдвинул другой git той же папки: получение берётся снова", async () => {
+    put(b, "memory/code/new.md", record("new", "новое\n"));
+    await write(b, { message: () => "запись b", judge: yes });
+    // соседний git успевает, пока удалённая сторона собирает пакет: прежнее место ссылки уже прочитано, новое ещё не записано
+    const once = join(root, "once"), hook = join(root, "pack.sh"), q = (p: string) => JSON.stringify(p.replaceAll("\\", "/"));
+    writeFileSync(hook, `#!/bin/sh\nif [ ! -e ${q(once)} ]; then touch ${q(once)}; (unset GIT_DIR; cd ${q(a.clone)} && git fetch -q origin main) >&2; fi\nexec "$@"\n`, { mode: 0o755 });
+    sh(root, "config", "--file", join(root, "gitconfig"), "uploadpack.packObjectsHook", hook.replaceAll("\\", "/"));
+    expect(await fetch(a)).toBe(remoteTip());
+    expect(existsSync(once)).toBe(true);
+  });
+
   it("запись без правок сети не трогает: одна команда git", async () => {
     const ops: string[] = [];
     expect(await write({ ...a, ran: (op) => void ops.push(op) }, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });

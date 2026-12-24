@@ -154,7 +154,7 @@ async function pull(g: Run, r: Repo): Promise<void> {
   for (let round = 1; ; round++) {
     const got = await g(["fetch", END, "origin", r.branch]);
     if (got.code === 0) return;
-    if (round === ROUNDS || !got.out.includes("bad object worktrees/")) throw new GitError("git fetch", got.out.trim());
+    if (round === ROUNDS || !/bad object worktrees\/|cannot lock ref/.test(got.out)) throw new GitError("git fetch", got.out.trim());
   }
 }
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */
