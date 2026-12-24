@@ -622,6 +622,22 @@ describe("мастерская: доски и тикет", () => {
       expect(row(await read(s), q)).not.toHaveProperty("said");
     });
 
+    // чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране нет вовсе
+    it("full: просьба человека — слова, с которых тикет начался, без хвоста о сообщении; сказанное позже — ответ, а не просьба; у куска того же дела её нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const wish = async (title: string, more: object = {}) => ((await s.ask("board.do", { do: "post", project: "site", board: "problems", title, gist: "Суть.", ready: "Готово.", line: `${title}, пожалуйста (сообщение m-1 в разговоре coder@laptop)`, ...more })).result as { id: string }).id;
+      const parts = [await wish("Дверь"), await wish("Замок")], deed = await wish("Вход на арену", { links: parts }), plain = await post(s, "Звонок"), asked = async (id: string) => row(await read(s, { full: true }), id)!.asked;
+      expect(await asked(deed)).toEqual({ at: expect.any(Number), by: expect.stringMatching(/^~/), text: "Вход на арену, пожалуйста" });
+      expect([await asked(parts[0]!), await asked(plain)]).toEqual([undefined, undefined]);
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 120_000 });
+      await s.ask("board.do", { do: "add", ticket: plain, line: "и звонок громче" });
+      expect(await asked(plain)).toBeUndefined();
+      await s.ask("board.do", { do: "close", ticket: deed, outcome: "done", line: "входит" });
+      expect((await asked(deed))?.text).toBe("Вход на арену, пожалуйста");
+      expect(row(await read(s), parts[0]!)).not.toHaveProperty("asked");
+    });
+
     // чьё: первые слова владельца в 9 возвращениях из 14 за 10–23 дек. — «какой успех за ночь»; приёмка code-triage 24 дек. — слово только вместе с закрытием, служебное не отдаётся
     it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём слова пусты, а кто закрыл — сказано; у закрытого молча и у обычного тикета их нет", async () => {
       const { s } = await shop();
