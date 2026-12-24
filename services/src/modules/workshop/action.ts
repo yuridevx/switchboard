@@ -99,6 +99,8 @@ const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
 const reason = (i: Input, act: string): string => need(i.line, `${act} — со строкой line: кто решил и почему`);
 /** Строка службы о действии; пояснение вызвавшего — в ней же. */
 const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
+/** Слова того, кто действует, — своей строкой, отдельно от слов службы. */
+const own = (i: Input): Line[] => (i.line ? [{ text: i.line, sys: LINE.words }] : []);
 const linksOf = (t: Pick<Stored, "links">): string[] => JSON.parse(t.links) as string[];
 /** Кого записать спросившей: сессию, которая кладёт тикет на доску человека. */
 const askerOf = ({ sh, me }: Call, board: string): string | undefined => (ownerOf(sh, board) === HUMAN && kindOf(me.addr) === "session" ? me.holder ?? me.addr : undefined);
@@ -162,7 +164,7 @@ async function post(c: Call): Promise<Answer> {
   const asker = askerOf(c, board);
   const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE ${OPEN}`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
   const lines: Line[] = [
-    ...(i.line ? [{ text: i.line, sys: LINE.words }] : []), ...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
+    ...own(i), ...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
     ...(taking ? [{ text: `поручил ${taking.callsign}`, sys: LINE.passed }] : []),
   ];
   const [made] = await d.batch([
@@ -190,7 +192,7 @@ const PARTS = [["заголовок", "title"], ["суть", "gist"], ["усло
 const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> = {
   add({ i, spoke, term }) {
     if (i.line === undefined && i.machine === undefined && i.links === undefined && i.unlink === undefined && !spoke && !term) throw bad(`${i.do === "edit" ? "переписать нечего: title, gist, ready," : "дописать нечего:"} line, machine, links, unlink, срок (in и or) или word`);
-    return i.line ? { lines: [{ text: i.line, sys: LINE.words }] } : {};
+    return { lines: own(i) };
   },
   edit(c) {
     const { i, was } = c, parts = PARTS.filter(([, k]) => i[k] !== undefined && i[k] !== was[k]);
@@ -254,14 +256,14 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     if (outcome === "done" && !me.human && asking(sh.def, was, c.question)) {
       if (!c.spoke) throw new Refusal("no_fact", "это вопрос человеку: «сделано» ему — только ответ человека. Он ответил тебе в разговоре — приведи его сообщение: word {session, id}");
       const reply = replied(c.spoke);
-      return { ...reply, lines: [...(i.line ? [{ text: i.line, sys: LINE.words }] : []), ...reply.lines] };
+      return { ...reply, lines: [...own(i), ...reply.lines] };
     }
     over(c);
     // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof; у поручения условие назвала поручившая — её слово и есть приёмка
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
       : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, was, mine, me.addr);
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
-    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [did(i, `закрыл: ${OUTCOME[outcome]}`)], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
+    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
   },
   urgent(c) {
     ours(c);
