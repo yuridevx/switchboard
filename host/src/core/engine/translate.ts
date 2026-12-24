@@ -98,7 +98,7 @@ const TASK_END: Record<string, "done" | "failed" | "stopped"> = { completed: "do
 const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
-/** Память переводчика между сообщениями — то, от чего зависят записи следующих: род вызовов до их результата (kinds), причина отказа модели до конца хода
+/** Память переводчика между сообщениями — то, от чего зависят записи следующих: вызовы чтения до их результата (kinds), причина отказа модели до конца хода
  *  (refused), последние слова модели в ходе (said). Вызовы модели без счёта хранятся по потокам — частями (calls у переводчика). v — номер формы. */
 export type Kept = { v: 1; kinds: Array<[string, Action]>; refused: string | null; said?: string };
 type Out = Extract<EngineRecord, { kind: "out" }>;
@@ -113,7 +113,8 @@ export function counted({ rec, first }: Call, final?: Record<string, any>): Engi
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
 export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept, uncounted: Array<[string, Call]> = []) {
-  /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
+  /** вызовы чтения по номеру — до их результата: по ним он отличается от вывода команды и поиска. Идущие команды здесь не лежат: у десятков субагентов их
+   *  десятки, а эта память пишется целиком */
   const kinds = new Map<string, Action>(kept?.kinds);
   /** Вызов каждого потока (основной разговор — "", субагент — номер его вызова), о чьём счёте ещё не сказано: итог SDK называет после последнего сообщения ответа. */
   const calls = new Map<string, Call>(uncounted);
@@ -147,29 +148,31 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (b.type === "thinking" && b.thinking) return [{ t: "think", text: b.thinking }];
       if ((b.type === "tool_use" || b.type === "server_tool_use" || b.type === "mcp_tool_use") && b.id && b.name) {
         const call = claudeCall(b.name, b.input ?? {});
-        kinds.set(b.id, call.kind);
+        if (call.kind === "read") kinds.set(b.id, call.kind);
         return [{ t: "call", id: b.id, tool: b.name, ...call }];
       }
       return [];
     });
     if (m.message?.stop_reason === "refusal") refused = area(m.message?.stop_details?.category);
-    if (!parts.length) return [];
     if (!key) said = parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") || said;
-    const id = String(m.message?.id ?? m.uuid ?? "");
-    const own = m.message?.model === "<synthetic>", model = typeof m.message?.model === "string" && !own ? { model: m.message.model as string } : {};
-    const out = { kind: "out", harness: "claude", ...model, parts, ...under } satisfies Out;
-    if (calls.get(key)?.id === id) return [out];
-    // другой вызов — прежний кончен. Слова самой программы — не вызов. Начало счёта у субагента не хранится: итогом его не считают
-    const before = spent(key), first = m.message?.usage;
-    if (first && !own) touched.add(key), calls.set(key, { id, rec: { ...out, parts: [] }, ...(key ? {} : { first }), ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
-    return [...before, out];
+    const id = String(m.message?.id ?? m.uuid ?? ""), own = m.message?.model === "<synthetic>";
+    const model = typeof m.message?.model === "string" && !own ? { model: m.message.model as string } : {};
+    const rec = { kind: "out", harness: "claude", ...model, parts: [], ...under } satisfies Out;
+    const records: EngineRecord[] = parts.length ? [{ ...rec, parts }] : [];
+    if (calls.get(key)?.id === id) return records;
+    // другой вызов — прежний кончен; показать в нём может быть нечего, а счёт у него есть. Слова самой программы — не вызов. Начало счёта у субагента
+    // не хранится: итогом его не считают
+    records.unshift(...spent(key));
+    const first = m.message?.usage;
+    if (first && !own) touched.add(key), calls.set(key, { id, rec, ...(key ? {} : { first }), ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
+    return records;
   }
 
   function user(m: any, key: string, under: { under?: string }, live: Live[]): EngineRecord[] {
     const content = m.message?.content;
     const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] => {
       if (b.type !== "tool_result" || !b.tool_use_id) return [];
-      const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
+      const read = kinds.has(b.tool_use_id) && !b.is_error;
       kinds.delete(b.tool_use_id);
       const raw = resultText(b.content);
       const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
@@ -195,8 +198,10 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     return [{ kind: "in", ...(typeof m.uuid === "string" ? { id: m.uuid as string } : {}), ...(from ? { from } : {}), text, ...under }];
   }
 
+  /** Работа кончилась; работа субагента носит его номер, и последний его вызов кончен вместе с ней (запись настоящей программы 0.3.357). */
   const ended = (id: string, status: unknown, text?: unknown): Live => {
     background.delete(id);
+    for (const [key, call] of calls) if (call.agent === id) spent(key);
     return { t: "task", id, end: endOf(status), ...(typeof text === "string" && text ? { text } : {}) };
   };
 
@@ -314,7 +319,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         refused = null;
         said = "";
         live.push({ t: "status", compacting: false, thinking: null });
-        records = [...[...calls.keys()].sort().flatMap((k) => spent(k)), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
+        records = [...spent(""), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
       }
       return { records, live, ...(open.length ? { open } : {}) };
     },

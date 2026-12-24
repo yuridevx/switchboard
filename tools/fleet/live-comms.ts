@@ -91,7 +91,7 @@ await check(async (t: any) => {
     const turnOf = async (s: any, mark: string) => t.wait(`конец хода «${mark}» у ${s.callsign}`, async () => {
       const all = (await s.records()) as TalkRecord[], from = all.findLastIndex((r) => r.kind === "in" && r.text.includes(mark)), end = all.findIndex((r, i) => i > from && r.kind === "end");
       const turn = all.slice(from, end), called = turn.findLastIndex((r) => r.kind === "tool");
-      return from >= 0 && end > 0 && called > 0 && { again: turn.slice(called).some((r) => r.kind === "out"), text: (all[end] as { text?: string }).text };
+      return from >= 0 && end > 0 && called > 0 && { again: turn.slice(called).some((r) => r.kind === "out" && r.parts.length), text: (all[end] as { text?: string }).text };
     });
     const answer = (to: string, mark: string) => script(last(`ответила ${mark}`, TOOLS.fleet("message", { to, text: `ответ ${mark}` })), say("дальше"));
     const [plain, refused, human] = ["te-one", "te-two", "te-man"].map((x) => `${x}-${t.tag}`) as [string, string, string];

@@ -119,12 +119,10 @@ describe("ответ инструмента — только нужное мод
       talk: "t-1", cut: false,
       records: [
         { ...base, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
-        { ...base, seq: 2, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site",
+        { ...base, seq: 2, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site", usage: { in: 3, out: 412, cached: 184_220 },
           parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
         { ...base, seq: 3, kind: "tool", id: "t1", text: "88 пакетов" },
-        // счёт вызова — своей записью: модели в ней читать нечего
-        { ...base, seq: 4, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site", parts: [], usage: { in: 3, out: 412, cached: 184_220 } },
-        { ...base, seq: 5, kind: "end", stop: "done", text: "готово", ms: 4200 },
+        { ...base, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
       ],
     };
     expect(lean(records)).toEqual({
@@ -133,7 +131,7 @@ describe("ответ инструмента — только нужное мод
         { at: 1, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
         { at: 1, seq: 2, kind: "out", model: "claude-opus-5-5", parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
         { at: 1, seq: 3, kind: "tool", id: "t1", text: "88 пакетов" },
-        { at: 1, seq: 5, kind: "end", stop: "done", text: "готово", ms: 4200 },
+        { at: 1, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
       ],
     });
   });

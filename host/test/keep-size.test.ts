@@ -51,6 +51,18 @@ describe("десятки субагентов читают картинки", ()
     expect(readdirSync(join(st.home, "journal", TALK_BLOBS))).toHaveLength(30);
   });
 
+  // чьё: слепой архитектор, 24 дек. (pmx6r0757-w1106) — память общая писалась целиком и несла каждую идущую команду: 1 393 байта на кадр у тридцатого
+  it("у каждого субагента идёт команда: кадр тридцатого — столько же байт, сколько первого", async () => {
+    const { st, proc } = await busy(), m = meter(st), cost: number[] = [];
+    for (let agent = 0; agent < 30; agent++) {
+      m.take();
+      proc.send({ ...call(agent, 0), message: { ...call(agent, 0).message, content: [{ type: "tool_use", id: `toolu_${agent}_0`, name: "Bash", input: { command: "sleep 60" } }] } });
+      await proc.settle();
+      cost.push(m.take());
+    }
+    expect(Math.max(...cost)).toBeLessThan(Math.min(...cost) * 1.5);
+  });
+
   it("Host сменился посреди работы: ответ и картинка каждого субагента записаны сразу и один раз, счёт его вызова доходит при новом Host", async () => {
     const { st, s, proc } = await busy();
     for (let agent = 0; agent < 5; agent++) for (const x of [call(agent, 0), result(agent, 0)]) proc.send(x);
