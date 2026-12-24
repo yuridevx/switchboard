@@ -5,7 +5,7 @@ import { IconDots, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-re
 import { Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Boundary, personWord, useNow, useUi, useWide } from "../common.tsx";
+import { KEY, Boundary, personWord, useNow, useUi, useWide } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
 import { waitsYou } from "../lib/state.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -13,9 +13,9 @@ import { useScheme } from "../theme.ts";
 import { Loading, Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
-import { KEY, LAMP, NAV, REST, sectionOf } from "./nav.ts";
+import { LAMP, NAV, REST, sectionOf } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
-import { HOST, Steps, StepUrl } from "./Page.tsx";
+import { HOST, Steps, StepUrl } from "../lib/Page.tsx";
 import { PushBar } from "./PushBar.tsx";
 import { UseBar } from "./UseBar.tsx";
 

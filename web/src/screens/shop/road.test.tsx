@@ -18,7 +18,7 @@ const boarded = (edit: (t: any) => object, more: Record<string, object[]> = {}) 
 const row = (id: string) => seen(`.rr[data-line="${id}"]`);
 /** Знаки клетки: что с тикетом и чей; пачка — числом. */
 const marks = (el: Element, css: string) => [...el.querySelectorAll<HTMLElement>(`${css} .tmk`)].map((x) => `${x.className.replace("tmk ", "")} ${x.dataset.ticket?.split("-").at(-1) ?? x.textContent}`);
-const tile = (name: string) => screen.findByRole("region", { name });
+const tile = (name: string) => screen.findByRole("region", { name }), word = () => document.querySelector(".sh-word")!.getAttribute("href");
 
 describe("сетка", () => {
   it("пульс, весь проект, дела, доски", async () => {
@@ -67,6 +67,28 @@ describe("сетка", () => {
     await seen(".road");
     await still();
     expect([text(".sh-word"), text('.ps[aria-label="Стоит"]'), screen.queryAllByRole("alert")]).toEqual([["всё сделано"], ["Ничего не стоит"], []]);
+  });
+  // чьё: снимок рабочего флота 24 дек. — «Бренд» стоял 34 часа за пятью вопросами, а сверху было зелёное «Ничего не стоит»
+  it("в деле никого, и держат одни вопросы человеку — сказано, сколько их и сколько за ними стоит; кто-то в деле — нет", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.owner === "human" ? b.tickets.filter((t: any) => t.id === "arena-w41") : b.tickets.slice(0, 2).map((t: any) => ({ ...t, state: "free", holder: undefined, stands: undefined, term: undefined, due: undefined, waits: ["arena-w41"], root: "arena-w41" })) })) } : r));
+    open("/workshop/arena/deeds");
+    await row("all").catch(() => seen(".road"));
+    const says = () => document.querySelector('.ps[aria-label="Стоит"] h2')!;
+    await waitFor(() => expect([says().textContent, says().querySelector("a")?.getAttribute("href")]).toEqual(["1 вопрос вам держит 4 тикета", "/workshop/arena/boards?b=human"]));
+    // чьё: дела владельца руками, 24 дек. — на «стоит 34 ч» нажали, ждали причину
+    expect([text(".sh-word"), word()]).toEqual([["стоит 2 ч"], "/workshop/arena/boards?b=human"]);
+    seat("coder-2", { state: "busy" });
+    await waitFor(() => expect(says().textContent).toBe("Ничего не стоит"));
+    expect([text(".sh-word"), word()]).toEqual([["идёт"], "/workshop/arena/people"]);
+  });
+  it("слово о проекте ведёт к ответу на «почему»: стоит — к тому, что держит, сделано всё — к сделанному", async () => {
+    const { unmount } = open("/workshop/arena/deeds");
+    await row("all");
+    expect([text(".sh-word"), word()]).toEqual([["стоит 2 ч"], "/workshop/arena/t/arena-w62"]);
+    unmount();
+    open("/workshop/sb");
+    await seen(".road");
+    expect([text(".sh-word"), word()]).toEqual([["всё сделано"], "/workshop/sb/boards?p=done"]);
   });
   // чьё: приёмка общих файлов 23 дек. — кадров о чужих сессиях на рабочем флоте несколько в секунду
   it("шестьдесят перемен у чужой сессии — ни одной перерисовки на роадмапе и на досках; у своей — есть", async () => {

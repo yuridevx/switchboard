@@ -17,7 +17,7 @@ import { Conversation } from "../session/Conversation.tsx";
 import "../session/Markdown.tsx";
 import "../session/Mermaid.tsx";
 import { failedReads } from "../shell/FailedBar.tsx";
-import { Steps } from "../shell/Page.tsx";
+import { Steps } from "../lib/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Archive } from "./Archive.tsx";
 import { callOf, callParts, ProxyRules } from "./settings/Proxy.tsx";
