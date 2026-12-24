@@ -3,7 +3,7 @@ import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, k
 import { type Bound, changed, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { on, set } from "../clock/contract.ts";
+import { list, on, set } from "../clock/contract.ts";
 import { serviceEvent } from "../workshop/contract.ts";
 import { cured, inLogin, joined, pausedUntil, pauseOf, refuse } from "./login.ts";
 import { type Out } from "./out.ts";
@@ -31,6 +31,8 @@ async function later(ctx: Out, at: number, c: Cure): Promise<void> {
   ctx.log.info("account.later", { module: NAME, account: c.name, tries: c.tries, at, why: `${c.name}: вход не сменён, следующая попытка — ${utcWord(at)}` });
   await set(ctx.env, ctx.fleet, { id: `${CURE}/${c.name}`, kind: CURE, at, input: c });
 }
+/** Назначена ли попытка: у отвергнутого входа без неё сервер входа уже отказал — вход умер. */
+export const curing = async (ctx: Out, name: string): Promise<boolean> => (await list(ctx.env, ctx.fleet, `${CURE}/${name}`)).some((t) => t.id === `${CURE}/${name}`);
 /** Причина у аккаунта — её человек видит в «Ресурсах»; меняется у отметки о нынешнем входе. */
 const because = (d: Db, s: Stored, why: string) => d.run("UPDATE refused SET why = ? WHERE name = ? AND tail = ?", why, s.name, tailOf(s));
 /** Сервер входа не ответил (429 — тоже): когда спросить снова и что об этом сказать. Пауза обмена — одна на флот, её и ждём; у входа без неё — та же
@@ -105,9 +107,11 @@ export const ladderHandlers: Bound[] = [
     for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — снова открыто словом «лимиты сброшены»` });
     // выбывший аккаунт вида без пробы: вход проверяет служба — обменом, лимит он не тратит. Сервер входа отказал — аккаунт выбывшим и остаётся; не ответил — служба пробует сама.
     // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто
+    // паузу после молчания сервера входа слово человека снимает у всех, и у ещё не выбывшего
+    await d.run("DELETE FROM swaps WHERE at = 0");
     const marks = await marksOf(d);
     for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => markOf(marks, x))) {
-      if ((await cured(ctx, s, (work) => inLogin(ctx, s.name, work), true)) === "later") await silent(ctx, s, { name: s.name, since: t, tries: 1 });
+      if ((await cured(ctx, s, (work) => inLogin(ctx, s.name, work))) === "later") await silent(ctx, s, { name: s.name, since: t, tries: 1 });
     }
     await changed(ctx, NAME, changedWhat("limits"), t);
     return {};

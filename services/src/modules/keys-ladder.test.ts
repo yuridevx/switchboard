@@ -447,15 +447,15 @@ describe("аккаунты флота для страницы — служба �
 
     // чьё: совет prod72 (Astra), воспроизведено на стенде 24 дек. — новый вход получен, а записать его некуда или поздно: долгий токен уже потрачен
     it.each([
-      ["вход отвергнут", undefined, (s: Stand) => dead(s, "tok1"), "вход аккаунта отвергнут"],
-      ["плановый обмен у срока токена", 3_600, (s: Stand) => s.ask("keys.value", { name: G }, "klaptop"), "идёт обмен входа"],
-    ])("%s, и ключ переименовывают между ответом сервера входа и записью: отказ словами, новый вход цел; обмен кончился — переименование проходит", async (_name, exp, swap, why) => {
+      ["вход отвергнут", undefined, (s: Stand) => dead(s, "tok1")],
+      ["плановый обмен у срока токена", 3_600, (s: Stand) => s.ask("keys.value", { name: G }, "klaptop")],
+    ])("%s, и ключ переименовывают между ответом сервера входа и записью: отказ словами, новый вход цел; обмен кончился — переименование проходит", async (_name, exp, swap) => {
       const { s, spent } = await fleet(exp), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
       let said: Reply | undefined;
       onRecords(s, async (ops) => { if (ops.includes("UPDATE keys SET value") && !said) said = await rename(); });
       expect(await swap(s)).toMatchObject({ ok: true });
       expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "tok2" });
-      expect(said).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining(why) });
+      expect(said).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("идёт обмен входа") });
       expect(await rename()).toMatchObject({ ok: true });
       expect([of(await ladder(s), to), spent]).toMatchObject([{ ok: true, tail: "tok2" }, ["rt-0", "rt-1"]]);
     });
@@ -559,6 +559,33 @@ describe("аккаунты флота для страницы — служба �
       expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" })).toMatchObject({ ok: false, error: "busy" });
       server.answer = () => Response.json(token(3));
       expect([await hours(s, T + HOUR), of(await ladder(s), G)]).toMatchObject([[1], { ok: true, tail: "tok3" }]);
+    });
+
+    it("сервер входа отказал и сам: переименование говорит, что вход умер; вход заменили — имя меняется", async () => {
+      const { s, spent, server } = await fleet(), rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" });
+      server.answer = () => Response.json({ error: { code: "refresh_token_expired", message: "expired" } }, { status: 401 });
+      await dead(s, "tok1");
+      expect(await rename()).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("вход аккаунта умер — сначала замените вход или выключите аккаунт") });
+      server.answer = () => Response.json(token(spent.length));
+      expect([(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-human" })).ok, (await rename()).ok]).toEqual([true, true]);
+    });
+
+    // чьё: совет prod74 (Opus), воспроизведено на стенде 24 дек. — «сервер входа ожил, а аккаунт возвращается через 56 минут; e9fe42f53 — сразу»
+    it.each([
+      ["через минуту", async () => void vi.setSystemTime(Date.now() + 60_001)],
+      ["сразу по слову «обновить лимиты»", async (s: Stand) => void (await s.ask("keys.fresh", {}))],
+    ])("сервер входа молчал 25 часов 8 минут, и токен истёк, а отвергнут он не был; сервер ожил — новый вход %s", async (_name, wait) => {
+      const { s, spent, server } = await fleet(86_400), value = () => s.ask("keys.value", { name: G }, "klaptop");
+      server.answer = silent;
+      for (let h = 0; h <= 25; h++) {
+        vi.setSystemTime(T + h * HOUR);
+        expect((await value()).ok).toBe(h < 24);
+      }
+      vi.setSystemTime(T + 25 * HOUR + 8 * 60_000);
+      expect(await value()).toMatchObject({ ok: false, error: "upstream" });
+      server.answer = () => Response.json(token(spent.length));
+      await wait(s);
+      expect(((await value()).result as { value: string }).value).toMatch(/\.tok\d+$/);
     });
 
     // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»
