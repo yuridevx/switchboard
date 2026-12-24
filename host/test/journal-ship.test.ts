@@ -210,6 +210,34 @@ describe("журнал машины → история флота", () => {
     expect([stored, existsSync(blob)]).toEqual([[`/${pic.hash}`], false]);
   });
 
+  // чьё: совет prod78 (Neon), 24 дек. 2026 — одна битая строка с вложением останавливала отправку истории с машины навсегда
+  it("недописанная строка со словом о вложении — в журнале и в хвосте разговоров: отправку не держит, следующие строки в истории", async () => {
+    const st = await start(), journal = join(st.home, "journal"), lines: string[] = [];
+    st.services.handlers["log.write"] = (f) => (lines.push(...partsOf(f).flatMap((p) => p.lines)), {});
+    for (const f of ["keeper-2026-12-23.jsonl", "talk-2026-12-23.jsonl"]) appendFileSync(join(journal, f), `{"kind":"tool","more":{"ha\n${JSON.stringify({ talk: "t1", seq: 8, msg: `за битой в ${f}` })}\n`);
+    await tickShip(st, SHIP_MS);
+    await until(() => ["keeper", "talk"].every((f) => lines.some((l) => l.includes(`за битой в ${f}`))), "строки за битой в истории");
+  });
+
+  // чьё: совет prod78 (Neon, Opus), 24 дек. 2026 — вкладка «Журнал» 10 с вместо 0,2: читались файлы разговоров прежней сборки, сотни мегабайт
+  it("журнал машины берёт строки Host и Keeper, а файла разговоров прежней сборки не касается", async () => {
+    const st = await start(), journal = join(st.home, "journal"), line = (msg: string) => `${JSON.stringify({ t: Date.UTC(2026, 11, 23), level: "info", part: "keeper", msg })}\n`;
+    writeFileSync(join(journal, "keeper-2026-12-23.jsonl"), line("своя"));
+    writeFileSync(join(journal, "talk-2026-12-23.jsonl"), line("чужая"));
+    const { lines } = (await st.request("machine.journal", { to: "@laptop", limit: 1000 })).result as { lines: LogLine[] };
+    expect(lines.map((l) => l.msg).filter((m) => m === "своя" || m === "чужая")).toEqual(["своя"]);
+  });
+
+  // чьё: совет prod78 (Neon), 24 дек. 2026 — длинные записи остаются на машине и занимали всё, что уборка смотрит за вызов
+  it("пятьсот записей длиннее пачки лежат первыми: принятая запись за ними с машины убрана", async () => {
+    const st = await start(), log = st.kernel.talk, base = { talk: "t1", at: Date.UTC(2000, 0, 1), session: "site@laptop", kind: "end", stop: "done" };
+    for (let seq = 1; seq <= 501; seq++) log.append({ ...base, seq } as TalkRecord);
+    const all = [...log.unsent()].map((r) => r.n);
+    log.sent(all.at(-1)!, all.slice(0, 500));
+    log.drop("9999");
+    expect(st.talk().map((r) => r.seq)).toEqual(Array.from({ length: 500 }, (_, i) => i + 1));
+  });
+
   // чьё: тикет hosta-machine-1 — «конец хода — досылка сразу» шлёт разговор, а не журнал, накопленный перед ним
   it("недосланы пачки журнала Host и запись конца хода: первой в историю приходит запись разговора", async () => {
     const st = await stand({ modules: [machine({ batch: 4000 })] });
