@@ -379,7 +379,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     canAct: isUp(s.state) && !link, me, [s.ask?.gone ? "gone" : "waiting"]: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
-    cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend, drop: forget,
+    cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
     edit: (text) => composer.current?.setText(text),
     rewind: setRewindAt,
     fork: (o) => void fork(o),

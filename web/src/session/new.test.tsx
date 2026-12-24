@@ -1,5 +1,5 @@
 // Новая сессия: форма одного уровня, папка.
-import { CallError, keysList, machineDirs, message, peopleList, sessionOpen } from "@sb/protocol";
+import { CallError, keysList, machineDirs, message, peopleList, sessionOpen, UNDELIVERED } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
@@ -204,17 +204,18 @@ describe("первое сообщение", () => {
   afterEach(() => (fleetDown(), localStorage.clear(), vi.restoreAllMocks()));
   const Talk = () => <Conversation callsign={useParams().c!} />, KEY = "Проверь отчёт, ключ sk-ant-0123456789abcdef", WHY = "в сообщении ключ, а сейф его не принял — phoenix@laptop вне проекта";
   const field = () => screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии"), lost = () => [...document.querySelectorAll('.me[data-state="lost"]')];
+  const kept = () => Object.values({ ...localStorage }).filter((x) => /sk-ant|Проверь/.test(String(x)));
   /** Форма заполнена и отправлена; failed — что ответил Host. sent — просьбы страницы. */
-  async function opened(failed?: string) {
+  async function opened(failed?: string, name = "phoenix") {
     const real = apiModule.api.call.bind(apiModule.api), sent: Array<[unknown, any]> = [];
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: any) => {
       sent.push([def, input]);
-      return def === sessionOpen && failed ? { ...((await real(sessionOpen, { ...input, prompt: undefined })) as object), failed: `задача не доставлена: ${failed}` } : real(def as never, input as never);
+      return def === sessionOpen && failed ? { ...((await real(sessionOpen, { ...input, prompt: undefined })) as object), failed: UNDELIVERED + failed } : real(def as never, input as never);
     }) as never);
     page(<Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<Talk />} /></Routes>, "/new?project=site&machine=laptop");
     const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i });
     await waitFor(() => expect(go.disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "phoenix" } });
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: name } });
     fireEvent.change(screen.getByLabelText("Первое сообщение"), { target: { value: KEY } });
     fireEvent.click(go);
     const typed = await field();
@@ -227,11 +228,29 @@ describe("первое сообщение", () => {
     await waitFor(() => expect(lost().map((x) => x.querySelector(".me-note")!.textContent)).toEqual([expect.stringContaining(`не ушло: ${WHY}`)]));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect([of(sessionOpen).length, of(message)]).toEqual([1, []]);
-    // черновик — тот же, что у набранного руками: исправили и отправили — на устройстве его нет
+    // ключ на устройство не ложится; начали править — это обычный черновик, и отправка его стирает
+    expect(kept()).toEqual([]);
     fireEvent.change(typed, { target: { value: "Проверь отчёт" } });
+    expect(kept()).toEqual(["Проверь отчёт"]);
     fireEvent.keyDown(typed, { key: "Enter" });
     await waitFor(() => expect(of(message)).toMatchObject([{ to: "phoenix@laptop", text: "Проверь отчёт" }]));
-    expect(Object.values({ ...localStorage }).filter((x) => /sk-ant|Проверь/.test(String(x)))).toEqual([]);
+    expect(kept()).toEqual([]);
+  });
+
+  it.each([["нетронутый текст из поля уходит", undefined, ""], ["начатое человеком остаётся", "Проверь отчёт и смету", "Проверь отчёт и смету"]])("«Отправить ещё раз» удалось — сообщение одно, %s", async (_what, edit, left) => {
+    const { typed, of } = await opened("записи молчат");
+    await waitFor(() => expect(lost()).toHaveLength(1));
+    if (edit) fireEvent.change(typed, { target: { value: edit } });
+    fireEvent.click(screen.getByText("Отправить ещё раз"));
+    await waitFor(() => expect(of(message)).toMatchObject([{ text: KEY }]));
+    await waitFor(() => expect([lost().length, typed.value]).toEqual([0, left]));
+  });
+
+  // чьё: совет о выкладке 25 дек. 2026 — запуск дольше минуты повторён, задача доставлена, а страница звала отправить её ещё раз
+  it("запуск сорвался, а задача доставлена — ни «не ушло», ни текста в поле: второй раз её не шлют", async () => {
+    const { typed, of } = await opened(undefined, "late");
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect([typed.value, lost().length, screen.queryByText("Отправить ещё раз"), of(message)]).toEqual(["", 0, null, []]);
   });
 
   it("принято — поле ввода пустое, «не ушло» в ленте нет", async () => {

@@ -5,7 +5,7 @@ import {
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, KIMI, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
-  changedWhat,
+  changedWhat, UNDELIVERED,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -1195,12 +1195,13 @@ export function createMock(o: MockOptions = {}) {
   const { message: heard, "session.open": born } = H;
   Object.assign(H, safe.handlers, {
     message: (f: Frame) => heard!({ ...f, text: safe.found(String(f.to), String(f.text)) }),
-    // как Host: сейф не принял ключ из первой задачи — сессия открыта без неё, причина в ответе
+    // как Host: сейф не принял ключ из первой задачи — сессия открыта без неё, причина в ответе. Сессия «late» — запуск дольше предела: он
+    // повторён, и задача доставлена
     "session.open": (f: Frame) => {
       if (!f.prompt || f.source) return born!(f);
       const spec = f.spec as SessionRow["spec"], at = `${spec.name}${String(f.to)}`;
-      let prompt: string | undefined, failed: string | undefined;
-      try { prompt = safe.found(at, String(f.prompt), spec.project); } catch (e) { failed = `задача не доставлена: ${(e as Refusal).why}`; }
+      let prompt: string | undefined, failed = spec.name === "late" ? "процесс не поднялся: не ответил на initialize за 60 с" : undefined;
+      try { prompt = safe.found(at, String(f.prompt), spec.project); } catch (e) { failed = UNDELIVERED + (e as Refusal).why; }
       return { ...(born!({ ...f, prompt }) as { callsign: string }), ...(failed ? { failed } : {}) };
     },
   });

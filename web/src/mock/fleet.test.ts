@@ -35,5 +35,6 @@ describe("мок флота", () => {
     const m = quiet(), open = async (name: string, project?: string) => (await m.transport.call({ type: "session.open", id: "1", to: "@laptop", prompt: "ключ sk-ant-0123456789abcdef", spec: { name, cwd: "~/projects/site", key: "claude", model: "claude-fable-5-2", ...(project ? { project } : {}) } })).result;
     expect(await open("in", "site")).toEqual({ callsign: "in@laptop" });
     expect(await open("out")).toEqual({ callsign: "out@laptop", failed: expect.stringMatching(/^задача не доставлена: в сообщении ключ, а сейф его не принял — out@laptop вне проекта/) });
+    expect(await open("late", "site")).toEqual({ callsign: "late@laptop", failed: expect.stringMatching(/^процесс не поднялся/) });
   });
 });
