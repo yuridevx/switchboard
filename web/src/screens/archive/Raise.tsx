@@ -8,9 +8,6 @@ import { okName } from "../../lib/names.tsx";
 import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
-type Progress = "wait" | "run" | "done" | "failed";
-export type Step = { word: string; state: Progress; why?: string };
-const LAMP: Record<Progress, string> = { wait: "off", run: "busy", done: "idle", failed: "failed" };
 
 export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять на машине", copy: "Копия сессии", move: "Перенести на машину", rollback: "Откатить к точке" };
 
@@ -58,35 +55,34 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   // провайдер и модель — из документа точки; у точки прежней системы их нет — поле пустое, и выбрать их нужно здесь
   const [doc, setDoc] = useState<{ key?: string; model?: string }>(s.key && s.model ? { key: s.key, model: s.model } : {});
   const offers = useOffers();
-  const [steps, setSteps] = useState<Step[] | null>(null);
+  // подъём — один запрос: на каком шаге он встал, страница не знает — шаги названы, а отказ стоит под ними
+  const [going, setGoing] = useState<{ words: string[]; why?: string } | null>(null);
   const form = { machine: machine ?? "", name, cwd, point, ...doc };
   // «идёт» решает архив: поле live его строки
   const running = !!s.live;
   const run = async () => {
     if (!machine) return;
     const words = stepsOf(kind, s, machine, running);
-    const at = (i: number, failed?: string): Step[] => words.map((word, j) => ({ word, state: j < i ? "done" : j === i ? (failed ? "failed" : "run") : "wait", ...(j === i && failed ? { why: failed } : {}) }));
-    let i = 0;
-    setSteps(at(0));
+    let stopped = "";
+    setGoing({ words });
     try {
       if (kind === "rollback" && running && row) {
         await api.call(sessionStop, { to: row.callsign });
-        setSteps(at(++i));
+        stopped = "Сессия остановлена, откат не вышел. ";
       }
-      const r = await api.call(sessionOpen, raiseInput(kind, s, form));
-      setSteps(words.map((word) => ({ word, state: "done" })));
-      onDone(r.callsign);
+      onDone((await api.call(sessionOpen, raiseInput(kind, s, form))).callsign);
     } catch (e) {
-      setSteps(at(i, sayError(e)));
+      setGoing({ words, why: stopped + sayError(e) });
     }
   };
   const badName = kind !== "rollback" && kind !== "move" && !okName(name);
-  if (steps) return (
+  if (going) return (
     <Stack gap="sm">
-      <div className="steps" role="status" aria-label="Ход">
-        {steps.map((st) => <div key={st.word} className="step"><span className={`lamp ${LAMP[st.state]}`} /><span style={{ minWidth: 0 }}>{st.word}{st.why && <Text size="sm" c="red">{st.why}</Text>}</span></div>)}
+      <div role="status" aria-label="Ход">
+        <ol className="steps">{going.words.map((w) => <li key={w}>{w}</li>)}</ol>
+        {going.why ? <Text size="sm" c="red" mt="sm">{going.why}</Text> : <span className="lamp busy" />}
       </div>
-      {steps.some((st) => st.state === "failed") && <Group><Button variant="default" onClick={() => setSteps(null)}>Назад</Button><Button variant="subtle" onClick={onClose}>Закрыть</Button></Group>}
+      {going.why && <Group><Button variant="default" onClick={() => setGoing(null)}>Назад</Button><Button variant="subtle" onClick={onClose}>Закрыть</Button></Group>}
     </Stack>
   );
   return (

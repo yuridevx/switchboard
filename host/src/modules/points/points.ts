@@ -16,6 +16,8 @@ import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
 
 const NAME = "host-points";
+/** Чем начинается лента поднятой сессии: у копии своих слов нет — её называет страница. */
+const RAISED = "Сессия поднята из архива";
 const BLOCK = 1 << 20;
 /** Сессия изменилась — снимок не позже этого времени; не удался — следующий через него же. */
 export const SAVE_MS = 2 * 60_000;
@@ -307,9 +309,9 @@ export function make(): Module {
 
   /** Сессия встала на другом компьютере: точка её линии — прежняя; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
    *  сообщению, а оборванный ход оно начинает само. */
-  function landed(s: SessionApi, got: Got, by: string): void {
+  function landed(s: SessionApi, got: Got, by: string, text: string): void {
     markOf(s).set({ point: got.point.point, saved: known(got) });
-    s.mark({ what: "open", way: "memory", by });
+    s.mark({ what: "open", way: "memory", by, text });
     host.log.info("raise", { callsign: s.callsign, sid: got.session.sid, point: got.point.point, why: "сессия с другого компьютера" });
   }
 
@@ -328,7 +330,7 @@ export function make(): Module {
       found.push({ got, land });
     }
     const seated = await host.seat(found.map((f) => f.land));
-    for (const [i, s] of seated.entries()) landed(s, found[i]!.got, `@${host.machine}`);
+    for (const [i, s] of seated.entries()) landed(s, found[i]!.got, `@${host.machine}`, RAISED);
     host.log.info("claim", { sessions: seated.length, of: list.length, ms: host.clock.now() - t0 });
   }
 
@@ -355,7 +357,7 @@ export function make(): Module {
       // сессию там убрали: поднимается копия её последней точки
       if (moved) return moved;
     }
-    return bringUp(got, { spec, same: !!src.move && machineOf(origin) === host.machine, placed, mkdir, number, title, opener }, ctx);
+    return bringUp(got, { spec, raised: !!src.move, same: !!src.move && machineOf(origin) === host.machine, placed, mkdir, number, title, opener }, ctx);
   }
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
@@ -376,7 +378,7 @@ export function make(): Module {
         ctx.log.warn("raise_project", { sid: got.session.sid, point: got.point.point, word: "no_project", why: `проекта сессии ${got.session.project} во флоте нет — она поднята без проекта` });
         return host.seat([{ ...land, spec: { ...land.spec, project: undefined } }]);
       });
-      landed(s!, got, ctx.from);
+      landed(s!, got, ctx.from, `Сессия перенесена с ${there}`);
       await s!.start(undefined, true);
     } catch (e) {
       // что ответила на просьбу отпустить сама прежняя машина; отказы следующих шагов идут своими словами
@@ -397,7 +399,7 @@ export function make(): Module {
   const other = (got: Got, given: Partial<Spec>) => given.key !== undefined && host.harness(given.key) !== host.harness(got.session.spec?.key);
 
   /** Откат на месте, копия точки или прежняя сессия этой машины, которую уже убрали (same). */
-  async function bringUp(got: Got, { spec: given, same, placed, mkdir, number, title, opener }: Omit<OpenAsk, "source"> & { same: boolean }, ctx: Ctx) {
+  async function bringUp(got: Got, { spec: given, raised, same, placed, mkdir, number, title, opener }: Omit<OpenAsk, "source"> & { /** прежней сессии больше нет: эта — она, а не вторая рядом */ raised: boolean; same: boolean }, ctx: Ctx) {
     const sid = got.session.sid;
     const there = host.sessions().find((s) => s.info.sessionId === sid)
       // точка прежнего разговора этой сессии — до очистки или прошлого отката: он больше ничей, и сессия возвращается к нему
@@ -423,7 +425,7 @@ export function make(): Module {
     if (here) await queue.get(here.serial)?.catch(() => {});
     const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
     // место точки в разговоре флота: у точки прежней системы его нет
-    const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
+    const place: { from?: string; upto?: number; text?: string } = { ...(got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {}), ...(raised ? { text: RAISED } : {}) };
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
     if (here) {
       await here.start({ id: memory!, upto });
