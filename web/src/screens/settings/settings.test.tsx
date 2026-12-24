@@ -12,6 +12,7 @@ import { InviteLink, linkOf, qrSvg } from "./Invite.tsx";
 import { byWord } from "./Passes.tsx";
 import { callRef, newRule, ProxyRules, ruleFlaw, ruleLine } from "./Proxy.tsx";
 import { githubReturn } from "./Rest.tsx";
+import { useFleet } from "../../store/fleet.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -127,6 +128,18 @@ describe("настройки — экраны", () => {
     fireEvent.click(prices);
     await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
     expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);
+  });
+  it("участнику «Сбои и цены» показывает цены: настройку оповещений страница у службы не просит", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    const { you } = useFleet.getState();
+    useFleet.setState({ you: { ...you!, admin: false } });
+    try {
+      page(<Fleetwide />, "/settings/fleet");
+      expect(await screen.findByText(/^Цены моделей/)).toBeTruthy();
+      expect([screen.queryByText("Оповещения о сбоях"), calls(spy, alertsGet)]).toEqual([null, []]);
+    } finally {
+      useFleet.setState({ you });
+    }
   });
   it("«Настройки»: вкладки имён нет — имя сессии правится в её шапке, машина зовётся своим именем во флоте", async () => {
     page(<Settings />, "/settings/people");
