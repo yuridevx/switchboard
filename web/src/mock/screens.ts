@@ -203,7 +203,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     /** Сессии архива, новые первыми; sid, talk и serial отбирают записи с этим номером, у разговора без памяти в архиве ответ пуст. */
     "points.list": (f) => {
       const limit = Math.min(f.limit ?? 50, 200);
-      const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
+      const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.before || a.last < f.before));
       return { sessions: found.slice(0, limit).map((a) => ({ ...a, live: c.liveOf(a) })), cut: found.length > limit };
     },
 

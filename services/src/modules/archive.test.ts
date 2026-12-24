@@ -214,16 +214,16 @@ describe("архив: взять память", () => {
 });
 
 describe("архив: каталог", () => {
-  it("машина, не старше, раньше, предел с признаком «есть ещё»; чужих машин нет, названная чужая — forbidden", async () => {
+  it("машина, раньше, предел с признаком «есть ещё»; чужих машин нет, названная чужая — forbidden", async () => {
     const s = stand();
     for (const [n, [sid, as]] of ([["a", "klaptop"], ["b", "klaptop"], ["o", "kolegm"]] as const).entries()) {
       at((n + 1) * 1000);
       await save(s, sid, "p1", ["а"], {}, as);
     }
     const sids = async (f: Record<string, unknown>, as?: string) => (await list(s, f, as)).sessions.map((x) => x.sid).join("");
-    expect([await sids({}), await sids({ machine: "laptop" }), await sids({ since: 2000 }), await sids({ before: 2000 }), await sids({}, "kanya1")]).toEqual(["oba", "ba", "ob", "a", "ba"]);
+    expect([await sids({}), await sids({ machine: "laptop" }), await sids({ before: 2000 }), await sids({}, "kanya1")]).toEqual(["oba", "ba", "a", "ba"]);
     expect(await list(s, { limit: 1 })).toMatchObject({ sessions: [{ sid: "o" }], cut: true });
-    for (const type of ["points.list", "points.stats"]) expect(await s.ask(type, { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("oleg-mac") });
+    expect(await s.ask("points.list", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("oleg-mac") });
   });
 
   it("названная запись: памяти нет или она на другой машине — not_found с номером; разговора нет — пустой ответ", async () => {

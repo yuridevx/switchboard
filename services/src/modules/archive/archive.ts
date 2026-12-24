@@ -55,13 +55,6 @@ function shown({ machine, row: { at, dir: _dir, spec, ...row } }: Found, live?: 
   });
 }
 
-/** Машины, по которым идёт запрос: названная (если до неё достаёт) или все свои. */
-function machinesOf(ctx: Ctx, machine?: string): string[] {
-  if (!machine) return ctx.who.machines;
-  if (!canReach(ctx.who, machine)) throw new Refusal("forbidden", `до машины ${machine} вы не достаёте`);
-  return [machine];
-}
-
 /** Чем запись назвали: номером памяти, разговором флота, постоянным номером сессии или позывным. */
 const NAMED = { sid: "сессии", talk: "разговора", serial: "сессии с номером", session: "сессии" } as const;
 type Name = Partial<Record<keyof typeof NAMED, string>>;
@@ -133,14 +126,15 @@ export const archive: Module = {
         return { sessions: here.map((h) => shown(h, live)), cut: false };
       }
       const limit = Math.min(i.limit ?? 50, 200), before = i.before ?? Number.MAX_SAFE_INTEGER;
-      const per = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND at >= ? AND ${SAVED} ORDER BY at DESC LIMIT ?`, before, i.since ?? 0, limit + 1)).map((row) => ({ machine, row }))));
+      if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
+      const per = await Promise.all((i.machine ? [i.machine] : ctx.who.machines).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND ${SAVED} ORDER BY at DESC LIMIT ?`, before, limit + 1)).map((row) => ({ machine, row }))));
       const all = per.flat().sort((a, b) => b.row.at - a.row.at);
       return { sessions: all.slice(0, limit).map((h) => shown(h, live)), cut: all.length > limit };
     }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */
-    handle(pointsStats, async (i, ctx) => {
-      const machines = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>(`SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory WHERE ${SAVED}`))! })));
+    handle(pointsStats, async (_i, ctx) => {
+      const machines = await Promise.all(ctx.who.machines.map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>(`SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory WHERE ${SAVED}`))! })));
       const sum = (k: "sessions" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
       return { sessions: sum("sessions"), bytes: sum("bytes"), machines: machines.filter((m) => m.sessions) };
     }),
