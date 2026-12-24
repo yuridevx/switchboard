@@ -1,4 +1,5 @@
 // Вид «фокус» и выгрузка: та же свёртка в другом виде. Ход сжат до сообщения, сводки шагов, того, что требует внимания, итогового текста и строки итога.
+import { modelName } from "@sb/protocol";
 import { plural } from "../lib/time.ts";
 import type { Part, Row, Tool, View } from "./fold.ts";
 import { openedBy, toolLook } from "./tools.ts";
@@ -79,7 +80,7 @@ export function exportMd(cs: string, v: View): string {
     else if (r.k === "in") out.push(`## ${r.from || "сессия"} → сессии\n\n${r.text}\n`);
     else if (r.k === "reply") {
       const text = r.parts.flatMap((p) => (p.k === "text" ? [p.text] : p.k === "tool" ? [`- \`${v.tools[p.id]?.name}\` ${JSON.stringify(v.tools[p.id]?.input ?? {})}`] : [])).join("\n\n");
-      if (text) out.push(`## Claude\n\n${text}\n`);
+      if (text) out.push(`## ${r.model ? modelName(r.model) : "Модель"}\n\n${text}\n`);
     } else if (r.k === "res") out.push(`_${r.bits.join(" · ")}_\n`);
     else if (r.k === "line" && r.log) out.push(`> ⚠ ${r.text}${r.dim ?? ""}\n`);
   }

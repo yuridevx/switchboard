@@ -11,20 +11,15 @@ export const sitesPut = request("sites.put", {
     name: SiteName, address: SiteName.optional(), callsign: Callsign, /** как сайт зовут для человека */ title: z.string().optional(),
     files: z.array(z.object({ path: z.string(), hash: Hash, size: z.number() })),
     commit: z.string().optional(), dirty: z.boolean().optional(), comments: z.boolean().optional(), marks: z.boolean().optional(), feedback: z.string().optional(),
+    /** замечания к страницам, с путём страницы: их считает машина, служба — только сколько выкладок подряд каждое стоит; нет — машина их не посчитала */
+    notes: z.array(z.object({ path: z.string(), note: Note })).optional(),
   }),
-  /** notes — замечания к страницам сайта глазами человека; выкладка прошла */
+  /** notes — те же замечания; у стоящего не первую выкладку сказано, которую; выкладка прошла */
   output: z.object({ url: z.string(), notes: z.array(Note) }),
 });
-/** Сколько страниц читает проверка страниц и какой длины, байты: у операции есть предел, сайт из сотен страниц она не обходит.
- *  Одно правило на выкладку (служба читает страницы из хранилища) и на проверку без выкладки (страницы выбирает машина). */
+/** Сколько страниц читает проверка страниц и какой длины, байты: у операции есть предел, сайт из сотен страниц она не обходит. Одно правило на выкладку
+ *  и на проверку без неё: страницы читает машина. */
 export const SITE_CHECK = { pages: 10, bytes: 512 * 1024 } as const;
-/** Замечания к страницам без выкладки: текст страниц приходит в запросе, служба ничего не записывает. Зовёт машина (site.check).
- *  Длина text — в знаках строки: их не больше, чем байт в файле страницы, и страницу, которую машина взяла по размеру файла, предел не режет. */
-export const sitesCheck = request("sites.check", {
-  owner: "sites", target: "service", machineOnly: true,
-  input: z.object({ callsign: Callsign, pages: z.array(z.object({ path: z.string(), text: z.string().max(SITE_CHECK.bytes) })).max(SITE_CHECK.pages) }),
-  output: z.object({ notes: z.array(Note) }),
-});
 export const siteRemove = request("site.remove", {
   owner: "sites", target: "service",
   tool: "Удалить сайт флота по имени: адрес перестаёт отвечать, база сайта стирается, имя свободно. name — имя, под которым сайт выложен (site_publish). Отказ: no_site — сайта с таким именем во флоте нет.",
@@ -38,14 +33,6 @@ export const siteGet = request("site.get", {
   example: { name: "report" }, reads: true,
   input: z.object({ name: SiteName }),
   output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
-});
-/** Сайты флота, чьи комментарии человека идут на адрес to (сессии или посту): исполнитель назван сайту (feedback), а не назван —
- *  выложившая сессия. Сайт из папки проекта в git и сайт документов проекта сюда не входят: исполнителя их комментариев выкладка не называет, перевести их нечем.
- *  Спрашивает машина, когда сессия убирает себя: за ушедшей сессией комментарии не дошли бы никому. */
-export const siteList = request("site.list", {
-  owner: "sites", target: "service", reads: true,
-  input: z.object({ to: z.string().min(1) }),
-  output: z.object({ sites: z.array(z.object({ name: SiteName })) }),
 });
 /** Что сессии проекта выложили за последние дни: свежее первым, по строке на сайт. Удалённого сайта здесь нет. */
 export const sitesFresh = request("sites.fresh", {

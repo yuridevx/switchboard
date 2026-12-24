@@ -32,7 +32,6 @@ const away = (s: Stand, ...names: string[]) => {
 const design = (s: Stand) => {
   projects(s);
   s.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
-  s.services.handlers["site.list"] = () => ({ sites: [] });
   away(s);
   return s.open("design", { project: "site" });
 };
@@ -49,19 +48,17 @@ describe("сессия убирает себя", () => {
     const { proc } = await design(st);
     await st.open("probe", { project: "site" }, "design@laptop");
     const job = { id: "site-w7", board: "code", title: "Обзор: куски у кодеров", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] };
-    let panel: unknown[] = [{ callsign: "design@laptop", state: "busy", tickets: [job] }], sites = [{ name: "design-page" }];
+    let panel: unknown[] = [{ callsign: "design@laptop", state: "busy", tickets: [job] }];
     st.services.handlers["panel.get"] = () => ({ project: "site", workers: panel });
-    st.services.handlers["site.list"] = (f) => ({ sites: f.to === "design@laptop" ? sites : [] });
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: "design@laptop", after_turn: true } });
     // эталон 1: держит дело — отказ называет его словами, сессия жива
     const a = await remove();
     expect(a.deny).toMatch(/^Сессия не убрана — за тобой: дело «Обзор: куски у кодеров» \(site-w7\) — отдай со строкой/);
     expect(a.deny).toContain("сессия probe@laptop — убери (session_remove) или");
-    expect(a.deny).toContain("сайт design-page — переведи комментарии на роль проекта");
     expect(lines(st).filter((l) => l.kind === "owes")).toHaveLength(1);
     expect(st.kernel.sessions.has("design@laptop")).toBe(true);
-    // эталон 2: дело отдано, дочерняя сессия убрана, комментарии переведены — вызов идёт
-    [panel, sites] = [[], []];
+    // эталон 2: дело отдано, дочерняя сессия убрана — вызов идёт
+    panel = [];
     await st.request("session.remove", { to: "probe@laptop" });
     expect((await remove()).deny).toBeUndefined();
     // с сессией работает человек — отказ словом «с человеком», что бы за ней ни числилось; отметка снята — вызов идёт
@@ -72,9 +69,9 @@ describe("сессия убирает себя", () => {
     // работник роли с делом уходит: его дела вернутся на доску сами
     panel = [{ role: "designer", callsign: "design@laptop", state: "busy", tickets: [job] }];
     expect((await remove()).deny).toBeUndefined();
-    // служба сайтов не ответила — остаток не сверен: отказ словом, сессия жива
+    // картина флота не ответила — остаток не сверен: отказ словом, сессия жива
     panel = [];
-    st.services.handlers["site.list"] = () => {
+    st.services.handlers["fleet.list"] = () => {
       throw new Refusal("offline", "службы не на связи");
     };
     expect((await remove()).deny).toMatch(/^Сессия не убрана: не удалось узнать, что за тобой числится, — offline: службы не на связи\. /);
@@ -102,7 +99,6 @@ describe("сессия убирает себя", () => {
     st = await stand({ modules: [chat(), work()] });
     projects(st);
     st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
-    st.services.handlers["site.list"] = () => ({ sites: [] });
     const { proc } = await st.open("design", spec);
     await st.open("near", spec, "design@laptop");
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
@@ -167,10 +163,10 @@ describe("сессия убирает себя", () => {
     const asking = new Promise<void>((r) => (asked = r));
     let answer!: () => void;
     const held = new Promise<void>((r) => (answer = r));
-    st.services.handlers["site.list"] = async () => {
+    st.services.handlers["panel.get"] = async () => {
       asked();
       await held;
-      return { sites: [{ name: "design-page" }] };
+      return { project: "site", workers: [{ callsign: "design@laptop", state: "busy", tickets: [{ id: "site-w7", board: "code", title: "Обзор", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] }] }] };
     };
     const end = proc.point("Stop", { stop_hook_active: false });
     await asking;
