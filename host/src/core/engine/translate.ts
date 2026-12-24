@@ -103,8 +103,8 @@ const over = (status: unknown) => !!status && status !== "running" && status !==
 export type Kept = { v: 1; kinds: Array<[string, Action]>; refused: string | null; said?: string };
 type Out = Extract<EngineRecord, { kind: "out" }>;
 /** Вызов модели, о чьём счёте ещё не сказано. Слова вызова уже в разговоре: счёт встанет за ними своей записью ответа без частей — это rec. id — номер ответа у
- *  провайдера; first — счёт из начала ответа; agent — номер субагента, чей это вызов. */
-export type Call = { id: string; rec: Out; first?: Record<string, any>; agent?: string };
+ *  провайдера; first — счёт из начала ответа; agent — номер субагента, чей это вызов; over — его работа кончена, и вызов этот последний. */
+export type Call = { id: string; rec: Out; first?: Record<string, any>; agent?: string; over?: true };
 /** Запись счёта: начало вызова, поверх — его итог. Размышление называет только итог: в начале ответа его счёт — ноль у любого ответа. */
 export function counted({ rec, first }: Call, final?: Record<string, any>): EngineRecord[] {
   const usage = usageOf(final ? { ...first, ...given(final) } : first), think = final?.output_tokens_details?.thinking_tokens;
@@ -198,10 +198,11 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     return [{ kind: "in", ...(typeof m.uuid === "string" ? { id: m.uuid as string } : {}), ...(from ? { from } : {}), text, ...under }];
   }
 
-  /** Работа кончилась; работа субагента носит его номер, и последний его вызов кончен вместе с ней (запись настоящей программы 0.3.357). */
+  /** Работа кончилась. Работа субагента носит его номер, и вызов его — последний; счёт программа дописывает в файл чуть позже этого слова, но раньше итога
+   *  хода (запись настоящей программы 0.3.357: 20–25 мс, 8 случаев из 8) — итог его и закроет. */
   const ended = (id: string, status: unknown, text?: unknown): Live => {
     background.delete(id);
-    for (const [key, call] of calls) if (call.agent === id) spent(key);
+    for (const [key, call] of calls) if (call.agent === id) touched.add(key), calls.set(key, { ...call, over: true });
     return { t: "task", id, end: endOf(status), ...(typeof text === "string" && text ? { text } : {}) };
   };
 
@@ -319,6 +320,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         refused = null;
         said = "";
         live.push({ t: "status", compacting: false, thinking: null });
+        // счёт работающих субагентов — впереди: итога их вызовов в файле ещё нет
+        for (const key of [...calls.keys()].sort()) if (calls.get(key)!.over) spent(key);
         records = [...spent(""), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
       }
       return { records, live, ...(open.length ? { open } : {}) };
