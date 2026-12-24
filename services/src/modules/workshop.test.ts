@@ -217,6 +217,27 @@ describe("мастерская: доски и тикет", () => {
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "" } });
   });
 
+  // чьё: page/d-atlas, «Договор» → «Место»; условие code-chief 24 дек. — прежние определения приняты как были: непринятое останавливает доски проекта
+  it("ответственный у места карты: роли нет — отказ; карта без хозяина, пустая map и роль, которая слова не услышит, — замечания, определение принято", async () => {
+    const { s, repo } = await shop();
+    const place = (path: string, owner?: string) => ({ path, title: path, ...(owner ? { owner } : {}) });
+    const said = async (def: object, sha: string) => {
+      Object.assign(repo, { sha, files: { ...repo.files, [FILE]: JSON.stringify({ ...DEF, ...def }) } });
+      const r = await apply(s);
+      return r.ok ? ((r.result as { notes?: Note[] }).notes ?? []).map((n) => `${n.sign}: ${n.text}`) : r.why;
+    };
+    expect(await said({ places: [place("system", "judge")], map: "system" }, "c1")).toBe("places.system.owner: роли judge нет в roles");
+    // карты нет — нет и слов о ней
+    expect(await said({ places: [place("system")] }, "c2")).toEqual([]);
+    expect(await said({ places: [place("system")], map: "system" }, "c3")).toEqual([expect.stringContaining("карта: у карты нет хозяина: назови роль в owner места system")]);
+    expect(await said({ map: "" }, "c4")).toEqual([expect.stringContaining("карта: map — пустая строка")]);
+    // у кодера нет часов, у судьи — доски: нарисованное ждало бы их молча
+    const deaf = [place("system", "move-owner"), place("system/page", "coder"), place("system/host", "coder"), place("system/keys", "judge")];
+    expect(await said({ places: deaf, map: "system", roles: { ...DEF.roles, judge: { ...ROLE, boards: [], wake: { every: "1h" } } } }, "c5")).toEqual([expect.stringContaining("слово о них не услышат: coder, judge.")]);
+    expect(await said({ places: [place("system", "move-owner"), place("system/page")], map: "system" }, "c6")).toEqual([]);
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { places: [{ path: "system", owner: "move-owner" }, { path: "system/page" }] } });
+  });
+
   // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
   it("проект без своего определения: одна доска «Задачи» человека, тикет проходит весь путь; своё определение с доской human принимает её тикеты", async () => {
     const { s } = await shop();
