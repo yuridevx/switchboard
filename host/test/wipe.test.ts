@@ -834,7 +834,8 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     await remove(f, st, near.callsign);
     await pass(st, () => st.kernel.disk.removedAll().length === 0, "строк убранных нет");
     aged(st);
-    for (let n = 0; n < 5; n++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
+    // обход, чей час пришёл, прошёл до конца: он назначает себе следующий
+    await pass(st, () => (st.kernel.removed as any).next > 0 && !(st.kernel.removed as any).cleaning, "обход прошёл");
     expect([file, ...kid].map(existsSync)).toEqual([file, ...kid].map(() => true));
     expect(words(file)).toContain("последние слова");
     expect(f.saved.filter((p) => p.sid === id)).toHaveLength(2);
