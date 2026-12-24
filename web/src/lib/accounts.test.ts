@@ -28,19 +28,14 @@ describe("аккаунты и провайдеры", () => {
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect([3 * 86_400_000 + 4 * 3_600_000, 7 * 3_600_000 + 12 * 60_000, 12 * 60_000].map((d) => leftWord(now + d, now))).toEqual(["3д 4ч", "7ч 12м", "12м"]);
   });
-  it("форма провайдера: пары «a = b», настройки — объект JSON, новый ключ без значения не записать, старый — можно; имя claude занято", () => {
+  it("форма провайдера: пары «a = b», новый ключ без значения не записать, старый — можно; имя claude занято", () => {
     expect(parsePairs("a = b\n\nплохо\n c=d = e ")).toEqual({ a: "b", c: "d = e" });
     expect(pairsText({ a: "b", c: "d" })).toBe("a = b\nc = d");
-    const f = { name: "orca", protocol: "anthropic", value: "", base: "https://api.orca.example", settings: "", env: "A = 1", cache: "", isNew: true };
+    const f = { name: "orca", protocol: "anthropic", value: "", base: "https://api.orca.example", env: "A = 1", isNew: true };
     expect(keyInput(f)).toEqual({ ok: false, why: "Нужно значение ключа" });
     // записанный ключ уходит целиком: пустое поле снимает то, что в нём стояло (pmx6r0757-w1194)
-    expect(keyInput({ ...f, isNew: false })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", cache: 0, base: "https://api.orca.example", settings: {}, env: { A: "1" } } });
-    // срок кэша провайдера — минуты; у нового ключа пустое поле в запрос не идёт
-    expect(keyInput({ ...f, value: "sk-1", cache: "30" })).toMatchObject({ ok: true, input: { cache: 30 } });
+    expect(keyInput({ ...f, isNew: false })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", base: "https://api.orca.example", env: { A: "1" } } });
     expect(keyInput({ ...f, value: "sk-1" })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://api.orca.example", env: { A: "1" } } });
-    expect(keyInput({ ...f, value: "sk-1", cache: "много" })).toEqual({ ok: false, why: "Срок кэша — число минут" });
-    expect(keyInput({ ...f, value: "sk-1", settings: "[1]" })).toEqual({ ok: false, why: "Настройки сессии — объект JSON" });
-    expect(keyInput({ ...f, value: "sk-1", settings: "{oops" })).toEqual({ ok: false, why: "Настройки сессии — не JSON" });
     expect(keyInput({ ...f, name: "claude", value: "sk-1" })).toEqual({ ok: false, why: "Имя claude занято аккаунтами Claude" });
   });
 });

@@ -47,22 +47,22 @@ it("«Выпуски»: перезапуск Host спрашивает и ухо
 });
 
 // чьё: pmx6r0757-w1194, проба code-think 24 дек. — страница говорила «Провайдер сохранён», а стёртое оставалось
-it("провайдер: стёр адрес, настройки и окружение, сохранил — их нет; остальное, что показывала форма, на месте", async () => {
-  const own = async () => { const k = (await apiModule.api.call(keysList, {})).keys.find((x) => x.name === "orca")!; return [k.base, k.settings, k.env]; };
-  await waitFor(() => apiModule.api.call(keysSet, { name: "orca", protocol: "anthropic", base: "https://api.orca.example", settings: { a: 1 }, env: { X: "1" } }));
+it("провайдер: стёр адрес и окружение, сохранил — их нет; чего форма не показывает, цело", async () => {
+  const own = async () => { const k = (await apiModule.api.call(keysList, {})).keys.find((x) => x.name === "orca")!; return [k.base, k.env, k.cache]; };
+  await waitFor(() => apiModule.api.call(keysSet, { name: "orca", protocol: "anthropic", base: "https://api.orca.example", env: { X: "1" }, cache: 30 }));
   const edit = async (wipe: string[]) => {
     page(<Accounts part="providers" />, "/fleet/providers");
     fireEvent.click(await screen.findByRole("button", { name: "Действия: провайдер orca" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Изменить" }));
     for (const l of wipe) fireEvent.change(await screen.findByLabelText(l), { target: { value: "" } });
     press("Сохранить");
-    await waitFor(() => expect(screen.queryByLabelText("Настройки сессии")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Окружение сессии")).toBeNull());
     cleanup();
   };
   await edit([]);
-  expect(await waitFor(own)).toEqual(["https://api.orca.example", { a: 1 }, { X: "1" }]);
-  await edit(["Адрес API", "Настройки сессии", "Окружение сессии"]);
-  expect(await waitFor(own)).toEqual([undefined, undefined, undefined]);
+  expect(await waitFor(own)).toEqual(["https://api.orca.example", { X: "1" }, 30]);
+  await edit(["Адрес API", "Окружение сессии"]);
+  expect(await waitFor(own)).toEqual([undefined, undefined, 30]);
 });
 it("удаление провайдера: сперва проба — сессии, которые останутся без модели, названы; удаление уходит после согласия", async () => {
   const { sessions } = useFleet.getState(), on = Object.values(sessions).filter((s) => s.spec.key === "orca").map((s) => s.callsign);
