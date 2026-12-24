@@ -58,13 +58,11 @@ export const InRecord = z.object({
 /** Ответ модели — один вызов модели: части по порядку, модель и аккаунт вызова, его токены. */
 export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.string(), model: z.string().optional(), account: z.string().optional(), project: z.string().optional(), parts: z.array(OutPart), usage: Usage.optional() });
 /** Результат инструмента: id — номер вызова из ответа модели. Вложения — файлами флота: pics — картинки результата (имя, хэш, размер);
- *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. text — каким его дал харнес.
- *  denied — вызов отклонил человек, why — его причина словами: их ставит движок по решению человека об этом вызове, а не по тексту результата.
- *  denied стоит только вместе с error; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied. */
+ *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. text — каким его дал харнес. Отклонил ли вызов человек,
+ *  говорит отметка ответа с тем же номером (denialOf): текст результата об этом не спрашивают. */
 export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
-  denied: z.literal(true).optional(), why: z.string().optional(),
-}).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
+});
 /** Почему остановлено — хода, сессии и процесса одним закрытым списком: слово записи и журнала и его слова человеку. */
 export const HALT_WORD = {
   asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора",
@@ -107,6 +105,11 @@ export const AnswerMark = z.object({
   ...Mark, what: z.literal("answer"), id: z.string(), by: z.string().optional(),
   asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }),
 });
+/** Отказ человека в разрешении на вызов, чей номер стоит в отметке, и его причина словами. Снятый ходом вопрос — не отказ. */
+export function denialOf({ asked: { answer } }: z.infer<typeof AnswerMark>): { why?: string } | undefined {
+  const { action, message } = (typeof answer === "string" ? { action: answer } : (answer ?? {})) as { action?: string; message?: string };
+  return action === "deny" ? { ...(message ? { why: message } : {}) } : undefined;
+}
 /** Принятое сообщение снято с очереди ввода и записью «входящее» не стало: id — его номер, from — кто отправил, text — его слова,
  *  why — причина словами (отдано процессу, а он вышел, не взяв его в ход: исход неизвестен). Отправителю было отвечено «принято» —
  *  отметка оставляет след в истории: что пропало и что можно отправить снова. Пишет только ядро Host — когда снимает сообщение очереди

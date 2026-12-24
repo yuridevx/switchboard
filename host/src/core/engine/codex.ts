@@ -474,9 +474,7 @@ export function codexEngine(a: CodexOpts): Engine {
             // вопрос о правке файлов сам файлов не называет: они — в элементе, который ход уже начал
             const input = command ? { command: String(p.command ?? "") } : { path: patches.get(id) };
             const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", input, { act: { kind: command ? "command" : "edit", input }, toolUseID: id, signal, ...(p.reason ? { decisionReason: p.reason } : {}) }));
-            if (answer.behavior === "allow") return { decision: "accept" };
-            if ("by" in answer) reply.denied.set(id, answer.why ? { why: answer.why } : {});
-            return { decision: "decline" };
+            return { decision: answer.behavior === "allow" ? "accept" : "decline" };
           }
           // вопрос модели человеку: тот же вопрос, что AskUserQuestion у Claude Code
           if (method === "item/tool/requestUserInput") {

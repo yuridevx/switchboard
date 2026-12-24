@@ -507,11 +507,7 @@ export function agyEngine(a: AgyOpts): Engine {
           const answer = await conn.question((signal) => o.decide(asked.tool, asked.input, { act: { kind: asked.kind, input: asked.input }, toolUseID: call.toolCallId, signal }), first);
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
-          if (pick) {
-            // отказ человека дошёл до agy своим вариантом: запись результата этого вызова назовёт его и причину
-            if (answer.behavior === "deny" && "by" in answer && typeof call.toolCallId === "string") reply.denied.set(call.toolCallId, answer.why ? { why: answer.why } : {});
-            return { outcome: { outcome: "selected", optionId: pick.optionId } };
-          }
+          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
           conn.emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
           return { outcome: { outcome: "cancelled" } };
         },
