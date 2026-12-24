@@ -228,6 +228,9 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
+/** О своей фоновой работе — строкой промпта, и только у Claude Code: он сам начинает ход, когда она кончилась. Codex так не будит, а Antigravity ход
+ *  до её конца не кончает. Без строки давние сессии сторожат её циклом: 24 дек. 2026 из 1000 писем 29 ждали его дольше двух минут. */
+const OWN_WORK = "Следующему шагу нужен итог твоей фоновой работы (Bash с run_in_background, субагент) — кончи ход: её конец разбудит тебя сам, и ты продолжишь с того же места. Циклом со sleep её не сторожи: пока он идёт, письма сессий и слова человека до тебя не доходят. Долгое запускай сразу с run_in_background: о конце nohup и «&» тебе никто не скажет.";
 /** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
@@ -246,7 +249,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
     ...(o.model ? { model: procModel(o.model, o.window) } : {}),
-    systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
+    systemPrompt: { type: "preset", preset: "claude_code", append: [o.append, OWN_WORK].filter(Boolean).join("\n\n") },
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,

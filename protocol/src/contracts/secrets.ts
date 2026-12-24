@@ -23,7 +23,7 @@ export const SecretRow = z.object({
   /** где его берут и меняют */ where: Where.optional(),
   put: Mark.optional(),
   ask: Mark.extend({ by: Callsign, why: z.string(), without: z.string(), bad: z.string().optional() }).optional(),
-  no: Mark.extend({ why: z.string().optional() }).optional(),
+  no: Mark.optional(),
   /** ссылка на секрет другого проекта этого человека: значение и срок — его; сменили или убрали там — так и здесь */ same: z.object({ project: z.string(), name: SecretName }).optional(),
   /** до какого часа действует, мс — если это знают */ until: z.number().optional(),
   /** последние пять запусков, новые первыми */ used: z.array(Mark.extend({ run: z.string() })).optional(),
@@ -35,7 +35,7 @@ export const secretAsk = request("secret.ask", {
   owner: "secrets", target: "service",
   tool: "Попросить у человека секрет: токен, ключ, пароль, файл входа. Бери всегда, когда нужен секрет: сообщение остаётся в истории, и его читают другие сессии. Значения ты не увидишь: человек вводит его в закрытое поле, а твоя команда получает его переменной — `sb secret run имя -- 'curl -H \"Authorization: Bearer $X\" …'` (кавычки одинарные: переменную раскроет запущенная оболочка, а не твоя). В выводе команды на месте значения стоит •••: прятать его самой не нужно. " +
     "name — имя; about — что это и с какими правами, словами человека; vars — переменные, которые ждёт программа, и слово поля для человека; у входа их две: {\"GAME_LOGIN\": \"Логин\", \"GAME_PASSWORD\": \"Пароль\"}; why — зачем; without — что сделаешь без него: ход его не ждёт; where — адрес страницы, где его берут. " +
-    "Ответ сразу, строкой сейфа: put — лежит, бери; ask — просьба у человека: новость придёт той, кто просила первой (ask.by), а ты делай without; no — человек не дал, вот его слова. Лежащий не подошёл (сервис ответил 401) или прошёл текстом — та же просьба с bad: что случилось. Выпустил ключ сам — положи трубой: `… | sb secret put имя --about \"что это\" --var ПЕРЕМЕННАЯ`.",
+    "Ответ сразу, строкой сейфа: put — лежит, бери; ask — просьба у человека: новость придёт той, кто просила первой (ask.by), а ты делай without; no — человек не дал. Лежащий не подошёл (сервис ответил 401) или прошёл текстом — та же просьба с bad: что случилось. Выпустил ключ сам — положи трубой: `… | sb secret put имя --about \"что это\" --var ПЕРЕМЕННАЯ`.",
   example: { name: "cloudflare-dns", about: "Токен Cloudflare: правка DNS зоны example.com", vars: { CLOUDFLARE_API_TOKEN: "Токен" }, why: "завести адрес для проверки выкладки", without: "выложу на служебный адрес", where: "https://dash.cloudflare.com/profile/api-tokens" },
   input: z.object({ name: SecretName, about: About, vars: Vars, why: z.string().min(1).max(200), without: z.string().min(1).max(200), where: Where.optional(), bad: z.string().min(1).max(200).optional() }),
   output: SecretRow,
@@ -51,8 +51,8 @@ export const secretList = request("secret.list", {
 });
 
 /** Положить, сменить или поправить описание (без values). Не инструмент: значение через модель не идёт. Новому секрету нужны about и vars.
- *  Без name — ключ, пришедший сообщением: имя даёт сейф, а не названные about и vars — тоже; то же значение уже лежит — отвечает его именем. Положенное человеком — значение, слова и
- *  адрес — меняет только он, срок — любая сессия проекта; same ставит только человек. */
+ *  Без name — ключ, пришедший сообщением: только values, vars и about; имя даёт сейф, а то же значение уже лежит — отвечает его именем. Положенное человеком — значение, слова и
+ *  адрес — меняет только он, срок — любая сессия проекта; same ставит только человек и только тому, что ещё не положено. */
 export const secretPut = request("secret.put", {
   owner: "secrets", target: "service", secret: ["values"],
   input: z.object({
@@ -62,10 +62,10 @@ export const secretPut = request("secret.put", {
   output: z.object({ name: SecretName }),
 });
 
-/** «Не дам»: просьба снята, просившей — новость со словами человека, и второй раз того же не просят, пока значение не положат. */
+/** «Не дам»: просьба снята, просившей — новость, и второй раз того же не просят, пока значение не положат. */
 export const secretDeny = request("secret.deny", {
   owner: "secrets", target: "service", deviceOnly: true,
-  input: z.object({ project: z.string(), name: SecretName, why: z.string().min(1).max(200).optional() }), output: Done,
+  input: z.object({ project: z.string(), name: SecretName }), output: Done,
 });
 
 /** Убрать секрет вместе с просьбой о нём. Сессия — положенный сессиями, человек — любой. */

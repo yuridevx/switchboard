@@ -24,6 +24,8 @@ describe("ядро Host", () => {
     expect(opts.systemPrompt.append).toContain("site@laptop");
     // правила флота Claude Code показывает сам — инструкциями сервера: второй раз в добавке их нет
     expect(opts.systemPrompt.append).not.toContain("Необратимое");
+    // чьё: замер рабочего флота 24 дек. 2026 — давние сессии сторожат свою фоновую работу циклом; о её конце Claude Code говорит сам, поэтому строка только у него
+    expect(opts.systemPrompt.append).toContain("её конец разбудит тебя сам");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн часов флота, развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
     expect(opts.env.CLAUDE_CODE_DISABLE_CRON).toBe("1");
