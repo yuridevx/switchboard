@@ -233,13 +233,6 @@ type WireShellRunRef struct {
 	Wait float64 `json:"wait,omitempty"`
 }
 
-type WireShellInfo struct {
-	Os     string                   `json:"os"`
-	Shells []string                 `json:"shells"`
-	Home   string                   `json:"home"`
-	Found  []WireShellInfoFoundItem `json:"found,omitzero"`
-}
-
 type WirePlanPartNeedsItem struct {
 	Name    WireProgramName `json:"name"`
 	Version string          `json:"version"`
@@ -263,12 +256,6 @@ type WireRunFilesItem struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	Base64 string `json:"base64,omitempty"`
-}
-
-type WireShellInfoFoundItem struct {
-	Shell   string  `json:"shell"`
-	Path    string  `json:"path"`
-	Version *string `json:"version"`
 }
 
 const (

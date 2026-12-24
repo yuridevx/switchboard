@@ -1,6 +1,7 @@
-// Эталоны записи результата инструмента у движка Claude: отказ человека — полями записи по его решению об этом вызове, а не по тексту результата;
+// Эталоны записи результата инструмента у движка Claude: отказ человека — отметкой ответа о его решении, а не по тексту результата;
 // прочитанный файл — без номеров строк Claude Code, вывод команды — дословно.
 // Источник — дизайн «Договор: три формы», блок 3 (решение совета: «делай»): страница слов харнеса в тексте результата не узнаёт.
+import { denialOf } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { callEnd, probe, stand, until, type Stand } from "../stand/index.ts";
@@ -19,11 +20,13 @@ const row = () => st!.link.rows(CS).at(-1)!.row as any;
 /** Ответ модели с вызовом инструмента; конец вызова модели шлётся следом — результат инструмента приходит после него. */
 const called = (id: string, name: string, input: Record<string, unknown>) => ({ type: "assistant", uuid: `a-${id}`, message: { id: `msg-${id}`, model: "claude-fable-5-2", content: [{ type: "tool_use", id, name, input }] } });
 const result = (id: string, text: string, failed = false) => ({ type: "user", uuid: `u-${id}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: text, ...(failed ? { is_error: true } : {}) }] } });
-const results = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}), ...(r.denied ? { denied: true } : {}), ...(r.why !== undefined ? { why: r.why } : {}) }] : []));
+const results = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}) }] : []));
+/** Отказы человека — отметками ответов, как их читают страница и вид разговора. */
+const denials = () => st!.talk().flatMap((r) => { const no = r.kind === "mark" && r.what === "answer" && denialOf(r); return no ? [[r.id, no.why]] : []; });
 
 describe("запись результата инструмента: движок Claude", () => {
   // чьё: дизайн «Договор: три формы», блок 3 — источник отказа: решение человека по этому вызову
-  it("человек отклонил вызов — запись результата несёт denied и причину его словами; SDK получает слова Claude Code; отказ без причины — denied без why", async () => {
+  it("человек отклонил вызов — отказ и причина его словами стоят в отметке ответа под номером вызова; SDK получает слова Claude Code; отказ без причины — denied без why", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site", { mode: "ask" });
     proc.send(called("p-1", "Bash", { command: "rm -rf x" })), proc.send(callEnd());
@@ -43,13 +46,14 @@ describe("запись результата инструмента: движок
     proc.send(result("p-2", REFUSAL, true));
     await until(() => results().some((r) => r.id === "p-2"), "запись результата p-2");
     expect(results()).toEqual([
-      { id: "p-1", text: `${REFUSAL} Reason: не надо`, error: true, denied: true, why: "не надо" },
-      { id: "p-2", text: REFUSAL, error: true, denied: true },
+      { id: "p-1", text: `${REFUSAL} Reason: не надо`, error: true },
+      { id: "p-2", text: REFUSAL, error: true },
     ]);
+    expect(denials()).toEqual([["p-1", "не надо"], ["p-2", undefined]]);
   });
 
   // чьё: дизайн «Договор: три формы», блок 3 — «не отказ человека»: сбой инструмента, снятие вопроса остановкой хода, запрет точкой хода модуля
-  it("сбой инструмента, вопрос, снятый остановкой хода, и запрет модуля — error без denied, даже когда текст результата повторяет слова отказа", async () => {
+  it("сбой инструмента, вопрос, снятый остановкой хода, и запрет модуля — ошибка, а не отказ, даже когда текст результата повторяет слова отказа", async () => {
     const guard = probe("guard", { before: () => "тикет не взят" });
     st = await stand({ modules: [chat(), guard.module] });
     const { proc } = await st.open("site", { mode: "ask" });
@@ -73,6 +77,7 @@ describe("запись результата инструмента: движок
       { id: "t-2", text: "cancelled", error: true },
       { id: "t-3", text: "тикет не взят", error: true },
     ]);
+    expect(denials()).toEqual([]);
   });
 
   // чьё: дизайн «Договор: три формы», блок 3 — номера строк снимаются только у результата рода «чтение»
