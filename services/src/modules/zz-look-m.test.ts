@@ -15,7 +15,6 @@ const world = async (def: unknown = DEF) => {
 };
 const idIn = (r: { result?: unknown }) => (r.result as { id: string }).id;
 const heard = (s: Stand, who: string) => wakes(s).filter((w) => w.to === who).flatMap((w) => w.lines);
-const letters = (s: Stand, who: string) => s.seen.delivered.filter((f) => f.type === "notice" && (f as { to?: string }).to === who);
 const held = async (s: Stand, who: string, title: string, more: object = {}) => {
   const id = await post(s, LEAD, title);
   expect(refused(await act(s, who, { do: "take", ticket: id, ...more }))).toBe("ok");

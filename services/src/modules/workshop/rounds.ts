@@ -10,7 +10,7 @@ import { about, lacks, ran, told } from "./links.ts";
 import { nudge } from "./stand.ts";
 import { standings } from "./standing.ts";
 import { change, closing } from "./ticket.ts";
-import { awoke, type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
+import { awoke, type Knock, knocked, leftover, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
@@ -68,7 +68,13 @@ async function came(sh: Shop, t: Stored, text: string, self: boolean): Promise<b
 on(STAND, async (env, fleet, input, w) => {
   const { project } = input as { project: string }, def = (await quietly(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
   if (!def) return;
-  const p = placeOf(env, w, fleet, project), rest = await paused(p.d), errands = await errandsOf(p.d), self = (n: number) => own(errands.get(n)), due = (await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now)).filter((t) => !rest || self(t.n));
+  const p = placeOf(env, w, fleet, project), rest = await paused(p.d);
+  await pass(p, def, w.now, !!rest);
+  // последним: молчащая машина держит запрос до самого предела прохода
+  if (!rest) await leftover(shopOf(p, def));
+});
+async function pass(p: Place, def: WorkshopDef, now: number, rest: boolean): Promise<void> {
+  const { project } = p, errands = await errandsOf(p.d), self = (n: number) => own(errands.get(n)), due = (await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", now)).filter((t) => !rest || self(t.n));
   if (!due.length && (rest || !(await p.d.first(`SELECT n FROM tickets WHERE ${OPEN} LIMIT 1`)))) return;
   // держатель ушёл — тикет свободен, срок снят вместе с ним: прочитанный до этого он не пройдёт
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
@@ -85,9 +91,9 @@ on(STAND, async (env, fleet, input, w) => {
     if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `— у свободного ${idOf(project, t.n)} «${t.title}» ${text}`);
   }
   if (rest) return;
-  const { open, waits, stand } = await standings(p, def, sessions, errands, w.now);
-  await nudge(sh, open.flatMap((t) => { const { stands, limit, behind, steps } = stand.get(t.n)!; return stands === undefined ? [] : [{ t, stands, limit: limit!, waits: waits.get(t.n)!.waits, chain: behind, steps: steps!, asker: errands.get(t.n)?.asker }]; }), w.now);
-});
+  const { open, waits, stand } = await standings(p, def, sessions, errands, now);
+  await nudge(sh, open.flatMap((t) => { const { stands, limit, behind, steps } = stand.get(t.n)!; return stands === undefined ? [] : [{ t, stands, limit: limit!, waits: waits.get(t.n)!.waits, chain: behind, steps: steps!, asker: errands.get(t.n)?.asker }]; }), now);
+}
 
 // проход проверки с расписанием: без модели. Каждый открытый тикет со ссылкой на проверку спрашивается её командой. «Рано» — запись ответа,
 // ни строки, ни побудки: ждать игру — дело системы. «Да» — тикет закрыт «сделано» с фактом проверки, если больше ничего не ждёт. «Нет» сразу
@@ -153,7 +159,7 @@ on(KNOCK, async (env, fleet, input, w) => {
   const k = input as Knock, def = (await quietly(env, w, fleet, k.project, "отложенный стук не дошёл", { role: k.role }))?.def;
   if (!def) return;
   const sh = shopOf(placeOf(env, w, fleet, k.project), def);
-  await knocked(sh, k).catch((e: unknown) => w.log.warn("отложенный стук не дошёл", { module: NAME, fleet, project: k.project, role: k.role, ...errFields(e) }));
+  await knocked(sh, k, true).catch((e: unknown) => w.log.warn("отложенный стук не дошёл", { module: NAME, fleet, project: k.project, role: k.role, ...errFields(e) }));
 });
 
 export const knockHandlers: Bound[] = [
@@ -175,6 +181,7 @@ export const knockHandlers: Bound[] = [
       if (i.ticket !== undefined && i.role === undefined) throw new Refusal("bad_input", `срок тикета — в самом тикете: board_do {do: "add", ticket: "${i.ticket}", in, or}`);
       const at = Date.now() + termMs(i.in), k = newId("k");
       await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${k}`, kind: KNOCK, at, input: knock });
+      await watched(sh);
       return { at };
     }
     return { to: await knocked(sh, knock) };
