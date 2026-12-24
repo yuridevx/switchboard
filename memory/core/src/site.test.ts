@@ -1,7 +1,7 @@
 // Эталоны мер страницы сайта (дизайн «Проверки вместо просьб», слово пользователя 3 дек.): одни у проверки записи в память и у службы
 // сайтов, которая зовёт их при выкладке.
 import { describe, expect, test } from "vitest";
-import { siteNotes, type Note } from "./index.ts";
+import { siteNotes, tellNotes, type Note } from "./index.ts";
 
 const signs = (n: Note[]) => n.map((x) => x.sign).sort();
 const LINE = "Уворот не прерывает удар, который уже начат: игрок видит замах до конца и получает урон в срок.";
@@ -104,6 +104,28 @@ describe("меры страницы сайта", () => {
     const [n, ...rest] = siteNotes(page(`<p id="a">раз</p><p id="a">два</p><p id="a">три</p><p id="b">четыре</p>`), "index.html");
     expect([n!.sign, n!.text.includes("«a»"), n!.text.includes("«b»"), rest]).toEqual(["повтор", true, false, []]);
     expect(siteNotes(page(`<p id="a">раз</p><p id="b">два</p>`), "index.html")).toEqual([]);
+  });
+
+  // чьё: w1489 — перерисовали 119 листов карты, и пришло 227 замечаний об одном и том же
+  test("лист карты: общие id широкого и узкого и подпись без пояснения — не замечания; рядом с листом и в другом рисунке — замечания", () => {
+    const sheet = (more = "") => `<svg data-sheet="" ${more}><g id="main.1"><text>шаг</text></g></svg>`, both = sheet() + sheet("data-narrow");
+    expect(siteNotes(page(`<section data-block id="map">${both}</section>`), "a.html")).toEqual([]);
+    const out = siteNotes(page(`${both}<p id="a">раз</p><p id="a">два</p><svg><text>сам по себе</text></svg>`), "a.html");
+    expect([signs(out), out.map((n) => n.text).join().includes("main.1"), out.map((n) => n.text).join().includes("шаг")]).toEqual([["повтор", "подпись"], false, false]);
+  });
+
+  test("письмо: одно и то же о двух файлах и одно правило о четырёх — одной строкой со счётом и тремя именами; разное о трёх и одно — как есть", () => {
+    const n = (sign: string, file: string, text: string, section?: string): Note => ({ sign, path: `sbdev/memory/${file}`, text, ...(section && { section }) });
+    const texts = ["a", "b", "c", "d"].map((x) => n("текст", `${x}.html`, `страница memory/${x}.html, блок «${x}»: лишних 40`, x));
+    expect(tellNotes([n("раскладка", "x.md", "вне раскладки"), n("тег", "t.md", "нет тегов"), n("раскладка", "y.md", "вне раскладки"), ...texts]).split("\n")).toEqual([
+      "- раскладка · файлов 2: x.md, y.md. вне раскладки",
+      "- тег · sbdev/memory/t.md: нет тегов",
+      "- текст · файлов 4: a.html, b.html, c.html и ещё 1. В a.html: блок «a»: лишних 40",
+    ]);
+    expect(tellNotes(texts.slice(0, 3)).split("\n")).toEqual(["a", "b", "c"].map((x) => `- текст · sbdev/memory/${x}.html · ${x}: страница memory/${x}.html, блок «${x}»: лишних 40`));
+    const undone = ["a", "b", "c", "d"].map((x) => n("отмена", `${x}.md`, `стёрта правка ${x}`));
+    expect(tellNotes(undone).split("\n")).toEqual(undone.map((x) => `- отмена · ${x.path}: ${x.text}`));
+    expect(tellNotes([])).toBe("");
   });
 
   // чьё: факт — слово в 512 КБ (предел страницы у службы сайтов) разбиралось 5 минут, цикл Host и службы стоял
