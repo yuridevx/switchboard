@@ -278,7 +278,7 @@ describe("соединение машины", () => {
       const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
       const silent = await connect("/m/" + fleet + "/laptop", laptop, "host");
       const waiting = api.deliver(fleet, { type: "message", id: "m-t", to: "site@laptop", text: "x" });
-      await silent.next((f) => f.id === "m-t"); // запрос у Host — предел заведён
+      await silent.next((f) => f.type === "message"); // запрос у Host — предел заведён
       await tick(machineStub(E, fleet, "laptop"), CALL_MS);
       expect(await waiting).toMatchObject({ ok: false, error: "timeout" });
       // барьер: закрытие пришло бы раньше ответа на ping
