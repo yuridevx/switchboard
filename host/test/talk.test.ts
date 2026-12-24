@@ -549,7 +549,7 @@ describe("файл разговора и история флота", () => {
       const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
       // служба файлов: ссылки на загрузку — только для содержимого, которого в хранилище нет
       s.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !stored.has(x.hash)).map((x) => [x.hash, `${url}/b/${x.hash}`])) });
-      s.services.handlers["log.write"] = (f) => ((f.files as LogFile[]).some((x) => TALK_FILE.test(x.file)) && order.push("write"), {});
+      s.services.handlers["log.write"] = (f) => ((f.files as LogFile[]).some((x) => TALK_FILE.test(x.file) && x.lines.some((l) => l.includes('"kind":"tool"'))) && order.push("write"), {});
       await s.open("site");
       await say(s, "сними экран");
       const png = Buffer.from("не настоящая картинка, но байты те же");

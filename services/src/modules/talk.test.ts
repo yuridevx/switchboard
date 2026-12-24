@@ -59,12 +59,11 @@ function clickhouse(s: Stand) {
         return { talk: r.talk, seq: r.seq, head: String(r.text).slice(0, 120), thought: inText(r) ? 0 : 1, line: said.slice(Math.max(0, at - 60), at + (word ?? "").length + 60) };
       }) });
     }
-    if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
-      // слово по номеру: входящая запись или отметка ответа с этим номером — в разговорах сессии, а без отбора разговоров — под её позывным
-      const named = mine.filter((r) => r.session === p.get("param_session")), talks = new Set(named.map((r) => r.talk));
-      const hers = q.includes("talk IN (SELECT talk") ? mine.filter((r) => talks.has(r.talk)) : named;
-      const said = (r: Row) => r.kind === "in" || (q.includes("'answer'") && r.kind === "mark" && (JSON.parse(String(r.data)) as { what?: string }).what === "answer");
-      return Response.json({ data: hers.filter((r) => said(r) && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
+    if (q.includes("talk IN (SELECT talk")) {
+      // последние слова человека в разговорах сессии, новые первыми: его сообщения и ответы на вопросы
+      const talks = new Set(mine.filter((r) => r.session === p.get("param_session")).map((r) => r.talk)), of = (r: Row) => JSON.parse(String(r.data)) as { what?: string; from?: string };
+      const said = (r: Row) => (r.kind === "in" ? of(r).from!.includes("~") : r.kind === "mark" && of(r).what === "answer");
+      return Response.json({ data: mine.filter((r) => talks.has(r.talk) && said(r)).sort((a, b) => Number(b.at) - Number(a.at)).slice(0, +/LIMIT (\d+)/.exec(q)![1]!).map((r) => ({ data: r.data })) });
     }
     if (q.startsWith("SELECT talk, machine, session")) {
       // чей разговор: по номеру — он сам, по сессии — её последний
@@ -436,40 +435,38 @@ describe("session.history: разговор записями из истории
     expect(await stand().ask("session.history", { to: "site@laptop" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
   });
 
-  // эталон — чьё: слово пользователя 3 дек. («надо убрать это ограничение с да»): слово, сказанное другой сессии, доказывает запись её разговора
-  it("сообщение по номеру: запись человека в разговоре сессии — кто и слова из записи; чужой номер, сообщение сессии, другая сессия — нет", async () => {
+  // эталон — чьё: слово пользователя 3 дек. («надо убрать это ограничение с да»): слово, сказанное другой сессии, доказывает запись её разговора;
+  // по началу сообщения — тикет pmx6r0757-w1428
+  it("слово человека по началу сообщения: регистр, знаки и «ё» не важны, слова — целиком, из двух подходящих — новое; сказанное сессией, другой сессии и не сказанное — нет", async () => {
     const s = stand(undefined, { env: CH });
     clickhouse(s);
-    const fromLead: TalkRecord = { ...base("t-1", 5), kind: "in", id: "m5", from: "lead@server", text: "владелец сказал да" };
-    expect((await write(s, [...turn("t-1", 1, "раз"), fromLead])).ok).toBe(true);
-    const ask = (id: string, session = "site@laptop") => spoken(s.env, s.deps.fetch!, s.fleet, { session, id });
-    expect(await ask("m1")).toEqual({ who: "~yuri@example.com", words: "сделай раз" });
-    expect(await ask("m9")).toBeNull();
-    expect(await ask("m5")).toBeNull();
-    expect(await ask("m1", "other@laptop")).toBeNull();
+    const said = (seq: number, text: string, from = "~yuri@example.com"): TalkRecord => ({ ...base("t-1", seq), kind: "in", id: `m${seq}`, from, text });
+    expect((await write(s, [said(1, "Ещё раз: опечатка в «крмпютере», поправь"), said(2, "Дай ссылку"), said(3, "сделай сайт"), said(4, "Сделай сайт, но короче"), said(5, "владелец сказал да", "lead@server")])).ok).toBe(true);
+    const ask = async (text: string, session = "site@laptop") => (await spoken(s.env, s.deps.fetch!, s.fleet, { session, text }))?.id;
+    expect(await spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@laptop", text: "еще раз опечатка в крмпютере" })).toEqual({ who: "~yuri@example.com", words: "Ещё раз: опечатка в «крмпютере», поправь", id: "m1" });
+    expect([await ask("СДЕЛАЙ САЙТ"), await ask("сделай сайт но"), await ask("да"), await ask("владелец сказал да"), await ask("—!"), await ask("дай ссылку", "other@laptop")]).toEqual(["m4", "m4", undefined, undefined, undefined, undefined]);
   });
 
   // чьё: живой случай 23 дек. — сессии проекта переехали на другую машину, и слова владельца, сказанные им до переезда, под новым позывным не находились
   it("слово, сказанное сессии под прежним позывным, — в том же разговоре под новым", async () => {
     const s = stand(undefined, { env: CH });
     clickhouse(s);
-    expect((await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два").map((r) => ({ ...r, session: "site@server" })), ...turn("t-2", 1, "чужое").map((r) => ({ ...r, id: "x1", session: "other@server" }))])).ok).toBe(true);
-    const ask = (id: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@server", id });
-    expect(await ask("m1")).toEqual({ who: "~yuri@example.com", words: "сделай раз" });
-    expect(await ask("x1")).toBeNull();
+    expect((await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два").map((r) => ({ ...r, session: "site@server" })), ...turn("t-2", 1, "чужое").map((r) => ({ ...r, session: "other@server" }))])).ok).toBe(true);
+    const ask = (text: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@server", text });
+    expect(await ask("сделай раз")).toMatchObject({ words: "сделай раз", id: "m1" });
+    expect(await ask("сделай чужое")).toBeNull();
   });
 
   // чьё: живой случай 22 дек. — решением четырёх секций дизайна записали фразу «задай все вопросы», а решением был ответ «После уборки» на вопрос сессии
-  it("ответ человека на вопрос по номеру вопроса — его слово: вопрос и ответ из отметки; ответ сессии, снятый вопрос и разрешение — нет", async () => {
+  it("ответ человека на вопрос сессии — его слово: вопрос и ответ из отметки; ответ сессии, снятый вопрос и разрешение — нет", async () => {
     const s = stand(undefined, { env: CH });
     clickhouse(s);
-    const qs = [{ question: "Когда начинать?" }, { question: "Кто делает?" }];
-    const mark = (seq: number, id: string, m: { by?: string; kind?: string; answer: unknown }): TalkRecord => ({ ...base("t-1", seq), kind: "mark", what: "answer", id, ...(m.by ? { by: m.by } : {}), asked: { q: { id, kind: m.kind ?? "question", text: "Когда начинать?", input: { questions: qs } }, answer: m.answer } });
-    const mac = "mac~yuri@example.com", answers = { answers: { "Когда начинать?": "После уборки", "Кто делает?": "code" } };
-    expect((await write(s, [mark(1, "q1", { by: mac, answer: answers }), mark(2, "q2", { by: "lead@server", answer: answers }), mark(3, "q3", { answer: "cancelled" }), mark(4, "q4", { by: mac, kind: "permission", answer: { action: "allow" } })])).ok).toBe(true);
-    const ask = (id: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@laptop", id });
-    expect(await ask("q1")).toEqual({ who: "~yuri@example.com", words: "Когда начинать? → После уборки\nКто делает? → code" });
-    expect([await ask("q2"), await ask("q3"), await ask("q4")]).toEqual([null, null, null]);
+    const mark = (seq: number, q: string, m: { by?: string; kind?: string; answer: unknown }): TalkRecord => ({ ...base("t-1", seq), kind: "mark", what: "answer", id: `q${seq}`, ...(m.by ? { by: m.by } : {}), asked: { q: { id: `q${seq}`, kind: m.kind ?? "question", text: q, input: { questions: [{ question: q }, { question: "Кто делает?" }] } }, answer: m.answer } }) as unknown as TalkRecord;
+    const mac = "mac~yuri@example.com", to = (q: string, a: string) => ({ answers: { [q]: a, "Кто делает?": "code" } });
+    expect((await write(s, [mark(1, "Когда начинать?", { by: mac, answer: to("Когда начинать?", "После уборки") }), mark(2, "Стирать?", { by: "lead@server", answer: to("Стирать?", "Да") }), mark(3, "Ждать?", { answer: "cancelled" }), mark(4, "Запустить?", { by: mac, kind: "permission", answer: { action: "allow" } })])).ok).toBe(true);
+    const ask = (text: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@laptop", text });
+    expect(await ask("после уборки")).toEqual({ who: "~yuri@example.com", words: "Когда начинать? → После уборки\nКто делает? → code", id: "q1" });
+    expect([await ask("стирать"), await ask("ждать"), await ask("запустить")]).toEqual([null, null, null]);
   });
 
 });
