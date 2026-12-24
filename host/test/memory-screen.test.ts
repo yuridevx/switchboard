@@ -48,6 +48,9 @@ async function machine(): Promise<Stand> {
   stands.push(st);
   return st;
 }
+/** Правка памяти флотом: коммит в ветку и сигнал о нём машине. */
+const said = (st: Stand) => st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+const push = (st: Stand, ...steps: Step[]) => (commit(...steps), said(st));
 /** Запрос машине о памяти проекта: ответ или отказ словом. */
 async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}): Promise<T> {
   const r = await st.request(type, { project: "site", ...fields }, PULT);
@@ -66,23 +69,28 @@ describe("машина читает память проекта из клона"
     expect(book.refs).toEqual([{ from: "plan", to: "page/ports" }]);
   });
 
-  it("реестр читает нынешнюю ветку: коммит, положенный после первого ответа, виден во втором", async () => {
-    const st = await machine();
-    expect((await ask(st, "memory.book")).docs).toHaveLength(3);
+  // чьё: код — экран ждал сеть две секунды при каждом открытии, хотя клон получает ветку по сигналу о правке
+  it("реестр читает нынешнюю ветку: по сигналу — сразу, коммит без сигнала — через минуту, а до того сети нет", async () => {
+    const st = await machine(), ids = async () => (await ask(st, "memory.book")).docs.map((d: any) => d.id);
+    expect(await ids()).toHaveLength(3);
     commit(["a@laptop", "a@laptop: stand", { "site/memory/stand.md": record("stand", [], "Стенд на машине s1.") }]);
-    const book = await ask(st, "memory.book");
-    expect(book.docs.map((d: any) => d.id)).toContain("stand");
+    expect(await ids()).not.toContain("stand");
+    said(st);
+    expect(await ids()).toContain("stand");
+    commit(["a@laptop", "a@laptop: late", { "site/memory/late.md": record("late", [], "Мимо флота.") }]);
+    st.clock.advance(60_000);
+    expect(await ids()).toContain("late");
   });
 
   // чьё: задание code-design-shop 23 дек. — у записи, рядом с которой лежит страница, реестр называет час её последней правки
   it("страница рядом с записью: час её последней правки — у записи; правка текста его не двигает; страницы нет — поля нет; журнал записи о ней молчит", async () => {
     const st = await machine(), of = async () => { const d = (await ask(st, "memory.book")).docs.find((x: any) => x.id === "drawn"); return [d.at, d.drawn, d.rev]; };
-    commit(["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "раз"), "site/memory/drawn.html": "<h1>раз</h1>" }]);
+    push(st, ["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "раз"), "site/memory/drawn.html": "<h1>раз</h1>" }]);
     // час коммита у стенда — его место в пачке: первый — at(0)
     expect(await of()).toEqual([at(0), at(0), 1]);
-    commit(["a@laptop", "a@laptop: old", { "site/memory/old2.md": record("old2", [], "рядом") }], ["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "два") }]);
+    push(st, ["a@laptop", "a@laptop: old", { "site/memory/old2.md": record("old2", [], "рядом") }], ["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "два") }]);
     expect(await of()).toEqual([at(1), at(0), 2]);
-    commit(["a@laptop", "a@laptop: drawn.html", { "site/memory/drawn.html": null }]);
+    push(st, ["a@laptop", "a@laptop: drawn.html", { "site/memory/drawn.html": null }]);
     expect(await of()).toEqual([at(1), undefined, 2]);
     expect((await ask(st, "memory.log", { record: "drawn" })).log).toHaveLength(2);
   });
@@ -95,16 +103,16 @@ describe("машина читает память проекта из клона"
     expect(before).not.toHaveProperty("vision");
     expect(of("fork")).toMatchObject({ code: ["web/src/a.ts", "host/src/"], news: { at: Date.UTC(2026, 11, 24), text: "сразу целиком" } });
     expect([of("ports").code, of("ports").news]).toEqual([undefined, undefined]);
-    commit(["a@laptop", "a@laptop: direction", { "site/memory/direction.md": way("Одна система.\n\n- **Просто.**") }]);
+    push(st, ["a@laptop", "a@laptop: direction", { "site/memory/direction.md": way("Одна система.\n\n- **Просто.**") }]);
     expect((await ask(st, "memory.book")).vision).toBe("Одна система.");
   });
 
   // чьё: слова владельца 24 дек. и приёмка code-triage: какая схема ведёт место, решает машина, странице выбирать не из чего (page/d-aim)
   it("куда идут места — схемы папки проекта, на одно место одна: новая снимает прежнюю; общая папка флота мест проекта не ведёт", async () => {
     const st = await machine(), design = (day: string, say: string) => `---\nname: Дизайн\ndescription: Как\ntype: design\ntags: []\naim: at/ui 2026-12-${day} владелец «ок» ${say}\n---\nТекст.\n`, aims = async () => (await ask(st, "memory.book")).aims.map((a: any) => [a.doc, a.place, a.say]);
-    commit(["a@laptop", "a@laptop: d-one", { "site/memory/d-one.md": design("10", "Одна"), "fleet/memory/d-common.md": design("20", "Общая") }]);
+    push(st, ["a@laptop", "a@laptop: d-one", { "site/memory/d-one.md": design("10", "Одна"), "fleet/memory/d-common.md": design("20", "Общая") }]);
     expect(await aims()).toEqual([["d-one", "ui", "Одна"]]);
-    commit(["a@laptop", "a@laptop: d-two", { "site/memory/d-two.md": design("12", "Вторая") }]);
+    push(st, ["a@laptop", "a@laptop: d-two", { "site/memory/d-two.md": design("12", "Вторая") }]);
     expect(await aims()).toEqual([["d-two", "ui", "Вторая"]]);
   });
 
