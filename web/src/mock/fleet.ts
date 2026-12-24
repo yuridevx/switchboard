@@ -1192,8 +1192,18 @@ export function createMock(o: MockOptions = {}) {
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
   // «Сейф»: просьбы и список; ключ, вставленный сообщением, уходит в него до разговора — как у Host
   const safe = secretsMock(screenCtx, { seeds: !!o.safe, add: (c, state, project, r) => void add(row(c, state, project, r)), run: (c, steps) => (live.set(c, { steps }), setRow(c, { state: "busy", doing: "Читает новость", unread: [] })) });
-  const heard = H.message!;
-  Object.assign(H, safe.handlers, { message: (f: Frame) => heard({ ...f, text: safe.found(String(f.to), String(f.text)) }) });
+  const { message: heard, "session.open": born } = H;
+  Object.assign(H, safe.handlers, {
+    message: (f: Frame) => heard!({ ...f, text: safe.found(String(f.to), String(f.text)) }),
+    // как Host: сейф не принял ключ из первой задачи — сессия открыта без неё, причина в ответе
+    "session.open": (f: Frame) => {
+      if (!f.prompt || f.source) return born!(f);
+      const spec = f.spec as SessionRow["spec"], at = `${spec.name}${String(f.to)}`;
+      let prompt: string | undefined, failed: string | undefined;
+      try { prompt = safe.found(at, String(f.prompt), spec.project); } catch (e) { failed = `задача не доставлена: ${(e as Refusal).why}`; }
+      return { ...(born!({ ...f, prompt }) as { callsign: string }), ...(failed ? { failed } : {}) };
+    },
+  });
   // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
   if (o.hired) {
     const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });

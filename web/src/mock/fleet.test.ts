@@ -30,4 +30,10 @@ describe("мок флота", () => {
     expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
     expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
   });
+  // чьё: факт — Host: host/src/core/sessions.ts, give; host/src/modules/chat/chat.ts, safe
+  it("ключ в первой задаче: у сессии проекта он ушёл в сейф, вне проекта сессия открыта без задачи, причина — в failed", async () => {
+    const m = quiet(), open = async (name: string, project?: string) => (await m.transport.call({ type: "session.open", id: "1", to: "@laptop", prompt: "ключ sk-ant-0123456789abcdef", spec: { name, cwd: "~/projects/site", key: "claude", model: "claude-fable-5-2", ...(project ? { project } : {}) } })).result;
+    expect(await open("in", "site")).toEqual({ callsign: "in@laptop" });
+    expect(await open("out")).toEqual({ callsign: "out@laptop", failed: expect.stringMatching(/^задача не доставлена: в сообщении ключ, а сейф его не принял — out@laptop вне проекта/) });
+  });
 });
