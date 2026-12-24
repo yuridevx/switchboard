@@ -18,7 +18,7 @@ await check(async (t) => {
   await t.step("папка проекта стоит в записи проекта; определение применено — в нём роль, которую будит запись", async () => {
     const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
     if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
-    const { def, commit } = await t.must("workshop.get", { project: PROJECT });
+    const { def, commit } = await t.must("workshop.get", { project: PROJECT, full: true });
     const role = def.roles[KEEPER];
     if (!role?.wake?.work?.some((f) => f.when === "doc" && f.kinds?.includes(MEMO))) throw new Failed(`роли ${KEEPER} с будильником на запись вида ${MEMO} в применённом определении нет`);
     // работника открыло применение определения; уборка — обвязки: ни одной другой проверке он не нужен
