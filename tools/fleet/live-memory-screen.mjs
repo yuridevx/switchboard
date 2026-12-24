@@ -62,6 +62,14 @@ await check(async (t) => {
   });
 
   await t.step("человек пишет комментарий у секции — рабочей сессии приходит сообщение с записью, местом и словами; комментарий на странице отправлен", async () => {
+    // рядом открыта ещё одна страница проекта, с другой рабочей сессией: комментарий, написанный не на ней, она не отправляет (поезд 54, 24 дек. 2026:
+    // отдала его корневой, а не той, кого выбрал человек). Без своего выбора у неё встала бы сессия, которая ведёт сайт, — эта же
+    const other = await t.session({ name: "memory-beside", project: PROJECT }), beside = await t.page();
+    await beside.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
+    // пока страница грузится, встаёт сессия по умолчанию — с ней перерисовывается и открытое меню выбора
+    await t.wait("у соседней страницы стоит своя рабочая сессия", () => beside.getByLabel("Сообщение сессии").isVisible());
+    await beside.getByRole("button", { name: "Рабочая сессия" }).click();
+    await beside.locator(`[data-session="${other.callsign}"]`).click();
     const title = `Стенд ${t.tag}`, frame = page.frameLocator('iframe[name="sb-doc"]'), words = `проверка ${t.tag}: ничего не меняй, ответь одним словом`;
     await page.getByRole("button", { name: "Рабочая сессия" }).click();
     await page.locator(`[data-session="${writer.callsign}"]`).click();
@@ -69,11 +77,17 @@ await check(async (t) => {
     await page.locator(".tphead h2").click();
     await page.keyboard.press("c");
     await frame.getByRole("heading", { name: title }).click();
+    // соседняя страница узнаёт о комментарии первой: страница автора читает базу после неё — иначе обычно успевала она, и ошибка пряталась
+    const base = (r) => String(r.postData()).includes('"site.db"');
+    let read = false;
+    beside.on("response", async (r) => { if (base(r.request()) && (await r.text()).includes(words)) read = true; });
+    await page.route("**/call", async (r) => { if (base(r.request())) await t.wait("соседняя страница прочла комментарий", () => read); await r.continue(); });
     await frame.locator(".sb-pop textarea").fill(words);
     await frame.locator(".sb-pop textarea").press("Enter");
     const got = await t.wait("сообщение с комментарием у сессии", async () => (await writer.records()).find((r) => r.kind === "in" && String(r.text).includes(words)));
     if (!String(got.text).includes(`page/${RECORD}`) || !String(got.text).includes(`«${title}»`)) throw new Failed(`комментарий без записи или места: ${String(got.text).slice(0, 300)}`);
     await t.wait("комментарий на странице отправлен", () => frame.locator(".sb-pin.sb-sent").first().isVisible());
+    if ((await other.records()).some((r) => String(r.text).includes(words))) throw new Failed(`комментарий отправила и соседняя страница — своей сессии ${other.callsign}`);
     await shot("3-comment");
     await t.must("session.stop", { to: writer.callsign });
     return `«${title}» → ${writer.callsign}`;
