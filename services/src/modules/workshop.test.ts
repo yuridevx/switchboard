@@ -623,7 +623,7 @@ describe("мастерская: доски и тикет", () => {
     });
 
     // чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране нет вовсе
-    it("full: просьба человека — слова, с которых тикет начался, без хвоста о сообщении; сказанное позже — ответ, а не просьба; у куска того же дела её нет", async () => {
+    it("full: просьба человека — слова, с которых тикет начался, без хвоста о сообщении; сказанное позже — ответ, а не просьба; у куска того же дела её нет; закрыта — рядом слова закрытия", async () => {
       const { s } = await shop();
       await apply(s);
       const wish = async (title: string, more: object = {}) => ((await s.ask("board.do", { do: "post", project: "site", board: "problems", title, gist: "Суть.", ready: "Готово.", line: `${title}, пожалуйста (сообщение m-1 в разговоре coder@laptop)`, ...more })).result as { id: string }).id;
@@ -635,6 +635,10 @@ describe("мастерская: доски и тикет", () => {
       expect(await asked(plain)).toBeUndefined();
       await s.ask("board.do", { do: "close", ticket: deed, outcome: "done", line: "входит" });
       expect((await asked(deed))?.text).toBe("Вход на арену, пожалуйста");
+      // чьё: приёмка code-front 24 дек. — на вопрос отвечают в тикете: ответ виден рядом с просьбой, тикет открывать не нужно
+      const question = await wish("Сколько дверей");
+      await s.ask("board.do", { do: "close", ticket: question, outcome: "dropped", line: "дверей четыре" });
+      expect(row(await read(s, { full: true }), question)).toMatchObject({ asked: { text: "Сколько дверей, пожалуйста" }, said: { by: expect.stringMatching(/^~/), text: "дверей четыре" } });
       expect(row(await read(s), parts[0]!)).not.toHaveProperty("asked");
     });
 
@@ -646,7 +650,7 @@ describe("мастерская: доски и тикет", () => {
       const over = await deed("Герой входит с первого раза: 50 заходов из 50"), mute = await deed(), coded = [await deed("Ведёт w983"), await deed("В main до b7eace6e8"), await deed("Правка в web/src/a.ts")];
       const asked = ((await act(s, "coder@laptop", { do: "post", board: "human", title: "Брать второй сервер?", ...TERM })).result as { id: string }).id, plain = await post(s, "Звонок");
       await act(s, "coder@laptop", { do: "close", ticket: asked, outcome: "dropped", line: "хватило первого" });
-      await s.ask("board.do", { do: "close", ticket: plain, outcome: "done", line: "звенит" });
+      await act(s, "move-owner@laptop", { do: "close", ticket: plain, outcome: "dropped", line: "звенит" });
       const all = await read(s, { full: true }), said = (id: string) => row(all, id)!.said?.text;
       expect([said(over), row(all, asked)!.said]).toEqual(["Герой входит с первого раза: 50 заходов из 50", { at: expect.any(Number), by: "coder@laptop", text: "хватило первого" }]);
       expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, "", "", ""]);
