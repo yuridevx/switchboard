@@ -438,7 +438,6 @@ export const sessionWatch = request("session.watch", {
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
   output: z.object({ seq: z.number(), pack: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
-export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
 /** Откат разговора в той же сессии. upto — uuid сообщения человека или задачи от сессии: оно и всё после него уходит; без upto — разговор начинается заново.
  *  files — вернуть и файлы к тому же моменту; dry — только посчитать. text — текст ушедшего сообщения: страница кладёт его в поле ввода. */

@@ -328,12 +328,6 @@ export function make(): Module {
         return events ? { ...base, events } : { ...base, gap: true };
       },
 
-      "session.unwatch"({ to }: { to: string }, ctx: Ctx) {
-        viewers.get(to)?.delete(ctx.from);
-        hints(to);
-        return {};
-      },
-
       /** «Прочитано»: пометка снимается у человека на всех его устройствах. */
       "session.read"({ to }: { to: string }, ctx: Ctx) {
         const s = session(to);
@@ -371,9 +365,10 @@ export function make(): Module {
       },
     },
     frames: {
-      /** У зрителя не осталось соединений с машиной: снять его со всех сессий. */
+      /** Соединений, слушающих эту сессию, у устройства не осталось: оно больше не зритель. */
       "watcher.gone"(f: Frame) {
-        for (const [cs, set] of viewers) if (set.delete(f.from!)) hints(cs);
+        const to = f.to as string;
+        if (viewers.get(to)?.delete(f.from!)) hints(to);
       },
     },
     decide: (s, input, opts) => ask.decide(s, input, opts),

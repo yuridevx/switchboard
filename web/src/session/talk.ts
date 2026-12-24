@@ -1,15 +1,14 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, type Live, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, type Live, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
-import { act, api, quietly, sayError } from "../api.ts";
+import { act, api, sayError } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, settledId, type View } from "../chat/fold.ts";
 import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
-import { holding } from "../lib/tabs.ts";
 import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
@@ -302,10 +301,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
     watching.current = new Promise<void>((r) => (ready = r));
-    // зритель для машины — устройство, а вкладок с этим разговором у него может быть несколько: «не смотрю» говорит последняя
-    const leave = holding(`talk:${callsign}`);
     const link = api.transport.open("watch", {
-      machine: machineOfCall(callsign),
+      to: callsign,
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early() ? waiting.push(f) : take(f))),
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы
       onState: (s) => {
@@ -324,7 +321,6 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       offs.forEach((off) => off());
       ready();
       link.close();
-      void leave().then((last) => last && quietly(sessionUnwatch, { to: callsign }));
     };
   }, [callsign, online, get, set, open, change, loadMore]);
 

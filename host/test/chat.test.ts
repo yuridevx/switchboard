@@ -35,18 +35,15 @@ describe("chat", () => {
     const told = (s = st!) => s.sdk.last("site@laptop")!.calls.filter((c) => c.name === "applyFlagSettings").map((c) => (c.args[0] as { env: Record<string, string> }).env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION);
     expect(st.sdk.last("site@laptop")!.options).toMatchObject({ promptSuggestions: true });
     expect(told()).toEqual(["false"]);
-    const watch = (from: string) => st!.request("session.watch", { to: "site@laptop" }, from), leave = (from: string) => st!.request("session.unwatch", { to: "site@laptop" }, from);
+    const watch = (from: string) => st!.request("session.watch", { to: "site@laptop" }, from), leave = (from: string) => st!.link.deliver({ type: "watcher.gone", from, to: "site@laptop" });
     await watch(PULT);
     await watch(PHONE);
     expect(told()).toEqual(["false", ""]);
-    await leave(PULT);
+    leave(PULT);
     expect(told()).toEqual(["false", ""]);
-    await leave(PHONE);
+    leave(PHONE);
+    await until(() => told().length === 3, "зрителя нет");
     expect(told()).toEqual(["false", "", "false"]);
-    await watch(PULT);
-    st.link.deliver({ type: "watcher.gone", from: PULT });
-    await until(() => told().length === 5, "зрителя нет");
-    expect(told().slice(3)).toEqual(["", "false"]);
     // процесс пережил подмену Host: новый подключается к нему и говорит своё — зрителей у него ещё нет
     await watch(PULT);
     const { home, holders } = (old = st);
@@ -232,7 +229,7 @@ describe("chat", () => {
     const f = st.link.of("session.events")[0]!;
     expect(f).toMatchObject({ to: [PULT], callsign: "site@laptop" });
     expect((f.events as any[]).map((e) => e.text)).toEqual(["раз", "два"]);
-    st.link.deliver({ type: "watcher.gone", from: PULT });
+    st.link.deliver({ type: "watcher.gone", from: PULT, to: "site@laptop" });
     const n = st.link.of("session.events").length;
     proc.send(word("три"));
     await proc.settle();
