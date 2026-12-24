@@ -5,7 +5,7 @@ import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, T
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { act, sayError, sayWord } from "../api.ts";
-import { MODES, useCall, useMyPrefs, usePins } from "../common.tsx";
+import { MODES, useCall, useMyPrefs, usePins, useShown } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
 import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
@@ -61,6 +61,9 @@ export function tabInto(parent: string, leaf: string, dirs: string[]): string | 
 
 /** Цена места в час: у своего контейнера её нет. */
 const priceWord = (price: number) => (price ? `${usd(price)} в час` : "бесплатно");
+
+/** Плашка не шире экрана: длинное имя обрезано внутри неё. */
+const NARROW = { maw: "100%", classNames: { label: "chipfit" } };
 
 /** Репозиторий из набранного: адрес целиком — страница GitHub, https или ssh, с .git и с хвостом — приводится к «владелец/имя»; прочее остаётся как есть. */
 export const repoOf = (v: string): string => v.trim().replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\/|^(?:ssh:\/\/)?git@github\.com[:/]/i, "").replace(/^([^/\s]+\/[^/\s?#]+?)(?:\.git)?(?:[/?#].*)?$/, "$1");
@@ -124,6 +127,7 @@ export function NewForm() {
   const { parent, leaf } = splitPath(cwd), here0 = !seat && machineRows[machine]?.online ? machine : "";
   const dirs = useCall(machineDirs, here0 ? { to: "@" + here0 } : null);
   const inside = useCall(machineDirs, here0 && parent ? { to: "@" + here0, path: parent } : null);
+  useShown(inside.error);
   const offers = useOffers();
   // у флота нет ни аккаунта Claude, ни провайдера — сессии не на чем идти
   const providers = useCall(keysList, {});
@@ -205,11 +209,11 @@ export function NewForm() {
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       {places.length > 0 && (
         <Group gap={6} aria-label="Недавние места">
-          {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" checked={!seat && p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => home(p.machine, p.cwd)}><span className="mono">{p.machine} · {p.cwd}</span></Chip>)}
+          {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" {...NARROW} checked={!seat && p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => home(p.machine, p.cwd)}><span className="mono trunc" style={{ display: "block" }}>{p.machine} · {p.cwd}</span></Chip>)}
         </Group>
       )}
       <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? set({ seat: v.slice(1), size: null }) : home(v, "")}>
-        <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" maw="100%" styles={{ label: { maxWidth: "100%" } }} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
+        <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
         {!!hire.data?.drivers.length && (
           <div>
             <Text size="sm" fw={500} mb={4}>Отдельное место</Text>
@@ -225,11 +229,11 @@ export function NewForm() {
         </Group>
       ) : <>
       <Chip.Group value={cwd} onChange={(v) => set({ cwd: v })}>
-        <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline"><span className="mono">{d}</span></Chip>)}</Group>
+        <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline" {...NARROW}><span className="mono trunc" style={{ display: "block" }}>{d}</span></Chip>)}</Group>
       </Chip.Group>
       <Group gap="sm" align="end" wrap="nowrap">
         <TextInput label="Папка" className="mono" style={{ flex: 2 }} value={cwd} onChange={(e) => set({ cwd: e.currentTarget.value })}
-          error={inside.error ? sayError(inside.error) : undefined}
+          error={!inside.error ? undefined : inside.error instanceof CallError && inside.error.word === "not_found" ? `Папки ${parent} нет на ${here0}` : sayError(inside.error)}
           onKeyDown={(e) => { const to = e.key === "Tab" && !e.shiftKey ? tabInto(parent, leaf, inside.data?.dirs ?? []) : null; if (to) (e.preventDefault(), set({ cwd: to })); }} />
       </Group>
       {parent && !leaf && inside.data && inside.data.path === parent && !inside.data.dirs.length && <Text size="xs" className="muted">В папке {parent} подпапок нет</Text>}

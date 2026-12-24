@@ -369,7 +369,10 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   const send = async () => {
     error = ""; closePop();
+    // ответа ждать секунды: второе нажатие отправило бы сессии те же комментарии ещё раз
+    bGo.disabled = true;
     await post("/_sb/submit", {}).catch(fail);
+    bGo.disabled = false;
     await load();
   };
 
