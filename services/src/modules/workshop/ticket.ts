@@ -92,6 +92,7 @@ export async function change(sh: Shop, t: Pick<Stored, "n" | "board" | "title" |
  *  держателя не будят; срок закрыть не мешает, как и у числа. Поручение принимает поручившая, вопрос закрывает человек, проверку без расписания
  *  спрашивает само «сделано» — им строка зовёт закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
  *  Сделан кусок (done), а тикет ждёт ещё других ссылок — делать держателю пока нечего: строка придёт со следующей сводкой, разбудит последний кусок.
+ *  Ответ человека на вопрос держателя (asker) — не кусок: он будит спросившую сразу, чего бы её тикет ни ждал ещё.
  *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
  *  Ответ — номера тикетов. */
 export async function linked(sh: Shop, o: { links: string[]; text: string; word?: "merged" | "closed" | /** открыт снова */ null; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** закрыт «сделано» тикет из ссылок */ done?: boolean; /** номер сессии, спросившей человека закрытым тикетом: исход говорят и ей */ asker?: string }): Promise<string[]> {
@@ -99,9 +100,9 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; word?
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { errand: number }>("SELECT n, board, title, state, holder, links, rev, urgent, n IN (SELECT n FROM errands) AS errand FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
     .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
-  const row = bySerial(o.asker ? await sh.sessions() : [], o.asker);
+  const row = bySerial(o.asker ? await sh.sessions() : [], o.asker), asked = row && row.callsign !== by ? row : undefined;
   // спросившая держит ссылающийся тикет — исход придёт ей его строкой
-  if (row && row.callsign !== by && !hit.some((t) => t.holder === row.serial)) await toHolder(sh, row.serial, o.source ?? "ticket", { text: `— твой ${o.text}` });
+  if (asked && !hit.some((t) => t.holder === asked.serial)) await toHolder(sh, asked.serial, o.source ?? "ticket", { text: `— твой ${o.text}` });
   if (!hit.length) return [];
   // чего тикету не хватает помимо этой ссылки: её исход ложится следом
   const ref = new Map(hit.map((t) => [t.n, t.link])), left = o.word === "merged" || o.done ? await lacks(sh, hit, (l, n) => (prOf(l) ?? l) === ref.get(n)) : null;
@@ -125,7 +126,7 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; word?
   for (const t of hit)
     await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
   // строка в тикете остаётся при любом ответе
-  const calls = o.done ? hit.filter((t) => !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit;
+  const calls = o.done ? hit.filter((t) => (asked && t.holder === asked.serial) || !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit;
   for (const holder of new Set(calls.map((t) => t.holder))) if (o.source) await toHolder(sh, holder, o.source, { pr: o.pr });
   await said(sh);
   return all;
