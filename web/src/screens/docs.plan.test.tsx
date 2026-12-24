@@ -227,6 +227,8 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("СТО"));
     await write(page!, "короче");
     await waitFor(() => expect(to()).toEqual(["cto@server"]));
+    // чьё: приёмка code-front 24 дек. — ушёл комментарий молча: кому, человек не видел
+    await waitFor(() => expect([one(".tsent")?.textContent, one(".tsent")?.getAttribute("href")]).toEqual(["Ушло, ответит cto", "/work/cto@server"]));
     expect(one(".tunsent")).toBeNull();
   });
   // чьё: дев-флот 24 дек. 2026, поезд 54 (pmx6r0757-w1280) — комментарий выбранной сессии увела вторая открытая страница: у неё рабочей стояла корневая

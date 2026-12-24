@@ -137,6 +137,21 @@ describe("панель сайта: комментарии", () => {
     expect(base.sent).toBe(2);
   });
 
+  it("место для комментария выбирают — пульт знает: сказал он {sb: c} или нажали клавишу; выбрали или передумали — больше нет; в чужой рамке — ни слова", async () => {
+    const s = await site({ comments: true }, DOC, {}, { frame: "sb-doc" }), on = () => s.told("mode").map((m) => m.on);
+    s.host({ sb: "c" });
+    expect(on()).toEqual([true]);
+    s.click(s.$("#step3"));
+    expect([on(), !!s.$(".sb-pop textarea")]).toEqual([[true, false], true]);
+    s.key("Escape", "Escape", s.$(".sb-pop textarea"));
+    s.key("KeyC", "c");
+    s.key("Escape", "Escape");
+    expect(on().slice(-2)).toEqual([true, false]);
+    const other = await site({ comments: true }, DOC, {}, { frame: "чужая" });
+    other.key("KeyC", "c");
+    expect(other.told("mode")).toEqual([]);
+  });
+
   it("пишут комментарий — пульт знает: поле открыто → {sb: write, on: true}; закрыли — false; отправили — false, когда слова уже в базе", async () => {
     // чьё: тикет pmx6r0757-w805 — по этому слову пульт держит прежнюю версию страницы
     const s = await site({ comments: true }, DOC, {}, { frame: "sb-doc" });

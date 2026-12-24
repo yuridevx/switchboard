@@ -98,7 +98,7 @@ export function Docs() {
     };
   }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide]);
 
-  const { unsent, wrote, take } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
   useDrawn(pick, journal, rows, chat, (id) => { setSide("talk"); ctx.toPage(id); });
@@ -136,7 +136,7 @@ export function Docs() {
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
     : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (

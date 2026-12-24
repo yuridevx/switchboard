@@ -1,8 +1,8 @@
 // Документ или обзор в середине экрана «Документы»: шапка, страница, версия для агента, связи и журнал.
-import type { MemoryDoc } from "@sb/protocol";
-import { IconHistory, IconMarkdown, IconPhoto } from "@tabler/icons-react";
+import { type MemoryDoc, sessionName } from "@sb/protocol";
+import { IconHistory, IconMarkdown, IconMessagePlus, IconPhoto } from "@tabler/icons-react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Failed } from "../../common.tsx";
 import { day } from "../../lib/time.ts";
 import { useLog, useText } from "./book.ts";
@@ -86,7 +86,7 @@ const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc[
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, wrote, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
+export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** кому ушёл комментарий, написанный здесь */ sent?: string; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -94,7 +94,7 @@ export function DocView({ row, bind, wrote, unsent, under, say }: { row: MemoryD
   const text = useText(t, row);
   const url = row.page ? t.urlOf(row.page) : undefined;
   const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, `${row.hash} ${row.drawn ?? ""}`);
-  const [view, setView] = useState<View>("page"), [h, setH] = useState(0), box = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>("page"), [h, setH] = useState(0), [aiming, setAiming] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const on = (e: MessageEvent) => {
       const m = e.data as FromPage;
@@ -104,6 +104,7 @@ export function DocView({ row, bind, wrote, unsent, under, say }: { row: MemoryD
       // листается колонка, а не рамка: пузырь у места страница сама на вид не подвинет
       else if (m.sb === "see" && box.current) { const at = frame.current.offsetTop, { scrollTop, clientHeight } = box.current, top = at + (m.top ?? 0) - 8, bottom = at + (m.bottom ?? 0) + 8; if (bottom > scrollTop + clientHeight) box.current.scrollTop = bottom - clientHeight; else if (top < scrollTop) box.current.scrollTop = top; }
       else if (m.sb === "note" && m.id) wrote(m.id);
+      else if (m.sb === "mode") setAiming(!!m.on);
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
@@ -127,7 +128,9 @@ export function DocView({ row, bind, wrote, unsent, under, say }: { row: MemoryD
             <button type="button" aria-label="Следующий" disabled={i === among.length - 1} onClick={() => t.toPage(among[i + 1], among)}>›</button>
           </span>
         )}
-        {unsent && <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span>}
+        {unsent ? <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span> : sent && !aiming && <Link to={`/work/${sent}`} className="tsent" role="status">Ушло, ответит {sessionName(sent)}</Link>}
+        {/* то же, что клавиша C и долгое нажатие: следующее нажатие на странице выбирает место */}
+        {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
         <Views value={view} pick={setView} />
       </PageHead>
       {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}

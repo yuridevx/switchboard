@@ -40,13 +40,14 @@ const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS
 /** Комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
  *  сайта её именем. Шлёт его один экран — тот, где он написан (wrote): на другом устройстве сессия выбрана другая. Оставшееся с прошлого раза
  *  и написанное не здесь ждёт, пока сессию выберут рукой (take). site — сайт документов проекта; tell — вход открытой страницы.
- *  unsent — записи, чьи комментарии до сессии не дошли: ждут выбора, её нет, она не приняла сообщение или база комментариев не ответила. */
+ *  unsent — записи, чьи комментарии до сессии не дошли: ждут выбора, её нет, она не приняла сообщение или база комментариев не ответила;
+ *  went — кому ушёл комментарий к записи, написанный на этом экране. */
 export function useNotes(site: string | null, chat: string | undefined, rows: MemoryDoc[], pathOf: (place: string) => string, tell: (m: object) => void) {
   const drafts = useCall(siteDb, site ? { name: site, sql: NOTES_SQL } : null);
   // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
   const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
   const [own, setOwn] = useState<number[]>([]), mine = useMemo(() => notes.filter((n) => own.includes(n.id)), [notes, own]);
-  const sending = useRef(false), [refused, setRefused] = useState(false);
+  const sending = useRef(false), [refused, setRefused] = useState(false), [went, setWent] = useState<Record<string, string>>({});
   // повод отправить — новый комментарий или выбранная сессия; остальное берётся нынешним: сменилось оно само — слать нечего
   const send = useEffectEvent(() => {
     if (!site || !chat || !mine.length || sending.current) return;
@@ -62,6 +63,7 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
       if (sent) await act(siteDb, { name: site, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
       sending.current = false;
       setRefused(!sent);
+      if (sent) setWent((was) => ({ ...was, ...Object.fromEntries(mine.map((n) => [n.page, chat])) }));
       tell({ sb: "fresh" });
     })();
   });
@@ -69,6 +71,7 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
   return {
     wrote: useCallback((note: number) => setOwn((was) => [...was, note]), []),
     take: () => setOwn(notes.map((n) => n.id)),
+    went: (doc: string): string | undefined => went[doc],
     unsent: (doc: string) => !!drafts.error || notes.some((n) => n.page === doc && (!chat || refused || !own.includes(n.id))),
   };
 }
