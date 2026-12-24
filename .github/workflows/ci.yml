@@ -139,7 +139,7 @@ jobs:
     # история флота — настоящий ClickHouse: его поднимает раннер службой работы, коробка получает адрес и контейнеров не запускает
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:latest
+        image: clickhouse/clickhouse-server:26.10
         env:
           CLICKHOUSE_PASSWORD: box
         ports:

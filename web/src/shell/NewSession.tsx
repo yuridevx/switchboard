@@ -2,7 +2,8 @@
 // Недавние папки — где уже работают сессии машины; своего списка мест у формы нет. Папку можно создать.
 import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { act, sayError, sayWord } from "../api.ts";
 import { MODES, useCall, usePins, useShown } from "../common.tsx";
@@ -13,7 +14,7 @@ import { useTags } from "../lib/tags.ts";
 import { nameOfRow } from "../lib/work.ts";
 import { RoutePage } from "./Page.tsx";
 import { termEnd, TERMS } from "../session/index.ts";
-import { holdsSessions, isPlace, notUp, useFleet } from "../store/fleet.ts";
+import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
 
@@ -118,8 +119,8 @@ export function NewForm() {
   // репозитории флота спрашивают, когда место выбрано: за ними служба ходит в GitHub
   const app = useCall(githubApp, seat ? {} : null, { quiet: true }), known = app.data?.repos ?? [];
   const driver = hire.data?.drivers.find((d) => d.name === seat), sizes = Object.entries(driver?.sizes ?? {});
-  /** заказанный в прошлый раз не встал. Встанет ли теперь, решает служба: предел денег проходит сам, прочее — после нового заказа */
-  const failed = (name: string) => notUp(hire.data?.orders.find((o) => o.name === name));
+  /** Машина без связи — словами. Не встал заказанный в прошлый раз — встанет ли теперь, решает служба: предел денег проходит сам, прочее — после нового заказа. */
+  const linkWord = (m: MachineRow): string => (m.online ? "" : lost(m) ? "нет связи" : awayWord(powerOf(hire.data?.orders.find((o) => o.name === m.name), false, true)));
   // соседки — какими были на открытии формы: чей-то новый ход не меняет модель под рукой
   const [mates] = useState(sessions);
   const [busy, setBusy] = useState(false);
@@ -170,6 +171,10 @@ export function NewForm() {
   const [refused, setRefused] = useState<Refused | null>(null), onScreen = useRef(true), shown = useRef<HTMLDivElement>(null);
   // просят и клавишей из верхнего поля: на телефоне кнопка в это время за краем экрана
   useEffect(() => { if (refused) shown.current?.scrollIntoView({ block: "center" }); }, [refused]);
+  // поля под сообщением встают разом: какие они — папки, теги, усилие, отдельное место, — говорят ответы. Человек тем временем пишет, что сделать. Ответа нет дольше, чем две поездки к машине и обратно, — встают без него
+  const reads = useQueryClient(), [stood, stand] = useReducer(() => true, false);
+  useEffect(() => { if (!stood && (cwd || !newest) && !reads.isFetching()) stand(); });
+  useEffect(() => { const t = setTimeout(stand, 600); return () => clearTimeout(t); }, []);
   useEffect(() => { onScreen.current = true; return () => void (onScreen.current = false); }, []);
   /** Есть ли где открыть. Место выбрано, а провайдеры ещё не прочитаны — ждём их: на своей машине эту сессию не просили. */
   const can = told && !poor && (seat ? !!driver && !badRepo : !!machine && !!cwd);
@@ -203,8 +208,9 @@ export function NewForm() {
         onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       <Textarea autosize minRows={2} maxRows={8} placeholder="Что сделать" aria-label="Первое сообщение" value={prompt} onChange={(e) => set({ prompt: e.currentTarget.value })}
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
+      {stood && <>
       <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? set({ seat: v.slice(1), size: null }) : home(v, "")}>
-        <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
+        <Group gap={6}>{machines.map((m) => { const away = linkWord(m); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={away || undefined}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{away && ` · ${away}`}</span></Chip>; })}</Group>
         {!!hire.data?.drivers.length && (
           <div>
             <Text size="sm" fw={500} mb={4}>Отдельное место</Text>
@@ -267,6 +273,7 @@ export function NewForm() {
         <Text size="sm" className="mono muted">{seat ? `${finalName} · ${seat}` : `${finalName}@${machine}`}</Text>
         <Button loading={busy} disabled={!can || !model} onClick={start}>{missing && !seat ? "Создать папку и открыть" : said ? "Открыть и отправить" : "Открыть сессию"}</Button>
       </Group>
+      </>}
     </Stack>
   );
 }

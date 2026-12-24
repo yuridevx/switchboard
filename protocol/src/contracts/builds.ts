@@ -83,11 +83,12 @@ export const buildsDeploy = request("builds.deploy", {
   // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
   output: z.object({ told: z.array(Name), rev: z.number() }),
 });
-/** План машины: спрашивает Keeper своим пропуском; форма — в договоре машины (wire.ts). parts — Keeper читает план по частям: службы сборки 133
- *  и раньше на вопрос без поля отвечают планом без частей. Поле уходит, когда откат на них больше не нужен. */
+/** План машины: спрашивает Keeper своим пропуском; форма — в договоре машины (wire.ts). parts не читает
+ *  никто; Keeper шлёт его, пока рабочий флот может вернуться на службы, где поле обязательно, — уйдёт следующей выкладкой после этой
+ *  (pmx6r0757-w1205). */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.literal(true) }),
+  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.literal(true).optional() }),
   output: Plan.nullable(),
 });
 /** Ссылка на файл плана — части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
