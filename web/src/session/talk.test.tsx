@@ -990,6 +990,19 @@ describe("история отказала", () => {
     expect([second === third, first === second]).toEqual([true, false]);
   });
 
+  // чьё: приёмка w940 — письмо ждёт у службы, и машина о снятом не скажет: строку убирает сама страница
+  it("письмо спящему принято без номера, «Отменить» — строки в ленте нет, текст вернулся в поле", async () => {
+    stub = (name, _input, real) => (name === "message" ? Promise.resolve({ queued: true }) : name === "message.cancel" ? Promise.resolve({ cancelled: true }) : real());
+    talkAt(C);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "Разбуди и проверь" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
+    await waitFor(() => expect(box.value).toBe("Разбуди и проверь"));
+    expect([...document.querySelectorAll(".me")].filter((e) => e.textContent.includes("Разбуди"))).toEqual([]);
+    expect(asked("message.cancel").map((i) => i.uuid)).toEqual(asked("message").map((i) => i.uuid));
+  });
+
   // чьё: приёмка w940 — отправленное стоит в ленте один раз и до ответа машины, и после
   it("машина сказала о сообщении раньше, чем ответила на отправку: строка одна и до ответа, и после", async () => {
     await grow(3);
