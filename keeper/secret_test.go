@@ -132,8 +132,8 @@ func TestSecretFile(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", dir)
 	pem := "-----BEGIN KEY-----\n" + random(40) + "\n" + random(40) + "\n-----END KEY-----"
 	secretStand(t, map[string]map[string]string{"pem": {"KEY_FILE": pem}})
-	_, out, err := sbSecret(t, "", "run", "pem", "--file", "KEY_FILE", "--", `ls -l "$KEY_FILE" | cut -c1-10; tail -c1 "$KEY_FILE" | od -An -tx1; cat "$KEY_FILE"`)
-	if err != nil || !strings.HasPrefix(out, "-rw-------\n 0a\n") || strings.Contains(out, strings.Split(pem, "\n")[1]) || strings.Contains(out, strings.Split(pem, "\n")[2]) {
+	_, out, err := sbSecret(t, "", "run", "pem", "--file", "KEY_FILE", "--", `ls -l "$KEY_FILE" | cut -c1-10; tail -c1 "$KEY_FILE" | od -An -tx1 | tr -d " "; cat "$KEY_FILE"`)
+	if err != nil || !strings.HasPrefix(out, "-rw-------\n0a\n") || strings.Contains(out, strings.Split(pem, "\n")[1]) || strings.Contains(out, strings.Split(pem, "\n")[2]) {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) > 0 {
