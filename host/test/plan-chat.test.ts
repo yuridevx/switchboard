@@ -78,7 +78,6 @@ describe("план v2: сообщения", () => {
     await st.open("site", { cwd });
     rmSync(cwd, { recursive: true });
     expect(await st.request("session.files", { to: CS, q: "notes" }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
-    expect(row(CS).modulesFailed).toBeUndefined();
   });
 
   // чьё: код

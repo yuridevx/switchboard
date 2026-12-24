@@ -316,7 +316,7 @@ export function make(): Module {
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         const seq = s.info.seq;
         const live: Live[] = [...s.queue(), ...s.info.tasks];
-        const base = { seq, ...(live.length ? { live } : {}) };
+        const base = { seq, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
         return events ? { ...base, events } : { ...base, gap: true };

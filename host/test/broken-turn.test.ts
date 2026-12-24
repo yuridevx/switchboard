@@ -261,8 +261,8 @@ describe("процесс умер посреди хода", () => {
     expect(texts(st.proc(CS))).toEqual(["разберёмся"]);
   });
 
-  // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради точки, отката, очистки; за человеком он и тогда. Срочное сообщение — нет
-  it.each([["save", false], ["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
+  // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради отката, очистки; за человеком он и тогда. Срочное сообщение — нет
+  it.each([["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
     const st = await working(), s = st.kernel.sessions.get(CS)!;
     s.edit(() => (s.rec.turn!.stopped = { why, by: PULT }));
     const next = await killed(st);

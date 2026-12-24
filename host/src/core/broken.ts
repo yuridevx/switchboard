@@ -28,7 +28,7 @@ export const KILLED = "убит системой, чаще всего кончи
 export const HIDDEN = "процесс этой сессии жив, а записи о нём нет: второй рядом не поднят. Его номер — в последней строке hold этой сессии в журнале машины; снимите его и запустите сессию";
 
 /** Прерванный так ход — за человеком: его прервали не затем, чтобы сессия взялась дальше сама, как срочным сообщением, и не машина. */
-const BY_HAND = new Set<string>(["asked", "clear", "rewind", "save", "stop", "remove"] satisfies Array<Halt["why"]>);
+const BY_HAND = new Set<string>(["asked", "clear", "rewind", "stop", "remove"] satisfies Array<Halt["why"]>);
 /** Чем ход обрывает машина, а не просьба: такой ход не кончен. */
 const BY_MACHINE = new Set<string>(["died", "system", "update"] satisfies Array<Halt["why"]>);
 const cutBy = (r: TalkRecord, set: Set<string>) => r.kind === "end" && r.stop === "interrupted" && set.has(r.halt?.why ?? "asked");

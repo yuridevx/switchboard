@@ -24,9 +24,8 @@ async function up(): Promise<{ st: Stand; s: Awaited<ReturnType<Stand["open"]>>[
 
 // чьё: слово владельца 23 дек. («всегда быть 1 постоянная живая рутовая сессия») и договор page/d-project-root, часть Б
 describe("корневую не снять", () => {
-  const SNAP = { type: "points.save", stop: true };
   it.each([
-    ["остановить", { type: "session.stop" }], ["остановить точкой архива", SNAP], ["убрать", { type: "session.remove" }],
+    ["остановить", { type: "session.stop" }], ["убрать", { type: "session.remove" }],
     ["убрать после хода", { type: "session.remove", after_turn: true }], ["увести в другой проект", { type: "session.update", patch: { project: "docs" } }], ["увести из проекта", { type: "session.update", patch: { project: null } }],
   ])("%s — отказ root словами, процесс и запись те же; корневой назначили другую — можно", async (_what, { type, ...ask }) => {
     const { st, s } = await up(), n = st.holders.spawns.length;

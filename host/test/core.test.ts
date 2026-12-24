@@ -22,6 +22,8 @@ describe("ядро Host", () => {
     // чьё: дизайн «посредник — часть машины», блок «инструменты»: адрес — дверь посредника, вместо пропуска машины — секрет сессии, позывной сессия не называет
     expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st.proxy.door}/mcp`, headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
     expect(opts.systemPrompt.append).toContain("site@laptop");
+    // правила флота Claude Code показывает сам — инструкциями сервера: второй раз в добавке их нет
+    expect(opts.systemPrompt.append).not.toContain("Необратимое");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн часов флота, развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
     expect(opts.env.CLAUDE_CODE_DISABLE_CRON).toBe("1");
