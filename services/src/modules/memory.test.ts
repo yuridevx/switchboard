@@ -92,7 +92,7 @@ describe("память проекта: запросы экрана — маши�
   const BOOK = { docs: [], refs: [] };
   /** Машина отвечает на запросы памяти: реестр, прочее — пусто. */
   const answers = (s: Stand) => {
-    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, BOOK) : f.type === "memory.grep" ? fail(f.id!, "bad_pattern", "шаблон не разобран: Unterminated group") : ok(f.id!, {}));
+    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, BOOK) : f.type === "memory.grep" ? fail(f.id!, "no_memory_dir", "у проекта нет папки памяти") : ok(f.id!, {}));
   };
 
   it("эталон 8 · запрос реестра уходит машине, где живут сессии проекта; без неё — другой на связи; без машин — отказ словом", async () => {
@@ -116,10 +116,10 @@ describe("память проекта: запросы экрана — маши�
     const s = await fleet();
     answers(s);
     // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота; машина, названная в запросе, сверки не обходит
-    for (const [type, fields] of Object.entries({ "memory.book": {}, "memory.log": {}, "memory.grep": { pattern: "порт" }, "memory.text": {} }))
+    for (const [type, fields] of Object.entries({ "memory.book": {}, "memory.log": {}, "memory.grep": { q: "порт" }, "memory.text": {} }))
       expect(await s.ask(type, { project: "site", to: "@laptop", ...fields }, "koleg1"), type).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("не ваш") });
     expect(s.seen.delivered).toHaveLength(0);
-    expect(await s.ask("memory.grep", { project: "site", pattern: "(" }, "kanya1")).toMatchObject({ ok: false, error: "bad_pattern", why: "шаблон не разобран: Unterminated group" });
-    expect(asked(s, "memory.grep")[0]).toMatchObject({ to: "@laptop", project: "site", pattern: "(" });
+    expect(await s.ask("memory.grep", { project: "site", q: "порт" }, "kanya1")).toMatchObject({ ok: false, error: "no_memory_dir", why: "у проекта нет папки памяти" });
+    expect(asked(s, "memory.grep")[0]).toMatchObject({ to: "@laptop", project: "site", q: "порт" });
   });
 });

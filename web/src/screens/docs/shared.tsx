@@ -2,9 +2,6 @@
 import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-/** Слово человека из строки поиска — шаблоном для службы: знаки шаблона в нём — просто знаки; «#тег» ищет по тегам, строке в шапке записи. */
-export const asPattern = (word: string): string => (word.startsWith("#") ? `^tags: .*${asPattern(word.slice(1))}` : word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 

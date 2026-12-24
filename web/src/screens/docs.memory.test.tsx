@@ -20,7 +20,7 @@ import { shownOf } from "./docs/book.ts";
 import { Docs } from "./Docs.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
-import { At, at, called, docs, frameOf, one, redrawn } from "../test-docs.tsx";
+import { all, At, at, called, docs, frameOf, one, redrawn } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -116,14 +116,14 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(at().textContent).toBe("/docs/sb/page/charter"));
   });
   // чьё: приёмка code-front, 24 дек. — страница тега ушла, её вопрос держит поиск: он работает и там, где карты нет
-  it("тег записи — в её сведениях, нажатие ищет все записи с ним: слово уходит службе строкой шапки", async () => {
+  it("тег записи — в её сведениях, нажатие ищет все записи с ним: их знает реестр, служба не спрошена", async () => {
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/sb/page/d-memory");
     fireEvent.click(await screen.findByRole("tab", { name: "Сведения" }));
     const tag = await waitFor(() => { const el = one('.ttags [data-tag="проект"]'); expect(el).toBeTruthy(); return el!; });
     fireEvent.click(tag);
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
-    expect([screen.getByLabelText<HTMLInputElement>("Найти в документах").value, called(spy, memoryGrep).at(-1)]).toEqual(["#проект", { project: "sb", pattern: "^tags: .*проект" }]);
+    expect([screen.getByLabelText<HTMLInputElement>("Найти в документах").value, called(spy, memoryGrep)]).toEqual(["#проект", []]);
     expect(inTree("d-memory")).toBeTruthy();
     expect(at().textContent).toBe("/docs/sb/page/d-memory");
   });
@@ -285,6 +285,24 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(list().textContent).toBe("Ничего не найдено"));
   });
 
+  // чьё: дела владельца руками 24 дек. 2026 — точное имя стояло 46-м из 47, «одним письмом» не находило «одно письмо», за что запись нашлась, видно не было
+  it("поиск словами: подошедшее имя — сразу, до ответа службы; потом её порядок, у записи — строка, за которую она нашлась, слова отмечены; Enter открывает первую", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    let answer: (found: unknown) => void = () => {};
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === memoryGrep ? new Promise((ok) => (answer = ok)) : real(def, input))) as never);
+    docs("/docs/sb");
+    await waitFor(() => expect(inTree("charter")).toBeTruthy());
+    const field = screen.getByLabelText("Найти в документах"), hits = () => all(".thit").map((x) => x.dataset.page), marks = () => all(".thit mark").map((x) => x.textContent);
+    fireEvent.change(field, { target: { value: "Уставом" } });
+    expect([hits(), marks()]).toEqual([["charter"], ["Устав"]]);
+    await waitFor(() => expect(called(spy, memoryGrep)).toEqual([{ project: "sb", q: "уставом" }]));
+    await act(async () => answer({ found: [{ doc: "d-memory", line: "что в уставе, то и действует" }, { doc: "charter", line: "Правила репозитория" }] }));
+    await waitFor(() => expect(hits()).toEqual(["d-memory", "charter"]));
+    expect([marks(), one(".thit .tline")!.textContent, one("nav.ttree .tnofound")!.textContent]).toEqual([["уставе", "Устав"], "что в уставе, то и действует", "2 записи"]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(at().textContent).toBe("/docs/sb/page/d-memory"));
+  });
+
   it("8 · текст для агента — сам файл записи; журнал и поиск — у службы памяти; обзор «Сессия» — сообщение памяти текстом", async () => {
     // чьё: дизайн «Память проекта — папка в git» — текст для агента: тот же адрес с .md
     const spy = vi.spyOn(apiModule.api, "call");
@@ -298,7 +316,7 @@ describe("память проекта на экране", () => {
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
-    expect(called(spy, memoryGrep).at(-1)).toEqual({ project: "sb", pattern: "клон" });
+    expect(called(spy, memoryGrep).at(-1)).toEqual({ project: "sb", q: "клон" });
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "" } });
     // журнал проекта
     fireEvent.click(one('.tviews [data-page="log"]')!);

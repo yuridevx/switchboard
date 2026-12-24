@@ -1,7 +1,7 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
 import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, wordsIn, WS_GIST_LINES, WS_TITLE_MAX, type WsDo, type WsTerm } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo, type WsTerm } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
@@ -109,11 +109,11 @@ const keyWords = (text: string): string[] => [...new Set(text.toLowerCase().matc
 const SIMILAR_MAX = 5;
 
 /** Похожие открытые тикеты: слова заголовка одного стоят в заголовке и сути другого — не меньше двух и не меньше половины, в любую
- *  сторону; сверяет то же правило слов, что ищет сессии. Ближе — больше общих слов. */
+ *  сторону. Слово сверяется буква в букву: без окончаний лишних похожих вдвое больше, а дублей названо столько же (53 слитых дубля, 24 дек. 2026). Ближе — больше общих слов. */
 function similar(title: string, gist: string, open: Row[]): Row[] {
   const mine = keyWords(title), text = `${title} ${gist}`;
   const common = (words: string[], hay: string) => {
-    const hits = wordsIn(hay, words.join(" ")).length;
+    const low = hay.toLowerCase(), hits = words.filter((w) => low.includes(w)).length;
     return hits >= 2 && hits * 2 >= words.length ? hits : 0;
   };
   return open.map((s) => ({ s, hits: Math.max(common(mine, `${s.title} ${s.gist}`), common(keyWords(s.title), text)) })).filter((x) => x.hits).sort((a, b) => b.hits - a.hits).slice(0, SIMILAR_MAX).map((x) => x.s);

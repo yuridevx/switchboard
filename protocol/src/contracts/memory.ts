@@ -95,12 +95,12 @@ export const memoryLog = request("memory.log", {
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), more: z.number().int().positive().optional() }),
 });
 
-/** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript на строку файла, регистр не различается.
- *  found — записи, где есть совпавшая строка. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
+/** Поиск по записям памяти на ветке клона словами человека — правило слов одно на флот (signsOf). found — лучшие первыми: слово в имени важнее слова в описании, в описании —
+ *  чем в тексте, редкое — чем частое; line — строка записи, за которую она нашлась. */
 export const memoryGrep = request("memory.grep", {
   ...reading,
-  input: z.object({ project: z.string().min(1), pattern: z.string().min(1) }),
-  output: z.object({ found: z.array(z.object({ doc: z.string(), shared: z.boolean().optional() })) }),
+  input: z.object({ project: z.string().min(1), q: z.string().min(1) }),
+  output: z.object({ found: z.array(z.object({ doc: z.string(), shared: z.boolean().optional(), line: z.string() })) }),
 });
 
 /** Что получит сессия проекта с этими тегами: сообщение «память целиком» текстом — тем же, что уходит сессии на её первый ход.
