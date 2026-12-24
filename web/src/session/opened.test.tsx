@@ -17,6 +17,7 @@ import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo
 import { useFleet } from "../store/fleet.ts";
 import { AddrOpen } from "./addr.ts";
 import { Conversation } from "./Conversation.tsx";
+import { Running } from "./Dock.tsx";
 import { Md, Rows } from "./Feed.tsx";
 // Markdown лента грузит лениво: модуль в кэше заранее — текст встаёт по сигналу, а не по времени загрузки
 import "./Markdown.tsx";
@@ -35,7 +36,7 @@ const app = (to: string) => {
 const at = () => screen.getByTestId("at").textContent;
 const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
 const feed = (...events: Ev[]) => fold(seated(events, CTO));
-const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
+const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /><Running callsign={CTO} view={v} /></QueryClientProvider></MantineProvider>);
 const md = (t: string, open: ((a: string) => void) | null) => render(<MantineProvider><AddrOpen value={open}><Md text={t} /></AddrOpen></MantineProvider>);
 const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].map((a) => a.dataset.addr);
 const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;
@@ -158,8 +159,8 @@ describe("позывной живой сессии в тексте — ссыл�
 describe("модель субагента", () => {
   const agent = (input: object, ...more: Ev[]) => feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск", ...input })], T), ...more);
 
-  it("модель — из ответа субагента; до первого ответа — из запроса, если названа", () => {
-    expect(agentModel(agent({}).tools.a1)).toBeUndefined();
+  it("модель — из ответа субагента; до первого ответа — из запроса, а не названа — модель вызвавшего", () => {
+    expect(agentModel(agent({}).tools.a1)).toBe(agent({}).model);
     expect(agentModel(agent({ model: "haiku" }).tools.a1)).toBe("haiku");
     const answered = agent({ model: "haiku" }, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5"), reply([text("шаг")], T, "a1", "claude-haiku-5-5"));
     expect(agentModel(answered.tools.a1)).toBe("claude-opus-5-5");
@@ -186,5 +187,22 @@ describe("модель субагента", () => {
     rows(agent({}, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5")));
     const mark = document.querySelector<HTMLElement>(".tool .modelmark")!;
     expect([mark.dataset.family, mark.textContent]).toEqual(["Opus", "Opus 5.5"]);
+  });
+
+  /** Субагент, запущенный сразу в фоне, — как его шлёт машина: первый кусок без вызова, вызов называет второй. */
+  const behind = (id: string, call: string): Ev[] => [{ t: "task", id, bg: true, title: "поиск", agent: true, at: T }, { t: "task", id, call, bg: true, title: "поиск", agent: true, at: T + 4 }, { t: "task", id, last: "Grep", steps: 2 }];
+  const run = (view: ReturnType<typeof fold>) => { cleanup(); rows(view); const x = document.querySelector<HTMLElement>(".run-row")!; return [x.querySelector(".toolchip")!.textContent, x.querySelector(".modelmark")?.textContent]; };
+  // чьё: слово владельца 24 дек. 2026 — «тут должна быть модель агента»; порядок кусков снят на дев-флоте
+  it("«идут»: субагент в фоне назван типом и моделью с первого куска о вызове; своей строки работы в ленте у него нет", () => {
+    const early = agent({ subagent_type: "general-purpose" }, ...behind("t1", "a1"));
+    expect(run(early)).toEqual(["general-purpose", "Fable 5.2"]);
+    expect(early.rows.some((r) => r.k === "task")).toBe(false);
+    // тип без записи о модели ждёт первого ответа; ответил — модель его, а не сессии
+    const own = { subagent_type: "Explore" };
+    expect(run(agent(own, ...behind("t1", "a1")))).toEqual(["Explore", undefined]);
+    expect(run(agent(own, ...behind("t1", "a1"), reply([text("шаг")], T, "a1", "claude-haiku-5-5")))).toEqual(["Explore", "Haiku 5.5"]);
+  });
+  it("«идут»: вызова в загруженной ленте нет — это всё равно субагент, а модель называют его ответы", () => {
+    expect(run(feed(reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-haiku-5-5"), ...behind("t1", "a1")))).toEqual(["субагент", "Haiku 5.5"]);
   });
 });
