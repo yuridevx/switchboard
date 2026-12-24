@@ -193,9 +193,9 @@ describe("кто пришёл и что может", () => {
 
   it("подключение зрителя к чужой машине — forbidden; к своей — принято", async () => {
     const t = await trio();
-    const no = await watcher(t.fleet, "oleg-mac", t.anya);
+    const no = await watcher(t.fleet, "site@oleg-mac", t.anya);
     expect((await no.closed).reason).toBe("forbidden");
-    const yes = await watcher(t.fleet, "laptop", t.anya);
+    const yes = await watcher(t.fleet, "site@laptop", t.anya);
     expect(await yes.sync()).toBe("pong");
   });
 
@@ -280,7 +280,7 @@ describe("кто пришёл и что может", () => {
     const t = await trio();
     const h = await host(t.fleet, "laptop", t.laptop);
     h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
-    const p = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
+    const p = await page(t.fleet, t.anya), w = await watcher(t.fleet, "site@laptop", t.anya);
     await p.next((f) => f.type === "roster");
     await w.sync();
     const kid = t.anya.split(":")[1]!;
@@ -301,13 +301,13 @@ describe("кто пришёл и что может", () => {
 
   it("смена проектов переподключает затронутых: новая картина — по новому доступу", async () => {
     const t = await trio();
-    const a = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
+    const a = await page(t.fleet, t.anya), w = await watcher(t.fleet, "site@laptop", t.anya);
     await a.next((f) => f.type === "roster");
     expect((await ask(t.fleet, t.yuri, { type: "people.set", person: ANYA, projects: [] })).ok).toBe(true);
     expect((await a.closed).reason).toBe("access");
     expect((await w.closed).reason).toBe("access");
     expect(names(await (await page(t.fleet, t.anya)).next((f) => f.type === "roster"))).toEqual(["anya-pc"]);
-    expect((await (await watcher(t.fleet, "laptop", t.anya)).closed).reason).toBe("forbidden");
+    expect((await (await watcher(t.fleet, "site@laptop", t.anya)).closed).reason).toBe("forbidden");
   });
 
   // источник: замечание совета о выкладке журнала платформы (5 дек.): журнал не роняет того, кто в него пишет
@@ -440,7 +440,7 @@ describe("доставка", () => {
     const t = await trio();
     const asked: Frame[] = [];
     const h = await host(t.fleet, "laptop", t.laptop, (f) => (asked.push(f), { result: { seq: 118 } }));
-    const wa = await watcher(t.fleet, "laptop", t.anya), wy = await watcher(t.fleet, "laptop", t.yuri);
+    const wa = await watcher(t.fleet, "site@laptop", t.anya), wy = await watcher(t.fleet, "site@laptop", t.yuri);
     // подписка идёт входом служб; своим соединением зритель только слушает — запрос с него до Host не доходит
     wa.send({ type: "session.watch", id: "w1", to: "site@laptop" });
     expect([await wa.sync(), await wy.sync(), await h.sync()]).toEqual(["pong", "pong", "pong"]);
@@ -452,6 +452,38 @@ describe("доставка", () => {
     expect(wa.frames.some((f) => f.seq === 120)).toBe(false);
     wa.ws.close(1000, "bye");
     expect(await h.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA });
+  });
+
+  // чьё: рабочий флот, 10–24 дек. 2026 — человек ушёл с разговора, пока Host был без связи: 22 раза его устройство осталось у машины зрителем, 14 ходов
+  // кончились без «есть новое» у него
+  it("зритель ушёл, пока Host был без связи: Host узнаёт на первом же кадре ленты", async () => {
+    const t = await trio();
+    const h = await host(t.fleet, "laptop", t.laptop), w = await watcher(t.fleet, "site@laptop", t.anya);
+    h.ws.close(1000, "bye");
+    await h.closed;
+    w.ws.close(1000, "bye");
+    await w.closed;
+    const back = await host(t.fleet, "laptop", t.laptop);
+    // то же устройство смотрит другую сессию этой машины — зрителем прежней оно от этого не считается
+    const other = await watcher(t.fleet, "docs@laptop", t.anya);
+    back.send({ type: "session.events", to: ["pult" + ANYA], callsign: "site@laptop", seq: 1, events: [] });
+    expect(await back.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA, to: "site@laptop" });
+    expect(await other.sync()).toBe("pong");
+    expect(other.frames).toEqual([]);
+  });
+
+  // чьё: w1211, 24 дек. 2026 — зритель у машины один на устройство, а вкладок у него несколько
+  it("две вкладки устройства: ушёл с одного разговора — Host узнаёт о нём; тот же разговор открыт ещё раз — смотрит дальше", async () => {
+    const t = await trio(), h = await host(t.fleet, "laptop", t.laptop);
+    const [a, twin, b] = [await watcher(t.fleet, "site@laptop", t.anya), await watcher(t.fleet, "site@laptop", t.anya), await watcher(t.fleet, "docs@laptop", t.anya)];
+    a.ws.close(1000, "bye");
+    await a.closed;
+    b.ws.close(1000, "bye");
+    expect(await h.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA, to: "docs@laptop" });
+    h.send({ type: "session.events", to: ["pult" + ANYA], callsign: "site@laptop", seq: 1, events: [] });
+    await twin.next((f) => f.type === "session.events");
+    expect(await h.sync()).toBe("pong");
+    expect(h.frames.filter((f) => f.type === "watcher.gone")).toEqual([]);
   });
 
   it("рассылка доходит каждой машине на связи: Host или Keeper", async () => {

@@ -237,7 +237,7 @@ export function createMock(o: MockOptions = {}) {
   const troubles = new Map<string, TroubleAt[]>();
   /** идущие работы сессий — субагенты и фоновые команды: новому зрителю их отдаёт подписка */
   const running = new Map<string, Map<string, Task>>();
-  const watchers = new Set<{ machine: string; on: (f: Frame) => void }>();
+  const watchers = new Set<{ to: string; on: (f: Frame) => void }>();
   const watched = new Set<string>();
   /** Событие сессии: запись встаёт в разговор на следующее место, беда — в журнал, работа — в идущие; зрителям — кадр ленты с местом последней записи. */
   const emit = (c: string, given: readonly Ev[]): FeedEvent[] => {
@@ -251,7 +251,7 @@ export function createMock(o: MockOptions = {}) {
         else set.set(e.id, { ...set.get(e.id), ...e });
       }
     }
-    if (watched.has(c)) for (const w of watchers) if (w.machine === machineOf(c)) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
+    if (watched.has(c)) for (const w of watchers) if (w.to === c) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
     return events;
   };
   // ход, который открыл сессии: карточки открытых сессий и позывные-ссылки в ответе
@@ -1074,7 +1074,6 @@ export function createMock(o: MockOptions = {}) {
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },
-    "session.unwatch": (f) => (watched.delete(String(f.to)), {}),
     "session.read": (f) => (sessions[String(f.to)]?.unread?.includes(ME) && setRow(String(f.to), { unread: (sessions[String(f.to)].unread ?? []).filter((p) => p !== ME) }), {}),
     answer: (f) => {
       const { c, s } = sess(f);
@@ -1276,10 +1275,10 @@ export function createMock(o: MockOptions = {}) {
         const t = setTimeout(() => (pages.add(on), opts.onState?.("open"), on(snapshot())), 30);
         return { send: () => true, close: () => (clearTimeout(t), pages.delete(on), void 0) };
       }
-      const w = { machine: opts.machine!, on: opts.onFrame };
+      const w = { to: opts.to!, on: opts.onFrame };
       watchers.add(w);
       setTimeout(() => opts.onState?.("open"), 10);
-      return { send: () => true, close: () => void watchers.delete(w) };
+      return { send: () => true, close: () => void (watchers.delete(w) && ![...watchers].some((x) => x.to === w.to) && watched.delete(w.to)) };
     },
   };
 

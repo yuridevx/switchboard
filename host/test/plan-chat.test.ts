@@ -81,12 +81,12 @@ describe("план v2: сообщения", () => {
   });
 
   // чьё: код
-  it("session.unwatch: ушедшему зрителю лента не идёт, оставшемуся — идёт", async () => {
+  it("зритель ушёл: ему лента не идёт, оставшемуся — идёт", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
     await st.request("session.watch", { to: CS }, PHONE);
-    expect(await st.request("session.unwatch", { to: CS }, PULT)).toMatchObject({ ok: true });
+    st.link.deliver({ type: "watcher.gone", from: PULT, to: CS });
     proc.send(bot("a1", "привет"));
     proc.send(callEnd());
     await proc.settle();
