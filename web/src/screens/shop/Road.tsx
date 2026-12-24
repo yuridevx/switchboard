@@ -6,7 +6,7 @@ import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { Cell, Head, Mark, Rest } from "./Grid.tsx";
 import { FATE_WORD, type Fate, isOut, type Item, type Line, type Shop } from "./model.ts";
-import { checkWord, DAY, dueWord, nameOf, nameParts } from "./words.ts";
+import { checkWord, DAY, dueWord, HOUR, nameOf, nameParts } from "./words.ts";
 
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
 export const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
@@ -56,7 +56,8 @@ function heldBy(d: Line): Item[] {
  *  Стоит за чужим тикетом — конец у того, и здесь ничего. */
 export function usualWord(d: Line, s: Shop): string {
   if (!s.usual || heldBy(d).length) return "";
-  const at = Math.max(...(d.deed!.t.pieces?.all ?? []).flatMap((p) => { const x = s.items.get(p); return x?.t.state === "closed" ? x.at! : []; })) + (s.usual[d.open.length] ?? NaN);
+  // вверх до целого часа: минуты обещали бы точность, которой у оценки нет
+  const at = Math.ceil((Math.max(...(d.deed!.t.pieces?.all ?? []).flatMap((p) => { const x = s.items.get(p); return x?.t.state === "closed" ? x.at! : []; })) + (s.usual[d.open.length] ?? NaN)) / HOUR) * HOUR;
   return !Number.isFinite(at) ? "срок — сказать рано" : at > Math.max(s.now, d.deed!.at ?? 0) ? `обычно до ${dueWord(at, s.now)}` : "дольше обычного";
 }
 

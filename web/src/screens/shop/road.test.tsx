@@ -68,8 +68,8 @@ describe("сетка", () => {
       }),
     })));
     const usual = [6 * H, 26 * H], one = ["arena-w57"], now = () => Date.now();
-    it("срок впереди — час, прошёл — «дольше обычного»; известно, что раньше проверки не кончится, — считается от неё", async () => {
-      expect(await said({ left: one, closed: now() - 2 * H, usual })).toBe(`обычно до ${dueWord(now() + 24 * H, now())}`);
+    it("срок впереди — целый час, прошёл — «дольше обычного»; известно, что раньше проверки не кончится, — считается от неё", async () => {
+      expect(await said({ left: one, closed: now() - 2 * H - 60_000, usual })).toBe(`обычно до ${dueWord(Math.ceil((now() + 24 * H - 60_000) / H) * H, now())}`);
       expect(await said({ left: one, closed: now() - 27 * H, usual })).toBe("дольше обычного");
       expect(await said({ left: one, closed: now() - 2 * H, usual, due: now() + 25 * H })).toBe("дольше обычного");
     });
