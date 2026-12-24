@@ -218,7 +218,7 @@ describe("мастерская: сосед ответил отказом", () =>
     const id = await take(s, "coder@laptop", "Свести ветку в ствол", ["team/site#12"]);
     expect((await ticket(s, id)).links).toEqual(["team/site#12"]);
     expect(await close(s, id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringMatching(/team\/site#12 \(.+\)/) });
-    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true }) : net(url, init));
+    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init));
     expect(await close(s, id)).toMatchObject({ ok: true, result: { state: "closed" } });
   });
 
@@ -229,7 +229,7 @@ describe("мастерская: сосед ответил отказом", () =>
     const net = s.state.net, a = await take(s, "coder@laptop", "Свести ветку", ["team/site#12"]), b = await take(s, "coder-2@laptop", "Проверить на дев-флоте", ["team/site#12"]);
     expect([await waits(s, a), await waits(s, b)]).toEqual([["team/site#12"], ["team/site#12"]]);
     // события о слиянии не было: исход узнала у GitHub та, что закрывала
-    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true }) : net(url, init));
+    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init));
     expect(await close(s, a)).toMatchObject({ ok: true });
     expect(await waits(s, b)).toEqual([]);
     expect(await close(s, b, "coder-2@laptop")).toMatchObject({ ok: true });

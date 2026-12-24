@@ -62,7 +62,7 @@ describe("«Мастерская»", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>("switch", { name: "Пауза" }).checked).toBe(true));
     expect(document.querySelector(".fhead.paused")).toBeTruthy();
-    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toBe(true);
+    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toMatchObject({ by: expect.stringContaining("~") });
     fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
     await waitFor(() => expect(document.querySelector(".fhead.paused")).toBeNull());
   });

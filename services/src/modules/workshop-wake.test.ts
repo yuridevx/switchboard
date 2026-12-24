@@ -3,7 +3,7 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, utcWord, type WsBoard, type WsPause, type WsTicket } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { exact } from "./workshop/wake.ts";
 import { act, ANYA, apply, as, busy, DEF, github, hook, HUMAN, MIN, notes, nudges, NUMBERED, phones, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS, YURI } from "../../test/coders.ts";
@@ -324,7 +324,8 @@ describe("мастерская: будильники роли", () => {
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     wakes(s);
     expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
-    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(true);
+    // чьё: page/d-shop — на странице видно, с какого часа пауза и кто её поставил
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused?: WsPause }).paused).toEqual({ at: expect.any(Number), by: expect.stringContaining("~") });
     // стук роли и стук о тикете держателя приняты; событие на адрес ложится тикетом; строка — в тикет держателя; новое на доске
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: mine, text: "проверь замер" })).ok).toBe(true);
@@ -352,7 +353,7 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
     // хозяин доски слышит о ночной сборке впервые: до него дошёл проход о стоящих
     expect(wakes(s).filter((x) => x.to !== "move-owner@laptop").flatMap((x) => x.lines).join("\n")).not.toMatch(/есть работа|проверь замер|ночная сборка/);
-    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(false);
+    expect((await s.ask("workshop.get", { project: "site" })).result).not.toHaveProperty("paused");
   });
 
   // чьё: находки совета о выкладке паузы на прод (15 дек.) — три места, где на паузе уходила побудка или терялось событие
@@ -374,12 +375,12 @@ describe("мастерская: будильники роли", () => {
   // чьё: тикет pmx6r0757-w1091 — 23 дек. забытая пауза стояла полчаса зря, и заметил её владелец
   it("пауза со сроком: в час поставившая разбужена один раз, накопленное ждёт, пауза стоит; повтор меняет час, снятие убирает; без срока сессии — отказ, человеку — можно", async () => {
     const { s } = await shop(), t0 = Date.now(), who = "coder@laptop";
-    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused;
+    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused?: WsPause }).paused;
     await apply(s);
     const mine = await post(s, "move-owner@laptop", "Дверь арены");
     await act(s, who, { do: "take", ticket: mine });
     expect(await pause({ on: true })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("паузе нужен срок") });
-    expect(await standing()).toBe(false);
+    expect(await standing()).toBeUndefined();
     expect(await pause({ on: true, in: "1h", or: "сниму" })).toMatchObject({ ok: true, result: { paused: true, till: expect.any(Number) } });
     expect(await pause({ on: true, in: "2h", or: "сниму, когда выложено" })).toMatchObject({ ok: true });
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
@@ -388,7 +389,8 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), t0 + 121 * MIN);
     expect(wakes(s)).toEqual([{ to: who, lines: [expect.stringContaining("час твоей паузы мастерской проекта site пришёл: сниму, когда выложено")] }]);
-    expect(await standing()).toBe(true);
+    // час вышел, а пауза стоит: срок остаётся виден
+    expect(await standing()).toMatchObject({ by: who, till: expect.any(Number), or: "сниму, когда выложено" });
     await fire(s.env, s.fleet, outside(s), t0 + 5 * 60 * MIN);
     expect(wakes(s)).toEqual([]);
     // снятая пауза своего часа не ждёт
@@ -398,6 +400,8 @@ describe("мастерская: будильники роли", () => {
     expect(await s.ask("workshop.pause", { project: "site", on: true })).toMatchObject({ ok: true, result: { paused: true } });
     await fire(s.env, s.fleet, outside(s), t0 + 7 * 60 * MIN);
     expect(wakes(s)).toEqual([]);
+    // человек с кнопки срока не назвал, прежний ушёл со снятой паузой
+    expect(await standing()).toEqual({ at: expect.any(Number), by: expect.any(String) });
   });
 
   it("час паузы пришёл, а поставившей уже нет — слышат люди мастерской; паузу со сроком ставил человек — слышит он", async () => {
@@ -760,6 +764,28 @@ describe("мастерская: будильники роли", () => {
     expect((await row(job)).road!.pace).toBeGreaterThanOrEqual(0);
     // тикет без ссылок на тикеты счёта не несёт
     expect((await row(again)).pieces).toBeUndefined();
+  });
+
+  // чьё: page/d-shop, «Договор» → «Чтение досок»: час называет и проверка
+  it("проверка назвала час: странице он идёт сроком, из слов уходит; сессиям ответ прежний; до этого часа тикет не «стоит»", async () => {
+    const { s } = await shop({ ...DEF, checks: { after: { title: "неделя прошла", at: "@laptop", run: "node tools/after.mjs {id}", for: "60s", every: "10m" } } });
+    await apply(s);
+    const t0 = Date.now(), at = Math.ceil((t0 + 6 * 60 * MIN) / MIN) * MIN, said = `до ${utcWord(at)}: прошло 4 ч из 10`, answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: "failed", code: 75, out: said }) : answer(f));
+    const id = await post(s, "coder@laptop", "Меряем неделю", { links: ["check:after"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    const one = async (more = {}) => ((await s.ask("board.get", { ticket: id, ...more })).result as { ticket: WsTicket }).ticket;
+    const page = await one({ full: true }), plain = await one();
+    expect([page.waits, page.due]).toEqual([["check:after — рано: прошло 4 ч из 10"], at]);
+    expect([plain.waits, plain.due]).toEqual([[`check:after — рано: ${said}`], undefined]);
+    // два дня без движения: до названного часа не стоит, после — стоит
+    nudges(s);
+    await movedAt(s, id, t0 - 48 * 60 * MIN);
+    await fire(s.env, s.fleet, outside(s), t0 + 3 * 60 * MIN);
+    expect(nudges(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), at + 3 * 60 * MIN);
+    expect(nudges(s).flatMap((x) => x.lines).join()).toContain(id);
   });
 
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
@@ -1495,7 +1521,7 @@ describe("мастерская: сессия проекта вне ролей", 
     const net = s.state.net;
     s.state.net = (url, init) => {
       const path = new URL(url).pathname, pr = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
-      return pr === "7" ? Response.json({ merged: true }) : net(url, init);
+      return pr === "7" ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init);
     };
     const id = await post(s, DESIGN, "Дизайн панели: код слит?");
     await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12"] });

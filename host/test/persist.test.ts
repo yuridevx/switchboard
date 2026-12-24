@@ -188,7 +188,7 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
 
   it("10 · контекст начат заново посреди отдыха на 3 часа: час пробуждения прежний, текст режима и сводка приходят с ним", async () => {
     await going(h);
-    writeFileSync(join(st!.home, "persist", `${s().rec.serial}.md`), "- **Направление** — удали дубликаты\n");
+    writeFileSync(join(st!.home, "persist", `${s().rec.serial}.md`), "- **Задача** — удали дубликаты\n");
     await rest("3h", "мерка");
     await h.answer("отдыхаю");
     const until3 = row().rest!.until, n = h.inputs().length;
