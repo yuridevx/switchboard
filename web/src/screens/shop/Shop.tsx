@@ -16,6 +16,7 @@ import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
+import { MapView } from "./MapView.tsx";
 import { Say } from "./Say.tsx";
 import { Setup } from "./Setup.tsx";
 import { useMap } from "./useMap.ts";
@@ -35,7 +36,7 @@ const places = new Map<string, number>();
 function usePlace(at: string, /** содержимое на экране: раньше места, куда вернуться, ещё нет */ ready: boolean) {
   const ref = useRef<HTMLDivElement>(null), { key } = useLocation(), back = useNavigationType() === "POP";
   // только на смене раздела: набор поиска и отбор меняют адрес, а место — нет
-  useLayoutEffect(() => { if (ready) ref.current!.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (ready && ref.current) ref.current.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   return { ref, onScroll: () => void (ready && places.set(key, ref.current!.scrollTop)) };
 }
 
@@ -65,6 +66,8 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
   };
+  // карта — весь экран: листать нечего, приближают её саму
+  if (!tab && has && map.atlas && !refused) return <Peek s={s}><div className="shop mv-page"><ProjectHead project={project} tab={tab} shop={shop} /><MapView map={map.atlas} project={project} root={root} name={own?.name ?? project} /></div></Peek>;
   return (
     <div className="scroll" {...place}>
       <Peek s={s}>
