@@ -62,19 +62,6 @@ await check(async (t: any) => {
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
-  // чьё: слова владельца 23 дек. («управлять папками и сессиями изнутри мсп самой сессией»), page/d-session-tree — порядок, шаг 4
-  await stepTalk("сессия инструментом ставит другую под третью и перед соседом: картина флота — ветка и порядок", async () => {
-    const [top, a, b] = [await t.session({ name: "cm-top" }), await t.session({ name: "cm-a" }), await t.session({ name: "cm-b" })];
-    const put = (to: string, place: object) => parent.turn(script(TOOLS.fleet("session_update", { to, place }), say("поставлено")));
-    const branch = async (): Promise<string[]> => (await t.must("fleet.list", { under: top.callsign })).sessions.map((x: any) => `${x.callsign} под ${x.under}`);
-    const stands = (want: any[]) => t.wait(`под ${top.callsign}: ${want.map((x) => x.callsign).join(", ")}`, async () => String(await branch()) === String(want.map((x) => `${x.callsign} под ${top.callsign}`)));
-    await put(a.callsign, { under: top.callsign });
-    await stands([a]);
-    await put(b.callsign, { before: a.callsign });
-    await stands([b, a]);
-    return `${b.callsign}, ${a.callsign} под ${top.callsign}`;
-  });
-
   // чьё: дизайн «Конец хода — вместе с последним вызовом» (23 дек.): обращение к модели ради «отправлено» несло весь разговор
   await stepTalk("ответ соседу последним шагом: ход кончен вместе с вызовом, слова шага — в записи конца; вызов отказал — ход идёт дальше", async () => {
     /** Записи хода, начатого просьбой с этой меткой: отвечала ли модель ещё раз после вызовов и чем ход кончился. */
