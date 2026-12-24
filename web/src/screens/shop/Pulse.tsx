@@ -3,7 +3,7 @@ import type { BookNumber, WorkshopDef, WsPause } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ST_WORD, STATES, type St, StateMark } from "../../lib/state.tsx";
-import { count, day, daysTo, lasts, plural, resetWord } from "../../lib/time.ts";
+import { count, day, daysTo, dueDay, hhmm, lasts, plural, resetWord } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useNear } from "./Grid.tsx";
@@ -93,7 +93,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
   if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
-      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</span></Link></h2>
+      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}{last > 0 && ` · не раньше ${dueDay(last, s.now) || hhmm(last)}`}</span></Link></h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && <span className="again-n"> · {again} на новом круге</span>}</p>
       <First s={s} />
