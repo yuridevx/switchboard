@@ -1,6 +1,6 @@
 // «Настройки → Люди и проекты»: кто в каких проектах, до каких машин достаёт, устройства человека; пригласить, назвать, удалить.
 import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
-import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Checkbox, Group, Menu, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
@@ -13,11 +13,6 @@ import { newPath } from "../../shell/NewSession.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
-/** Приглашение из строки человека: его устройство (имя~почта) или его машина (@имя с владельцем). */
-export function inviteFor(person: string, kind: "device" | "machine", name: string): { addr: string; owner?: string } {
-  return kind === "machine" ? { addr: "@" + name, owner: person } : { addr: name + person };
-}
-
 export function People() {
   const go = useNavigate();
   const list = useCall(peopleList, {});
@@ -29,7 +24,7 @@ export function People() {
   const [project, setProject] = useState("");
   const [made, setMade] = useState("");
   const [name, setName] = useState<{ person: string; name: string } | null>(null);
-  const [more, setMore] = useState<{ person: string; kind: "device" | "machine"; name: string } | null>(null);
+  const [more, setMore] = useState<{ person: string; name: string } | null>(null);
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
   const projects = list.data?.projects ?? [];
   const everyone = list.data?.people ?? [];
@@ -70,7 +65,7 @@ export function People() {
                   <Menu.Target><Button size="compact-xs" variant="subtle" aria-label={`Действия: ${p.name ?? personWord(p.person)}`}>Ещё</Button></Menu.Target>
                   <Menu.Dropdown>
                     <Menu.Item onClick={() => setName({ person: p.person, name: p.name ?? "" })}>Назвать…</Menu.Item>
-                    <Menu.Item onClick={() => setMore({ person: p.person, kind: "device", name: "phone" })}>Пригласить устройство или машину…</Menu.Item>
+                    <Menu.Item onClick={() => setMore({ person: p.person, name: "phone" })}>Пригласить устройство…</Menu.Item>
                     {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person }, "Человек удалён из флота")) })}>Удалить из флота…</Menu.Item>}
                   </Menu.Dropdown>
                 </Menu>
@@ -93,9 +88,8 @@ export function People() {
       <Page name="invite" opened={!!more} onClose={() => setMore(null)} title={`Приглашение для ${more ? personWord(more.person) : ""}`}>
         {more && (
           <Stack gap="sm">
-            <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v, name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
-            <NameInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} value={more.name} onName={(name) => setMore({ ...more, name })} autoFocus />
-            <Button disabled={!okName(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
+            <NameInput label="Имя устройства" value={more.name} onName={(name) => setMore({ ...more, name })} autoFocus />
+            <Button disabled={!okName(more.name)} onClick={async () => { const r = await act(invite, { addr: more.name + more.person }); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
           </Stack>
         )}
       </Page>

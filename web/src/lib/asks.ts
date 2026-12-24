@@ -5,7 +5,7 @@ import { machineOfCall, useFleet } from "../store/fleet.ts";
 
 const ASKS = {
   // сессии
-  answer: "ответ на вопрос", message: "сообщение", "session.call": "просьба к сессии", "session.files": "файлы папки сессии", "session.history": "разговор", "session.open": "открытие сессии", "session.read": "отметка о прочитанном",
+  answer: "ответ на вопрос", message: "сообщение", "session.call": "просьба к сессии", "session.history": "разговор", "session.open": "открытие сессии", "session.read": "отметка о прочитанном",
   "session.remove": "удаление сессии", "session.rewind": "откат разговора", "session.sheet": "сводка сессии", "session.start": "запуск сессии", "session.stop": "остановка сессии", "session.update": "правка сессии",
   "memory.skills": "список скилов", "talk.find": "поиск по архиву", "points.list": "точки архива", "points.stats": "размер архива", "points.save": "сохранение в архив", "points.delete": "удаление из архива",
   // проект
@@ -14,7 +14,7 @@ const ASKS = {
   "memory.book": "записи проекта", "memory.text": "текст записи", "memory.log": "история записей", "memory.grep": "поиск по записям", "memory.md": "текст записи", "files.bytes": "файл", "site.get": "сайт проекта", "site.db": "комментарии сайта", "sites.fresh": "свежие сайты",
   "secret.list": "сейф проекта", "secret.put": "запись в сейф", "secret.deny": "отказ дать секрет", "secret.remove": "удаление из сейфа",
   // флот
-  "machine.dirs": "папки машины", "machine.journal": "журнал машины", "keeper.state": "состояние машины", "part.restart": "перезапуск службы машины", "builds.list": "список выпусков", "builds.keeper": "команда установки", "builds.deploy": "выкладка",
+  "machine.dirs": "папки машины", "machine.journal": "журнал машины", "keeper.state": "состояние машины", "part.restart": "перезапуск службы машины", "builds.list": "список выпусков", "builds.keeper": "команда установки",
   "hire.get": "заказанные компьютеры", "hire.order": "заказ компьютера", "hire.release": "снятие компьютера", "ledger.read": "журнал флота", "log.query": "журнал", "analytics.query": "расход", "analytics.state": "состояние аналитики",
   "obs.health": "здоровье частей", "obs.recent": "последние события", "obs.series": "график", "obs.stats": "числа наблюдения",
   // аккаунты и ключи

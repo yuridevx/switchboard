@@ -232,7 +232,7 @@ describe("запись ключа вида, которого в договоре
     good(await s.ask("keys.route", { project: "site", pools: ["main"] }));
     await db.batch([
       ["INSERT INTO keys (name, provider, value, base, at) VALUES ('muse', 'meta', 'sk-old', 'https://api.meta.example/v1', 1)"],
-      ["INSERT INTO keyopts (name, opts) VALUES ('muse', ?)", JSON.stringify({ env: { OLD: "1" }, cache: 9 })],
+      ["INSERT INTO keyopts (name, opts) VALUES ('muse', ?)", JSON.stringify({ env: { OLD: "1" } })],
       ["INSERT INTO windows (name, win, used, resets, at) VALUES ('muse', 'five', 0.5, 1, 1)"],
       ["UPDATE pools SET accounts = ? WHERE name = 'main'", JSON.stringify([A, "muse"])],
     ]);
@@ -254,7 +254,7 @@ describe("запись ключа вида, которого в договоре
     expect(await s.ask("keys.set", { name: "muse", protocol: "openai", base: "https://api.oai.example/v1" })).toMatchObject({ ok: false, error: "not_found" });
     good(await s.ask("keys.set", { name: "muse", protocol: "openai", value: "sk-new", base: "https://api.oai.example/v1" }));
     const row = (await list(s)).keys.find((k) => k.name === "muse")!;
-    expect([row.protocol, row.base, row.env, row.cache]).toEqual(["openai", "https://api.oai.example/v1", undefined, undefined]);
+    expect([row.protocol, row.base, row.env]).toEqual(["openai", "https://api.oai.example/v1", undefined]);
     expect(good<{ value: string }>(await s.ask("keys.value", { name: "muse" }, "klaptop")).value).toBe("sk-new");
   });
 

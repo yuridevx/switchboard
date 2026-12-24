@@ -5,9 +5,11 @@
 import { Refusal, type SessionRow } from "@sb/protocol";
 import { loop } from "./standing.ts";
 
-/** Запись поручения: asker — постоянный номер поручившей; passes — сколько было передач, возврат — тоже передача; told — держателю уже
- *  сказано, что ход кончается без решения. Записи нет — тикет обычный. */
+/** Запись поручения: asker — постоянный номер поручившей; passes — сколько было передач, возврат — тоже передача, а 0 — тикет себе; told —
+ *  держателю уже сказано, что ход кончается без решения. Записи нет — тикет обычный. */
 export type Errand = { asker: string; passes: number; told: boolean };
+/** Тикет себе — ожидание: сессия положила его сама и никому не передавала. Решения в конце хода от него не ждут, а закрывает его её слово. */
+export const own = (e: Pick<Errand, "passes"> | undefined): boolean => e?.passes === 0;
 /** Тикет глазами правил: у кого он и чьё это поручение. */
 export type Hand = { id: string; holder: string | null; errand?: Errand };
 /** Кто действует: номер сессии (у человека его нет), человек ли это и хозяйка ли доски тикета. */
@@ -29,11 +31,10 @@ export function unfit(row: SessionRow | undefined, project: string, back = false
   if (!back && row.spec.human) return `с ней работает человек ${row.spec.human}`;
 }
 
-/** Поручить: первая передача. Поручает только сессия — человек пишет сессии сам. */
+/** Поручить: первая передача; себе — тикет себе, передачи нет. Поручает только сессия — человек пишет сессии сам. */
 export function give(me: Actor, to: string): Handing {
   if (me.human || !me.serial) throw new Refusal("bad_input", "поручает сессия сессии: человек пишет сессии сам — message");
-  if (to === me.serial) throw new Refusal("bad_input", "себе не поручают: возьми тикет — board_do {do: \"take\"}");
-  return { kind: "pass", holder: to, errand: { asker: me.serial, passes: 1, told: false } };
+  return { kind: "pass", holder: to, errand: { asker: me.serial, passes: to === me.serial ? 0 : 1, told: false } };
 }
 const handed = (e: Errand, to: string): Handing => ({ kind: to === e.asker ? "back" : "pass", holder: to, errand: { ...e, passes: e.passes + 1, told: false } });
 /** Передать дальше — держатель, поручившая и человек, и только поручение: обычный тикет берут сами. Самой поручившей — это возврат. */

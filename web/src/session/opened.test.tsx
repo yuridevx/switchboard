@@ -13,10 +13,11 @@ vi.hoisted(() => {
 });
 
 import { agentModel, fold } from "../chat/fold.ts";
-import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo.ts";
+import { done, type Ev, got, reply, say, seated, text, trouble, use } from "../mock/convo.ts";
 import { useFleet } from "../store/fleet.ts";
 import { AddrOpen } from "./addr.ts";
 import { Conversation } from "./Conversation.tsx";
+import { Running } from "./Dock.tsx";
 import { Md, Rows } from "./Feed.tsx";
 // Markdown лента грузит лениво: модуль в кэше заранее — текст встаёт по сигналу, а не по времени загрузки
 import "./Markdown.tsx";
@@ -35,7 +36,7 @@ const app = (to: string) => {
 const at = () => screen.getByTestId("at").textContent;
 const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
 const feed = (...events: Ev[]) => fold(seated(events, CTO));
-const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
+const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /><Running callsign={CTO} view={v} /></QueryClientProvider></MantineProvider>);
 const md = (t: string, open: ((a: string) => void) | null) => render(<MantineProvider><AddrOpen value={open}><Md text={t} /></AddrOpen></MantineProvider>);
 const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].map((a) => a.dataset.addr);
 const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;
@@ -122,6 +123,34 @@ describe("позывной живой сессии в тексте — ссыл�
     md("Пробу ведёт QA_one@server.", null);
     await waitFor(() => expect(calls()).toEqual(["QA_one@server"]));
   });
+  // чьё: слово владельца 24 дек. — «все упоминания других сессий в чате должны быть кликабельными»; границы имени без машины — code-front (w1352)
+  it("имя без машины — ссылка, когда сессия с ним одна; без дефиса — только в кавычках; в пути, у файла и у двоих — текст", async () => {
+    const { sessions } = useFleet.getState(), one = sessions["poe2-own-boss@server"];
+    useFleet.setState({ sessions: { ...sessions, "poe2-own-boss@server": { ...one, state: "stopped" }, "lead@server": { ...one, callsign: "lead@server" }, "qa-two@server": { ...one, callsign: "qa-two@server" }, "qa-two@laptop": { ...one, callsign: "qa-two@laptop" } } });
+    drop("lead@laptop");
+    md("Ведёт poe2-own-boss, а lead решает; `lead` и `poe2-judge-path-opus` ждут. Не сессии: front/poe2-own-boss, poe2-own-boss/x, poe2-own-boss.ts, qa-two, no-such, [файл](poe2-own-boss).", null);
+    await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server", "lead@server", "poe2-judge-path-opus@server"]));
+    expect([...document.querySelectorAll("a.addr")].map((a) => a.textContent)).toEqual(["poe2-own-boss", "lead", "poe2-judge-path-opus"]);
+    expect(document.querySelector('.md a:not(.addr)')!.getAttribute("href")).toBe("poe2-own-boss");
+  });
+  it("простой текст ленты: своё сообщение, строка вызова и его тело, отметка — тем же правилом; разметка в словах человека не разбирается", async () => {
+    const S = "poe2-own-boss@server";
+    rows(feed(say(`**Спроси** poe2-own-boss и poe2-probe@server`, T), reply([use("m1", "mcp__fleet__board_do", "other", { do: "post", to: S, title: "Проверить" })], T), got("m1", `тикет у ${S}`, T), trouble("warn", "call", `${S} не отвечает`, T)));
+    const links = (sel: string) => [...document.querySelectorAll<HTMLAnchorElement>(`${sel} a.addr`)].map((a) => a.dataset.addr);
+    expect([document.querySelector(".me")!.textContent, links(".me")]).toEqual(["**Спроси** poe2-own-boss и poe2-probe@server", [S]]);
+    expect([document.querySelector(".tool")!.textContent, links(".tool")]).toEqual([expect.stringContaining(`post → ${S}`), [S]]);
+    // ссылка строку не раскрывает и в кнопку не вложена; остальная строка и кнопка для клавиш — раскрывают
+    fireEvent.click(document.querySelector(".tool a.addr")!);
+    expect(document.querySelector(".tool-body")).toBeNull();
+    expect(document.querySelector("button a")).toBeNull();
+    fireEvent.click(document.querySelector(".tool .w")!);
+    expect(links(".tool-body")).toEqual([S, S]);
+    fireEvent.click(screen.getByRole("button", { name: /board_do/, expanded: true }));
+    expect(document.querySelector(".tool-body")).toBeNull();
+    expect(links(".sysline")).toEqual([S]);
+    drop(S);
+    await waitFor(() => expect(links("")).toEqual([]));
+  });
   it("отправитель входящей карточки открывает его разговор; «Назад» возвращает на то же место ленты", async () => {
     app("/work/lead@laptop");
     const a = await inFeed(".feed a.pcard-from");
@@ -158,8 +187,8 @@ describe("позывной живой сессии в тексте — ссыл�
 describe("модель субагента", () => {
   const agent = (input: object, ...more: Ev[]) => feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск", ...input })], T), ...more);
 
-  it("модель — из ответа субагента; до первого ответа — из запроса, если названа", () => {
-    expect(agentModel(agent({}).tools.a1)).toBeUndefined();
+  it("модель — из ответа субагента; до первого ответа — из запроса, а не названа — модель вызвавшего", () => {
+    expect(agentModel(agent({}).tools.a1)).toBe(agent({}).model);
     expect(agentModel(agent({ model: "haiku" }).tools.a1)).toBe("haiku");
     const answered = agent({ model: "haiku" }, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5"), reply([text("шаг")], T, "a1", "claude-haiku-5-5"));
     expect(agentModel(answered.tools.a1)).toBe("claude-opus-5-5");
@@ -186,5 +215,22 @@ describe("модель субагента", () => {
     rows(agent({}, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5")));
     const mark = document.querySelector<HTMLElement>(".tool .modelmark")!;
     expect([mark.dataset.family, mark.textContent]).toEqual(["Opus", "Opus 5.5"]);
+  });
+
+  /** Субагент, запущенный сразу в фоне, — как его шлёт машина: первый кусок без вызова, вызов называет второй. */
+  const behind = (id: string, call: string): Ev[] => [{ t: "task", id, bg: true, title: "поиск", agent: true, at: T }, { t: "task", id, call, bg: true, title: "поиск", agent: true, at: T + 4 }, { t: "task", id, last: "Grep", steps: 2 }];
+  const run = (view: ReturnType<typeof fold>) => { cleanup(); rows(view); const x = document.querySelector<HTMLElement>(".run-row")!; return [x.querySelector(".toolchip")!.textContent, x.querySelector(".modelmark")?.textContent]; };
+  // чьё: слово владельца 24 дек. 2026 — «тут должна быть модель агента»; порядок кусков снят на дев-флоте
+  it("«идут»: субагент в фоне назван типом и моделью с первого куска о вызове; своей строки работы в ленте у него нет", () => {
+    const early = agent({ subagent_type: "general-purpose" }, ...behind("t1", "a1"));
+    expect(run(early)).toEqual(["general-purpose", "Fable 5.2"]);
+    expect(early.rows.some((r) => r.k === "task")).toBe(false);
+    // тип без записи о модели ждёт первого ответа; ответил — модель его, а не сессии
+    const own = { subagent_type: "Explore" };
+    expect(run(agent(own, ...behind("t1", "a1")))).toEqual(["Explore", undefined]);
+    expect(run(agent(own, ...behind("t1", "a1"), reply([text("шаг")], T, "a1", "claude-haiku-5-5")))).toEqual(["Explore", "Haiku 5.5"]);
+  });
+  it("«идут»: вызова в загруженной ленте нет — это всё равно субагент, а модель называют его ответы", () => {
+    expect(run(feed(reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-haiku-5-5"), ...behind("t1", "a1")))).toEqual(["субагент", "Haiku 5.5"]);
   });
 });

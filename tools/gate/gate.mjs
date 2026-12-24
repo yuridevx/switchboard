@@ -26,6 +26,8 @@
 // Стили страницы:
 // · Класс из css модуля пишут только файлы этого модуля (STYLES); общее — в web/src/styles.css. Иначе перепишут модуль — поедет чужой экран.
 //   Видно то, что стоит в className прямо; класс, собранный в стороне, правило не ищет.
+// · Внутри :has нет счёта мест (:nth-child, :first-child, :only-child…) — slowHas: иначе любая вставка узла, и буква в поле ввода тоже, пересчитывает
+//   стили всей страницы, даже когда самого блока на экране нет (w1341: 200 мс на букву вместо 56).
 // Машины:
 // · Кадр машине службы шлют одной дорогой — services/src/machine.ts: там адрес её части, предел ожидания и отказ.
 import fs from "node:fs";
@@ -191,6 +193,8 @@ function classesOf(text) {
   }
   return { all, bare };
 }
+/** :has со счётом мест внутри: css → его селекторы. */
+const slowHas = (css, text) => [...text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/:has\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g)].filter(([x]) => /:(nth-|first-|last-|only-)/.test(x)).map(([x]) => `${css}: ${x} — счёт мест внутри :has пересчитывает стили всей страницы на каждый новый узел: назови признак классом`);
 /** Чужой класс в className: css другого модуля красит его сам либо в своём и общем css его нет вовсе. sheets — css → его классы. */
 function styles(rel, text, sheets) {
   if (!/^web\/src\/.*\.tsx$/.test(rel) || TEST.test(rel)) return [];
@@ -249,6 +253,7 @@ export function check(base = root) {
   for (const rel of files(base, "tools", /\.(ts|mjs)$/)) if (among(LIVE, rel)) bad.push(...waits(rel, read(rel)));
   const sheets = new Map(files(base, "web/src", /\.css$/).map((css) => [css, classesOf(read(css))]));
   for (const css of sheets.keys()) if (!STYLES[css]) bad.push(`${css}: чьи это стили, не сказано — впиши хозяина в STYLES`);
+  for (const css of sheets.keys()) bad.push(...slowHas(css, read(css)));
   for (const pkg of PACKAGES) {
     const uses = usesOf(pkg, base);
     for (const rel of files(base, pkg, /\.(ts|tsx|mts)$/)) {

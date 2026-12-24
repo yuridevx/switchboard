@@ -1,4 +1,4 @@
-// Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt или gemini (подписка, которую флот делит между сессиями);
+// Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt, gemini или kimi (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт служба ключей. Каналы вида, окна канала и полосы вида — таблицы и функция договора.
 import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, MODE_WORD, resourceLabel, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
 
@@ -64,7 +64,7 @@ export const sizeOf = (c: Pick<Column, "kind" | "tier">): number | undefined => 
 export type PoolLeft = { name: string; word: string; channel: Channel; left?: number; n: number; blind: number };
 /** Общий остаток пула по каждой полосе его ресурсов: сумма оставшихся единиц уникальных ресурсов, делённая на сумму их ёмкостей, — не среднее
  *  процентов: полный 5x и пустой 10x — это 33 %, а не 50 %. Ресурс без тарифа в сумму не входит и считается отдельно. Имя полосы: окно со своим
- *  потолком — его канал (Fable); неделя вида с одной неделей — вид (Claude, ChatGPT); иначе канал (Gemini, Claude и GPT). */
+ *  потолком — его канал (Fable); длинное окно вида, где оно одно, — вид (Claude, ChatGPT, Kimi); иначе канал (Gemini, Claude и GPT). */
 export function poolLeft(cols: Column[]): PoolLeft[] {
   const sums = new Map<string, { word: string; channel: Channel; left: number; size: number; n: number; blind: number }>();
   for (const c of new Map(cols.filter((x) => x.ok).map((x) => [x.name, x])).values()) {
