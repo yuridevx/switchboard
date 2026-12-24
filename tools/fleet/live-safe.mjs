@@ -14,6 +14,8 @@ import { say, turn as script } from "./turn.mjs";
 const BOX = process.env.SB2_BOX_STATE, BASE = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 /** Не данные, а сами программы: их гигабайты, и сборка кладёт их до проверки. */
 const PROGRAMS = new Set(["programs", "node_modules"]);
+/** Замки: Windows запертое место читать не даёт, а данных в этих файлах нет — у SQLite это -shm, разметка журнала, что лежит рядом. */
+const LOCKS = /(-shm|\.lock)$/;
 
 /** В каких файлах папки лежит слово. */
 function filesWith(dir, word) {
@@ -21,9 +23,9 @@ function filesWith(dir, word) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const at = path.join(dir, e.name);
     if (e.isDirectory()) { if (!PROGRAMS.has(e.name)) found.push(...filesWith(at, word)); continue; }
-    if (!e.isFile()) continue;
+    if (!e.isFile() || LOCKS.test(e.name)) continue;
     // коробка живая: файл мог уйти, пока папку читали
-    try { if (fs.readFileSync(at).includes(want)) found.push(path.relative(BOX, at).replaceAll("\\", "/")); } catch (err) { if (err.code !== "ENOENT") throw err; }
+    try { if (fs.readFileSync(at).includes(want)) found.push(path.relative(BOX, at).replaceAll("\\", "/")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${at}: ${err.message}`); }
   }
   return found;
 }
@@ -82,7 +84,7 @@ await check(async (t) => {
   });
 
   if (BOX) await t.step("в папке коробки значение лежит только в записях сейфа: ни разговоров, ни журналов, ни данных машин", async () => {
-    const own = filesWith(BOX, value), places = new Set(own.map((f) => f.replace(/-(wal|shm)$/, "")));
+    const own = filesWith(BOX, value), places = new Set(own.map((f) => f.replace(/-wal$/, "")));
     if (places.size !== 1 || !/^data\/.*Records.*\.sqlite$/.test([...places][0])) throw new Failed(`значение найдено: ${own.join(", ") || "нигде — сейф его не хранит?"}`);
     const seen = filesWith(BOX, seal);
     if (!seen.some((f) => f.startsWith(`${s.machine}/`))) throw new Failed(`слово той же команды в папке машины не найдено — поиск слеп: ${seen.join(", ")}`);
