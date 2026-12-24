@@ -157,7 +157,7 @@ describe("кому и чем заперто", () => {
     const refused = [
       by(s, ALIEN, "secret.put", { project: "arena", ...DNS, values: V }), by(s, CODER, "secret.put", { name: DNS.name, values: V }), put(s, { values: { ...V, LISHNYAYA: VALUE } }), put(s, { values: { [VALUE]: VALUE } }),
       put(s, { values: VALUE }), put(s, { values: { CLOUDFLARE_API_TOKEN: [VALUE] } }), put(s, { project: "net-takogo" }), s.ask("secret.put", { ...DNS, values: V }), put(s, { same: { project: "infra", name: "x1" } }),
-      s.ask("secret.value", { project: "arena", names: [DNS.name], run: "curl" }), s.ask("secret.put", { project: "arena", values: V }),
+      s.ask("secret.value", { project: "arena", names: [DNS.name], run: "curl" }), s.ask("secret.put", { values: V }, "klaptop", LONE),
     ];
     for (const p of refused) expect(await go(p)).not.toBe("ok");
     expect(await go(s.ask("secret.put", { project: "arena", about: "Ключ из сообщения", vars: { DRUGOY_KEY: "Ключ" }, values: { DRUGOY_KEY: VALUE } }, "klaptop", CODER))).toBe("ok");
@@ -203,10 +203,14 @@ describe("ссылка и ключ из сообщения", () => {
   });
 
   it("ключу без имени имя даёт сейф: по переменной, занятое — со следующим номером, то же значение — его прежним; такой ключ правит и убирает сессия", async () => {
-    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { about: "Ключ из сообщения", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
+    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
     await put(s, { name: "lezhit" });
     expect([await drop(VALUE), await drop(NEXT), await drop("vydumka-9"), await drop(NEXT)]).toEqual(["lezhit", "cloudflare-api-token", "cloudflare-api-token-2", "cloudflare-api-token"]);
+    expect(await row(s, "cloudflare-api-token")).toMatchObject({ about: "Ключ из сообщения", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, put: { by: CODER } });
     expect(word(await by(s, BUILD, "secret.remove", { name: "cloudflare-api-token" }))).toBe("ok");
+    // about и vars названы — берутся они
+    await by(s, CODER, "secret.put", { about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" }, values: { GH_TOKEN: "vydumka-10" } });
+    expect(await row(s, "gh-token")).toMatchObject({ about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" } });
   });
 });
 

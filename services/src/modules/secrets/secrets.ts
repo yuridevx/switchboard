@@ -79,16 +79,17 @@ on(UNTIL, async (env, fleet, input, w) => {
 /* ===== Положить ===== */
 /** Имя ключу, пришедшему без имени: то же значение уже лежит — его имя; иначе по переменной, занятое — со следующим номером. */
 async function unnamed(d: Db, project: string, i: InputOf<typeof secretPut>, by: string): Promise<{ name: string; born: boolean }> {
-  if (!i.values || !i.about || !i.vars) throw new Refusal("bad_input", "ключу без имени нужны values, about и vars");
+  if (!i.values) throw new Refusal("bad_input", "ключу без имени нужно значение: values");
+  const vars = i.vars ?? Object.fromEntries(Object.keys(i.values).map((v) => [v, "Ключ"]));
   const print = (vals: Record<string, string>) => JSON.stringify(Object.values(vals).sort());
   const kept = await d.all<{ name: string; vals: string }>(`SELECT s.name, coalesce(o.vals, s.vals) AS vals ${FROM_SECRETS} WHERE s.project = ? AND coalesce(o.vals, s.vals) IS NOT NULL ORDER BY s.name`, project);
   const same = kept.find((k) => print(JSON.parse(k.vals) as Record<string, string>) === print(i.values!));
   if (same) return { name: same.name, born: false };
-  const base = Object.keys(i.vars)[0]!.toLowerCase().replaceAll("_", "-").slice(0, 36).replace(/-+$/, "");
+  const base = Object.keys(vars)[0]!.toLowerCase().replaceAll("_", "-").slice(0, 36).replace(/-+$/, "");
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base}-${n}`;
     const [put] = await d.all("INSERT INTO secrets (project, name, about, vars, page, vals, put_by, put_at, until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING name",
-      project, name, i.about, JSON.stringify(i.vars), i.where ?? null, JSON.stringify(i.values), by, Date.now(), i.until ?? null);
+      project, name, i.about ?? "Ключ из сообщения", JSON.stringify(vars), i.where ?? null, JSON.stringify(i.values), by, Date.now(), i.until ?? null);
     if (put) return { name, born: true };
   }
 }

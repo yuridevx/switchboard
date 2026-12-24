@@ -298,6 +298,9 @@ describe("книга метрик", () => {
     s.state.projects = [...s.state.projects, { id: "hardphone", name: "Сосед", members: ["~yuri@example.com"] }];
     expect(await basePassword(s, "other-db", "hardphone")).toMatchObject({ ok: true });
     for (const key of ["other-db", "none-db"]) expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key } } })).toBe(`bad_workshop: connections.journal.key: в сейфе проекта нет: ${key}`);
+    // у пароля базы одна переменная: какая из двух пароль, книга не угадывает
+    await s.ask("secret.put", { project: "site", name: "para-db", about: "База: вход", vars: { DB_USER: "Имя", DB_PASSWORD: "Пароль" }, values: { DB_USER: "a", DB_PASSWORD: "b" } });
+    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "para-db" } } })).toBe("bad_workshop: connections.journal.key: секрет para-db: паролю базы нужна одна переменная, а их 2");
     // ни одно не применилось: действует встроенное, чисел в нём нет
     expect((await s.ask("book.get", { project: "site" })).result).toMatchObject({ numbers: [], connections: [] });
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
