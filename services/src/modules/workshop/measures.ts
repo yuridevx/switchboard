@@ -63,8 +63,8 @@ export const MEASURES: Record<string, string> = {
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
   // проекта), а не словом человека или поручившей, в процентах; рядом — счёт по путям. Тикет себе (self) — ожидание, а не дело: в счёт не идёт.
   // Закрытий «сделано» нет — «рано»
-  "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'asker', 'none')) / count(), 1)) AS value, count() AS done,
-    countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'asker') AS by_asker, countIf(way = 'none') AS no_fact
+  "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'asker', 'owner', 'none')) / count(), 1)) AS value, count() AS done,
+    countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'asker') AS by_asker, countIf(way = 'owner') AS by_owner, countIf(way = 'none') AS no_fact
     FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR)) WHERE way <> 'self'`,
   // доля дублей за последние hours часов, пойманных при постинге (пост по ключу лёг в открытый тикет), среди всех дублей — пойманных
   // и слитых позже руками, в процентах. Ни тех, ни других — «рано»

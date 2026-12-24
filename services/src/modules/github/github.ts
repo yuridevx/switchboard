@@ -266,9 +266,9 @@ export const github: Module = {
       // токен — только репозиторию из списка флота, а заказанному компьютеру — ещё из его заказа: допуск приложения GitHub к репозиторию сам его флоту не открывает
       if (!(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo)) {
         if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
-        // в репозитории память проектов — токен машине участника хотя бы одного из них: GitHub открывает репозиторий целиком
-        const held = (await projects(ctx, ctx.fleet)).filter((p) => p.repo && (splitFolder(p.repo)?.repo ?? p.repo) === i.repo);
-        if (held.length && !ctx.who.admin && !held.some((p) => p.members.includes(ctx.who.person))) throw new Refusal("forbidden", `в ${i.repo} память проектов, где владелец машины не участник`);
+        // GitHub открывает репозиторий целиком: машине не админа он отдан, когда её владелец участник всех проектов, чья память там лежит. Имя без регистра, как у GitHub
+        const held = (await projects(ctx, ctx.fleet)).filter((p) => p.repo && (splitFolder(p.repo)?.repo ?? p.repo).toLowerCase() === i.repo.toLowerCase());
+        if (!ctx.who.admin && !(held.length && held.every((p) => p.members.includes(ctx.who.person)))) throw new Refusal("forbidden", `${i.repo}: репозиторий отдают машине участника всех проектов, чья память там лежит, и машине админа`);
       }
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
