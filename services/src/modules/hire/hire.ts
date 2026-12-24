@@ -420,7 +420,10 @@ export const hire: Module = {
         // прежней нет: добивать их стало бы некому
         const old = (await driversOf(ctx)).get(name), seen = def ? await driver.list(world(ctx), def) : [];
         const left = (old ? await driver.list(world(ctx), old).catch((e: unknown) => {
-          if (def) return []; // прежняя не отвечает — её и чинят
+          if (def) { // прежняя не отвечает — её и чинят; что стояло у неё, служба уже не снимет
+            ctx.log.warn("hire.set", { module: NAME, fleet: ctx.fleet, driver: name, ...errFields(e), left: used.map((o) => o.name) });
+            return [];
+          }
           throw new Refusal("in_use", `стоят ли у провайдера ${name} компьютеры, неизвестно: ${errFields(e).why}. Убрать его — после настройки, которая отвечает: hire_set с driver.def`);
         }) : []).filter((x) => !seen.some((y) => y.name === x.name));
         if (left.length) throw new Refusal("in_use", `у провайдера ${name} ещё стоят компьютеры: ${left.map((x) => x.name).join(", ")}. Отпущенные служба снимает раз в минуту, остальные — hire_release`);
