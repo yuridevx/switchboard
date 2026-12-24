@@ -348,17 +348,19 @@ describe("счёт ответов субагента Claude", () => {
   });
 
   // чьё: слепой архитектор, 24 дек. (pmx6r0757-w1106) — конец главного хода закрывал вызов фонового субагента, пока итога в файле ещё не было: счёт пропадал.
-  // Порядок сообщений — с настоящей программы 0.3.357: номер работы — номер субагента, конец работы — после последнего его ответа
-  it("субагент в фоне пережил конец хода: счёт его вызова встаёт концом его работы, а не хода; ложной строки журнала нет", async () => {
+  // Порядок — с настоящей программы 0.3.357: номер работы — номер субагента; конец работы — после последнего его ответа; итог вызова ложится в файл
+  // позже слова о конце работы, но раньше итога хода о ней
+  it("субагент в фоне пережил конец хода: счёт его вызова встаёт с итогом хода, начатого концом его работы; ложной строки журнала нет", async () => {
     st = await stand({ modules: [chat()] });
     const { s, proc } = await st.open("site");
     proc.send({ type: "system", subtype: "task_started", task_id: AGENT, tool_use_id: UNDER, description: "дело", task_type: "local_agent", is_backgrounded: true });
     await st.turn(CS, [said("m1", { type: "text", text: "пишу" })]);
     expect(outs()).toEqual([undefined]);
-    onDisk(s.rec.sessionId, [kept("m1", "end_turn", usage(223, 114))]);
     proc.send({ type: "system", subtype: "task_updated", task_id: AGENT, patch: { status: "completed" } });
     proc.send(over);
     await proc.settle();
+    onDisk(s.rec.sessionId, [kept("m1", "end_turn", usage(223, 114))]);
+    await st.turn(CS);
     expect(outs()).toEqual([undefined, { in: 2, cached: 0, written: 33_473, out: 223, think: 114 }]);
     expect(journal("subagent_usage")).toEqual([]);
   });
