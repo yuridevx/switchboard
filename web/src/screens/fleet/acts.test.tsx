@@ -1,8 +1,8 @@
 // Действия над всем флотом: сборка, перезапуск Host, удаление провайдера, приглашение машины. Опасное сперва спрашивает и называет, кого
 // коснётся; уходит ровно то, что названо.
 // чьё: разметка тестов pmx6r0757-w588 — до неё этих кнопок не нажимал ни один тест.
-import { buildsDeploy, buildsList, invite, keysRemove, partRestart } from "@sb/protocol";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { buildsDeploy, buildsList, invite, keysList, keysRemove, keysSet, partRestart } from "@sb/protocol";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -86,6 +86,24 @@ describe("«Выпуски»", () => {
   });
 });
 
+// чьё: pmx6r0757-w1194, проба code-think 24 дек. — страница говорила «Провайдер сохранён», а стёртое оставалось
+it("провайдер: стёр адрес, настройки и окружение, сохранил — их нет; остальное, что показывала форма, на месте", async () => {
+  const own = async () => { const k = (await apiModule.api.call(keysList, {})).keys.find((x) => x.name === "orca")!; return [k.base, k.settings, k.env]; };
+  await waitFor(() => apiModule.api.call(keysSet, { name: "orca", protocol: "anthropic", base: "https://api.orca.example", settings: { a: 1 }, env: { X: "1" } }));
+  const edit = async (wipe: string[]) => {
+    page(<Accounts part="providers" />, "/fleet/providers");
+    fireEvent.click(await screen.findByRole("button", { name: "Действия: провайдер orca" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Изменить" }));
+    for (const l of wipe) fireEvent.change(await screen.findByLabelText(l), { target: { value: "" } });
+    press("Сохранить");
+    await waitFor(() => expect(screen.queryByLabelText("Настройки сессии")).toBeNull());
+    cleanup();
+  };
+  await edit([]);
+  expect(await waitFor(own)).toEqual(["https://api.orca.example", { a: 1 }, { X: "1" }]);
+  await edit(["Адрес API", "Настройки сессии", "Окружение сессии"]);
+  expect(await waitFor(own)).toEqual([undefined, undefined, undefined]);
+});
 it("удаление провайдера: сперва проба — сессии, которые останутся без модели, названы; удаление уходит после согласия", async () => {
   const { sessions } = useFleet.getState(), on = Object.values(sessions).filter((s) => s.spec.key === "orca").map((s) => s.callsign);
   page(<Accounts part="providers" />, "/fleet/providers");

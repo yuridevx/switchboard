@@ -1,5 +1,6 @@
 // Карточка под курсором: знак тикета и столбик записи сами безымянны — она говорит название, что с ним, кто ведёт и до какого часа; о записи — что это и чем
 // пользуются. Тот же тикет у других дел подсвечен.
+import { nameOfRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { usePeek } from "../../lib/peek.ts";
 import { ST_WORD, StateMark, stIn } from "../../lib/state.tsx";
@@ -19,7 +20,7 @@ export function Peek({ s, map, children }: { s?: Shop; map?: Atlas; children: Re
       {children}
       {at && s && (item || row || feat) && (
         <div className="sh-peek" role="tooltip" style={{ left: Math.min(Math.max(12, at.x - 150), innerWidth - 332), ...(up ? { bottom: innerHeight - at.top + 8 } : { top: at.bottom + 8 }) }}>
-          <b>{feat ? feat.doc.title : item ? item.t.title : row.title ?? nameOf(row.callsign)}</b>
+          <b>{feat ? feat.doc.title : item ? item.t.title : nameOfRow(row)}</b>
           {feat?.doc.about && <span className="pk">{feat.doc.about}</span>}
           {feat && used && <span className={`pk${trips(feat) ? " trip" : ""}`}>{used}</span>}
           {item && <span className={`pk ${item.fate}`}><i className={`tmk ${item.fate}`} />{item.fate === "done" || item.fate === "cut" ? `${FATE_WORD[item.fate]} ${back(item.at!, s.now)}` : item.fate === "work" ? FATE_WORD.work : s.why(item)}</span>}

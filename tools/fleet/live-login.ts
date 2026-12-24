@@ -13,13 +13,6 @@ await check(async (t: any) => {
     const [mine, ...others] = await list();
     if (!mine || !/^http:\/\/127\.0\.0\.1[:/]/.test(mine.base ?? "")) throw new Failed("аккаунта ChatGPT у двойника нет: проверка идёт только во флоте в коробке");
     const set = (go: any, name: string, more: object) => go("keys.set", { name, protocol: CHATGPT, base: mine.base, ...more });
-    /** Правка ключей дошла до посредников обеих машин: каждый перечитал лестницу. */
-    const reread = async (act: () => Promise<unknown>) => {
-      const last = async (machine: string) => Math.max(0, ...(await t.journal({ machine })).filter((l: any) => l.msg === "ladder.read").map((l: any): number => l.t));
-      const machines = [t.machine, t.second], was = await Promise.all(machines.map(last));
-      await act();
-      await t.wait("посредники обеих машин перечитали лестницу", async () => (await Promise.all(machines.map(last))).every((x, i) => x > (was[i] ?? 0)));
-    };
     // сессии открыты раньше: проверяется вызов посреди работы, а не запуск программы
     const both = await Promise.all([t.machine, t.second].map((machine) => t.session({ name: "login", machine })));
     for (const s of both) await s.turn(turn(say(`before-${t.tag}`)));
@@ -29,7 +22,7 @@ await check(async (t: any) => {
     }
     const family = `rotating-${t.tag}`;
     t.defer(`вход ${mine.name}`, (go: any) => set(go, mine.name, { value: `box-gpt-back-${t.tag}` }));
-    await reread(() => t.must("keys.set", { name: mine.name, protocol: CHATGPT, base: mine.base, value: `${family}~0` }));
+    await t.reread(() => t.must("keys.set", { name: mine.name, protocol: CHATGPT, base: mine.base, value: `${family}~0` }), [t.machine, t.second]);
 
     const word = `after-${t.tag}`, replies = await Promise.all(both.map((s) => s.turn(turn(say(word)))));
     for (const [i, r] of replies.entries()) if (r.end.stop !== "done" || !r.has(word)) throw new Failed(`ход ${both[i].callsign}: ${JSON.stringify(r.end).slice(0, 200)}`);

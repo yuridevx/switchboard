@@ -234,12 +234,11 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
-  // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы. Размер own — даром, paid — за
-  // деньги: предел флота вмещает час такого, но не месяц
+  // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы.
   if (!win) {
     cloudApi = await cloud.serve({ dir: path.join(state, "cloud"), fleet: FLEET, place: (home) => programs.place(path.join(state, "programs"), home), group: groupOf, env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig }, log: (line) => fs.appendFileSync(path.join(state, "cloud.log"), line + "\n") });
     await call("keys.set", { name: cloud.DRIVER, protocol: "cloud", value: cloud.TOKEN }, admin);
-    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${cloudApi.address().port}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 }, paid: { price: 1, cpu: 2, ram: 4 } } } }, limit: { month: 10 } }, admin);
+    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${cloudApi.address().port}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 } } } } }, admin);
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);

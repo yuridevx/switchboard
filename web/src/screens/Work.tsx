@@ -1,16 +1,15 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
-import { aboveOf, asks, bySerial, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
+import { aboveOf, asks, bySerial, type Branch, found, isUp, nameOfRow, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Loader, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconCornerDownRight, IconFilter, IconFolderPlus, IconHome, IconMessagePlus, IconPencil, IconSearch, IconTicket, IconTrash, IconX } from "@tabler/icons-react";
 import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
-import { alienOf, NONE, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
-import { KEY } from "../shell/nav.ts";
+import { KEY, alienOf, NONE, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { humanOf } from "../lib/boards.ts";
 import { useRowDrag } from "../lib/drag.ts";
@@ -20,7 +19,7 @@ import { useLocal } from "../lib/local.ts";
 import { bySeat, rootOf, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ticketLines, ticketsSay } from "../lib/tickets.ts";
-import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, nameOfRow, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
 import { branchId, folded, type Hands, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";

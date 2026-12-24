@@ -402,8 +402,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Raw | null {
         const out: Raw = { records: [], live: [], lines: [] };
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        // ход взял сообщение: о каждом процесс говорит своим событием, раньше ответа на него. Список взятого, который несут прочие кадры хода, кончается на
+        // 64 номерах; он читается на одну сборку: о взятом при прежней события уже не будет
+        const taken = m.type === "command_lifecycle" && m.state === "started" ? [m.command_uuid as string] : Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : [];
         if (taken.length) out.taken = taken;
         // вложение, взятое уже после конца хода: свой итог у него есть, а хода не было — ни шагов модели, ни причины конца, ни команды
         if (m.type === "result" && m.subtype === "success" && m.num_turns === 0 && !m.result && !m.terminal_reason && !m.local_command) return out;

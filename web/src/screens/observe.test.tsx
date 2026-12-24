@@ -96,7 +96,16 @@ it("«Отказы»: сводка здоровья числами флота, �
   await waitFor(() => expect(screen.getByText(first.trace)).toBeTruthy());
   expect(document.body.textContent.toLowerCase()).toContain(first.why!.toLowerCase());
 });
-
+// чьё: pmx6r0757-w1194, дев-флот 24 дек. — отказ Host пришёл отрезками host 1, platform 18, services 104: дописывают их дорогой ответа
+it("путь отказа: виновник — часть, где он случился, а не последняя, что его пронесла; у каждой своё время, порядок — дорогой запроса", async () => {
+  tab("refused");
+  const { rows: refused } = await ask(obsRecent, { limit: 80 }), i = refused.findIndex((r) => r.type === "session.open");
+  expect(refused[i].spans).toEqual([{ part: "host", ms: 12 }, { part: "platform", ms: 14 }, { part: "services", ms: 17 }]);
+  await waitFor(() => expect(rows()).toHaveLength(refused.length));
+  fireEvent.click(rows()[i]);
+  const bar = await screen.findByRole("img", { name: "Время по частям" });
+  expect([...bar.nextElementSibling!.children].map((x) => x.textContent)).toEqual(["службы3 мс", "платформа2 мс", "Host — отказ12 мс"]);
+});
 // чьё: приёмка code-front 23 дек. — вкладки «Ряды» нет: период стоит у графика отказов, ряды машины — на её экране
 it("«Отказы»: период графика меняет запрос; имя машины ведёт на её экран, к рядам; прежний адрес вкладки открывает «Отказы»", async () => {
   page(<Routes><Route path="/observe/:tab?" element={<Observe />} /><Route path="/machine/:name" element={<At />} /></Routes>, "/observe/series");

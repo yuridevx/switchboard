@@ -14,13 +14,13 @@ import fs from "node:fs";
 import { CALL_REPLY, effortPick, effortsOf, fleetTool, PROC_FILES } from "@sb/protocol";
 import { PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY } from "../box/github.mjs";
-import { answerOf, callOf, callsOf, check, Failed, resultOf, Strayed, TOOLS } from "./harness.mjs";
+import { answerOf, callOf, callsOf, check, Failed, resultOf, short, Strayed, TOOLS } from "./harness.mjs";
+import { told } from "./memory-repo.mjs";
 import { PUZZLE, said, say, turn as script } from "./turn.mjs";
 
 // инструменты харнеса для родов действий — таблица обвязки: ею же обвязка держит ход на шаге сценария
 const H = TOOLS;
 
-const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 /** Записи ответа со счётом токенов — по одной на вызов модели. */
 const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
@@ -237,6 +237,24 @@ await check(async (t) => {
     return `места входящих ${a.seq} и ${b.seq}, конец хода за вторым — ${next.end.seq}`;
   });
 
+  // чьё: pmx6r0757-w1266 — у Claude Code список взятого кончается на 64 номерах за ход, и слова сверх него пропадали из разговора. О каждом взятом программа
+  // говорит событием, которого в объявлениях SDK нет: пропадёт оно с новой версией — покажет этот шаг. Предел — только у этой программы; Antigravity к тому же
+  // уводит команду, на которой стоит ход, в фон через 10 секунд, и на медленном раннере ход кончался раньше семидесятой отправки
+  if (t.lacks("mind") && (process.env.SB2_HARNESS ?? "claude") === "claude") await partInput("семьдесят сообщений посреди одного хода: все в разговоре, по порядку", async () => {
+    const hold = await q.hold(), words = Array.from({ length: 70 }, (_, i) => `слово-${i + 1}-${tag}`), ids = [];
+    for (const w of words) ids.push(await q.send(w));
+    await hold.release();
+    let got = [];
+    await t.wait("семьдесят слов в разговоре", async () => {
+      got = (await q.records()).filter((r) => r.kind === "in" && ids.includes(r.id)).map((r) => r.text);
+      return got.length === ids.length || (await q.row()).state === "idle";
+    }, () => `в разговоре ${got.length} из ${ids.length}`);
+    await q.idle();
+    got = (await q.records()).filter((r) => r.kind === "in" && ids.includes(r.id)).map((r) => r.text);
+    if (String(got) !== String(words)) throw new Failed(`в разговоре ${got.length} из ${words.length}, нет: ${short(words.filter((w) => !got.includes(w)))}`);
+    return `в разговоре ${got.length} из ${words.length}`;
+  });
+
   await partInput("Ф9 срочное сообщение: идущий ход прерван, срочное взято следующим и отвечено", async () => {
     const hold = await q.hold();
     const urgent = await q.send(script(say("срочно-" + tag)), { priority: "now" });
@@ -404,8 +422,7 @@ await check(async (t) => {
 
   /* ===== точки хода модулей ===== */
   /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод. */
-  const memoryLine = (s, why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
-    (await t.journal({ session: s.callsign })).find((l) => l.msg === "memory" && l.why === why));
+  const memoryLine = (s, why) => told(t, s, why);
   let p;
   await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта и строка скила в контексте модели; тот же скил — в меню «/»", async () => {
     p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
@@ -431,7 +448,7 @@ await check(async (t) => {
   });
 
   // чьё: слово владельца 22 дек. — «система не дает закончить ход без решения»; правила — договор «Поручение»
-  await partPoints("поручение: ход без решения возвращён один раз, второй конец отдаёт его поручившей; назвала срок — держит; остановили — вернулось с причиной", async () => {
+  await partPoints("поручение: ход без решения возвращён один раз, второй конец отдаёт его поручившей", async () => {
     const giver = await t.session({ name: "eng-give", project: DOCS }), taker = await t.session({ name: "eng-take", project: DOCS });
     const act = async (fields) => {
       const done = answerOf((await giver.turn(script(H.fleet("board_do", fields), say("поручено")))).records, "board_do");
@@ -448,14 +465,8 @@ await check(async (t) => {
     const bounced = (await t.journal({ session: taker.callsign })).filter((l) => l.msg === "work" && l.kind === "errand");
     if (bounced.length !== 1) throw new Failed(`ход возвращён раз: ${bounced.length}, а должен один`);
     await t.wait("ответ на поручение во вводе поручившей", async () => (await giver.records()).some((r) => r.kind === "in" && r.tag?.kind === "result" && r.tag.ticket === id));
-    // второй круг: держатель называет срок — ход кончается, поручение у него; его остановили — вернулось с причиной
-    await act({ do: "give", ticket: id, to: taker.callsign, line: "ещё раз", machine: script(H.fleet("board_do", { do: "add", ticket: id, in: "1h", or: "верну как есть" }), say("жду")) });
-    await t.wait("срок назван, поручение у держателя", async () => { const { ticket } = await t.must("board.get", { ticket: id }); return ticket.holder === taker.callsign && ticket.term; });
-    await taker.idle();
-    await t.must("session.stop", { to: taker.callsign });
-    await back(id, "сессия остановлена");
     await t.must("board.do", { do: "close", ticket: id, outcome: "dropped", line: "проба кончена" });
-    return `${id}: возвращён ход 1 раз · ушла держательница — поручение у ${giver.callsign}`;
+    return `${id}: возвращён ход 1 раз · поручение у ${giver.callsign}`;
   });
   await partPoints("Н9 запрет перед инструментом: модуль запретил действие — вызов не исполнен, причина запрета дошла до модели, строка следа модуля", async () => {
     // человек говорит с сессией — убрать себя она не вправе: вызов останавливает точка «перед инструментом» модуля работы

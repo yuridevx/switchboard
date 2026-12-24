@@ -301,6 +301,7 @@ describe("слова сессий глазами человека", () => {
   it("дата — только с месяцем: «10 мин» перед часом остаётся словами; 31 декабря ночью — уже 1 января", () => {
     expect(show("через 10 мин 14:30 UTC").textContent).toBe(`через 10 мин ${says(Date.UTC(2026, 11, 10, 14, 30))}`);
     expect(show("выложу 31 декабря 22:30 UTC").textContent).toBe(`выложу ${says(Date.UTC(2026, 11, 31, 22, 30), true)}`);
+    expect(show("https://example.com/2026-12-10T22:30Z").querySelector("a")!.getAttribute("href")).toBe("https://example.com/2026-12-10T22:30Z");
     expect(show("5 мая, 09:00 UTC").textContent).toBe(says(Date.UTC(2026, 4, 5, 9), true));
   });
 });

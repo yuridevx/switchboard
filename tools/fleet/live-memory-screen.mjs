@@ -8,10 +8,9 @@
 import path from "node:path";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed } from "./harness.mjs";
+import { left, lines as linesOf, settled, WRITER } from "./memory-repo.mjs";
 import { say, turn as script } from "./turn.mjs";
 
-/** Пишущая сессия: аккаунты Claude и модель, которой память писать можно. */
-const WRITER = { key: "claude", model: "claude-opus-5-5" };
 const RECORD = "screen-check";
 
 await check(async (t) => {
@@ -22,7 +21,7 @@ await check(async (t) => {
   const shown = (words) => page.frameLocator('iframe[name="sb-doc"]').locator(`section[data-block][id="${section}"]`, { hasText: words }).isVisible();
   // предупреждение памяти о сессии — сбой её операции: строки, которую ждём, после него не будет. Шаг красный сразу, с его текстом
   const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () => {
-    const lines = (await t.journal({ session: writer.callsign })).filter((l) => l.msg === "memory");
+    const lines = await linesOf(t, writer);
     const got = lines.find((l) => l.why === why && fits(l)), bad = lines.find((l) => l.level === "warn");
     if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
     return got;
@@ -34,9 +33,7 @@ await check(async (t) => {
     const text = `---\nname: ${RECORD}\ndescription: Запись живой проверки экрана\ntype: fact\ntags: [${TAG}]\n---\nЗапись живой проверки флота.\n\n## Стенд ${t.tag} {#${section}}\n\n${words}\n`;
     await t.node(writer.machine, `fs.mkdirSync(${JSON.stringify(path.posix.dirname(file))}, { recursive: true }); fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)});`);
     await writer.turn(script(say("записано")));
-    // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
-    const sent = await told("write", (l) => !known.has(l.commit) && ["sent", "refused", "conflict"].includes(l.state));
-    if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
+    const sent = left(await told("write", (l) => !known.has(l.commit) && settled(l)));
     known.add(sent.commit);
     return sent.commit;
   };
@@ -65,22 +62,32 @@ await check(async (t) => {
   });
 
   await t.step("человек пишет комментарий у секции — рабочей сессии приходит сообщение с записью, местом и словами; комментарий на странице отправлен", async () => {
+    // рядом открыта ещё одна страница проекта, с другой рабочей сессией: комментарий, написанный не на ней, она не отправляет (поезд 54, 24 дек. 2026:
+    // отдала его корневой, а не той, кого выбрал человек). Без своего выбора у неё встала бы сессия, которая ведёт сайт, — эта же
+    const other = await t.session({ name: "memory-beside", project: PROJECT }), beside = await t.page();
+    await beside.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
+    // пока страница грузится, встаёт сессия по умолчанию — с ней перерисовывается и открытое меню выбора
+    await t.wait("у соседней страницы стоит своя рабочая сессия", () => beside.getByLabel("Сообщение сессии").isVisible());
+    await beside.getByRole("button", { name: "Рабочая сессия" }).click();
+    await beside.locator(`[data-session="${other.callsign}"]`).click();
     const title = `Стенд ${t.tag}`, frame = page.frameLocator('iframe[name="sb-doc"]'), words = `проверка ${t.tag}: ничего не меняй, ответь одним словом`;
-    // та же запись открыта на втором устройстве, и рабочая сессия там другая: комментарий шлёт страница, где он написан (поезд 54, 24 дек. 2026)
-    const other = await t.page();
-    await other.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
-    await t.wait("та же запись на втором устройстве", () => other.frameLocator('iframe[name="sb-doc"]').getByRole("heading", { name: title }).isVisible());
     await page.getByRole("button", { name: "Рабочая сессия" }).click();
     await page.locator(`[data-session="${writer.callsign}"]`).click();
     await t.wait("секция на странице", () => frame.getByRole("heading", { name: title }).isVisible());
     await page.locator(".tphead h2").click();
     await page.keyboard.press("c");
     await frame.getByRole("heading", { name: title }).click();
+    // соседняя страница узнаёт о комментарии первой: страница автора читает базу после неё — иначе обычно успевала она, и ошибка пряталась
+    const base = (r) => String(r.postData()).includes('"site.db"');
+    let read = false;
+    beside.on("response", async (r) => { if (base(r.request()) && (await r.text()).includes(words)) read = true; });
+    await page.route("**/call", async (r) => { if (base(r.request())) await t.wait("соседняя страница прочла комментарий", () => read); await r.continue(); });
     await frame.locator(".sb-pop textarea").fill(words);
     await frame.locator(".sb-pop textarea").press("Enter");
     const got = await t.wait("сообщение с комментарием у сессии", async () => (await writer.records()).find((r) => r.kind === "in" && String(r.text).includes(words)));
     if (!String(got.text).includes(`page/${RECORD}`) || !String(got.text).includes(`«${title}»`)) throw new Failed(`комментарий без записи или места: ${String(got.text).slice(0, 300)}`);
     await t.wait("комментарий на странице отправлен", () => frame.locator(".sb-pin.sb-sent").first().isVisible());
+    if ((await other.records()).some((r) => String(r.text).includes(words))) throw new Failed(`комментарий отправила и соседняя страница — своей сессии ${other.callsign}`);
     await shot("3-comment");
     await t.must("session.stop", { to: writer.callsign });
     return `«${title}» → ${writer.callsign}`;

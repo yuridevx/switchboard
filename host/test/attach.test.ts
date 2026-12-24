@@ -201,8 +201,7 @@ describe("вложение — строка очереди ввода, кото�
     const sent = () => st!.proc(CS).inputs.map((i) => i.message.content);
     expect(sent()).toEqual(["/compact", "Что в правиле?"]);
     // процесс взял сообщение, не назвав «свободна» между сжатием и ходом
-    const { uuid, message } = st!.proc(CS).inputs[1]!;
-    st!.proc(CS).send({ type: "user", uuid, message, isReplay: true, parent_tool_use_id: null });
+    st!.proc(CS).start(st!.proc(CS).inputs[1]!.uuid as string);
     await until(() => sent().length === 3, "вложение у процесса");
     expect(sent()[2]).toBe(memo("Правило А"));
     await st!.turn(CS);
