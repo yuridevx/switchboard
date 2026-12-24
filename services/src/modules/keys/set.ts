@@ -1,9 +1,9 @@
 // Запись ключа: новое значение, настройки, каналы, прокси и новое имя.
-import { accountOff, type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
+import { type AccountKind, accountOff, BASE_OF, type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIMI, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
+import { agyLogin, exchange, googleExchange, openaiExchange } from "./login.ts";
 import { curing, replan } from "./ladder.ts";
 import { type Out } from "./out.ts";
 import { setTier } from "./plan.ts";
@@ -19,12 +19,14 @@ function proxyOf(name: string, value: string): string {
   }
   return value;
 }
+/** Каким бывает имя аккаунта — словами отказа. */
+const NAMED = (kind: AccountKind) => `«${kind}/${kind === KIMI ? "имя" : "почта"}»`;
 /** Запись переезжает на новое имя одной пачкой: ключ, настройки (с записью подписки и сроком оплаты), окна, «вход умер» и пулы.
  *  Сессии, сидевшие на прежнем имени, выбирают аккаунт заново следующим вызовом: место сессии знает машина, и оно названо именем. */
 async function rename(ctx: Out, d: Db, s: Stored, to: string): Promise<void> {
   const kind = kindOf(s.provider);
   if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
-  if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
+  if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — ${NAMED(kind)}`);
   if (await keyOf(d, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
   // вход, который меняется, держит своё имя: по нему идут и обмен, и назначенная попытка. Отметка «вход отвергнут» встаёт раньше их обоих; у планового
   // обмена её нет — его видно по его строке. Аккаунт сменился после чтения — отметку читали не о нём
@@ -60,7 +62,7 @@ export const setHandlers: Bound[] = [
     }
     if (isAccount(i.name)) throw new Refusal("bad_input", `имя ${i.name} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[i.name]} флота`);
     // имя новой записи аккаунта — «вид/почта»: почта бывает общей у двух провайдеров
-    if (!was && isAccount(i.protocol) && !isResourceName(i.name, i.protocol)) throw new Refusal("bad_input", `${i.name}: имя аккаунта вида ${i.protocol} — «${i.protocol}/почта»`);
+    if (!was && isAccount(i.protocol) && !isResourceName(i.name, i.protocol)) throw new Refusal("bad_input", `${i.name}: имя аккаунта вида ${i.protocol} — ${NAMED(i.protocol)}`);
     if ((i.keep !== undefined || i.tier !== undefined) && i.protocol !== CLAUDE) throw new Refusal("bad_input", `${i.name}: метка «беречь Fable» и тариф есть только у аккаунта Claude`);
     if (i.proxy !== undefined && !isAccount(i.protocol)) throw new Refusal("bad_input", `${i.name}: прокси есть только у аккаунта подписки`);
     // пустая строка — не адрес и не «снять»: снимает прокси null
@@ -108,7 +110,7 @@ export const setHandlers: Bound[] = [
         ...(set.pull ? [{ file: NAME, msg: "account.use", account: i.name, kind: "pull", text: `${who} · ${CHANNEL_WORD[ch]}: все сюда · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
       ];
     });
-    const to = base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null);
+    const to = base ?? (i.protocol === CHATGPT ? BASE_OF[CHATGPT] : null);
     // значение не названо, а ключ удалили, пока шла правка: править нечего, и ключа без значения не бывает
     const r = await d.batchUnless(["SELECT 1 AS gone WHERE ? AND NOT EXISTS (SELECT 1 FROM keys WHERE name = ?)", i.value === undefined ? 1 : 0, i.name], [
       // значение не названо — в записи остаётся то, что в ней сейчас: пока шла правка, вход мог сменить обмен, а долгий токен ChatGPT одноразовый

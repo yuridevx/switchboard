@@ -2,10 +2,11 @@
 // на следующий аккаунт; короткая пауза, разовый 404 Google и вход, который служба уже сменила, — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
+import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
+import type { Quoted } from "./probe.ts";
 import { AUTH_DOWN } from "./upstream.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать ms и повторить на том же — его нынешним значением. */
@@ -28,7 +29,14 @@ export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
  *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
 const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
 
-export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
+/** Отказ «лимит выбран» вида, который часа сброса в нём не называет: окна спрашивает запрос квоты. Antigravity не называет и окна. Kimi называет его
+ *  словами, а статус бывает и 429, и 403 (справка Kimi Code и сообщения клиентов, 24 дек. 2026); его же 429 без этих слов — много вызовов сразу. */
+const SPENT: Record<Quoted, (r: Answered) => { window?: string } | undefined> = {
+  gemini: (r) => (r.status === 429 ? {} : undefined),
+  kimi: (r) => ((r.status === 429 || r.status === 403) && /usage limit/i.test(r.refusal ?? "") ? { window: WINDOWS.kimi[/5-hour/i.test(r.refusal!) ? "five" : "long"] } : undefined),
+};
+
+export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, name: string, spent?: string): Promise<void>; now(): number; log: Logger }) {
   /** Окна, которые аккаунт в последнем успешном ответе назвал выбранными: строка журнала пишется на перемену, а не на каждый ответ. */
   const spent = new Map<string, string>();
   return async function seen(c: Sent, r: Answered): Promise<Verdict> {
@@ -49,11 +57,12 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
       const now = o.ladder.current()?.accounts.find((a) => a.name === name);
       return now?.ok && now.tail !== c.tail && !r.waited ? { act: "wait", ms: 0 } : { act: "next" };
     }
-    if (r.status === 429 && c.kind === GEMINI) {
-      // Antigravity окно в отказе не называет: окна аккаунта спрашиваются запросом квоты. Его ответ и ответ службы вызов ждёт, как у Claude:
-      // следующий аккаунт выбирается по лестнице, где закрытие уже названо, — сессия переходит, а не уходит одним вызовом к соседу
+    const quoted = c.kind in SPENT ? (c.kind as Quoted) : undefined, spentNow = quoted && SPENT[quoted](r);
+    if (spentNow) {
+      // ответ о квоте и ответ службы вызов ждёт, как у Claude: следующий аккаунт выбирается по лестнице, где закрытие уже названо, — сессия
+      // переходит, а не уходит одним вызовом к соседу
       line("limit");
-      await o.quota(name);
+      await o.quota(quoted, name, spentNow.window);
       return { act: "next" };
     }
     if (r.status === 429) {

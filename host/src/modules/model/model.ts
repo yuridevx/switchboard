@@ -7,10 +7,10 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, KIMI, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
-import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
+import { cacheOf, hours, launchEnv, launchSig, namesOf, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
@@ -112,9 +112,10 @@ export function make(): Module {
       throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")}); снять уровень — effort: null`
         : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся: снять уровень — effort: null`);
     }
+    const env = key === KIMI ? namesOf(models) : opts?.env;
     return {
       key, model, protocol: m.protocol ?? (isAccount(key) ? key : ((opts?.protocol as Protocol | undefined) ?? "anthropic")), ...(m.window ? { window: m.window } : {}),
-      ...(opts?.env ? { env: opts.env } : {}),
+      ...(env ? { env } : {}),
     };
   }
 

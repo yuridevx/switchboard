@@ -55,6 +55,21 @@ describe("план подписок: недели лимита", () => {
     expect(weeks(undefined, D0 - WEEK, D0 + 5 * WEEK)).toEqual([]);
   });
 
+  // чьё: факт 24 дек. 2026 — длинное окно Kimi — месяц подписки: сброс 4 января, дальше — тем же числом (pmx6r0757-w1339)
+  it("окно Kimi — месяц: блоки от сброса до сброса по числу месяца, а не шагом в неделю", async () => {
+    const s = await fleet([]), K = "kimi/main", day = (m: number, d: number, y = 2027) => Date.UTC(y, m - 1, d);
+    now(day(12, 24, 2026));
+    await ok(s.ask("keys.set", { name: K, protocol: "kimi", value: "sk-kimi-a" }));
+    await ok(s.ask("keys.limits", { name: K, limits: [{ name: "kimi-month", used: 0.2, resets: day(1, 4), at: Date.now() }], ok: true }, "klaptop"));
+    const at = { from: day(12, 20, 2026), to: day(2, 5) };
+    expect((await plan(s, K, at)).lanes).toEqual([{ name: "kimi-month", windows: [{ from: day(12, 4, 2026), to: day(1, 4) }, { from: day(1, 4), to: day(2, 4) }, { from: day(2, 4), to: day(3, 4) }] }]);
+    // темп — по длине месяца: одиннадцать дней до сброса, неделя сказала бы «ничего»
+    const { pace } = ((await key(s, K)).limits ?? []).find((l) => l.name === "kimi-month")!;
+    expect(pace).toBeCloseTo(1 - 11 / 30 / 1.3, 5);
+    // сброс 31-го: в коротком месяце — его последний день, дальше снова 31-е
+    expect(weeks(day(1, 31), day(2, 1), day(4, 1), undefined, "month").map((w) => w.to)).toEqual([day(2, 28), day(3, 31), day(4, 30)]);
+  });
+
   // пункт 10 решения дизайна «Ресурсы и план»: запрос плана принимает отрезок; «прошлые недели — окна и платежи без заливки»
   it("отрезок в прошлом отдаёт окна: недели той же сетки сбросов, целиком; отрезок без конца после начала — отказ", async () => {
     const s = await fleet();

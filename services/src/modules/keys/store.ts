@@ -1,5 +1,5 @@
 // Запись ключа флота: таблицы, что лежит у ключа и что из неё читают — вид, каналы, прокси, версия значения. О сети и правилах выбора не знает.
-import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CHATGPT, CLAUDE, CLOUD, GEMINI, isAccount, keyTail, KIND_CHANNELS, type Pool, type Protocol, PROTOCOLS, type Tier } from "@sb/protocol";
+import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CLAUDE, CLOUD, isAccount, keyTail, KIND_CHANNELS, LOGIN, type Pool, type Protocol, PROTOCOLS, type Tier } from "@sb/protocol";
 import { changed, type Ctx, type Env } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 
@@ -55,7 +55,7 @@ export const SELECT = `SELECT keys.name, keys.provider, keys.value, keys.base, k
 export type Login = { access: string; refresh: string; until?: number; client?: string; secret?: string };
 export const loginOf = (s: Stored): Login => JSON.parse(s.value) as Login;
 /** Виды ключей, у которых значение — вход, а не сам секрет. */
-export const hasLogin = (provider: string) => provider === CHATGPT || provider === GEMINI;
+export const hasLogin = (provider: string) => isAccount(provider) && LOGIN[provider];
 /** Ключ по имени; provider — и только этого вида. */
 export const keyOf = (d: Db, name: string, provider?: Protocol): Promise<Stored | null> => d.first<Stored>(`${SELECT} WHERE keys.name = ?1 AND (?2 IS NULL OR keys.provider = ?2)`, name, provider ?? null);
 /** Записать дополнения ключа целиком. */

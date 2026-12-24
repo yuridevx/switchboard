@@ -143,6 +143,23 @@ describe("ключи флота: каталог моделей", () => {
     ] });
   });
 
+  // чьё: слово владельца 24 дек. 2026 (pmx6r0757-w1339); форма строки — живой ответ api.kimi.ai того же дня
+  it("аккаунт Kimi — имя и ключ: адрес служба знает сама; уровни усилия — think_efforts, по умолчанию — как назвал провайдер", async () => {
+    const s = stand();
+    expect(await s.ask("keys.set", { name: "main", protocol: "kimi", value: "sk-kimi-a" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("«kimi/имя»") });
+    expect(await s.ask("keys.set", { name: "kimi/main", protocol: "kimi", value: "sk-kimi-a" })).toMatchObject({ ok: true });
+    s.state.net = () => Response.json({ data: [
+      { id: "k3.1-pro", display_name: "K3.1 Pro", context_length: 262_144, think_efforts: { support: true, valid_efforts: ["low", "high", "max"], default_effort: "high" } },
+      { id: "kimi-for-coding-highspeed", display_name: "K2.7 Code Highspeed", context_length: 262_144 },
+    ] });
+    expect((await models(s, "kimi")).result).toEqual({ models: [
+      { id: "k3.1-pro", name: "K3.1 Pro", window: 262_144, protocol: "kimi", efforts: ["low", "high", "max"], effortDefault: "high" },
+      { id: "kimi-for-coding-highspeed", name: "K2.7 Code Highspeed", window: 262_144, protocol: "kimi" },
+    ] });
+    expect(s.seen.net.at(-1)).toMatchObject({ url: "https://api.kimi.ai/coding/v1/models?limit=1000", init: { headers: { authorization: "Bearer sk-kimi-a" } } });
+    expect((await s.ask("keys.value", { name: "kimi/main" }, "klaptop")).result).toEqual({ value: "sk-kimi-a" });
+  });
+
   // эталон: «Каталог Claude по токену аккаунта» — чьё: слово пользователя 15 нояб. — «все доступные в API модели»; факт опыта (15 моделей по токену подписки)
   it("каталог Claude — токеном аккаунта: все модели API с семейством и окном; непринятый токен — следующим аккаунтом", async () => {
     const s = stand();

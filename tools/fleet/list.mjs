@@ -25,6 +25,8 @@ const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env
 
 /** Действия над разговором: в коробке — по одной, до волны: в первые её секунды сессия на памяти проекта на Windows не открывается;
  *  на живом флоте тесноты нет — рядом с другими тяжёлыми. Память проекта они только читают. */
+/** Пробные сессии на аккаунтах Kimi: ведёт их Claude Code. */
+const KIMI = { SB2_KEY: "kimi", SB2_MODEL: process.env.SB2_KIMI_MODEL || "k3.2-flash" };
 const ACTS = { [BOX]: ALONE, [FLEET]: HEAVY };
 
 /** Пара «ключ/модель» — на что сменить; место Claude Code — пробных сессий списка, как у «движка». */
@@ -116,8 +118,11 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // она держится на порядке «прерывание → закрытие ввода» внутри SDK
   ["методы SDK", "live-sdk.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["смена модели", "live-switch.mjs", [fleet, device, machine, ...pairs], {}, "коробка флот", QUIET],
+  ["смена модели: Kimi туда и обратно", "live-switch.mjs", [fleet, device, machine, seatOf(process.env), seatOf(KIMI), seatOf(process.env)], {}, "коробка руками", QUIET],
   // заводит и убирает негодный аккаунт Claude флота: при нём чужой ход на Claude получил бы лишний переход — идёт до всех
   ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
+  // то же на аккаунтах Kimi: негодный ключ и пять часов, кончившиеся посреди хода
+  ["аккаунты Kimi: негодный ключ и лимит", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token", ...KIMI }, "коробка", ALONE, ["claude"]],
   // меняет вход единственному аккаунту ChatGPT и выключает остальные: чужому ходу на Codex идти было бы некуда
   ["аккаунты ChatGPT: токен отвергнут посреди работы", "live-login.ts", [fleet, device, machine, second], { ...CODEX }, "коробка", ALONE, ["codex"]],
   // машина для скриптов коробки — служба без Host (её имя называет коробка: SB2_SCRIPTS); на живом флоте такой машины у проверки нет.

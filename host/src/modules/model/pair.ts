@@ -1,15 +1,24 @@
 // Пара «провайдер · модель» глазами процесса: имя, которое получает Claude Code, окружение запуска и срок кэша ответа.
 // Имя модели процессу идёт как в каталоге, вместе с окном: знак широкого окна к имени ставит движок харнеса, которому он нужен.
-import { CLAUDE, contextOf, harnessOf, type Protocol, type Usage } from "@sb/protocol";
+import { CLAUDE, contextOf, harnessOf, latestModels, type Model, modelFits, type Protocol, type Usage } from "@sb/protocol";
 
 /** Что машина знает о паре документа: из каталога провайдера и из его ключа. Пишется при смене и при запуске процесса. */
 export type Pair = {
   key: string; model: string; protocol: Protocol;
   /** окно контекста модели по каталогу, токены */
   window?: number;
-  /** окружение сессии на этом ключе */
+  /** окружение сессии на этом ключе; у Kimi — её модели под именами Claude */
   env?: Record<string, string>;
 };
+
+/** Модели Kimi под именами Claude: так помощники сессии и фоновые вызовы Claude Code называют модели сами — haiku, sonnet, opus, fable. Имён моделей
+ *  здесь нет: малые — flash каталога, большие — pro. Одной такой в каталоге нет — имя остаётся Claude, и посредник ставит на его место модель сессии. */
+export function namesOf(models: Model[]): Record<string, string> {
+  return Object.fromEntries(([["flash", "HAIKU", "SONNET"], ["pro", "OPUS", "FABLE"]] as const).flatMap(([word, ...names]) => {
+    const last = latestModels(models.filter((m) => modelFits(word, m.id)).map((m) => ({ key: "", model: m.id })));
+    return last.length === 1 ? names.map((n) => [`ANTHROPIC_DEFAULT_${n}_MODEL`, last[0]!.model]) : [];
+  }));
+}
 
 /** Суффикс Claude Code у имени модели в каталоге провайдера: знак широкого окна. */
 const WIDE = "[1m]";

@@ -4,10 +4,10 @@
 // «/model слова» сообщением. Свой негодный аккаунт проверка заводит, обвязка убирает.
 // Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное.
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
-// Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
+// Antigravity, сессии ведёт agy; kimi — аккаунты Kimi; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 // Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
 import fs from "node:fs";
-import { channelOf, CLAUDE, GEMINI, isAccount, modelFamily, modelFits, KIND_WORD } from "@sb/protocol";
+import { channelOf, CLAUDE, GEMINI, isAccount, KIMI, modelFamily, modelFits, KIND_WORD } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
@@ -15,10 +15,12 @@ const PROMPT = "Ответь одним словом: ok";
 /** Вид аккаунтов проверки. */
 const KIND = isAccount(process.env.SB2_KEY) ? process.env.SB2_KEY : CLAUDE;
 const WHO = KIND_WORD[KIND];
-/** Значение ключа аккаунта с токеном token: у Claude — сам токен, у Antigravity — вход agy, refresh-токен которого двойник отдаёт токеном доступа. */
-const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `sk-ant-oat01-${token}`);
-/** Слова отказа аккаунту, которых в разговоре сессии быть не должно: лимит Claude и квота Antigravity. */
-const REFUSAL_WORDS = /rate.limit|exceed your account|RESOURCE_EXHAUSTED|has been exhausted|invalid authentication/i;
+/** Начало токена вида — по нему двойник узнаёт аккаунт. */
+const START = KIND === KIMI ? "sk-kimi-" : "sk-ant-oat01-";
+/** Значение ключа аккаунта с токеном token: у Claude и Kimi — сам токен, у Antigravity — вход agy, refresh-токен которого двойник отдаёт токеном доступа. */
+const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `${START}${token}`);
+/** Слова отказа аккаунту, которых в разговоре сессии быть не должно: лимит Claude и Kimi, квота Antigravity. */
+const REFUSAL_WORDS = /rate.limit|usage limit|exceed your account|RESOURCE_EXHAUSTED|has been exhausted|invalid authentication/i;
 
 await check(async (t: any) => {
   const stepRest = t.only("rest");
@@ -55,8 +57,8 @@ await check(async (t: any) => {
     real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === KIND).map((k: any) => k.name);
     if (!real.length) throw new Failed(`у флота нет аккаунта ${WHO}: keys.set { name: ${KIND}/почта, protocol: ${KIND}, value: … }`);
     models = (await t.must("keys.models", { name: KIND })).models;
-    // у Antigravity модель сессий — модель пробных сессий харнеса (SB2_MODEL)
-    cheap = KIND === GEMINI ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");
+    // у Antigravity и Kimi модель сессий — модель пробных сессий харнеса (SB2_MODEL)
+    cheap = KIND !== CLAUDE ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");
     if (!cheap) throw new Failed("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
     if (models.some((m) => !m.window)) throw new Failed("модель без окна: " + JSON.stringify(models.find((m) => !m.window)));
     return `моделей ${models.length}, аккаунтов ${real.length}; сессии сценария — ${cheap}`;
@@ -161,8 +163,8 @@ await check(async (t: any) => {
     await go("keys.fresh", {});
     return r;
   });
-  // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity — пять часов (его называет запрос квоты)
-  if (real.length > 1 && tame(real[0], (await t.must("keys.list", {})).keys)) await stepToken(`лимит ${KIND === GEMINI ? "пяти часов" : "недели"} кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит`, async () => {
+  // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity и Kimi — пять часов (его называет запрос квоты)
+  if (real.length > 1 && tame(real[0], (await t.must("keys.list", {})).keys)) await stepToken(`лимит ${KIND === CLAUDE ? "недели" : "пяти часов"} кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит`, async () => {
     const s = await open("lim", { key: KIND, model: cheap });
     const full = (await settled(s, "аккаунт", (r) => r.account)).account;
     const keys = (await t.must("keys.list", {})).keys;

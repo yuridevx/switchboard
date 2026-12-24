@@ -148,6 +148,8 @@
 .gl-win { position: absolute; height: 16px; box-sizing: border-box; overflow: hidden; z-index: 1; border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 4px; background: var(--surface); font-style: normal; cursor: pointer; }
 .gl-win.cut-l { border-left-color: transparent; border-radius: 0 4px 4px 0; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px); mask-image: linear-gradient(90deg, transparent, #000 10px); }
 .gl-win.cut-r { border-right-color: transparent; border-radius: 4px 0 0 4px; -webkit-mask-image: linear-gradient(270deg, transparent, #000 10px); mask-image: linear-gradient(270deg, transparent, #000 10px); }
+/* окно длиннее отрезка — месяц Kimi на неделе: края нет ни слева, ни справа */
+.gl-win.cut-l.cut-r { border-radius: 0; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent, #000 10px calc(100% - 10px), transparent); }
 .gl-meter { position: absolute; top: 0; bottom: 0; }
 .gl-win .mt { height: 100%; border-radius: 0; box-shadow: none; background-color: transparent; }
 .gl-win .mt-fill, .gl-win .mt.shut .mt-fill, .gl-win .mt-reserve { border-radius: 0; }
