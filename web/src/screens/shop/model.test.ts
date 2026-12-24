@@ -14,9 +14,10 @@ const shop = (tickets: WsRow[], { asks = [], rows = [s("coder")], off, paused, e
 const says = (x: ReturnType<typeof shop>) => x.causes.map((c) => [c.hold, c.n]);
 
 describe("что держит работу: у каждого стоящего и ждущего одна причина — та, на которой кончается его цепочка", () => {
-  it("ваш ответ — когда у вопроса нет «сделаю так»; назвал срок — никого не держит", () => {
-    expect(says(shop([t("a", { waits: ["q"], root: "q" }), t("b", { waits: ["a"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 2 })] }))).toEqual([["you", 2]]);
-    expect(says(shop([t("a", { waits: ["q"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 1, term: { at: NOW + H, or: "выложу" } })] }))).toEqual([]);
+  // чьё: слово владельца 24 дек. — вопросы не встречают его ни полосой, ни причиной: их счёт в шапке
+  it("за вопросом человеку — обычные ждущие, причиной они не стоят", () => {
+    const x = shop([t("a", { waits: ["q"], root: "q" }), t("b", { waits: ["a"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 2 })] });
+    expect([says(x), ["a", "b", "q"].map((id) => x.items.get(id)!.fate)]).toEqual([[], ["wait", "wait", "you"]]);
   });
   it("проект на паузе — одна причина на всё, кроме вопросов и того, что в деле; час и автор — её", () => {
     const x = shop([t("free"), t("silent", { holder: "coder@far", stands: 1 }), t("waits", { waits: ["free"], root: "free" }), t("live", { holder: "busy@far" })], { rows: [s("coder"), s("busy", { state: "busy" })], asks: [t("q", { by: "coder@far" })], paused: { at: NOW - 4 * H, by: "lead@far" } });
@@ -48,6 +49,13 @@ describe("что держит работу: у каждого стоящего �
   });
 });
 
+// чьё: снимок рабочего флота 24 дек. — срок стоит почти у каждого взятого, и «сейчас» показывало 2 тикета из 126 при девяти занятых сессиях
+it("срок у взятого — ещё не ожидание: у занятой в руках то, что она назвала фразой, а не назвала — её единственный; их несколько — не гадаем; ждёт чужого — не в руках", () => {
+  const term = { at: NOW + H, or: "проверить" }, own = (id: string, holder: string, o: Partial<WsRow> = {}) => t(id, { holder: `${holder}@far`, term, due: term.at, ...o }), said = (text: string) => ({ state: "busy" as const, now: { text, at: 1 } });
+  const x = shop([own("p-w1", "names"), own("p-w2", "names", { moved: NOW }), own("p-w3", "quiet"), own("p-w4", "quiet", { moved: NOW }), own("p-w5", "idle", { moved: NOW }), own("p-w6", "waits", { waits: ["o/r#1"] }), t("p-w7", { holder: "both@far" }), own("p-w8", "both", { moved: NOW }), own("p-w9", "one")],
+    { rows: [s("names", said("чиню w1, потом w2")), s("quiet", said("жду сборку")), s("idle", { now: { text: "w5", at: 1 } }), s("waits", said("w6")), s("both", said("пишу письмо")), s("one", said("пишу письмо"))] });
+  expect([...x.items.values()].filter((y) => y.fate === "work").map((y) => y.t.id)).toEqual(["p-w1", "p-w7", "p-w9"]);
+});
 it("дела: чей срок ближе — выше, без срока ниже, готовые последними; части — сделанные и открытые", () => {
   const deed = (id: string, all: string[], o: Partial<WsRow> = {}) => t(id, { pieces: { all }, ...o }), done = (id: string) => t(id, { state: "closed", outcome: "done" });
   const x = shop([deed("late", ["l1", "l2"], { due: NOW + 40 * H }), deed("none", ["n1", "n2"]), deed("over", ["o1", "o2"]), deed("soon", ["s1", "s2"], { due: NOW + H }), t("l1"), t("l2"), t("n1"), t("s1")], { ended: [done("n2"), done("o1"), done("o2"), done("s2")] });

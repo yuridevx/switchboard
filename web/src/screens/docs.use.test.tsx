@@ -5,6 +5,7 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
+import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { all, at, docs, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -43,8 +44,8 @@ describe("обзор «Чем пользуются люди»", () => {
     expect(one(".tpager")!.textContent).toContain("2 из 3");
   });
   it("есть только там, где есть записи фич", async () => {
-    docs("/docs/bot/page/map");
-    await waitFor(() => expect(one('.tviews [data-page="map"]')).toBeTruthy());
+    docs("/docs/bot/page/log");
+    await waitFor(() => expect(one('.tviews [data-page="log"]')).toBeTruthy());
     expect(one('.tviews [data-page="use"]')).toBeNull();
   });
   it("не админ видит свои действия — и заголовки говорят о нём, а не «никто»", async () => {
@@ -75,11 +76,18 @@ describe("обзор «Чем пользуются люди»", () => {
   });
 });
 
-describe("строка в записи фичи", () => {
+describe("раздел у записи фичи", () => {
   it("кто, сколько раз и в скольких днях, с телефона, где споткнулись и когда", async () => {
     docs("/docs/sb/page/rewind");
     await waitFor(() => expect(line()).toMatch(/^yuri 6 раз, 3 дня из 30anya 1 раз, 1 день из 30 11 отказ · 2 долгих ожидания · последний раз \d+ \S+$/));
     expect(one("[data-use-line] .bad")).toBeTruthy();
+  });
+  // чьё: page/d-project-map, «Чего-то нет» — счёта нет, и всё; коробка 23 дек.: красная полоса стояла над каждой записью фичи
+  it("счёт не ответил — строки нет, и полоса отказов о нём молчит", async () => {
+    answers(new Error("история не ответила"));
+    docs("/docs/sb/page/rewind");
+    await waitFor(() => expect(reads.getQueryCache().find({ queryKey: [useGet.name, {}], exact: true })?.state.status).toBe("error"));
+    expect([line(), failedReads(reads, []).filter((x) => x.startsWith(useGet.name))]).toEqual([undefined, []]);
   });
   it("никто не трогал — так и сказано; у записи другого вида строки нет", async () => {
     const { unmount } = docs("/docs/sb/page/voice");

@@ -1,8 +1,9 @@
 // Запись памяти — файл .md: шапка, секции второго уровня, рисунки секций. Разбор один на всё: проверку записи, сообщение памяти, страницу.
 import { plain } from "./figure.ts";
 
-/** Шапка файла. */
-export type Head = { name: string; description: string; type: string; tags: string[] };
+/** Шапка файла. code — пути кода, которые держит запись; news — последнее, что в ней стало иначе: день (полночь UTC, мс) и слова;
+ *  null — строка есть, а дня или слов в ней нет. */
+export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string } | null };
 
 /** Секция записи: name — имя из {#имя}, его может не быть — тогда ""; body — текст секции, как в файле. */
 export type Section = { name: string; title: string; body: string };
@@ -29,6 +30,12 @@ function outline(text: string): { lines: string[]; head: number; sections: { fro
   return { lines, head, sections: starts.map((from, n) => ({ from, to: starts[n + 1] ?? lines.length })) };
 }
 
+/** Строка «2026-12-24 что стало иначе». Дня или слов нет — null. */
+function newsOf(s: string): Head["news"] {
+  const m = /^(\d{4}-\d\d-\d\d)(?:\s*[—–:-])?\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[1]!) : NaN;
+  return Number.isNaN(at) ? null : { at, text: m![2]! };
+}
+
 /** Шапка: строки «ключ: значение». */
 function headOf(lines: string[]): Head {
   const keys = new Map<string, string>();
@@ -36,7 +43,8 @@ function headOf(lines: string[]): Head {
     const colon = line.indexOf(":");
     if (colon > 0) keys.set(line.slice(0, colon).trim(), unquote(line.slice(colon + 1).trim()));
   }
-  return { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? "") };
+  const news = keys.get("news");
+  return { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? ""), code: list(keys.get("code") ?? ""), ...(news ? { news: newsOf(news) } : {}) };
 }
 
 /** Заголовок секции: слова и имя; прочее в скобках имени словами заголовка не становится. */

@@ -80,8 +80,9 @@ export type RoleDef = z.infer<typeof RoleDef>;
 export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
   name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.effort ? { effort: r.effort } : {}), ...(r.tags ? { tags: r.tags } : {}), title: r.title,
 });
-/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
-export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
+/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. place — место проекта,
+ *  на которое ложатся её тикеты, когда в самом тикете места не видно. */
+export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name, place: z.string().min(1).optional() });
 export type BoardDef = z.infer<typeof BoardDef>;
 /** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению from
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
@@ -120,6 +121,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
+  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места; не названо — карты у проекта нет */
+  map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
@@ -213,6 +216,9 @@ export const WsRow = z.object({
   said: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
+  /** в полном ответе: что названо в его части для машин — файлы кода, путём или одним именем, и записи (page/имя). Куда это ложится на карте,
+   *  решает страница */
+  refs: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —

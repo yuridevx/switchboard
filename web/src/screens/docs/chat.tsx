@@ -68,7 +68,7 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
 }
 
 /** Документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
- *  новая строка «нарисовал» от этой сессии о записи с одним коммитом. */
+ *  новая строка «записал» от этой сессии о записи с одним коммитом. */
 export function useDrawn(project: string | undefined, { log, loaded }: Pick<ReturnType<typeof useLog>, "log" | "loaded">, rows: MemoryDoc[], chat: string | undefined, open: (id: string) => void): void {
   const known = useRef<{ project: string; ids: Set<string> } | null>(null), show = useEffectEvent(open);
   useEffect(() => {

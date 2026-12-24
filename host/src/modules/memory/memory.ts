@@ -18,7 +18,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
-import { check, FLEET, home, inRoot, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes } from "@memory/core";
+import { check, type Direction, directionOf, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
 import { CALL_MS, writesMemory, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
@@ -553,7 +553,7 @@ export function make(o: { /** адрес репозитория для git; те
   const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
   const rootOf = (p: Place, isShared?: boolean) => (isShared ? FLEET : p.roots.at(-1)!);
   /** Реестр памяти на ветке: записи и их ссылки. История — один проход git log по папкам записей. */
-  async function book(p: Place, r: Repo): Promise<{ docs: MemoryDoc[]; refs: (Ref & { shared?: boolean })[] }> {
+  async function book(p: Place, r: Repo): Promise<{ docs: MemoryDoc[]; refs: (Ref & { shared?: boolean })[]; direction?: Direction }> {
     const { folders } = await branch(r, p.roots, host.signal), past = new Map<string, { last: Commit; n: number }>();
     for (const c of await history(r, p.roots.map((root) => inRoot(root, "memory")), {}, host.signal)) for (const f of c.files) { const was = past.get(f.path); past.set(f.path, { last: was?.last ?? c, n: (was?.n ?? 0) + 1 }); }
     const drawn = new Set(folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "page" ? [inRoot(f.root, e.path)] : []))));
@@ -564,11 +564,12 @@ export function make(o: { /** адрес репозитория для git; те
       const head = parse(e.text).head, mark = shared(p, f.root) ? { shared: true } : {}, full = inRoot(f.root, e.path), made = past.get(full), page = full.replace(/\.md$/, ".html"), draw = drawn.has(page) ? past.get(page) : undefined;
       docs.push({
         id: at.name, place: at.place, kind: head?.type ?? "", title: head?.name || at.name, about: head?.description ?? null, tags: head?.tags ?? [],
-        page: `${at.place ? `${at.place}/` : ""}${at.name}.html`, ...(made ? { hash: made.last.commit, at: made.last.at } : {}), rev: made?.n ?? 0, ...(draw ? { drawn: draw.last.at } : {}), ...mark,
+        page: `${at.place ? `${at.place}/` : ""}${at.name}.html`, ...(made ? { hash: made.last.commit, at: made.last.at } : {}), rev: made?.n ?? 0, ...(draw ? { drawn: draw.last.at } : {}), ...(head?.code.length ? { code: head.code } : {}), ...(head?.news ? { news: head.news } : {}), ...mark,
       });
       for (const to of new Set([...e.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: at.name, to, ...mark });
     }
-    return { docs, refs };
+    const own = folders.find((f) => f.root === rootOf(p))?.entries.find((e) => isDirection(e.path));
+    return { docs, refs, ...(own ? { direction: directionOf(own.text) } : {}) };
   }
   /** Журнал памяти — история git путей: какой коммит запись положил, какой убрал. */
   async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {

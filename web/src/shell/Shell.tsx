@@ -1,7 +1,7 @@
 // Оболочка: панель разделов слева (на телефоне — снизу), горячие клавиши, полоса «нет связи», место для страницы шага.
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
-import { IconDots, IconFileText, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconDots, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
@@ -13,7 +13,7 @@ import { useScheme } from "../theme.ts";
 import { Loading, Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
-import { KEY, LAMP, NAV, REST } from "./nav.ts";
+import { KEY, LAMP, NAV, REST, sectionOf } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
 import { HOST, Steps, StepUrl } from "./Page.tsx";
 import { PushBar } from "./PushBar.tsx";
@@ -58,8 +58,8 @@ function OfflineBar() {
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );
-  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, иначе над меню разделов
-  const spot = wide ? null : document.querySelector(".feed-wrap, .app:not(.in-talk) .tabbar");
+  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, у записи и области — над полем «Сказать», иначе над меню разделов
+  const spot = wide ? null : document.querySelector(".feed-wrap, .tmain > .ab-say, .app:not(.in-talk) .tabbar");
   return spot ? createPortal(bar, spot) : bar;
 }
 
@@ -84,9 +84,7 @@ export function Shell() {
     ["shift+?", () => go("/keys")], ["mod+K", () => go("/find"), KEY],
   ]);
   const inTalk = /^\/(work|archive)\/.+/.test(loc.pathname);
-  // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
-  const path = "/" + (loc.pathname.split("/")[1] ?? "");
-  const section = path === "/machine" ? "/fleet" : REST.some(([to]) => to === path) ? "/settings" : path;
+  const path = "/" + (loc.pathname.split("/")[1] ?? ""), section = sectionOf(path);
   const lamp = LAMP[link];
 
   return (
@@ -127,8 +125,7 @@ export function Shell() {
       <nav className="tabbar" aria-label="Разделы">
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
-        <NavLink to="/docs"><IconFileText size={21} stroke={1.6} />Документы</NavLink>
-        {["/workshop", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })}
+        {["/workshop", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to} className={section === to ? "active" : ""}><I size={21} stroke={1.6} />{word}</NavLink>; })}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
       </nav>

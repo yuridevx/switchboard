@@ -1,13 +1,14 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
-import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, type QueryKey, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
+import type { Asked } from "./lib/asks.ts";
 import { shortPerson } from "./lib/names.tsx";
 import { ownerOf, type Picture, type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
 
@@ -48,16 +49,16 @@ export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): st
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
 export const QUIET = { meta: { quiet: true } } as const;
 /** Чтение запросом договора: ключ кэша и запрос — одной парой. Имя запроса — первым в ключе: по нему чтение устаревает (reads.ts). */
-export const readOf = <D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null) => ({ queryKey: [def.name, input] as unknown[], queryFn: (): Promise<OutputOf<D>> => api.call(def, input as InputOf<D>), retry: false });
+export const readOf = <D extends Asked>(def: D, input: InputOf<D> | null) => ({ queryKey: [def.name, input] as QueryKey, queryFn: (): Promise<OutputOf<D>> => api.call(def, input as InputOf<D>), retry: false });
 /** Чтение с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean; /** ответ верен, пока верно это: сменилось или экран закрыт — прежний не показывается, спрашивается снова */ while?: unknown } = {}): UseQueryResult<OutputOf<D>> {
+export function useCall<D extends Asked>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean; /** ответ верен, пока верно это: сменилось или экран закрыт — прежний не показывается, спрашивается снова */ while?: unknown } = {}): UseQueryResult<OutputOf<D>> {
   const read = readOf(def, input);
   return useQuery({ ...read, ...("while" in opts ? { queryKey: [...read.queryKey, opts.while], gcTime: 0, staleTime: 0 } : {}), enabled: input !== null, refetchInterval: opts.refetch, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
  *  Ответ несёт окно, по которому он взят: экран раскладывает точки по нему же. */
-export function useSpanCall<D extends RequestDef<any, any>>(def: D, span: number, rest: Omit<InputOf<D>, "since" | "until">, opts: { refetch: number }): UseQueryResult<OutputOf<D> & { since: number; until: number }> {
+export function useSpanCall<D extends Asked>(def: D, span: number, rest: Omit<InputOf<D>, "since" | "until">, opts: { refetch: number }): UseQueryResult<OutputOf<D> & { since: number; until: number }> {
   return useQuery({
     queryKey: [def.name, { span, ...rest }],
     queryFn: async () => {
