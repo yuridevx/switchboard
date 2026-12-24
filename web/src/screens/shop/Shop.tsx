@@ -1,10 +1,9 @@
 // Разделы проекта из его мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство. Чтения на весь экран одни (useShop).
-import { bookHistory, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
+import { bookHistory, bySerial, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { docsPath } from "../../session/index.ts";
-import { rootOf } from "../../lib/roots.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Areas } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
@@ -43,7 +42,7 @@ function usePlace(at: string, /** содержимое на экране: ран
 function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
-  const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => rootOf(Object.values(f.sessions), own)?.callsign);
+  const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => bySerial(Object.values(f.sessions), own?.root)?.callsign);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
   const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait && (!!tab || !map.wait));
   const body = () => {

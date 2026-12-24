@@ -216,12 +216,13 @@ func Run(args []string) int {
 }
 
 // env — окружение программы: у части машины — как у держателя; у сессии — без переменных машины (SB_*). Ими живут Host и держатель, а команда
-// сессии, запустившая часть флота для пробы, взяла бы папку и данные живой машины (дев-флот, 22 дек. 2026).
+// сессии, запустившая часть флота для пробы, взяла бы папку и данные живой машины (дев-флот, 22 дек. 2026). SB_DOOR — сессии: дверь посредника с её
+// секретом, ею ходит команда sb.
 func (h *holder) env() []string {
 	if h.spec.owner != "host" {
 		return nil
 	}
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SB_") })
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SB_") && !strings.HasPrefix(kv, "SB_DOOR=") })
 }
 
 // record — строка журнала держателя: чей процесс он держит — id части машины или serial сессии; kind stop — ошибка, иначе заметка.
@@ -417,21 +418,15 @@ func removeRecord(dir string, r wire.WireProcRecord) bool {
 }
 
 // Check — сверка записи: жив ли её держатель. Жив — метка загрузки нынешняя и замок записи занят: его держит сам держатель. Ни pid, ни
-// времени создания у ОС не спрашивается, к держателю не подключаются. Иначе держатель мёртв, и запись убирается: под взятым замком — сама
-// запись, пока в файле те же holder и start, затем файл замка.
+// времени создания у ОС не спрашивается, к держателю не подключаются. Иначе держатель мёртв, и запись убирается, пока в файле те же holder и
+// start, затем файл замка: в его имени метка старта, поэтому новому держателю под тем же id он не нужен.
 func Check(dir string, r wire.WireProcRecord) bool {
 	lock := filepath.Join(dir, wire.WireProcFileLock(r))
-	if r.Boot == Boot() {
-		l, err := lockFile(lock)
-		if err != nil {
-			return true
-		}
-		defer os.Remove(lock) // после Close: открытый файл Windows не удалит
-		defer l.Close()
-	} else {
-		defer os.Remove(lock)
+	if r.Boot == Boot() && Busy(lock) {
+		return true
 	}
 	removeRecord(dir, r)
+	os.Remove(lock)
 	return false
 }
 

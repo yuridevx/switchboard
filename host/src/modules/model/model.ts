@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -33,9 +33,6 @@ export type ModelApi = {
   move(spec: { effort?: string }, key: string, model: string): Promise<{ key: string; model: string; effort?: string | null }>;
 };
 
-/** Уровень новой сессии, когда его не назвал никто: ни открывший, ни каталог провайдера. Слово code-chief 24 дек.: уровень, на котором модель идёт сама,
- *  меняется с выпуском программы и нигде не виден. */
-const EFFORT = "high";
 const CONTINUE = "Продолжай";
 /** Сколько последних записей разговора читается, чтобы узнать аккаунт и кэш его последнего ответа. */
 const CARRY = 20;
@@ -335,12 +332,12 @@ export function make(): Module {
       key() {
         throw new Refusal("key_required", "назовите провайдера и модель: key — claude или имя ключа флота (keys.list), model — точное имя из его каталога (keys.models)");
       },
-      /** Высокий — у модели, у которой он есть и чей провайдер своего уровня не называет: он виден на странице и меняется рукой. */
+      /** Уровень, который назвал провайдер, в документ не идёт: он и так виден у модели. */
       async effort({ name, key, model }) {
         if (!key || !model) return undefined;
         const models = await catalog(key), m = models.find((x) => x.id === model);
         read.set(name, { key, models });
-        return m && !m.effortDefault && m.efforts?.includes(EFFORT) ? EFFORT : undefined;
+        return m?.effortDefault ? undefined : effortFresh(m);
       },
     },
     /** Провайдер, модель и усилие согласованы: модель есть в каталоге провайдера, усилие — среди её уровней. Нет — отказ словом, документ не меняется.

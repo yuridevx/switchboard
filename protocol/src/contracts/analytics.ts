@@ -77,6 +77,8 @@ export const USES = {
   "session.call:tasks": "session-work", "session.call:taskStop": "session-work", "session.call:mcpToggle": "session-work", "session.call:mcpReconnect": "session-work", "session.call:mcpAuthenticate": "session-work",
   "session.call": null,
   "session.rewind": { page: "rewind", again: true }, "session.rest": "persist",
+  // сейф: запись фичи — «Сейф секретов»
+  "secret.put": "safe", "secret.deny": "safe", "secret.remove": "safe", "secret.list": null,
   // сессия
   "session.open:stopped": "work-list", "session.open:point": "archive", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
   "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },

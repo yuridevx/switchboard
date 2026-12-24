@@ -1,5 +1,5 @@
 // Запись ключа флота: таблицы, что лежит у ключа и что из неё читают — вид, каналы, прокси, версия значения. О сети и правилах выбора не знает.
-import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CHATGPT, CLAUDE, CLOUD, DATABASE, GEMINI, isAccount, keyTail, KIND_CHANNELS, type Pool, type Protocol, PROTOCOLS, type Tier } from "@sb/protocol";
+import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CHATGPT, CLAUDE, CLOUD, GEMINI, isAccount, keyTail, KIND_CHANNELS, type Pool, type Protocol, PROTOCOLS, type Tier } from "@sb/protocol";
 import { changed, type Ctx, type Env } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 
@@ -35,7 +35,7 @@ export const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA)
 export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "swaps", "credits", "subs", "pays"];
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
-export type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };
+export type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub };
 /** Действующая запись подписки ресурса любого вида: её пишет план подписок (счёт или границы руками); at — когда записана. */
 export type Sub = Omit<Bill, "account"> & { at: number };
 /** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо. */
@@ -67,7 +67,7 @@ export const kindOf = (provider: string): AccountKind | undefined => (isAccount(
 export const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
 export const isOff = (s: Stored) => accountOff({ kind: kindOf(s.provider), channels: optsOf(s).channels });
 /** Ключ — не провайдер модели: чем он назван в отказе. */
-export const NOT_MODEL: Partial<Record<Protocol, string>> = { [DATABASE]: "пароль базы", [CLOUD]: "ключ провайдера компьютеров" };
+export const NOT_MODEL: Partial<Record<Protocol, string>> = { [CLOUD]: "ключ провайдера компьютеров" };
 /** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
 export const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */

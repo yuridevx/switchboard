@@ -8,6 +8,7 @@ import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
 import { atWork, Effort, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./models.ts";
+import { SecretName } from "./secrets.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
 /** Где человек сказал своё слово: сессия и номер его сообщения (id входящей записи её разговора). */
@@ -52,9 +53,9 @@ export function checkOutcome(c: Pick<Command, "run" | "for">, r: { state: string
   if (r.state === "done" && r.code === 0) return { word: "pass", text: out };
   return { word: r.code === CHECK_EARLY ? "early" : "fail", text: `проверка «${c.run}» не прошла: ${r.state === "failed" ? `код ${r.code}` : r.state === "timeout" ? `не уложилась в ${c.for}` : r.state}${out ? "\n" + out : ""}` };
 }
-/** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя ключа флота вида clickhouse с паролем
+/** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя секрета проекта с паролем
  *  пользователя: в файле пароля нет. */
-export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
+export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: SecretName });
 /** Будильники роли: every — такт расписания (тихий без повода), numbers — числа книги, чей уход от цели будит роль, pr — события
  *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url), work — события работы
  *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа; asks ничего не
@@ -70,7 +71,7 @@ export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array
  *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. effort — уровень усилия из уровней этой модели, у линии Antigravity он выбирает модель линии; не назван —
- *  новый работник идёт на уровне модели по умолчанию, а уровень живого мастерская не трогает. */
+ *  новый работник идёт на уровне новой сессии (effortFresh), а уровень живого мастерская не трогает. */
 export const RoleDef = z.strictObject({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
   at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort.optional(), tags: z.array(z.string()).optional(),
