@@ -35,7 +35,7 @@ export function missing(checks) {
 const wordOf = (s) => String(s.cause ?? UNKNOWN).split(" (")[0];
 
 /** Почта: и в адресе страницы (@ записан как %40); у имени аккаунта — вместе с видом провайдера, даже когда проверка обрезала её посередине. */
-const MAIL = /(?:\b(?<kind>claude|chatgpt|gemini)(?:\/|%2F))?[a-z0-9._+-]+(?:@|%40)(?:[a-z0-9-]+\.)+[a-z]{2,}|\b(?<cut>claude|chatgpt|gemini)(?:\/|%2F)[a-z0-9._+-]+(?:@|%40)[a-z0-9.-]*/gi;
+const MAIL = /(?:\b(?<kind>claude|chatgpt|gemini|kimi)(?:\/|%2F))?[a-z0-9._+-]+(?:@|%40)(?:[a-z0-9-]+\.)+[a-z]{2,}|\b(?<cut>claude|chatgpt|gemini|kimi)(?:\/|%2F)[a-z0-9._+-]+(?:@|%40)[a-z0-9.-]*/gi;
 /** Не почты людей: выдуманные домены тестов и коробки, адрес git у GitHub. */
 const PLAIN = /(?:@|%40)(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|test|example|invalid)$|^git@github\.com$/i;
 /** Почты людей в тексте, как они в нём стоят: у имени аккаунта — с видом провайдера. */

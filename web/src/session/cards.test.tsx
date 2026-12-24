@@ -40,6 +40,26 @@ function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Rec
 const rows = (list: Row[]) => render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={list} view={view([])} /></QueryClientProvider></MantineProvider>);
 const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0];
 
+// чьё: слово владельца 24 дек. — «всякие сообщения и задания с кнопкой копировать акуратной икиконкой»
+it("у каждой карточки ленты и у ответа один значок «Копировать»: кладёт в буфер только текст и отвечает галочкой", async () => {
+  const put = vi.fn(async () => {});
+  vi.spyOn(navigator, "clipboard", "get").mockReturnValue({ writeText: put } as never);
+  const from = "site@laptop", inc = { k: "in", at: "12:04", text: "" } as const;
+  rows([
+    { k: "me", key: "m", uuid: "1", seq: 1, text: "Моё слово" },
+    { ...inc, key: "a", via: "session", from, kind: "message", text: "Слово **соседа**" },
+    { ...inc, key: "b", via: "session", from, kind: "task", ticket: "site-w4", text: "Поручение" },
+    { ...inc, key: "c", via: "service", from: ".workshop", kind: "wake", text: "Побудка от службы" },
+    { ...inc, key: "d", via: "service", from: "@laptop", text: "Слово машины" },
+    { k: "reply", key: "r", parts: [{ k: "text", text: "Первое" }, { k: "text", text: "Второе" }] },
+  ]);
+  const all = screen.getAllByRole("button", { name: "Копировать" });
+  for (const b of all) fireEvent.click(b);
+  expect(put.mock.calls.map(([t]: unknown[]) => t)).toEqual(["Моё слово", "Слово **соседа**", "Поручение", "Побудка от службы", "Слово машины", "Первое\n\nВторое"]);
+  expect(await screen.findAllByRole("button", { name: "Скопировано" })).toHaveLength(6);
+  vi.restoreAllMocks();
+});
+
 describe("действие, которого харнес не умеет", () => {
   // чьё: слово ведущей 16 дек. — кнопка действия с причиной отказа у движка не активна и называет причину; причина — из строки сессии
   it("идущая команда: «В фон» у сессии с причиной отказа не активна и называет причину; без причины — активна", () => {

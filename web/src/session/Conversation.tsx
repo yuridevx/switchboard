@@ -28,6 +28,7 @@ import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, talkHref } from "./addr.ts";
+import { Linked } from "./Linked.tsx";
 import { usePlace } from "./place.ts";
 import { seated, useCrown, useRoots } from "../lib/roots.ts";
 import { dropFolder, Place } from "./TreePlace.tsx";
@@ -268,7 +269,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       <StateMark st={st} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={nameOfRow(s)} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : <Linked text={words} />}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} {...start}>Запустить</Button>}
       {more}
