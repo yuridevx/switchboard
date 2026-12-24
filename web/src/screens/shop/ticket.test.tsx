@@ -123,6 +123,21 @@ describe("что видно", () => {
     expect([why(65), why(57), why(49)]).toEqual(["поручил move-owner", "за ним 1", undefined]);
   });
 
+  // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «таска первая попала в прод?»
+  it("сделанное слитым запросом — в проде оно или ещё нет; без запроса, снятое и у проекта без прода — ни слова", async () => {
+    const said = async (n: number, more: object = {}, prod = true) => {
+      reads.clear();
+      served((def, r) => (def === "board.get" && r.ticket ? { ticket: { ...r.ticket, ...more } } : def === "book.get" && !prod ? { ...r, prod: undefined } : r));
+      const p = open(n), el = await read(".tp-state");
+      await waitFor(() => expect(reads.isFetching()).toBe(0));
+      const words = [...el.children].map((x) => x.textContent).filter((x) => /проде/.test(x));
+      p.unmount();
+      vi.restoreAllMocks();
+      return words;
+    };
+    expect([await said(48), await said(49)]).toEqual([["в проде"], ["ещё не в проде"]]);
+    expect([await said(49, { merged: undefined }), await said(49, { outcome: "dropped" }), await said(49, {}, false)]).toEqual([[], [], []]);
+  });
   it("закрытый: исход и факт на месте, действий нет", async () => {
     open(49);
     await read();

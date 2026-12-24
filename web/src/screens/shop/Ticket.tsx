@@ -12,7 +12,7 @@ import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../shell/Page.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { Act } from "./Act.tsx";
-import { downWord, FATE_WORD, type Item, type Shop } from "./model.ts";
+import { downWord, FATE_WORD, isOut, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { useShop } from "./useShop.ts";
@@ -43,7 +43,7 @@ function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: I
 }
 
 export function WorkshopTicket() {
-  const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id }), { s, def, boards, refused, retry, home, name } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
+  const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
   if (broken) return <RoutePage title={t?.title ?? id} home={home}><Failed error={broken} retry={() => (void got.refetch(), retry())} /></RoutePage>;
   if (!t || !s || !def || !boards) return <RoutePage title={name ?? ""} home={home}>{null}</RoutePage>;
   const closed = t.state === "closed", me: Item = s.items.get(t.id) ?? { t, fate: closed ? (t.outcome === "done" ? "done" : "cut") : "wait" }, board = boards.find((b) => b.name === t.board), human = !closed && !!board && forHuman(board, t);
@@ -58,6 +58,8 @@ export function WorkshopTicket() {
         <div className="shop tp">
           <div className="tp-state">
             <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
+            {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
+            {t.outcome === "done" && t.merged !== undefined && s.prod !== undefined && <span>{isOut({ ...me, t }, s.prod) ? "в проде" : "ещё не в проде"}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}

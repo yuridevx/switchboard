@@ -189,6 +189,19 @@ describe("карта", () => {
     void reads.invalidateQueries();
     await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
   });
+  // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «это уже в проде?»
+  it("новое, до которого прод ещё не дошёл, так и названо; прода проект не назвал — ни слова", async () => {
+    const T = Date.now(), at = (h: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod: T - h * 3_600_000 } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: T - (d.id === "rewind" ? 30 : 6) * 3_600_000 } } : d)) } : r);
+    const heads = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return text(".nw h3"); };
+    for (const [change, want] of [[at(12), ["Сегодня 1ещё не в проде", "Вчера 1"]], [at(48), ["Сегодня 1ещё не в проде", "Вчера 1ещё не в проде"]], [at(1), ["Сегодня 1", "Вчера 1"]], [(def: string, r: any) => ({ ...at(48)(def, r), ...(def === "book.get" && { prod: undefined }) }), ["Сегодня 1", "Вчера 1"]]] as const) {
+      reads.clear();
+      served(change);
+      const p = open("/workshop/arena");
+      expect(await heads()).toEqual(want);
+      p.unmount();
+      vi.restoreAllMocks();
+    }
+  });
   // чьё: свежий взгляд 24 дек. — на телефоне лента нового в 13 загрузках из 20 начиналась с девятнадцатой карточки
   it("пришёл счёт пользования, порядок карточек сменился — лента снова с начала; тот же порядок ленту не трогает", () => {
     const feat = (id: string) => ({ id, area: "fight", doc: { id, title: id } }) as unknown as Feat, card = (f: Feat) => <i key={f.id}>{f.id}</i>, strip = () => document.querySelector(".fcs")!;
