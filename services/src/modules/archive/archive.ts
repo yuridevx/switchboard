@@ -47,19 +47,12 @@ const SAVED = "point <> ''";
 const blocksOf = (files: string) => new Set((JSON.parse(files) as FileIn[]).flatMap((f) => f.blocks));
 
 /** Строка каталога: провайдер и модель — из документа сессии, с ними окно подъёма открывается уже заполненным. */
-function shown({ machine, row: { at, dir: _dir, spec, ...row } }: Found, mark?: Marks): ArchSession {
+function shown({ machine, row: { at, dir: _dir, spec, ...row } }: Found, live?: Set<string>): ArchSession {
   const doc = spec ? (JSON.parse(spec) as ArchSession["spec"]) : undefined;
   return ArchSession.parse({
     ...Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)), machine, last: at, ...(doc?.key && doc.model ? { key: doc.key, model: doc.model } : {}),
-    ...(mark?.live.has(row.serial) ? { live: true } : {}), ...(mark?.owner[machine] ? { owner: mark.owner[machine] } : {}),
+    ...(live?.has(row.serial) ? { live: true } : {}),
   });
-}
-
-/** Машины, по которым идёт запрос: названная (если до неё достаёт) или все свои. */
-function machinesOf(ctx: Ctx, machine?: string): string[] {
-  if (!machine) return ctx.who.machines;
-  if (!canReach(ctx.who, machine)) throw new Refusal("forbidden", `до машины ${machine} вы не достаёте`);
-  return [machine];
 }
 
 /** Чем запись назвали: номером памяти, разговором флота, постоянным номером сессии или позывным. */
@@ -83,12 +76,8 @@ async function find(ctx: Ctx, i: Name): Promise<Found> {
   throw new Refusal("not_found", `${NAMED[by as keyof typeof NAMED]} ${arg} в архиве нет`);
 }
 
-type Marks = { live: Set<string>; owner: Record<string, string> };
-/** Постоянные номера сессий, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
-async function marks(ctx: Ctx): Promise<Marks> {
-  const [sessions, owner] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.owners(ctx.fleet)]);
-  return { live: new Set(sessions.flatMap((s) => (isUp(s.state) && s.serial ? [s.serial] : []))), owner };
-}
+/** Постоянные номера сессий, которые сейчас есть на машинах и не остановлены, — пометка каталога. */
+const liveOf = async (ctx: Ctx): Promise<Set<string>> => new Set((await ctx.platform.sessions(ctx.fleet)).flatMap((s) => (isUp(s.state) && s.serial ? [s.serial] : [])));
 
 export const archive: Module = {
   name: NAME,
@@ -130,21 +119,22 @@ export const archive: Module = {
 
     /** Каталог: названные записи либо все на машинах, до которых человек достаёт, новые первыми. У разговора без архива записи нет — пустой ответ. */
     handle(pointsList, async (i, ctx) => {
-      const mark = await marks(ctx);
+      const live = await liveOf(ctx);
       if (i.sid || i.talk || i.serial) {
         const here = (await named(ctx, i)).filter((h) => !i.machine || h.machine === i.machine);
         if (i.sid && !here.length) throw new Refusal("not_found", `сессии ${i.sid} в архиве${i.machine ? ` машины ${i.machine}` : ""} нет`);
-        return { sessions: here.map((h) => shown(h, mark)), cut: false };
+        return { sessions: here.map((h) => shown(h, live)), cut: false };
       }
       const limit = Math.min(i.limit ?? 50, 200), before = i.before ?? Number.MAX_SAFE_INTEGER;
-      const per = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND at >= ? AND ${SAVED} ORDER BY at DESC LIMIT ?`, before, i.since ?? 0, limit + 1)).map((row) => ({ machine, row }))));
+      if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
+      const per = await Promise.all((i.machine ? [i.machine] : ctx.who.machines).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND ${SAVED} ORDER BY at DESC LIMIT ?`, before, limit + 1)).map((row) => ({ machine, row }))));
       const all = per.flat().sort((a, b) => b.row.at - a.row.at);
-      return { sessions: all.slice(0, limit).map((h) => shown(h, mark)), cut: all.length > limit };
+      return { sessions: all.slice(0, limit).map((h) => shown(h, live)), cut: all.length > limit };
     }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */
-    handle(pointsStats, async (i, ctx) => {
-      const machines = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>(`SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory WHERE ${SAVED}`))! })));
+    handle(pointsStats, async (_i, ctx) => {
+      const machines = await Promise.all(ctx.who.machines.map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>(`SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory WHERE ${SAVED}`))! })));
       const sum = (k: "sessions" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
       return { sessions: sum("sessions"), bytes: sum("bytes"), machines: machines.filter((m) => m.sessions) };
     }),

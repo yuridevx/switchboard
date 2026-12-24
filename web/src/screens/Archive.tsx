@@ -1,6 +1,6 @@
-// «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии; поднять, копия, перенос, вызовы модели,
-// удаление. Разговор, памяти которого в архиве нет, только читается.
-import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+// «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии; поднять, копия, перенос, вызовы модели.
+// Разговор, памяти которого в архиве нет, только читается.
+import { isRecord, peopleList, pointsList, pointsStats, sessionHistory, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Loader, Menu, Select, Table, TextInput } from "@mantine/core";
 import { Page } from "../lib/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -8,7 +8,6 @@ import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams } from "react-router";
 import { create } from "zustand";
-import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
 import { Failed, useCall, useWide } from "../common.tsx";
 import { Hit } from "../lib/Hit.tsx";
@@ -20,7 +19,6 @@ import { Unsent } from "../lib/Unsent.tsx";
 import { right, StackTable } from "../lib/StackTable.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
 
 /** Запрос и фильтр архива живут, пока открыта страница: уход в другой раздел их не стирает. */
@@ -127,15 +125,13 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   // «идёт» — поле live строки архива; строка самой сессии в картине — по её постоянному номеру: к ней идут переход в разговор, откат и перенос
   const live = !!s?.live;
   const row = useRow(s);
-  const [dialog, setDialog] = useState<RaiseKind | "calls" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<RaiseKind | "calls" | null>(null);
   // записи разговора → строки: свёртка у страницы одна, та же, что у живой сессии; хода здесь не бывает
   const view = useMemo(() => fold(events, false), [events]);
   // лента только читается: кто смотрит и имена людям — как у живой сессии, действий с сессией нет
   const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, history.reached ? events.length : 0);
-  // удаляет владелец машины и админ — правило архива; владелец не назван — только админ
-  const canDelete = !!s && !live && !row && !!you && (you.admin || s.owner === you.person);
   return (
     <>
       <div className="pane-head">
@@ -155,7 +151,6 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
             {s && row && <Menu.Item onClick={() => setDialog("move")}>Перенести на машину…</Menu.Item>}
             {s && <Menu.Item onClick={() => setDialog("copy")}>Копия…</Menu.Item>}
             <Menu.Item onClick={() => setDialog("calls")}>Вызовы модели</Menu.Item>
-            {canDelete && <Menu.Item color="red" onClick={() => setDialog("delete")}>Удалить из архива…</Menu.Item>}
           </Menu.Dropdown>
         </Menu>
       </div>
@@ -175,13 +170,9 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         </div>
       </div>
       <Page opened={!!dialog} onClose={() => setDialog(null)} name={dialog ?? undefined} wide={dialog === "calls"}
-        title={!dialog ? "" : dialog === "calls" ? "Вызовы модели" : dialog === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog]}>
+        title={!dialog ? "" : dialog === "calls" ? "Вызовы модели" : RAISE_TITLE[dialog]}>
         {dialog === "calls" && <Calls records={records} />}
-        {s && dialog === "delete" && (
-          <DeleteTyped name={sessionName(s.callsign)} body={`Память сессии «${found?.title ?? s.callsign}» на ${s.machine} будет удалена, поднять её станет нельзя. Разговор останется в истории.`}
-            onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, expect: s.point }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
-        )}
-        {s && dialog && dialog !== "calls" && dialog !== "delete" && (
+        {s && dialog && dialog !== "calls" && (
           // источник открытия — этот разговор флота
           <Raise kind={dialog} s={{ ...s, talk }} onClose={() => setDialog(null)} onDone={(c) => { setDialog(null); go(`/work/${c}`); }} />
         )}

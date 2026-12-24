@@ -61,7 +61,7 @@ describe("счёт по фичам", () => {
     expect(row("session-open", ...bad(2), ...ok(8)).sign).toBe("stuck");
     expect(row("session-open", ...bad(2), ...ok(9)).sign).toBe("ok");
     const looked = Array.from({ length: 50 }, (_, k) => did(HOUR + k * MIN, "screen:archive"));
-    expect(row("archive", ...looked, did(2 * MIN, "points.delete", no), did(5 * MIN, "points.delete", no))).toMatchObject({ sign: "stuck", people: [{ n: 52 }] });
+    expect(row("archive", ...looked, did(2 * MIN, "session.open:talk", no), did(5 * MIN, "session.open:talk", no))).toMatchObject({ sign: "stuck", people: [{ n: 52 }] });
   });
 });
 const HOUR = 60 * MIN;

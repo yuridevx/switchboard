@@ -268,7 +268,6 @@ export const SCREENS = [
   ["archive-gone", "/archive/talk-billing@laptop"],
   ["archive-menu", "/archive/talk-billing@laptop", async (p) => void (await p.getByLabel("Действия с разговором").click())],
   ["archive-calls", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Вызовы модели").click(); }],
-  ["archive-delete", "/archive/talk-billing@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Удалить из архива…").click(); }, "wide"],
   ["settings-people-menu", "/settings/people", async (p) => void (await p.getByLabel("Действия: Аня").click()), "wide"],
   ["settings-invite-qr", "/settings/passes", click("Выдать приглашение")],
   ["settings-telegram", "/settings/alerts", click("Привязать свой чат"), "wide"],
