@@ -66,6 +66,14 @@ const cutBy = (from: string) => `Твой ход прервало это соо�
 export function make(): Module {
   let host: HostApi;
   const viewers = new Map<string, Set<string>>();
+  /** Звать ли подсказку следующей реплики — что сказано процессу. Её вызов поднимает весь разговор после каждого хода, а видит её только тот, кто смотрит. */
+  const hinted = new Map<string, boolean>();
+  function hints(cs: string): void {
+    const s = host.session(cs), on = !!viewers.get(cs)?.size;
+    if (!s || !isReady(s.state) || hinted.get(cs) === on) return;
+    hinted.set(cs, on);
+    void s.sdk("hints", on).catch((e: unknown) => (e as Refusal).word !== "not_supported" && host.log.warn("chat", { callsign: cs, why: `${cs}: подсказка следующей реплики не переключена — ${(e as Error).message}` }));
+  }
   const batches = new Map<string, { events: FeedEvent[]; timer: unknown }>();
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
@@ -260,6 +268,7 @@ export function make(): Module {
     stop() {
       for (const cs of [...batches.keys()]) flush(cs);
     },
+    // просьба — на запуске; звать ли подсказку, решают зрители (hints)
     compose: () => ({ promptSuggestions: true }),
     // отметка «с человеком» — ключ записи сессии: ставит этот модуль по сообщению человека, снимает сессия (patch { human: null })
     spec: { human() {} },
@@ -326,6 +335,7 @@ export function make(): Module {
         const s = session(to);
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
+        hints(to);
         const seq = s.info.seq;
         const live: Live[] = [...s.queue(), ...s.info.tasks];
         const base = { seq, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
@@ -336,6 +346,7 @@ export function make(): Module {
 
       "session.unwatch"({ to }: { to: string }, ctx: Ctx) {
         viewers.get(to)?.delete(ctx.from);
+        hints(to);
         return {};
       },
 
@@ -378,7 +389,7 @@ export function make(): Module {
     frames: {
       /** У зрителя не осталось соединений с машиной: снять его со всех сессий. */
       "watcher.gone"(f: Frame) {
-        for (const set of viewers.values()) set.delete(f.from!);
+        for (const [cs, set] of viewers) if (set.delete(f.from!)) hints(cs);
       },
     },
     decide: (s, input, opts) => ask.decide(s, input, opts),
@@ -405,6 +416,7 @@ export function make(): Module {
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.forget(s.callsign);
+        if (was === "starting" && isReady(state)) hinted.delete(s.callsign), hints(s.callsign);
         if (state === "busy" && part(s).asked?.gone) merge(s, { asked: undefined }), s.sync();
         if (!isBusy(state)) {
           doing.delete(s.callsign);
@@ -418,6 +430,7 @@ export function make(): Module {
       },
       removed(cs) {
         viewers.delete(cs);
+        hinted.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
         ask.forget(cs);

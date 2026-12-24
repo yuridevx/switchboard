@@ -20,12 +20,13 @@ const LOCKS = /(-shm|\.lock|\.run)$/;
 /** В каких файлах папки лежит слово. */
 function filesWith(dir, word) {
   const found = [], want = Buffer.from(word);
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+  // коробка живая: файл или папка могли уйти, пока её читали, — соседняя проверка убрала свою сессию
+  const read = (fn, none) => { try { return fn(); } catch (err) { if (err.code !== "ENOENT") throw err; return none; } };
+  for (const e of read(() => fs.readdirSync(dir, { withFileTypes: true }), [])) {
     const at = path.join(dir, e.name);
     if (e.isDirectory()) { if (!PROGRAMS.has(e.name)) found.push(...filesWith(at, word)); continue; }
     if (!e.isFile() || LOCKS.test(e.name)) continue;
-    // коробка живая: файл мог уйти, пока папку читали
-    try { if (fs.readFileSync(at).includes(want)) found.push(path.relative(BOX, at).replaceAll("\\", "/")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${at}: ${err.message}`); }
+    if (read(() => fs.readFileSync(at).includes(want), false)) found.push(path.relative(BOX, at).replaceAll("\\", "/"));
   }
   return found;
 }
