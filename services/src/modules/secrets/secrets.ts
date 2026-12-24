@@ -41,18 +41,18 @@ const keysOf = (vars: object): string => Object.keys(vars).sort().join(", ");
 /** Один ответ на чужое и на то, чего нет. */
 const none = (...names: (string | undefined)[]) => new Refusal("not_found", `в сейфе проекта нет: ${names.map((n) => n ?? "секрет без имени").join(", ")}`);
 
-/** Чей сейф: у сессии — её проекта по картине флота, а не со слов и не по человеку: владелец у проектов общий; у человека — названного, где он участник;
- *  у машины — названного, чья сессия на ней стоит. Чужой — undefined. */
+/** Чей сейф: у сессии — её проекта по картине флота, а не со слов; у человека — названного; у машины — названного, чья сессия на ней стоит. Чужой —
+ *  undefined. Строку картины пишет сама машина, поэтому у всех троих человек — у сессии и машины её владелец — ещё и участник проекта. */
 async function safeOf(ctx: Ctx, named?: string): Promise<string | undefined> {
   const { addr } = ctx.who;
   if (kindOf(addr) === "session") {
     const own = await projectOf(ctx, ctx.fleet, addr);
     if (!own) throw new Refusal("no_project", `${addr} вне проекта: сейф есть только у проекта`);
-    return named === undefined || named === own ? own : undefined;
+    return named === undefined || named === own ? (await member(ctx, own)).id : undefined;
   }
   if (!named) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   if (kindOf(addr) === "device") return (await member(ctx, named)).id;
-  return (await ctx.platform.sessions(ctx.fleet)).some((s) => s.spec.project === named && machineOf(s.callsign) === machineOf(addr)) ? named : undefined;
+  return (await ctx.platform.sessions(ctx.fleet)).some((s) => s.spec.project === named && machineOf(s.callsign) === machineOf(addr)) ? (await member(ctx, named)).id : undefined;
 }
 
 /** Весть сессии — после ответа: не дошла — строка журнала, секрет виден ей в списке. */
