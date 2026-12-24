@@ -63,7 +63,7 @@ describe("мастерская: работники ролей", () => {
     await apply(s);
     repo.files[FILE] = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
     const answer = s.state.answer;
-    s.state.answer = (f) => (f.type === "session.stop" && (f as { to?: string }).to === "move-owner@laptop" ? fail(f.id!, "is_root", "корневая сессия проекта: сначала назначьте другую") : answer(f));
+    s.state.answer = (f) => (f.type === "session.stop" && (f as { to?: string }).to === "move-owner@laptop" ? fail(f.id!, "root", "корневая сессия проекта: сначала назначьте другую") : answer(f));
     expect(await apply(s)).toMatchObject({ ok: true, result: { closed: ["coder-2@laptop"], failed: [{ worker: "move-owner@laptop", why: expect.stringContaining("сначала назначьте другую") }] } });
   });
 
