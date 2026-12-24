@@ -156,13 +156,13 @@ async function post(c: Call): Promise<Answer> {
   const { i, ctx, sh, sessions, now, me, spoke, term } = c, { d, def, project } = sh;
   if (i.key !== undefined && (spoke || term)) throw bad("слово человека (word) и срок (in, or) — не посту службы по ключу");
   // человек назвал роль — это не поручение: тикет ждёт её на доске, а письмо от человека сняло бы с неё побудки
-  const desk = me.human && i.to !== undefined && kindOf(i.to) !== "session" ? deskOf(sh, i.to) ?? need(i.board, `ни роли ${i.to} с доской, ни доски событий в мастерской нет: назови доску — board`) : undefined;
+  const theirs = me.human && i.to !== undefined && kindOf(i.to) !== "session" ? deskOf(sh, i.to) ?? need(i.board, `ни роли ${i.to} с доской, ни доски событий в мастерской нет: назови доску — board`) : undefined;
   // себе — ожидание: письма не везут, условие готовности не нужно, а будит его срок или ссылка
-  const taking = i.to === undefined || desk ? undefined : await taker(c, i.to, me.holder ?? undefined), given = taking && give(actorOn(c, ""), taking.serial), self = ownErrand(given?.errand);
+  const taking = i.to === undefined || theirs ? undefined : await taker(c, i.to, me.holder ?? undefined), given = taking && give(actorOn(c, ""), taking.serial), self = ownErrand(given?.errand);
   if (given && (i.key !== undefined || (term && !self))) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
   if (self && !term && !i.links?.length) throw bad("тикет себе — для ожидания: назови час (in, or) или то, чего ждёшь (links); дело берут с доски — take");
   if (given && !self) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
-  const board = boardIn(sh, need(i.board ?? desk ?? (given || me.human ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
+  const board = boardIn(sh, need(i.board ?? theirs ?? (given || me.human ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
   await vetted(ctx, sh, null, i.links ?? []);
