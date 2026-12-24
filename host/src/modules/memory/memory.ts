@@ -17,13 +17,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { Worker } from "node:worker_threads";
-import { check, type Direction, directionOf, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes } from "@memory/core";
+import { check, type Direction, directionOf, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, wordsOf } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
+import { seek } from "./find.ts";
 
 /** Ветка памяти в репозитории. */
 const BRANCH = "main";
@@ -89,12 +89,6 @@ const messageOf = (p: Place, all: Folder, o: { dir: string; writes: boolean; tag
 const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 /** Сколько коммитов несёт один ответ журнала. */
 const LOG_PAGE = 100;
-/** Сколько потоку поиска даётся на один шаблон. */
-const GREP_MS = 2_000;
-/** Поток поиска: есть ли в каждом тексте строка, где шаблон совпал. */
-const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
-const re = new RegExp(pattern, "iu");
-parentPort.postMessage(texts.map((t) => t.split("\\n").some((l) => re.test(l))));`;
 /** Что запись положила: пути, записи и сайты — поля сигнала службе о коммите. */
 type Put = { paths: string[]; records: { path: string; name: string; kind: string }[]; sites: string[] };
 
@@ -572,22 +566,18 @@ export function make(o: { /** адрес репозитория для git; те
     return { docs, refs, ...(own ? { direction: directionOf(own.text) } : {}) };
   }
   /** Журнал памяти — история git путей: какой коммит запись положил, какой убрал. */
-  async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {
-    // имя записи и место идут в пути git: из папки памяти своего проекта они не выводят и шаблоном путей не читаются
-    const inside = (what: string, v: string | undefined, deep: boolean) => {
-      if (v !== undefined && (/[\\*?[\]]/.test(v) || (!deep && v.includes("/")) || v.split("/").some((x) => !x || x === "." || x === ".."))) throw new Refusal("bad_input", `${what} «${v}» — не ${deep ? "место в папке памяти: подпапки через /" : "имя записи"}, без «..», пустых частей, обратной черты и знаков шаблона * ? [ ]`);
-    };
-    inside("record", i.record, false);
-    inside("place", i.place, true);
-    const roots = i.record !== undefined || i.place !== undefined || i.shared !== undefined ? [rootOf(p, i.shared)] : p.roots;
-    const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, i.place ? `memory/${i.place}` : "memory")));
+  async function journal(p: Place, r: Repo, i: { record?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {
+    // имя записи идёт в путь git: из папки памяти своего проекта оно не выводит и шаблоном путей не читается
+    if (i.record !== undefined && (/[\\/*?[\]]/.test(i.record) || ["", ".", ".."].includes(i.record))) throw new Refusal("bad_input", `record «${i.record}» — не имя записи`);
+    const roots = i.record !== undefined ? [rootOf(p, i.shared)] : p.roots;
+    const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, "memory")));
     const commits = await history(r, paths, { limit: LOG_PAGE }, host.signal);
     // страница полна — за ней могут быть коммиты постарше: сколько их всего, считает git тем же отбором
     const total = commits.length < LOG_PAGE ? commits.length : await count(r, paths, host.signal);
     const files = commits.flatMap((c) => c.files.flatMap((f) => { const own = placed(roots, f.path), at = own && layout(own.path); return at?.kind === "record" ? [{ c, f, ...own!, at }] : []; }));
     const log = files.map(({ c, f, root, at }): LogEntry & { shared?: boolean } => ({
       id: `${c.commit}:${at.name}`, at: c.at, doc: at.name, who: c.name, what: f.gone ? "gone" : "drew", text: c.words.split("\n")[0]!,
-      ...(kindOf(c.name) === "session" ? { session: c.name } : {}), ...(shared(p, root) ? { shared: true } : {}),
+      ...(shared(p, root) ? { shared: true } : {}),
     }));
     return { log, ...(total > commits.length ? { more: total - commits.length } : {}) };
   }
@@ -721,20 +711,13 @@ export function make(o: { /** адрес репозитория для git; те
       },
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает вход служб. */
       "memory.book": ({ project }: { project: string }) => read(project, ["book"], book),
-      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
-      "memory.grep": ({ project, pattern }: { project: string; pattern: string }) => read(project, ["grep", pattern], async (p, r) => {
-        // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
-        try { new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
-        const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => { const at = layout(e.path); return at.kind === "record" ? [{ root: f.root, doc: at.name, text: e.text }] : []; }));
-        // шаблон исполняет отдельный поток с пределом времени: перебор без конца на одной строке Host не держит
-        const w = new Worker(SCAN, { eval: true, workerData: { pattern, texts: records.map((x) => x.text) } }), stop = () => void w.terminate();
-        host.signal.addEventListener("abort", stop, { once: true });
-        const hit = await within(new Promise<boolean[]>((res, rej) => {
-          w.once("message", res);
-          w.once("error", rej);
-          w.once("exit", () => rej(new Refusal("stopped", "поиск остановлен: Host останавливается")));
-        }), GREP_MS, () => new Refusal("bad_pattern", `шаблон не уложился в ${GREP_MS / 1000} с поиска — упрости его: вложенные повторы вроде (a+)+ перебирают строку без конца`), host.clock).finally(() => (stop(), host.signal.removeEventListener("abort", stop)));
-        return { found: records.flatMap((x, n) => (hit[n] ? [{ doc: x.doc, ...(shared(p, x.root) ? { shared: true } : {}) }] : [])) };
+      "memory.log": (i: { project: string; record?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.shared], (p, r) => journal(p, r, i)),
+      "memory.grep": ({ project, q }: { project: string; q: string }) => read(project, ["grep", q], async (p, r) => {
+        const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => {
+          const at = layout(e.path), head = at.kind === "record" ? parse(e.text).head : null;
+          return at.kind === "record" ? [{ root: f.root, doc: at.name, name: `${head?.name ?? ""} page/${at.name}`, about: head?.description ?? "", tags: head?.tags.join(" ") ?? "", text: wordsOf(e.text) }] : [];
+        }));
+        return { found: seek(records, q).map((x) => ({ doc: x.doc, line: x.line, ...(shared(p, x.root) ? { shared: true } : {}) })) };
       }),
       /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
       "memory.text": ({ project, tags }: { project: string; tags?: string[] }) => read(project, ["text", tags], async (p, r) => {

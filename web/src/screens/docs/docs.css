@@ -42,6 +42,8 @@
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
 /* имя записи — целиком, в две строки, если не помещается: по обрезанному её не узнать */
 .tfile > span { padding: 5px 0; line-height: 17px; overflow-wrap: anywhere; } .tfile small { display: block; font-size: 12px; color: var(--muted); }
+/* найденное: имя, место и строка, за которую запись нашлась; найденное слово темнее соседних — заливки у десятков строк рябили бы */
+.thit { padding-left: 13px; } .thit b, .thit mark { font-weight: 600; } .thit mark { padding: 0; background: none; } .tline { font-size: 12.5px; font-weight: 400; color: var(--muted); } .tline mark { color: var(--mantine-color-text); }
 .tnode:hover { background: var(--surface-2); }
 .tnode.sel { background: var(--surface-2); border-left-color: var(--mantine-color-text); font-weight: 600; }
 .tchev { display: grid; place-items: center; width: 18px; height: 24px; flex: none; border: 0; background: none; padding: 0; color: var(--muted); border-radius: 4px; }

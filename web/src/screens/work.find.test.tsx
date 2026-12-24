@@ -72,18 +72,18 @@ describe("«Работа»: поиск в шапке списка", () => {
     work();
     await ready();
     // есть и свои, и чужие: сессии другого человека мок держит на его машине
-    type("ма");
-    const all = hits("ма"), alien = all.filter((c) => c.endsWith("@anya-pc"));
+    type("п");
+    const all = hits("п"), alien = all.filter((c) => c.endsWith("@anya-pc"));
     expect(alien.length).toBeGreaterThan(0);
     await waitFor(() => expect(found().sort()).toEqual(all.filter((c) => !alien.includes(c))));
     expect(beyond()!.textContent).toBe(`Ещё ${alien.length} вне фильтра «Мои»`);
     fireEvent.click(beyond()!);
     await waitFor(() => expect(found().sort()).toEqual(all));
-    expect([getLocal("work.filter", ""), field()!.value, beyond()]).toEqual(["mine", "ма", null]);
+    expect([getLocal("work.filter", ""), field()!.value, beyond()]).toEqual(["mine", "п", null]);
     // следующий поиск — снова внутри фильтра
     type("");
     await ready();
-    type("ма");
+    type("п");
     await waitFor(() => expect(found().sort()).toEqual(all.filter((c) => !alien.includes(c))));
     // выбрали фильтр посреди показанного за фильтром — действует он
     fireEvent.click(beyond()!);
@@ -133,13 +133,13 @@ describe("«Работа»: поиск в шапке списка", () => {
     await ready();
     const heads = () => [...list().querySelectorAll<HTMLElement>(".proj")].map((p) => ({ name: p.querySelector(".grp .name")!.firstChild!.textContent, n: Number(p.querySelector(".grp .n")?.textContent), calls: [...p.querySelectorAll<HTMLElement>(".rowwrap [data-call]")].map((x) => x.dataset.call!) }));
     const was = heads().map((x) => x.name), home = (c: string) => useFleet.getState().sessions[c].spec.project;
-    type("e");
+    type("c");
     await waitFor(() => expect(list().querySelector(".find .n")).toBeTruthy());
     const got = heads();
     expect(got.length).toBeGreaterThan(1);
     expect(got.map((x) => x.name)).toEqual(was.filter((name) => got.some((x) => x.name === name)));
     for (const { n, calls } of got) expect([n, new Set(calls.map(home)).size]).toEqual([calls.length, 1]);
-    expect(got.flatMap((x) => x.calls).sort()).toEqual(hits("e"));
+    expect(got.flatMap((x) => x.calls).sort()).toEqual(hits("c"));
     expect(list().querySelectorAll("[data-drop-group], .grp [aria-expanded], .chev[aria-expanded]")).toHaveLength(0);
     // проект свёрнут — его найденное видно всё равно, а после поиска он свёрнут, как был
     type("");

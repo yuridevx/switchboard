@@ -18,11 +18,10 @@ export const holds = (code: readonly string[], path: string): boolean => code.so
 export const DOCS_SITE = "docs-";
 export const docsSite = (project: string) => `${DOCS_SITE}${project}`;
 
-/** Строка журнала памяти: что с записью сделали и откуда это взялось. drew — запись положена; gone — убрана. session — разговор, в котором сессия
- *  положила запись. */
+/** Строка журнала памяти: что с записью сделали. drew — запись положена; gone — убрана. */
 export const LogWhat = z.enum(["drew", "gone"]);
 export type LogWhat = z.infer<typeof LogWhat>;
-export const LogEntry = z.object({ id: z.string(), at: z.number(), doc: z.string(), who: z.string(), what: LogWhat, text: z.string(), session: z.string().optional() });
+export const LogEntry = z.object({ id: z.string(), at: z.number(), doc: z.string(), who: z.string(), what: LogWhat, text: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
 /** Ссылка записи from: to — «page/имя» или «at/путь». */
@@ -87,20 +86,20 @@ export const memoryBook = request("memory.book", {
   output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), direction: Direction.optional() }),
 });
 
-/** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
- *  shared — запись или место общей папки флота. Строка: кто (автор коммита), когда, что — drew: запись положена, gone: убрана. Новое сверху; more — сколько коммитов постарше не вошло. */
+/** Журнал памяти — история git: record — одной записи, shared — она из общей папки флота; без них — всего проекта, с общей папкой.
+ *  Строка: кто (автор коммита), когда, что — drew: запись положена, gone: убрана. Новое сверху; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   ...reading,
-  input: z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional() }),
+  input: z.object({ project: z.string().min(1), record: z.string().min(1).optional(), shared: z.boolean().optional() }),
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), more: z.number().int().positive().optional() }),
 });
 
-/** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript на строку файла, регистр не различается.
- *  found — записи, где есть совпавшая строка. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
+/** Поиск по записям памяти на ветке клона словами человека — правило слов одно на флот (signsOf). found — лучшие первыми: слово в имени важнее слова в описании, в описании —
+ *  чем в тексте, редкое — чем частое; line — строка записи, за которую она нашлась. */
 export const memoryGrep = request("memory.grep", {
   ...reading,
-  input: z.object({ project: z.string().min(1), pattern: z.string().min(1) }),
-  output: z.object({ found: z.array(z.object({ doc: z.string(), shared: z.boolean().optional() })) }),
+  input: z.object({ project: z.string().min(1), q: z.string().min(1) }),
+  output: z.object({ found: z.array(z.object({ doc: z.string(), shared: z.boolean().optional(), line: z.string() })) }),
 });
 
 /** Что получит сессия проекта с этими тегами: сообщение «память целиком» текстом — тем же, что уходит сессии на её первый ход.

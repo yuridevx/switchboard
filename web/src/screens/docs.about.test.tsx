@@ -175,12 +175,13 @@ it("телефон: «О ней» под страницей в той же пр�
   await waitFor(() => expect(one(".tinfo")).toBeTruthy());
   expect(one(".tmain > .ab-say textarea")).toBeTruthy();
 });
-it("рабочая сессия нарисовала запись карты посреди разговора — запись открылась сама, а на виду остался разговор", async () => {
-  docs("/docs/arena/at");
-  await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("Арена"));
-  await waitFor(() => expect(one(".thub .fc")).toBeTruthy());
+// чьё: приёмка code-front 24 дек. — рабочая по умолчанию корневая, пишет память весь день: её новая запись уводила бы человека с той, что он читает
+it("рабочая сессия нарисовала запись посреди разговора — она встала в структуру, а страница и разговор остались на месте", async () => {
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(one(".tchat")).toBeTruthy());
+  fireEvent.click(await screen.findByRole("tab", { name: "Разговор" }));
   await waitFor(() => apiModule.api.call(message, { to: LEAD, text: "[Арена / Бой · at/fight]\nпокажи, как бот выбирает цель" }));
   await waitFor(() => { mock.tick(); expect(mock.state.sessions[LEAD].state).toBe("idle"); });
-  await waitFor(() => expect(at().textContent).toBe("/docs/arena/page/view-1"));
-  expect(tabs()).toEqual([["О ней", "false"], ["Разговор", "true"]]);
+  await waitFor(() => expect(one('nav.ttree [data-page="view-1"]')).toBeTruthy());
+  expect([at().textContent, tabs()]).toEqual(["/docs/arena/at/fight", [["О ней", "false"], ["Разговор", "true"]]]);
 });

@@ -17,8 +17,8 @@ import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { About, AboutArea } from "./docs/about.tsx";
-import { useBook, useLog } from "./docs/book.ts";
-import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
+import { useBook } from "./docs/book.ts";
+import { SessionPick, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
 import { Place } from "./docs/place.tsx";
 import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
@@ -52,14 +52,13 @@ export function Docs() {
   // рабочая сессия: какую выбрал человек; не выбрал — корневая проекта: она всегда живая. Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
-  // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии или она рисует сама — на виду разговор
+  // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии — на виду разговор
   const [side, setSide] = useLocal<"about" | "talk">("docs.side", "about");
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from) (setPicked(from), setSide("talk")); }, [from, setPicked, setSide]);
   const root = bySerial(Object.values(sessions), people.data?.projects.find((x) => x.id === pick)?.root)?.callsign;
   const chat = picked && sessions[picked] ? picked : root;
-  const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
   const [menu, setMenu] = useState(false);
@@ -98,7 +97,6 @@ export function Docs() {
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  useDrawn(pick, journal, rows, chat, (id) => { setSide("talk"); ctx.toPage(id); });
   const map = useCall(workshopGet, pick ? { project: pick } : null, { quiet: true }).data?.def.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;

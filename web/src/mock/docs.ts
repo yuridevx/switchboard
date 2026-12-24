@@ -70,11 +70,11 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   ].join("\n\n");
 
   /** Запись и её новая версия. */
-  const put = (s: Site, f: Put, by: string, session?: string) => {
+  const put = (s: Site, f: Put, by: string) => {
     const row = s.rows.find((r) => r.id === f.doc), made = f.made ?? row?.made;
     const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, rev: row ? (row.rev ?? 1) + 1 : 1, at: c.now(), ...(row?.tags ? { tags: row.tags } : {}), ...(made ? { made } : {}) };
     if (row) Object.assign(row, next); else s.rows.push(next);
-    logged(s, { at: c.now(), doc: f.doc, who: by, what: "drew", text: f.why, ...(session ? { session } : {}) });
+    logged(s, { at: c.now(), doc: f.doc, who: by, what: "drew", text: f.why });
   };
   const asPut = (row: Entity, why: string): Put => ({ doc: row.id, place: row.place, kind: row.kind, title: row.title, about: row.about ?? row.title, page: row.page ?? "", why });
 
@@ -140,7 +140,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
           delete s.redraw[row.id];
           // страница перерисована по комментариям: они на неё отвечены
           s.notes = s.notes.filter((n) => n.page !== row.id);
-          put(s, { ...asPut(row, "между инбоксом и грумингом встал шаг «Дедуп»"), page: again }, callsign, callsign);
+          put(s, { ...asPut(row, "между инбоксом и грумингом встал шаг «Дедуп»"), page: again }, callsign);
           return [got(a, "pages/flow-bug.html  10,2 КБ\nшагов 6", now())];
         },
         () => [reply([text("Перерисовал: между инбоксом и грумингом встал шаг «Дедуп». Повтор открытого бага дописывается в него заметкой.")], now()), done(now(), 9_000)],
@@ -152,7 +152,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       () => [reply([text(`Понял. Правлю в документе «${row.title}»: ${asked.join(", ")}.`)], now())],
       () => {
         s.notes = s.notes.filter((n) => n.page !== row.id);
-        put(s, asPut(row, "поправлен по комментариям"), callsign, callsign);
+        put(s, asPut(row, "поправлен по комментариям"), callsign);
         return [reply([text("Поправил и положил новую версию.")], now()), done(now(), 6_000)];
       },
     ];
@@ -162,7 +162,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     return [
       () => [reply([text(code ? `Соберу срез из графа импортов — только «${where}» и его соседи.` : "Соберу срез из устава проекта и тикетов за неделю."), use(a, "Bash", "command", { command: code ? `node tools/draw-deps.mjs ${place.split("/")[0] || "."}` : "node tools/draw-flow.mjs --days 7", description: code ? "Соседи системы по графу импортов" : "Путь работы по уставу и тикетам" })], now())],
       () => {
-        put(s, { doc: id, place, kind: VIEW, title, about: `Показывает: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, page, why: "документ", made: { from: code ? "код" : "устав проекта · тикеты за 7 дней", by: callsign, commit: s.commit } }, callsign, callsign);
+        put(s, { doc: id, place, kind: VIEW, title, about: `Показывает: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, page, why: "документ", made: { from: code ? "код" : "устав проекта · тикеты за 7 дней", by: callsign, commit: s.commit } }, callsign);
         return [got(a, `pages/${id}.html  8,7 КБ`, now())];
       },
       () => [reply([text(`Нарисовал срез «${title}» — он лежит на месте «${where}».\n\nСкажите на нём, что должно быть иначе, — перерисую.`)], now()), done(now(), 8_000)],
