@@ -5,7 +5,7 @@ import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type 
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
-import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, watched } from "./base.ts";
+import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vetted } from "./links.ts";
@@ -264,7 +264,7 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     over(c);
     // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof; у поручения условие назвала поручившая — её слово и есть приёмка
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
-      : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, { ...was, links: JSON.stringify(relinked(c)) }, mine, me.addr);
+      : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, { ...was, links: JSON.stringify(relinked(c)) }, mine, me.addr, await accepted(c));
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
     return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
   },
@@ -275,6 +275,12 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
   },
 };
 
+/** Приёмка роли-хозяина доски: последней тикет держала другая сессия — своё принимает только факт. */
+async function accepted({ i, sh, me, was, mine }: Case): Promise<string | undefined> {
+  if (mine || !me.role || me.role !== ownerOf(sh, was.board)) return undefined;
+  const last = await sh.d.first<{ by: string }>(`SELECT by FROM lines WHERE n = ? AND ${tookLine("sys")} ORDER BY rowid DESC`, was.n);
+  return last && kindOf(last.by) === "session" && last.by !== me.addr ? `принял хозяин доски ${me.addr}: ${reason(i, "принять чужую работу")}` : undefined;
+}
 /** Ссылки тикета после действия: названные им ложатся и снимаются до того, как «сделано» ищет факт. */
 const relinked = ({ i, was }: Pick<Case, "i" | "was">): string[] => [...new Set([...linksOf(was), ...(i.links ?? [])])].filter((l) => !i.unlink?.includes(l));
 /** Часть для машин и ссылки — любому действию, кроме слияния: там они ложатся в основной тикет. Снятая ссылка больше не держит и не служит
