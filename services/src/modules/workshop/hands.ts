@@ -43,14 +43,15 @@ export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand)
   const term = await termOf(d, t.n);
   return { t, ...(errand ? { errand } : {}), ...(term ? { term } : {}) };
 }
-/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
- *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
+/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. За дорогу он ушёл дальше — там и
+ *  остаётся; чужая строка в нём возврату не мешает. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
 export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise<string | undefined> {
   const read = () => sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ?", was.t.n), now = (await read())!, sessions = await sh.sessions(), to = nameOf(sessions, p.holder);
   const why = await deliver(sh, now, p, o);
   if (why) {
-    if ((await read())!.rev === now.rev)
-      await edit(sh, now, { kind: "undelivered", by: WORKSHOP, set: { state: was.t.state, holder: was.t.holder }, errand: was.errand ?? null, term: was.term ?? null, lines: [{ text: `не дошло до ${to}: ${why}`, sys: LINE.service }], data: was.t.holder ? { to: nameOf(sessions, was.t.holder) } : {} });
+    const is = (await read())!;
+    if (is.holder === p.holder)
+      await edit(sh, is, { kind: "undelivered", by: WORKSHOP, set: { state: was.t.state, holder: was.t.holder }, errand: was.errand ?? null, term: was.term ?? null, lines: [{ text: `не дошло до ${to}: ${why}`, sys: LINE.service }], data: was.t.holder ? { to: nameOf(sessions, was.t.holder) } : {} });
     return why;
   }
   const owner = sh.def.boards[now.board]?.owner;
