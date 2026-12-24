@@ -44,7 +44,8 @@ async function world(def: object = {}, limit: number | null = 100, s = stand(und
     if (a.do === "list") return Response.json({ machines: [...computers].map(([name, c]) => ({ name, ...c })) });
     if (a.do === "destroy" && w.stuck) return new Response("занят", { status: 500 });
     if (a.do === "create" && w.refuse) return new Response(w.refuse, { status: 400 });
-    if (a.do === "create") computers.set(a.name!, { alive: true, born: now });
+    // договор драйвера: повтор create второго компьютера не даёт — прежний остаётся
+    if (a.do === "create") computers.has(a.name!) || computers.set(a.name!, { alive: true, born: now });
     else computers.delete(a.name!);
     return Response.json({});
   };
@@ -602,6 +603,7 @@ describe("сверка с провайдером", () => {
     expect(w.got.map((f) => [f.type, f.to])).toEqual([["notice", "boss@laptop"], ["notice", "boss@laptop"]]);
     expect(await w.s.ask("session.open", { to: "@box", spec: { name: "site", cwd: "~" } })).toMatchObject({ error: "asleep", why: expect.stringContaining("не встал") });
     expect(await w.order({ name: "box" })).toMatchObject({ ok: true });
+    await w.tick();
     expect(w.did().at(-1)).toBe("create box");
     // размер и срок не названы — прежние
     expect((await w.get()).orders).toMatchObject([{ name: "box", size: "big", keep: "sessions", state: "rising" }]);
@@ -678,6 +680,45 @@ describe("соседи", () => {
     expect(await token("team/base", "kboxed")).toMatchObject({ ok: true });
     expect(await token("team/other", "kboxed")).toMatchObject({ error: "forbidden" });
     expect(await token("team/site", "klaptop")).toMatchObject({ error: "forbidden" });
+  });
+});
+
+describe("ничего не теряется и не стоит молча", () => {
+  const boss = (w: Awaited<ReturnType<typeof world>>, text: string, more: object = {}) => w.s.ask("message", { to: "site@box", text, ...more }, "klaptop", "boss@laptop");
+  const told = (w: Awaited<ReturnType<typeof world>>) => w.got.filter((f) => f.type === "notice" && f.to === "boss@laptop").map((f) => String(f.text));
+
+  // чьё: проба think/look-k 24 дек.
+  it("прежний компьютер ещё стоит у провайдера, а его заказали снова — встаёт новый, а не прежний уснувший", async () => {
+    const w = await world();
+    await up(w);
+    const { born } = w.computers.get("box")!;
+    w.stuck = true;
+    await w.tick(56 * MIN);
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep" }]);
+    expect(await w.order({ name: "box", keep: "always" })).toMatchObject({ ok: true });
+    w.stuck = false;
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(w.computers.get("box")!.born).toBeGreaterThan(born);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("заказали снова, провайдер отказал — кто написал, пока он создавал, узнаёт", async () => {
+    const w = await world(), net = w.s.state.net;
+    w.row("boss@laptop");
+    await up(w, { keep: "sessions" });
+    w.leave("box");
+    w.computers.clear();
+    w.refuse = "региона нет";
+    await w.tick(3 * MIN);
+    await w.tick();
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep", why: expect.stringContaining("региона нет") }]);
+    let said: Reply | undefined;
+    w.s.state.net = async (url, init) => { if (url === URL && !said && JSON.parse(String(init!.body)).do === "create") said = await boss(w, "ау"); return net(url, init); };
+    await w.order({ name: "box" });
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(said).toMatchObject({ ok: true, result: { queued: true } });
+    expect(told(w)).toMatchObject([expect.stringContaining("региона нет")]);
+    expect((await w.get()).orders[0]).not.toHaveProperty("waits");
   });
 });
 

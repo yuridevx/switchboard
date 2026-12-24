@@ -133,8 +133,8 @@ function allowed(env: Env, price: number): void {
 }
 
 /** Новый компьютер под именем заказа. Поднимает его тот, кто снял отметку «спит»: другому такту делать нечего. Предел денег — до провайдера.
- *  Не создан — заказ спит с причиной, отказ — спросившему. */
-async function start(c: World, o: Order, now: number, who: Who = asService(o.owner)): Promise<void> {
+ *  Не создан — отказ зовущему: что станет с заказом, решает он. */
+async function start(c: World, o: Order, now: number, who: Who): Promise<void> {
   const d = db(c.env, c.fleet), def = (await driversOf(c)).get(o.driver), price = def?.sizes[o.size]?.price;
   if (!def || price === undefined) throw new Refusal("no_driver", `провайдера ${o.driver} с размером ${o.size} больше нет`);
   allowed(c.env, price);
@@ -153,11 +153,10 @@ async function start(c: World, o: Order, now: number, who: Who = asService(o.own
     const got = await fleetAsk(c, invite, { addr: `@${o.name}`, owner: o.owner, kind: "hired", again: true, ...(foreignOf(def) ? { foreign: true } : {}) }, who);
     await driver.create(c, def, { name: o.name, size: o.size, start: await startOf(c, o, got.invite) });
   } catch (e) {
-    const why = e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e);
+    const no = e instanceof Refusal ? e : new Refusal("provider", errFields(e).why ?? String(e));
     // отказал — компьютера нет, и платить не за что; промолчал — мог и создать: счёт остаётся, компьютер добьёт сверка
-    const back: Op[] = e instanceof Refusal && e.word === "timeout" ? [] : [["UPDATE spent SET sum = sum - ? WHERE month = ? AND name = ? AND project = ?", ((paidTo(up, def, now) - now) / HOUR) * price, monthOf(now), o.name, o.project ?? ""]];
-    await d.batch([["UPDATE orders SET state = 'asleep', dead = 1, why = ? WHERE name = ?", why, o.name], ...back]);
-    throw e instanceof Refusal ? e : new Refusal("provider", why);
+    if (no.word !== "timeout") await d.run("UPDATE spent SET sum = sum - ? WHERE month = ? AND name = ? AND project = ?", ((paidTo(up, def, now) - now) / HOUR) * price, monthOf(now), o.name, o.project ?? "");
+    throw no;
   }
   await told(c, o, "hire.up", `компьютер ${o.name} заказан: ${o.driver}, ${o.size}${price ? `, ${dollars(price)} в час` : ""}`);
 }
@@ -280,7 +279,7 @@ async function broken(c: World, o: Order, why: string): Promise<void> {
 /** Поднять в такте: спросить об отказе некого — он уходит тем, кто ждал, а сломанный заказ называет причину. */
 async function raise(c: World, o: Order, now: number): Promise<void> {
   try {
-    await start(c, o, now);
+    await start(c, o, now, asService(o.owner));
   } catch (e) {
     if (!(e instanceof Refusal)) throw e;
     // предел назовут новый или кончится месяц — следующее письмо поднимет: причина в записи, а попытки не запрещены
@@ -441,15 +440,15 @@ export const hire: Module = {
       if (had) {
         if (had.state === "up" && had.driver !== i.driver) throw new Refusal("in_use", `компьютер ${name} сейчас у ${had.driver}: другой провайдер — когда он уснёт или после hire_release`);
         const next: Order = { ...had, driver: i.driver, size: i.size || had.driver !== i.driver ? size : had.size, keep: i.keep ?? had.keep, repos: i.repos ? JSON.stringify(i.repos) : had.repos, project: i.project ? project : had.project };
-        // держать до конца месяца — занять предел на все его часы
-        const price = next.keep !== "work" && had.keep === "work" ? def.sizes[next.size]!.price : 0, [over] = (await d.batch([
+        // спящего поднимает такт, как и по письму; предел — сразу: держать до конца месяца — занять его на все часы
+        const rise = had.state === "asleep" && (!!had.why || next.keep !== "work"), price = rise || (next.keep !== "work" && had.keep === "work") ? def.sizes[next.size]!.price : 0, [over] = (await d.batch([
           [OVER, ...overOf(next, price, now)],
-          [`UPDATE orders SET driver = ?7, size = ?8, keep = ?9, repos = ?10, project = ?11, by = ?12, base = ?13 WHERE name = ?2 AND NOT EXISTS (${OVER})`, ...overOf(next, price, now), next.driver, next.size, next.keep, next.repos, next.project, ctx.who.addr, ctx.origin],
+          [`UPDATE orders SET driver = ?7, size = ?8, keep = ?9, repos = ?10, project = ?11, by = ?12, base = ?13, dead = 0, why = CASE state WHEN 'up' THEN why END WHERE name = ?2 AND NOT EXISTS (${OVER})`, ...overOf(next, price, now), next.driver, next.size, next.keep, next.repos, next.project, ctx.who.addr, ctx.origin],
         ])) as unknown as [Over[]];
         const why = overWord(over);
         if (why) throw new Refusal("over_limit", why);
         await changed(ctx, NAME);
-        if (had.state === "asleep" && (had.why || next.keep !== "work")) await start(c, next, now);
+        if (rise) await set(ctx.env, ctx.fleet, { id: NOW, kind: NAME, at: now });
         return { name };
       }
       const there = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === name);
@@ -463,7 +462,8 @@ export const hire: Module = {
       } catch (e) {
         // не заказан — записи нет: спросивший узнаёт сразу. Своя машина под этим именем остаётся; а отказал уже провайдер — остаётся и заказ: имя за ним
         if (!there) await forget(c, o, "заказ не вышел");
-        else if (!(await orderOf(c, name))?.why) await d.run("DELETE FROM orders WHERE name = ?", name);
+        else if ((await orderOf(c, name))?.state === "up") await broken(c, o, (e as Refusal).why ?? String(e));
+        else await d.run("DELETE FROM orders WHERE name = ?", name);
         throw e;
       }
       return { name };
