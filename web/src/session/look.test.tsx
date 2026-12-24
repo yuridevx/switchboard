@@ -1,5 +1,5 @@
 // Лента глазами человека: не прыгает, не мелькает и не молчит. Случаи — из замера страницы в браузере (прыжки, лишнее, молчание).
-import { type Frame, type Live, message, sessionCall, sessionHistory, type TalkRecord } from "@sb/protocol";
+import { type Live, message, sessionCall, sessionHistory } from "@sb/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { Route, Routes, useNavigate, useParams } from "react-router";
@@ -214,14 +214,14 @@ describe("разговор живёт, пока открыта страница"
 
   // чьё: замер 23 дек. — связь вернулась посреди ответа: прочитанные слова исчезали, печать шла с середины
   it("связь оборвалась посреди ответа — напечатанное остаётся; пришла запись — стоит она", async () => {
-    let push!: (f: Frame) => void, state!: (s: "closed" | "open") => void;
+    let state!: (s: "closed" | "open") => void;
     const wire = mock.transport.open.bind(mock.transport);
-    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && ((push = o.onFrame), (state = (s) => o.onState?.(s))), wire(role, o)));
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && (state = (s) => o.onState?.(s)), wire(role, o)));
     open();
     await screen.findByText(/Оба варианта лежат рядом/);
     await watched(1);
-    const seq = Math.max(...((await act(async () => { const p = mock.transport.call({ id: "x", type: "session.history", to: C, limit: 200 }); await vi.advanceTimersByTimeAsync(1000); return p; })).result as { records: TalkRecord[] }).records.map((r) => r.seq));
-    await act(async () => { push({ type: "session.events", callsign: C, seq, events: [delta("text", "Начинаю долгую работу")] }); await vi.advanceTimersByTimeAsync(50); });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => { mock.feed(C, [delta("text", "Начинаю долгую работу")]); await vi.advanceTimersByTimeAsync(50); });
     expect(feed()).toContain("Начинаю долгую работу");
     await act(async () => { state("closed"); state("open"); await vi.advanceTimersByTimeAsync(1000); });
     await watched(2);

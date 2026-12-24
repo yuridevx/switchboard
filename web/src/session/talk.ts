@@ -113,8 +113,8 @@ const upOf = (first: TalkRecord | undefined, cut: boolean, from: Up): Up | undef
  *  открывается, и прошлое её источников ещё читается. talk — номер самого разговора: назвала его история по позывному или машина. */
 type Known = { talk?: string; events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; source: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
 const NEW: Known = { events: [], past: [], older: "idle", reading: true, source: false, unheard: true, lack: null, deaf: null };
-/** Живое, которое машина называет заново на каждую просьбу о подписке; состояние хода — ближайшим куском. */
-const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status"]);
+/** Живое, которое машина называет заново на каждую просьбу о подписке: и напечатанное — с начала ответа; состояние хода — ближайшим куском. */
+const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status", "delta"]);
 /** Сколько последних открытых разговоров страница держит; больше — только те, где лежит неушедшее. */
 const KEEP = 10;
 /** Разговоры, которые страница читала, — по номеру сессии: позывной может достаться другой, номер — нет. Последний открытый — последним. */
@@ -188,8 +188,9 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     let asking = false, filling = false, rest = false;
     /** ленту не слушали: беды за это время подписка не несёт, а без машины и записей взять негде — их знает история */
     let missed = true;
-    /** кадры, которым вставать рано */
+    /** кадры, которым вставать рано; номер последней пачки, которая уже вошла в ответ на подписку */
     const waiting: Frame[] = [];
+    let pack = 0;
     let ready = () => {};
     const k = get, row = useFleet.getState().sessions[callsign];
     open();
@@ -246,6 +247,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       asking = false;
       ready();
       if (!alive) return;
+      if (r) pack = r.pack;
       if (r?.talk && k().talk && r.talk !== k().talk) {
         // история по позывному отдала разговор прежней сессии, которая его носила: лента начинается заново, своим
         rest = false;
@@ -256,8 +258,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
         if (r.gap && !hole && !holed(k())) set({ last: r.seq, deaf: null, unheard: false });
         else {
           on = mine;
-          // записи после from — такой же отрезок, как у истории. Живое снимок называет заново; напечатанного он не несёт — оно остаётся, а
-          // пропущенное принесёт запись
+          // записи после from — такой же отрезок, как у истории; живое снимок называет заново
           const kept = k().events.filter((e) => isLocal(e) || isRecord(e) || !SNAPSHOT.has(e.t)), last = Math.max(r.seq, k().last ?? 0);
           const events = append(insert(kept, r.events ?? [], from ?? 0), r.live ?? [], last).list;
           put({ events, last, at: reach(events, k().at), deaf: null, unheard: false });
@@ -290,6 +291,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места. Пришла запись, а прошлое прочитано не
      *  всё — страница просит его снова. */
     const take = (f: Frame): void => {
+      if ((f.pack as number) <= pack) return;
       const was = k().last ?? 0, a = append(k().events, f.events as FeedEvent[], was), hole = a.hole || (f.seq as number) > a.last;
       put({ events: a.list, last: a.last, at: reach(a.list, k().at) });
       if (hole) on = -1;

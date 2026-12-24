@@ -421,7 +421,7 @@ describe("лента: шов истории и живого", () => {
     proc.send({ type: "system", subtype: "task_started", task_id: "t1", description: "сборка", task_type: "local_bash", is_backgrounded: true });
     await proc.settle();
     expect(await watch(st)).toEqual({
-      seq: 2, talk: talk(st)[0]!.talk,
+      seq: 2, pack: expect.any(Number), talk: talk(st)[0]!.talk,
       live: [{ t: "queue", id: uuid, status: "queued", from: PULT, text: "ещё", at: st.clock.now() }, { t: "task", id: "t1", title: "сборка", bg: true, at: st.clock.now() }],
     });
   });

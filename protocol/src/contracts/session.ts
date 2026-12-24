@@ -431,12 +431,12 @@ export const siteCheck = request("site.check", {
 
 /** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
  *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
- *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. talk — номер разговора: тот же позывной
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты, напечатанное начало ответа. pack — номер последней пачки ленты: она и всё до неё в ответ уже вошли. talk — номер разговора: тот же позывной
  *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
-  output: z.object({ seq: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
+  output: z.object({ seq: z.number(), pack: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
@@ -458,8 +458,8 @@ export const answer = request("answer", {
   output: Done,
 });
 
-/** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
-export const sessionEvents = frame<{ callsign: string; seq: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
+/** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора, pack — номер пачки. */
+export const sessionEvents = frame<{ callsign: string; seq: number; pack: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
 
 /** Изменение строки сессии: Host → объект машины → картина флота. С id платформа отвечает обычным ответом (reply), когда строка легла в картину:
  *  так Host зовёт следом службу, которая эту сессию там ищет. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */

@@ -16,16 +16,16 @@ const seen = (rows: Row[]) => rows.map((r) => r.k === "reply" ? `reply:${r.parts
 /** Машина и история флота, как у Host: пачка ленты уходит окном, просьба «смотреть» сперва отдаёт пачку, потом снимок. */
 function machine(first: TalkRecord[] = []) {
   const recs: TalkRecord[] = [...first], bad: Array<{ after: number; at: number; level: "warn"; msg: string; why: string }> = [];
-  let batch: FeedEvent[] = [], on = false, queue: Live[] = [];
+  let batch: FeedEvent[] = [], on = false, pack = 0, queue: Live[] = [], typed: Array<Extract<Live, { t: "delta" }>> = [];
   const link: { onFrame?: (f: any) => void; onState?: (s: any) => void } = {}, asked: Array<{ name: string; input: any }> = [];
   const past: Record<string, TalkRecord[]> = {};
-  const flush = () => { const events = batch; batch = []; if (on && events.length) link.onFrame?.({ type: "session.events", callsign: C, seq: recs.length, events }); };
+  const flush = () => { const events = batch; batch = []; if (on && events.length) link.onFrame?.({ type: "session.events", callsign: C, pack: ++pack, seq: recs.length, events }); };
   const m = {
     recs, link, asked, past, hold: undefined as undefined | Promise<void>, flush,
     ev(...list: Ev[]) {
       for (const e of list) {
-        if ("kind" in e) { const r = { ...e, talk: "t", session: C, seq: recs.length + 1 }; recs.push(r); batch.push(r); if (r.kind === "in" ) queue = queue.filter((q) => !("id" in q) || q.id !== r.id); }
-        else { batch.push(e); if (e.t === "trouble") bad.push({ after: recs.length, at: e.at, level: "warn", msg: e.msg, why: e.why! }); if (e.t === "queue") queue = e.status === "queued" ? [...queue, e] : queue.filter((q) => !("id" in q) || q.id !== e.id); }
+        if ("kind" in e) { const r = { ...e, talk: "t", session: C, seq: recs.length + 1 }; recs.push(r); batch.push(r); if (r.kind === "out" || r.kind === "end") typed = typed.filter((x) => x.under !== r.under); if (r.kind === "in" ) queue = queue.filter((q) => !("id" in q) || q.id !== r.id); }
+        else { batch.push(e); if (e.t === "delta") typed.push(e); if (e.t === "trouble") bad.push({ after: recs.length, at: e.at, level: "warn", msg: e.msg, why: e.why! }); if (e.t === "queue") queue = e.status === "queued" ? [...queue, e] : queue.filter((q) => !("id" in q) || q.id !== e.id); }
       }
     },
     off() { on = false; link.onState?.("closed"); }, back() { link.onState?.("open"); },
@@ -40,7 +40,7 @@ function machine(first: TalkRecord[] = []) {
     }
     if (def.name === "session.watch") {
       flush(); on = true;
-      const base = { seq: recs.length, talk: "t", ...(queue.length ? { live: queue } : {}) }, r = input.after === undefined || input.after >= recs.length ? base : { ...base, events: recs.slice(input.after) };
+      const base = { seq: recs.length, pack, talk: "t", live: [...queue, ...typed] }, r = input.after === undefined || input.after >= recs.length ? base : { ...base, events: recs.slice(input.after) };
       await m.hold;
       return r;
     }
@@ -135,6 +135,37 @@ describe("разговор на странице", () => {
     act(() => m.back());
     await tick();
     expect(seen(result.current.view.rows)).toEqual(["me:Сделай", "reply:Готово"]);
+  });
+  it("разговор открыт посреди ответа: ответ виден с начала; ушёл и вернулся — тоже", async () => {
+    const m = machine(), piece = (s: string): Live => ({ t: "delta", part: "text", text: s });
+    m.ev(say("Сделай", T), piece("Начало, "));
+    m.flush();
+    const first = await open(m);
+    expect(seen(first.result.current.view.rows).at(-1)).toBe("reply:Начало, ");
+    m.ev(piece("середина, "));
+    act(() => m.flush());
+    first.unmount();
+    m.ev(piece("ещё, "));
+    m.flush();
+    const { result } = await open(m);
+    m.ev(piece("конец"));
+    act(() => m.flush());
+    expect(seen(result.current.view.rows)).toEqual(["me:Сделай", "reply:Начало, середина, ещё, конец"]);
+  });
+  it("вторая вкладка открыла разговор, пока ответ печатался: пачка, ушедшая вместе с ответом, в ленту второй раз не встаёт", async () => {
+    const m = machine(), piece = (s: string): Live => ({ t: "delta", part: "text", text: s });
+    m.ev(say("Сделай", T));
+    const { result } = await open(m);
+    // просьба о подписке заново ещё в пути, а пачка с тем же куском уже пришла
+    let go!: () => void;
+    m.hold = new Promise<void>((ok) => (go = ok));
+    m.ev(piece("Начало, "));
+    act(() => m.back());
+    m.ev(piece("конец"));
+    act(() => m.flush());
+    go();
+    await tick();
+    expect(seen(result.current.view.rows)).toEqual(["me:Сделай", "reply:Начало, конец"]);
   });
   it("два сообщения подряд: порядок в ленте всегда тот, в каком их отправили", async () => {
     const m = machine();

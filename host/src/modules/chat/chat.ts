@@ -1,7 +1,7 @@
 // Разговор с сессией: ввод человека и других сессий, лента зрителям — записи разговора и живые куски, — «прочитано» и вопросы человеку.
 // Историю разговора отдаёт служба истории флота; модуль ведёт подписку зрителей, очередь ввода и то, что видно, только пока идёт.
 import { randomUUID } from "node:crypto";
-import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isBusy, isHuman, isReady, isRecord, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -49,10 +49,14 @@ export function make(): Module {
     hinted.set(cs, on);
     void s.sdk("hints", on).catch((e: unknown) => (e as Refusal).word !== "not_supported" && host.log.warn("chat", { callsign: cs, why: `${cs}: подсказка следующей реплики не переключена — ${(e as Error).message}` }));
   }
+  /** номер последней пачки ленты: зритель узнаёт по нему, какие кадры в ответ на его просьбу уже вошли */
+  let pack = 0;
   const batches = new Map<string, { events: FeedEvent[]; timer: unknown }>();
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
   const compacting = new Set<string>();
+  /** напечатанное, чего в записях ещё нет: разговор, открытый посреди ответа, показывает ответ с начала */
+  const typed = new Map<string, Array<Extract<Live, { t: "delta" }>>>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
@@ -121,7 +125,7 @@ export function make(): Module {
     batches.delete(cs);
     host.clock.clearTimeout(b.timer);
     const to = [...(viewers.get(cs) ?? [])];
-    if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
+    if (to.length) host.emit({ type: "session.events", to, callsign: cs, pack: ++pack, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
   }
 
   /** Новый процесс узнаёт, что оборвалось, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и сессия продолжает сама — вестью,
@@ -204,7 +208,16 @@ export function make(): Module {
   }
 
   /** Событие в ленту — запись или живой кусок: пачка уходит зрителям через окно. */
-  function push(cs: string, event: FeedEvent): void {
+  function push(s: SessionApi, event: FeedEvent): void {
+    const cs = s.callsign, print = typed.get(cs) ?? typed.set(cs, []).get(cs)!;
+    if (isRecord(event)) {
+      // ход кончился — кончились и его субагенты; печатает дальше только тот, чья работа идёт
+      if (event.kind === "out" || event.kind === "end") typed.set(cs, print.filter((x) => x.under !== event.under && (event.kind === "out" || s.info.tasks.some((t) => t.t === "task" && t.call === x.under))));
+    } else if (event.t === "delta") {
+      const was = print.findLast((x) => x.under === event.under);
+      if (was?.part === event.part) was.text += event.text;
+      else print.push({ ...event });
+    } else if (event.t === "note" && event.what === "retry") typed.set(cs, print.filter((x) => x.under));
     const b = batches.get(cs) ?? batches.set(cs, { events: [], timer: host.clock.setTimeout(() => flush(cs), WINDOW_MS) }).get(cs)!;
     b.events.push(event);
   }
@@ -301,15 +314,15 @@ export function make(): Module {
       },
 
       /** Смотреть ленту. after — место последней записи у зрителя: записи после неё — из файла разговора машины; следующей за ней там нет — gap:
-       *  зритель дочитывает историю. Очередь ввода и идущие работы — живыми кусками: в записях их нет. */
+       *  зритель дочитывает историю. Очередь ввода, идущие работы и недописанный ответ — живыми кусками: в записях их нет. */
       "session.watch"({ to, after }: { to: string; after?: number }, ctx: Ctx) {
         const s = session(to);
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         hints(to);
         const seq = s.info.seq;
-        const live: Live[] = [...s.queue(), ...s.info.tasks];
-        const base = { seq, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
+        const live: Live[] = [...s.queue(), ...s.info.tasks, ...(typed.get(to) ?? [])];
+        const base = { seq, pack, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
         return events ? { ...base, events } : { ...base, gap: true };
@@ -367,8 +380,7 @@ export function make(): Module {
     elicit: (s, req, opts) => ask.elicit(s, req, opts),
     on: {
       record(s, r) {
-        const cs = s.callsign;
-        push(cs, r);
+        push(s, r);
         if (r.under) return;
         if (r.kind === "in") taken(s, r);
         if (r.kind === "out") track(s, r);
@@ -383,7 +395,7 @@ export function make(): Module {
           else compacting.delete(cs);
           s.sync();
         }
-        push(cs, l);
+        push(s, l);
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.forget(s.callsign);
@@ -405,6 +417,7 @@ export function make(): Module {
         hinted.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
+        typed.delete(cs);
         ask.forget(cs);
       },
     },
