@@ -61,7 +61,7 @@ export function Find() {
       }),
       ...Object.values(machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: path === "/workshop" ? ["мастерская", "карта", "доски"] : path === "/docs" ? ["записи", "память"] : [], run: to(path) })),
-      { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
+      { id: "a:deploy", label: "Выпуски: какая сборка где стоит", words: [], run: to("/fleet/releases") },
       { id: "a:accounts", label: "Ресурсы: пулы, полосы и режимы каналов", words: [], run: to("/fleet/accounts") },
       { id: "a:plan", label: "План ресурсов: неделя, сбросы и платежи", words: [], run: to("/fleet/plan") },
       { id: "a:people", label: "Люди и проекты: дать доступ", words: [], run: to("/settings/people") },
