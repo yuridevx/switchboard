@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -362,7 +362,7 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, source, place, stopped }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; place?: Place; stopped?: boolean }, ctx) {
+    async "session.open"({ spec, prompt, word, mkdir, number, source, place, stopped }: { spec: Partial<Spec>; prompt?: string; word?: WordAt; mkdir?: boolean; number?: boolean; source?: OpenSource; place?: Place; stopped?: boolean }, ctx) {
       // сессия, открытая сессией, — её дочь. Чего дочери не назвали, ставят хозяева ключей по документу открывшей:
       // проект — ядро, теги — память; выдумывать проект модели не приходится
       if (spec.ram !== undefined) countsRam();
@@ -407,7 +407,7 @@ export function coreModule(k: Kernel): CoreModule {
         const { project } = s.rec.spec, by = bySession ? await mother() : undefined;
         if (project && by && ownKid(s.rec, by)) {
           await k.known(s);
-          return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
+          return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text, ...(word ? { word } : {}) }, { trace: ctx.trace })).id;
         }
         // ключ из задачи ляжет в сейф от имени самой сессии: флот должен её уже знать
         if (title !== prompt) await k.known(s);

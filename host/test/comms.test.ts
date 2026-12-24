@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: ход дочери, проект сессии, разрешения сессии, открытой сессией.
-import { fail, ok, type Frame, type Reply } from "@sb/protocol";
+import { fail, ok, type Frame, type Reply, Refusal } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { serialOf, stand, until, type Stand } from "../stand/index.ts";
@@ -121,6 +121,17 @@ describe("дочь открывают сразу с поручением", () =>
     expect(st!.services.of("board.do")).toMatchObject([{ do: "post", project: "site", to: KID, asker: BOSS, title: "Проверь трафик", ready: "ответ на задачу", machine: "Проверь трафик\nи логи" }]);
     await st!.settle(KID);
     expect(got(st!, KID)).toEqual([]);
+  });
+
+  // чьё: тикет pmx6r0757-w1428 — из 66 просьб владельца за четыре дня его словами в тикет легла 21, у поручения дочери места для них не было
+  it("слово человека, названное при открытии, — в поручении; истории оно не нашлось — сессия есть, причина в ответе", async () => {
+    const word = { text: "проверь трафик" };
+    await opened();
+    const ask = (name: string) => st!.request("session.open", { to: "@laptop", spec: { name, cwd: st!.dir }, prompt: "Проверь", word }, BOSS);
+    expect(await ask("kid")).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
+    expect(st!.services.of("board.do")).toMatchObject([{ do: "post", to: KID, asker: BOSS, word }]);
+    st!.services.handlers["board.do"] = () => { throw new Refusal("no_word", "среди последних слов человека нет «проверь трафик»"); };
+    expect(await ask("kid2")).toMatchObject({ ok: true, result: { callsign: "kid2@laptop", failed: expect.stringContaining("среди последних слов человека нет") } });
   });
 
   it("у документа дочери есть имя — оно и заголовок поручения", async () => {

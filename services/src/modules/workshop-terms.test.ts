@@ -133,13 +133,14 @@ describe("ожидания тикета", () => {
 });
 
 /** Сообщение человека в разговоре coder — его слово, на которое ссылаются (word). */
-const WORD = { session: "coder@laptop", id: "m-show" };
+const WORD = { session: "coder@laptop", text: "" };
 const spoken = (s: Stand, text = "покажи мне до выкладки") => {
   const net = s.state.net;
+  WORD.text = text;
   s.state.net = (url, init) => {
     const u = new URL(url), p = u.searchParams;
-    if (u.host !== "ch.test:8443" || !(p.get("query") ?? "").includes("JSONExtractString(data, 'id') = {id:String}")) return net(url, init);
-    return Response.json({ data: p.get("param_id") === WORD.id ? [{ data: JSON.stringify({ kind: "in", id: WORD.id, from: "pult~yuri@example.com", text }) }] : [] });
+    if (u.host !== "ch.test:8443" || !(p.get("query") ?? "").includes("talk IN (SELECT talk")) return net(url, init);
+    return Response.json({ data: p.get("param_session") === WORD.session ? [{ data: JSON.stringify({ kind: "in", id: "m-show", from: "pult~yuri@example.com", text }) }] : [] });
   };
 };
 const TERM = { in: "1d", or: "выкладываю в пятницу" };
@@ -286,7 +287,7 @@ describe("вопрос человеку", () => {
     const id = await taken(s, "Выкладка");
     const doings = [{ do: "urgent" }, { do: "edit", title: "Выкладка сегодня" }, { do: "move", board: "human" }, { do: "give", line: "человек просил" }];
     for (const doing of doings) {
-      expect(await act(s, "coder-2@laptop", { ...doing, ticket: id })).toMatchObject({ ok: false, error: "not_yours", why: expect.stringContaining("word {session, id}") });
+      expect(await act(s, "coder-2@laptop", { ...doing, ticket: id })).toMatchObject({ ok: false, error: "not_yours", why: expect.stringContaining("word {text}") });
       expect(refused(await act(s, "coder-2@laptop", { ...doing, ticket: id, word: WORD }))).toBe("ok");
     }
     expect(await ticket(s, id)).toMatchObject({ state: "free", board: "human", urgent: true, title: "Выкладка сегодня" });
@@ -297,7 +298,7 @@ describe("вопрос человеку", () => {
     spoken(s, "да, в пятницу");
     await apply(s);
     const id = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок?", ...TERM })), done = { do: "close", ticket: id, outcome: "done", line: "ответил" };
-    expect(await act(s, "coder@laptop", done)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("word {session, id}") });
+    expect(await act(s, "coder@laptop", done)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("word {text}") });
     expect(await act(s, "coder@laptop", { ...done, word: WORD })).toMatchObject({ ok: true, result: { state: "closed" } });
     expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: `ответил человек ${HUMAN}` });
   });

@@ -54,11 +54,15 @@ function callerOf({ i, ctx, sh, sessions }: Pick<Call, "i" | "ctx" | "sh" | "ses
 }
 const actorOn = ({ sh, me }: Call, board: string): Actor => ({ serial: me.human ? null : me.holder, human: me.human, owner: me.role === ownerOf(sh, board) });
 /** Слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени. */
-async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[]): Promise<Call["spoke"]> {
+async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[], me: Caller): Promise<Call["spoke"]> {
   if (!i.word) return undefined;
-  const said = await cited(ctx, sessions, sh.project, i.word, "Строку от имени человека в тикет пишет только его сообщение: перечитай номер в разговоре либо допиши пересказ своей строкой (line)");
-  return { by: said.who, text: `${said.words} (сообщение ${i.word.id} в разговоре ${i.word.session})` };
+  const session = i.word.session ?? (me.human ? undefined : me.addr);
+  if (!session) throw bad("word: назовите session — кому человек это сказал");
+  const said = await cited(ctx, sessions, sh.project, { session, text: i.word.text }, "Строку от имени человека в тикет пишет только его сообщение; пересказ — своей строкой (line)");
+  return { by: said.who, text: `${said.words} (сообщение ${said.id} в разговоре ${session})` };
 }
+/** Чьё слово легло и чем начинается — в ответ: спросившая видит, то ли сообщение нашлось. */
+const heard = (spoke: Call["spoke"]) => (spoke ? { said: { by: spoke.by, text: cut(spoke.text, 120) } } : {});
 function termIn(i: Input, now: number): Term | undefined {
   if ((i.in === undefined) !== (i.or === undefined)) throw bad("срок — час и что будет сделано, когда он придёт: in и or вместе");
   if (i.when && i.in === undefined) throw bad("when — к сроку: час, раньше которого команда может ответить, и что тогда сделаешь — in и or");
@@ -94,7 +98,7 @@ const missed = (to: string, why: string | undefined): void => { if (why) throw n
 function ours({ sh, sessions, me, id, was, mine, errand, spoke }: Case): void {
   const owner = ownerOf(sh, was.board);
   if (was.state === "taken" && !mine && !me.human && !spoke && me.role !== owner && !(errand && me.holder === errand.asker))
-    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, править, перенести, снять с него ссылку, сделать срочным и закрыть чужой тикет может ${errand ? "поручившая, " : ""}человек (его просьба — word {session, id}) и роль-хозяин доски (${owner}). Остальные дописывают строку (line): держатель её увидит`);
+    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, править, перенести, снять с него ссылку, сделать срочным и закрыть чужой тикет может ${errand ? "поручившая, " : ""}человек (его просьба — word {text}) и роль-хозяин доски (${owner}). Остальные дописывают строку (line): держатель её увидит`);
 }
 /** Закрыть, слить и переписать поручение — строже: держателю нельзя и своё. */
 const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
@@ -191,7 +195,7 @@ async function post(c: Call): Promise<Answer> {
   if (me.human && role) ctx.after(rouse(sh, owner, "said", role.boards.includes(board) ? undefined : `— новый на доске «${desk}»: ${id} «${title}» — от ${me.addr}`, true));
   ctx.after(history(sh, { msg: "ticket", kind: "post", who: me.addr, text: title, data: { ticket: id, board, state, by: me.addr, ...(taking ? { holder: taking.serial, to: taking.callsign } : {}), ...hot(f) } }));
   ctx.after(asked(sh, { n, ...f, holder: taking?.serial }, term));
-  return { id, state, board, ...(like.length ? { similar: like } : {}), ...notes };
+  return { id, state, board, ...heard(spoke), ...(like.length ? { similar: like } : {}), ...notes };
 }
 
 /* ===== Действия с прочитанным тикетом ===== */
@@ -262,7 +266,7 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     const { i, ctx, sh, me, was, mine, errand } = c, outcome = need(i.outcome, "чем закрыть: outcome — done, dropped или false");
     if (outcome === "dup") throw bad(`дубль закрывает слияние: board_do {do: "merge", ticket, into}`);
     if (outcome === "done" && !me.human && asking(sh.def, was, c.question)) {
-      if (!c.spoke) throw new Refusal("no_fact", "это вопрос человеку: «сделано» ему — только ответ человека. Он ответил тебе в разговоре — приведи его сообщение: word {session, id}");
+      if (!c.spoke) throw new Refusal("no_fact", "это вопрос человеку: «сделано» ему — только ответ человека. Он ответил тебе в разговоре — приведи начало его ответа: word {text}");
       const reply = replied(c.spoke);
       return { ...reply, lines: [...own(i), ...reply.lines] };
     }
@@ -365,7 +369,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   if (is.state !== "closed" && !forHuman({ owner: ownerOf(sh, was.board) ?? "" }, was)) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, holder: is.holder }, term));
   if (turn.fellow) ctx.after(toHolder(sh, turn.fellow, "ticket"));
   // замечание — просьба поправить; переданное поручение уже не в руках автора: он отдал бы его второй раз и получил отказ
-  return { id, state: is.state, board: is.board, ...(to ? {} : noted(what === "edit" ? i : { line: i.line, or: i.or })) };
+  return { id, state: is.state, board: is.board, ...heard(spoke), ...(to ? {} : noted(what === "edit" ? i : { line: i.line, or: i.or })) };
 }
 
 /** Слова человека — без ключей, как в разговоре: ключ — в сейф проекта, на его месте имя. Слова сессий полны хэшей и номеров, их не смотрят. */
@@ -376,7 +380,7 @@ export const actionHandlers: Bound[] = [
     const project = await shopOfTicket(ctx, raw.project, raw.ticket), said = ["person", "device"].includes(kindOf(ctx.who.addr) ?? "") ? await keyless(ctx, project, raw) : raw, named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
     const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
     const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
-    const c: Call = { i, ctx, sh, sessions, now, me: callerOf({ i, ctx, sh, sessions }), spoke: await spokenIn(i, ctx, sh, sessions), term: termIn(i, now) };
+    const me = callerOf({ i, ctx, sh, sessions }), c: Call = { i, ctx, sh, sessions, now, me, spoke: await spokenIn(i, ctx, sh, sessions, me), term: termIn(i, now) };
     if (i.do === "post") return post(c);
     const id = need(i.ticket, "назовите тикет: ticket"), was = await load(c, parse(id).n, id), errand = (await errandsOf(sh.d)).get(was.n);
     const question = await questionOf(sh.d, was.n);
