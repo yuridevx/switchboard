@@ -396,12 +396,9 @@ export class FleetObject extends DurableObject<Env> {
   private peopleList(who: Who): { people: PersonRow[]; projects: Project[] } {
     const mine = this.q<MachineRec>(MACHINES).map((m) => m.name).filter((m) => this.reaches(who.person, m));
     const projects = this.projects().filter((p) => who.admin || p.members.includes(who.person)), near = new Set([who.person, ...projects.flatMap((p) => p.members)]);
-    const passes = this.passRows(this.q<PassRec>("SELECT * FROM passes ORDER BY at"));
     const people = this.q<{ person: string; name: string | null; admin: number; at: number }>("SELECT * FROM people ORDER BY at").filter((p) => who.admin || near.has(p.person)).map((p) => ({
-      person: p.person, ...(p.name ? { name: p.name } : {}), admin: !!p.admin, projects: projects.filter((x) => x.members.includes(p.person)).map((x) => x.id), at: p.at,
+      person: p.person, ...(p.name ? { name: p.name } : {}), admin: !!p.admin, at: p.at,
       machines: mine.filter((m) => this.reaches(p.person, m)),
-      online: this.online(p.person),
-      devices: passes.filter((d) => d.person === p.person).map((d) => ({ kid: d.kid, addr: d.addr, wait: d.wait, online: !!d.online, at: d.at, ...(d.seen ? { seen: d.seen } : {}) })),
     }));
     return { people, projects };
   }
@@ -427,27 +424,13 @@ export class FleetObject extends DurableObject<Env> {
     return this.q<{ person: string }>("SELECT DISTINCT person FROM members WHERE project IN (SELECT value FROM json_each(?))", JSON.stringify(projects)).map((r) => r.person);
   }
 
-  private peopleSet(i: { person: string; name?: string; admin?: boolean; projects?: string[] }): { drop?: Drop } {
-    // проверки — до первой записи: отказ ничего не оставляет
-    for (const id of i.projects ?? []) if (!this.q("SELECT 1 FROM projects WHERE id = ?", id).length) throw new Refusal("not_found", "проекта " + id + " нет");
+  private peopleSet(i: { person: string; name?: string; admin?: boolean }): { drop?: Drop } {
     const was = this.q<{ admin: number }>("SELECT admin FROM people WHERE person = ?", i.person)[0];
     if (!was) this.q("INSERT INTO people(person, admin, at) VALUES(?, 0, ?)", i.person, Date.now());
     if (i.name !== undefined) this.q("UPDATE people SET name = ? WHERE person = ?", i.name, i.person);
-    let touched: string[] = [];
-    if (i.admin !== undefined && !!was?.admin !== i.admin) {
-      this.q("UPDATE people SET admin = ? WHERE person = ?", i.admin ? 1 : 0, i.person);
-      touched.push(i.person);
-    }
-    if (i.projects) {
-      const old = this.q<{ project: string }>("SELECT project FROM members WHERE person = ?", i.person).map((r) => r.project);
-      const changed = [...old.filter((p) => !i.projects!.includes(p)), ...i.projects.filter((p) => !old.includes(p))];
-      if (changed.length) {
-        touched = [...touched, i.person, ...this.membersOf(changed)];
-        this.q("DELETE FROM members WHERE person = ?", i.person);
-        for (const id of i.projects) this.q("INSERT INTO members(project, person) VALUES(?, ?)", id, i.person);
-      }
-    }
-    return touched.length ? { drop: this.access(touched) } : {};
+    if (i.admin === undefined || !!was?.admin === i.admin) return {};
+    this.q("UPDATE people SET admin = ? WHERE person = ?", i.admin ? 1 : 0, i.person);
+    return { drop: this.access([i.person]) };
   }
 
   private peopleRemove(person: string): { drop: Drop } {
@@ -517,12 +500,12 @@ export class FleetObject extends DurableObject<Env> {
     return to.length;
   }
 
-  /** «Изменилось» от самого объекта флота: его записи (люди, проекты, пропуска) или присутствие (страница вошла или ушла, машина сменила связь). */
+  /** «Изменилось» от самого объекта флота: его записи — люди, проекты, пропуска. */
   private changed(): void {
     this.tell({ type: "changed", from: ".fleet" });
   }
-  /** Страница вошла или вышла: записи флота прежние. */
-  private presence(ws: WebSocket): void {
+  /** Страница вошла или вышла, машина сменила связь: записи флота прежние. */
+  private presence(ws?: WebSocket): void {
     this.tell({ type: "changed", from: ".fleet", what: changedWhat("presence") }, ws);
   }
 
@@ -547,7 +530,7 @@ export class FleetObject extends DurableObject<Env> {
       }
       this.q("UPDATE machines SET online = 1, since = ?, build = ?, sdk = ?, os = ? WHERE name = ?", m.online ? m.since : now, change.build ?? null, change.sdk ?? null, change.os ?? null, machine);
       this.emit(machine, { machines: [machineRow(this.machine(machine)!)], sessions: [...sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
-      if (!m.online) this.changed();
+      if (!m.online) this.presence();
       this.crown([...were, ...sessions]);
       return;
     }
@@ -566,12 +549,12 @@ export class FleetObject extends DurableObject<Env> {
     if (change.kind === "offline") {
       if (!m.online) return;
       this.q("UPDATE machines SET online = 0, since = ? WHERE name = ?", now, machine);
-      this.changed();
+      this.presence();
     } else {
       if (!!m.keeper === change.on) return;
       if (scripts) {
         this.q("UPDATE machines SET keeper = ?1, online = ?1, since = ?2, os = ?3 WHERE name = ?4", change.on ? 1 : 0, now, change.os ?? m.os, machine);
-        this.changed();
+        this.presence();
       } else this.q("UPDATE machines SET keeper = ? WHERE name = ?", change.on ? 1 : 0, machine);
     }
     this.emit(machine, { machines: [machineRow(this.machine(machine)!)] });

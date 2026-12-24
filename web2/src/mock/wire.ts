@@ -133,7 +133,7 @@ export function mockWire(): Transport {
     { name: "gemini/you@example.com", protocol: "gemini", at: T0, tail: "abcd", sessions: 19, ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
   ];
   const on: Record<string, (f: In) => unknown> = {
-    "people.list": () => ({ people: [{ person: ME, admin: true, machines: [], projects: projects.map((p) => p.id), at: T0 }], projects }),
+    "people.list": () => ({ people: [{ person: ME, admin: true, machines: [], at: T0 }], projects }),
     "session.history": (f) => {
       // разговор называют позывным или своим номером: по номеру копия читает прошлое у источника
       const c = f.talk ? (f.talk as string).slice(2) : f.to;

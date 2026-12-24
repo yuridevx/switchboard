@@ -253,10 +253,10 @@ describe("кто пришёл и что может", () => {
     expect(await ask(fleet, anya, { type: "people.set", person: ANYA, admin: true })).toMatchObject({ ok: false, error: "forbidden" });
     expect(await ask(fleet, anya, { type: "project.set", project: "site", name: "Сайт" })).toMatchObject({ ok: false, error: "forbidden" });
     expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт", members: [YURI] })).ok).toBe(true);
-    expect((await ask(fleet, yuri, { type: "people.set", person: ANYA, name: "Аня", projects: ["site"] })).ok).toBe(true);
-    expect(await ask(fleet, yuri, { type: "people.set", person: ANYA, projects: ["нет"] })).toMatchObject({ ok: false, error: "not_found" });
-    const list = (await ask(fleet, anya, { type: "people.list" })).result as { people: Array<{ person: string; name?: string; admin: boolean; projects: string[] }>; projects: Array<{ id: string; members: string[] }> };
-    expect(list.people.find((p) => p.person === ANYA)).toMatchObject({ name: "Аня", admin: false, projects: ["site"] });
+    expect((await ask(fleet, yuri, { type: "people.set", person: ANYA, name: "Аня" })).ok).toBe(true);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", members: [YURI, ANYA] })).ok).toBe(true);
+    const list = (await ask(fleet, anya, { type: "people.list" })).result as { people: Array<{ person: string; name?: string; admin: boolean }>; projects: Array<{ id: string; members: string[] }> };
+    expect(list.people.find((p) => p.person === ANYA)).toEqual({ person: ANYA, name: "Аня", admin: false, at: expect.any(Number), machines: [] });
     expect(list.projects).toHaveLength(1);
     expect(list.projects[0]).toMatchObject({ id: "site", name: "Сайт" });
     expect([...list.projects[0]!.members].sort()).toEqual([ANYA, YURI]);
@@ -279,11 +279,11 @@ describe("кто пришёл и что может", () => {
   // чьё: приёмка 24 дек. — человеку видны его проекты и люди в них
   it("список людей и проектов: админу и его машине — весь; участнику и его машине — его проекты и люди в них; вне проектов — он сам", async () => {
     const t = await trio(), IVAN = "~ivan@example.com", ivan = await pass(t.fleet, t.yuri, "pult" + IVAN);
-    const list = async (key: string) => { const r = (await ask(t.fleet, key, { type: "people.list" })).result as { people: Array<{ person: string; projects: string[] }>; projects: Array<{ id: string }> }; return [r.projects.map((p) => p.id), Object.fromEntries(r.people.map((p) => [p.person, p.projects]))]; };
-    const all = [["infra", "site"], { [YURI]: ["infra", "site"], [ANYA]: ["site"], [OLEG]: ["infra"], [IVAN]: [] }], anya = [["site"], { [YURI]: ["site"], [ANYA]: ["site"] }];
+    const list = async (key: string) => { const r = (await ask(t.fleet, key, { type: "people.list" })).result as { people: Array<{ person: string }>; projects: Array<{ id: string; members: string[] }> }; return [r.people.map((p) => p.person).sort(), Object.fromEntries(r.projects.map((p) => [p.id, [...p.members].sort()]))]; };
+    const site = [ANYA, YURI], all = [[ANYA, IVAN, OLEG, YURI], { site, infra: [OLEG, YURI] }], anya = [[ANYA, YURI], { site }];
     expect([await list(t.yuri), await list(t.laptop)]).toEqual([all, all]);
     expect([await list(t.anya), await list(t.apc)]).toEqual([anya, anya]);
-    expect(await list(ivan)).toEqual([[], { [IVAN]: [] }]);
+    expect(await list(ivan)).toEqual([[IVAN], {}]);
   });
 
   it("отзыв пропуска закрывает его соединения", async () => {
@@ -313,7 +313,7 @@ describe("кто пришёл и что может", () => {
     const t = await trio();
     const a = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
     await a.next((f) => f.type === "roster");
-    expect((await ask(t.fleet, t.yuri, { type: "people.set", person: ANYA, projects: [] })).ok).toBe(true);
+    expect((await ask(t.fleet, t.yuri, { type: "project.set", project: "site", members: [YURI] })).ok).toBe(true);
     expect((await a.closed).reason).toBe("access");
     expect((await w.closed).reason).toBe("access");
     expect(names(await (await page(t.fleet, t.anya)).next((f) => f.type === "roster"))).toEqual(["anya-pc"]);

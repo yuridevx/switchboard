@@ -71,9 +71,9 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", WORKSHOP_PROJECT, ...(o.farm ? ["farm"] : []), ...(o.stock ? [STOCK_PROJECT] : [])], machines: [], at: T - 40 * DAY },
-    { person: ANYA, name: "Аня", admin: false, projects: ["site"], machines: [], at: T - 21 * DAY },
-    { person: OLEG, name: "Олег", admin: false, projects: ["infra"], machines: [], at: T - 9 * DAY },
+    { person: ME, name: "Юра", admin: true, machines: [], at: T - 40 * DAY },
+    { person: ANYA, name: "Аня", admin: false, machines: [], at: T - 21 * DAY },
+    { person: OLEG, name: "Олег", admin: false, machines: [], at: T - 9 * DAY },
   ];
   const projects: Project[] = [
     { id: "site", name: "Сайт", members: [ME, ANYA] },
@@ -782,13 +782,9 @@ export function createMock(o: MockOptions = {}) {
     },
     "people.set": (f) => {
       let p = people.find((x) => x.person === f.person);
-      if (!p) people.push((p = { person: f.person, admin: false, projects: [], machines: [], at: now() }));
+      if (!p) people.push((p = { person: f.person, admin: false, machines: [], at: now() }));
       if (f.name !== undefined) p.name = f.name;
       if (f.admin !== undefined) p.admin = f.admin;
-      if (f.projects) {
-        p.projects = f.projects;
-        for (const pr of projects) pr.members = people.filter((x) => x.projects.includes(pr.id)).map((x) => x.person);
-      }
       return {};
     },
     "project.set": (f) => {
