@@ -350,9 +350,9 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     if (!column) leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
   } : null), [project, s.callsign, leave, go, column]);
-  // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
-  const toTalk = (e: MouseEvent<HTMLElement>) => {
-    const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
+  // ссылка на другой экран — разговор другой сессии, страница тикета: место ленты запоминается так же
+  const away = (e: MouseEvent<HTMLElement>) => {
+    const link = (e.target as Element).closest<HTMLAnchorElement>('a[href^="#/"]');
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
     leave(link);
@@ -388,7 +388,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   return (
     <>
       <div className="feed-wrap">
-        <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
+        <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={away}
           onScroll={scrolled} onPointerDownCapture={loosen} onKeyDownCapture={loosen}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onDragLeave={() => setDrop(false)}
