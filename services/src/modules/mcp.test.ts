@@ -85,7 +85,7 @@ describe("сервер MCP", () => {
   it("инструменты «о себе» адреса не просят: его ставит сервер из пропуска; названный — идёт как назван; поля не модели в схеме и примере не видны", async () => {
     const s = stand(), tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[];
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
-    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "session_now", "session_rest", "site_check", "site_publish", "turn_end"]);
+    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "session_now", "site_check", "site_publish", "turn_end"]);
     for (const d of contract.tools()) for (const k of d.hidden ?? []) {
       const t = by[toolName(d.name)]!;
       expect([Object.keys(t.inputSchema.properties).includes(k), !!t.inputSchema.required?.includes(k), k in JSON.parse(t.description.split("\nПример: ")[1]!)], `${t.name}: ${k}`).toEqual([false, false, false]);
@@ -108,6 +108,8 @@ describe("сервер MCP", () => {
   it("ушедший инструмент: ответ «инструмента нет» называет, что звать вместо; имени среди инструментов нет", async () => {
     const s = stand();
     expect((await rpc(s, "tools/call", { name: "reach_send", arguments: { to: "~anya@example.com", title: "т", text: "т" } })).body.error).toEqual({ code: -32602, message: 'инструмента reach_send нет: человеку пиши message {to: "~почта", text}' });
+    // чьё: слово code-chief 24 дек. — сессия со старым текстом непрерывного режима не остаётся без будильника: ей названо, куда положить ожидание
+    expect((await rpc(s, "tools/call", { name: "session_rest", arguments: { in: "2h", text: "т" } })).body.error.message).toContain('ждёт тикет: board_do {do: "post", to: свой позывной');
     const names = contract.tools().map((d) => toolName(d.name));
     for (const d of contract.tools()) for (const was of Object.keys(d.replaces ?? {})) expect(names).not.toContain(was);
   });

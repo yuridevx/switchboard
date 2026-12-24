@@ -138,7 +138,7 @@ describe("«Сессии»", () => {
   it("свободна — за кем тикетов нет; справа — когда была в деле, а у отдыхающей — до какого часа", async () => {
     const at = new Date(2026, 11, 10, 14, 17).getTime();
     seat("build", { last: Date.now() - 13 * 60_000 });
-    seat("coder", { rest: { until: at, text: "досмотреть прогон" } });
+    seat("coder", { rest: { until: at } });
     open("/workshop/arena/people");
     await waitFor(() => expect(lines()).toContain("build"));
     expect(text(".rr-sum")).toEqual(["работают 1 из 5 · ждут 2 · отдыхают 1 · свободны 1"]);

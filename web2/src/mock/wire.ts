@@ -46,7 +46,7 @@ export function mockWire(): Transport {
     h.seats.forEach((x, i) => {
       const c = seat(h, x.name, x.title, i, {
         ...(x.busy ? { state: "busy" as const } : {}), ...(x.off ? { state: "stopped" as const } : {}), ...(x.fail ? { state: "failed" as const, error: x.fail } : {}),
-        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}), ...(x.next ? { next: x.next } : {}), ...(x.rest ? { rest: { until: T0 + x.rest[0] * HOUR, text: x.rest[1] } } : {}),
+        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}), ...(x.next ? { next: x.next } : {}), ...(x.rest ? { rest: { until: T0 + x.rest * HOUR } } : {}),
         ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, to: MY, ...x.ask } as Ask } : {}),
       });
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };

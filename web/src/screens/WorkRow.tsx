@@ -28,7 +28,7 @@ export function saysOf(s: SessionRow, st: St): string | undefined {
     case "busy": case "back": return s.now?.text ?? s.doing;
     case "pack": case "starting": case "stopping": return ST_WORD[st];
     case "limit": return "сброс лимита";
-    case "rest": return s.rest?.text || s.now?.text;
+    case "rest": return s.now?.text;
     case "off": return "нет связи";
     case "stopped": return s.halt && !isFolder(s) ? haltSays(s.halt) : undefined;
     case "asleep": case "idle": return undefined;

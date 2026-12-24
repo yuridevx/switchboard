@@ -76,7 +76,7 @@ export const USES = {
   "session.call:interrupt": "talk-input", "session.call:sideQuestion": { page: "talk-input", long: true }, "session.call:compact": "context", "session.call:restart": "session-stop",
   "session.call:tasks": "session-work", "session.call:taskStop": "session-work", "session.call:mcpToggle": "session-work", "session.call:mcpReconnect": "session-work", "session.call:mcpAuthenticate": "session-work",
   "session.call": null,
-  "session.rewind": { page: "rewind", again: true }, "session.rest": "persist",
+  "session.rewind": { page: "rewind", again: true },
   // сейф: запись фичи — «Сейф секретов»
   "secret.put": "safe", "secret.deny": "safe", "secret.remove": "safe", "secret.list": null,
   // сессия

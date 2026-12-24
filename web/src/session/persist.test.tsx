@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// Непрерывный режим на странице: знак ∞ со сроком, строка и сводка над вводом, отдых в ленте, лампа, поле формы.
+// Непрерывный режим на странице: знак ∞ со сроком, строка и сводка над вводом, лампа, поле формы.
 // чьё: дизайн «Непрерывный режим», закреплён словом владельца 22 дек. 2026.
 import { sessionOpen, sessionSheet, sessionUpdate } from "@sb/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -51,7 +51,6 @@ describe("знак ∞", () => {
     expect(persist).toBeGreaterThanOrEqual(from + 8 * HOUR);
     expect(persist).toBeLessThanOrEqual(Date.now() + 8 * HOUR);
     expect(screen.getByRole("button", { name: "Непрерывно" }).textContent).toBe(`до ${till(persist)}`);
-    // отдых поставила машина: причины у него нет — и разделителя перед ней тоже
     expect(bar()!.querySelector(".trunc")!.textContent).toBe(`отдыхает до ${till(row(PLAIN).rest!.until)}`);
     await pick(/^Выключить$/);
     await waitFor(() => expect(bar()).toBeNull());
@@ -90,7 +89,7 @@ describe("знак ∞", () => {
 });
 
 describe("строка над вводом", () => {
-  // чьё: стык двух дизайнов — смена модели ждёт тишины, а отдых переживает смену: час и причина прежние
+  // чьё: стык двух дизайнов — смена модели ждёт тишины, а отдых переживает смену: час прежний
   it("у отдыхающей меняют модель: обе строки говорят одно — ждут фона, час отдыха тот же; сменилась — ушла только строка смены", async () => {
     open(RESTS);
     const hour = till(row(RESTS).rest!.until), switching = () => screen.queryByRole("group", { name: "Ждёт смены модели" });
@@ -104,11 +103,11 @@ describe("строка над вводом", () => {
     expect(bar()!.textContent).toContain(`до ${hour}`);
     expect(bar()!.textContent).not.toContain("фоновая");
   });
-  it("отдыхает — до какого часа и зачем проснётся; сколько ушло токенов; значок и шапка говорят «отдыхает»", async () => {
+  it("отдыхает — до какого часа; сколько ушло токенов; значок и шапка говорят «отдыхает»", async () => {
     open(RESTS);
     await waitFor(() => expect(bar()).toBeTruthy());
     const until = till(row(RESTS).rest!.until);
-    expect(bar()!.textContent).toBe(`отдыхает до ${until} · держится ли правка4,1 млн`);
+    expect(bar()!.textContent).toBe(`отдыхает до ${until}4,1 млн`);
     const head = document.querySelector<HTMLElement>(".conv-head")!;
     expect(within(head).getByRole("img", { name: "отдыхает до часа" })).toBeTruthy();
     expect(head.textContent).toContain(`отдыхает до ${until}`);
@@ -163,12 +162,6 @@ describe("строка над вводом", () => {
     set(WORKS, { ask: { id: "p", kind: "plan", text: "## План\n\n1. Снести разбор", at: Date.now() } });
     expect(bar()!.querySelector(".trunc")!.textContent).toBe("ждёт решения по плану");
   });
-  it("условие отдыха названо рядом с часом", async () => {
-    open(RESTS);
-    await waitFor(() => expect(bar()).toBeTruthy());
-    set(RESTS, { rest: { ...row(RESTS).rest!, when: "ошибок больше нуля" } });
-    expect(bar()!.textContent).toContain(`отдыхает до ${till(row(RESTS).rest!.until)} или ошибок больше нуля · держится ли правка`);
-  });
   it("сводка читается, только когда раскрыта, и перечитывается с концом хода; сводки ещё нет — так и сказано", async () => {
     const { unmount } = open(WORKS);
     await waitFor(() => expect(bar()).toBeTruthy());
@@ -179,7 +172,7 @@ describe("строка над вводом", () => {
     set(WORKS, { last: row(WORKS).last! + 1 });
     await waitFor(() => expect(asked(sessionSheet)).toHaveLength(2));
     // сменился отдых, а ход не кончался — файл тот же, машину не спрашивают
-    set(WORKS, { rest: { until: Date.now() + HOUR, text: "" } });
+    set(WORKS, { rest: { until: Date.now() + HOUR } });
     await act(async () => {});
     expect(asked(sessionSheet)).toHaveLength(2);
     unmount();
@@ -187,13 +180,6 @@ describe("строка над вводом", () => {
     open(CUT);
     await waitFor(() => expect(bar()!.textContent).toContain("Сводки ещё нет"));
   });
-});
-
-it("лента: названный отдых — строкой «отдых 1 ч · зачем»; отказанный — обычной строкой вызова", async () => {
-  open(RESTS);
-  const naps = () => [...document.querySelectorAll(".feed .sysline")].map((x) => x.textContent.trim()).filter((x) => x.startsWith("отдых"));
-  await waitFor(() => expect(naps()).toEqual(["отдых 2 мин · все три машины встали?", "отдых 1 ч · держится ли правка"]));
-  expect([...document.querySelectorAll(".feed .tool")].map((x) => x.textContent)).toEqual([expect.stringContaining("fleet · session_rest")]);
 });
 
 // чьё: слово владельца 23 дек. — «связать концептуально session_now с её именем»
@@ -211,7 +197,7 @@ it("шапка разговора: фраза «сейчас» с возраст
   expect(says({ background: true })).toBe(`${PLAIN} · жду весов · 7 мин`);
   expect(says({ state: "stopped" })).toBe(`${PLAIN} · остановлена · жду весов · 7 мин`);
   const ask = { id: "q", kind: "question", text: "Куда?", at: 1, to: row(PLAIN).by };
-  for (const o of [{ state: "waiting", ask }, { state: "failed", error: "нет входа" }, { wait: hour }, { rest: { until: hour, text: "держится ли" } }, { state: "busy", compacting: true }]) {
+  for (const o of [{ state: "waiting", ask }, { state: "failed", error: "нет входа" }, { wait: hour }, { rest: { until: hour } }, { state: "busy", compacting: true }]) {
     expect(says(o)).not.toContain("весов");
     expect(under().querySelector(".aged")).toBeNull();
   }

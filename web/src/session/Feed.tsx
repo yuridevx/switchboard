@@ -25,7 +25,6 @@ import { AskedCard } from "./Ask.tsx";
 import { Copy, Here } from "./Here.tsx";
 import { Linked, Opener } from "./Linked.tsx";
 import { Md } from "./Md.tsx";
-import { restOf } from "./Persist.tsx";
 import { SecretCard } from "../lib/Secret.tsx";
 
 import { useFleet } from "../store/fleet.ts";
@@ -299,7 +298,7 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
       // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
       const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
       const asked = call && sent === "secret_ask" ? answer<Partial<SecretRow>>(call) : undefined;
-      const card = asked?.project && asked.name && asked.about ? <SecretCard key={key} project={asked.project} name={asked.name} about={asked.about} asked={asked.ask?.at} /> : sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
+      const card = asked?.project && asked.name && asked.about ? <SecretCard key={key} project={asked.project} name={asked.name} about={asked.about} asked={asked.ask?.at} /> : sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : null;
       if (card) (flush(), out.push(card));
       else stack.push(p.id);
       continue;

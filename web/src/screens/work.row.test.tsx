@@ -24,7 +24,7 @@ const ticket = (id: string): WsRow => ({ id, board: "work", title: `Дело ${i
 const SAMPLE: Record<St, [Partial<SessionRow>, ("off" | "asleep")?]> = {
   ask: [{ state: "waiting", ask: ask() }], failed: [{ state: "failed", error: "второй сбой" }], done: [{ unread: [ME], result: "**Готово**: 40 из 40" }], busy: [{ state: "busy", doing: "Правит src/a.ts" }],
   back: [{ background: true, doing: "ждёт прогон" }], pack: [{ state: "busy", compacting: true }], starting: [{ state: "starting" }], other: [{ state: "waiting", ask: ask("~anya@x.y") }],
-  limit: [{ state: "busy", wait: NOW + 95 * MIN }], rest: [{ rest: { until: NOW + 190 * MIN, text: "проверю прогон" } }], stopping: [{ state: "stopping" }], asleep: [{}, "asleep"], off: [{}, "off"], stopped: [{ state: "stopped" }], idle: [{}],
+  limit: [{ state: "busy", wait: NOW + 95 * MIN }], rest: [{ rest: { until: NOW + 190 * MIN } }], stopping: [{ state: "stopping" }], asleep: [{}, "asleep"], off: [{}, "off"], stopped: [{ state: "stopped" }], idle: [{}],
 };
 const acts = () => Object.fromEntries(["open", "fold", "grab", "go", "shift", "place", "root", "name", "drop", "folder"].map((k) => [k, vi.fn()])) as unknown as { [K in keyof RowActs]: ReturnType<typeof vi.fn> } & RowActs;
 const ALL = { doing: true, ticket: true, model: true, when: true, call: false };
@@ -44,8 +44,8 @@ describe("состояние строки", () => {
   it("сошлись два — видно старшее: нет связи закрывает всё, вопрос важнее сна компьютера, лимит — хода, ход — непрочитанного", () => {
     const st = (o: Partial<SessionRow>, link?: "off" | "asleep") => stateOf(one(o), ME, link);
     expect([st({ state: "waiting", ask: ask() }, "off"), st({ state: "waiting", ask: ask() }, "asleep"), st({ state: "failed" }, "asleep")]).toEqual(["off", "ask", "failed"]);
-    expect([st({ state: "busy", wait: NOW + H, unread: [ME] }), st({ state: "failed", wait: NOW + H }), st({ rest: { until: NOW + H, text: "" }, wait: NOW + H })]).toEqual(["limit", "limit", "limit"]);
-    expect([st({ state: "busy", unread: [ME] }), st({ unread: [ME], rest: { until: NOW + H, text: "" } }), st({ unread: ["~anya@x.y"] })]).toEqual(["busy", "done", "idle"]);
+    expect([st({ state: "busy", wait: NOW + H, unread: [ME] }), st({ state: "failed", wait: NOW + H }), st({ rest: { until: NOW + H }, wait: NOW + H })]).toEqual(["limit", "limit", "limit"]);
+    expect([st({ state: "busy", unread: [ME] }), st({ unread: [ME], rest: { until: NOW + H } }), st({ unread: ["~anya@x.y"] })]).toEqual(["busy", "done", "idle"]);
   });
   it("знак у каждого свой, одной клетки и с именем состояния: сменилось состояние — сменился рисунок", () => {
     const seen = new Set<string>();
@@ -63,7 +63,7 @@ describe("состояние строки", () => {
     expect([says("ask"), says("other"), says("failed"), says("done")]).toEqual(["Закрыть ворота?", "Закрыть ворота?", "второй сбой", "Готово: 40 из 40"]);
     expect(says("ask", { ask: ask(ME, { kind: "plan", text: "длинный план" }) })).toBe("ждёт решения по плану");
     expect([says("busy"), says("busy", { now }), says("back", { now })]).toEqual(["Правит src/a.ts", "жду весов", "жду весов"]);
-    expect([says("rest"), says("idle"), says("stopped")]).toEqual(["проверю прогон", undefined, undefined]);
+    expect([says("rest", { now }), says("rest"), says("idle"), says("stopped")]).toEqual(["жду весов", undefined, undefined, undefined]);
   });
   it("справа — сколько прошло с последней работы одним словом; у ждущих лимита и отдыхающих — их час", () => {
     const ago = (ms: number) => timeOf(one({ last: NOW - ms }), "idle", NOW);

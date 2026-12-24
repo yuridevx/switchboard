@@ -1,7 +1,7 @@
 // Содержание мока: проекты, сессии, доски, разговоры. Все имена и события вымышлены.
 import type { Ask, BookNumber, Kind } from "@sb/protocol";
 
-type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string }; /** отдыхает до своего часа: часов до него и что проверит */ rest?: [number, string]; /** смена модели ждёт */ next?: { key: string; model: string } };
+type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string }; /** отдыхает: часов до побудки */ rest?: number; /** смена модели ждёт */ next?: { key: string; model: string } };
 type Ticket = { title: string; age: number; gist?: string; ready?: string; holder?: string; urgent?: true; /** ссылка вида =заголовок — на тикет того же проекта */ waits?: string[]; /** срок: через сколько часов и что будет сделано */ term?: { in: number; or: string }; round?: number };
 type Role = { title: string; duties: string; boards?: string[]; wake?: object; size?: number };
 export type House = {
@@ -47,7 +47,7 @@ export const HOUSES: House[] = [
       { name: "maps-route", title: "Маршруты: пешком через парк", busy: true, now: "перебираю веса дорожек по 200 живым трекам", model: FABLE, next: { key: ASTRA.key, model: ASTRA.model } },
       { name: "maps-route-judge", title: "Судья маршрутов", result: "Из 200 маршрутов 183 не длиннее того, как люди ходят на самом деле. Было 141." , unread: true, model: ASTRA },
       { name: "maps-tiles", title: "Тайлы: ночная сборка", fail: "Диск полон: сборка остановлена на регионе 7 из 11" },
-      { name: "maps-labels", title: "Подписи улиц", result: "Подписи больше не ложатся на реку: 0 случаев на 5 000 тайлов.", rest: [3, "проверю подписи после ночной сборки"] },
+      { name: "maps-labels", title: "Подписи улиц", result: "Подписи больше не ложатся на реку: 0 случаев на 5 000 тайлов.", rest: 0.8 },
     ], crowd: [["maps-region", 11], ["maps-qa", 7]],
     boards: [
       { name: "human", title: "Ждёт вас", owner: "human", tickets: [] },
