@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as chat, type ChatApi, WINDOW_MS } from "../src/modules/chat/chat.ts";
+import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -14,11 +14,15 @@ afterEach(async () => {
   st = old = undefined;
 });
 
+const CS = "site@laptop";
 const PULT = "pult~yuri@example.com";
 const PHONE = "phone~yuri@example.com";
 const ANYA = "pult~anya@example.com";
 /** С сессией site работает человек — отметка её записи. */
 const human = () => !!st!.kernel.sessions.get("site@laptop")!.rec.spec.human;
+/** В идущем ходе есть слово человека: он ждёт ответа словами, и turn_end отказан. */
+const waits = async () => (await st!.request("turn.end", { to: CS }, CS)).error === "human_waits";
+const taken = (from: string, was = st!) => until(() => was.talk().some((r) => r.kind === "in" && r.from === from), "ход взял сообщение человека");
 /** Печать ответа: живой кусок ленты. */
 const word = (text: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
 
@@ -279,13 +283,9 @@ describe("chat", () => {
     expect(st.services.of("reach.send")[0]).toMatchObject({ to: "~yuri@example.com", kind: "done", text: "готово: 3 файла", callsign: "site@laptop" });
   });
 
-  // чьё: слово пользователя 30 нояб. (дизайн «Документ — один файл»: закреплённое меняется «только по моему слову» — слово берётся
-  // из самого сообщения человека, взятого в ход, а не со слов модели)
-  it("word: сообщение человека, взятое в ход, — его автор и слова; ход, начатый не человеком, — null; сообщение человека посреди хода, взятое в него, — отдаётся", async () => {
-    const m = chat();
-    st = await stand({ modules: [m] });
-    const api = m.api as ChatApi;
-    const CS = "site@laptop";
+  // чьё: дизайн «Конец хода — вместе с последним вызовом»: человек, чьё слово взято в ход, ждёт ответа словами — turn_end отказан
+  it("слово человека в ходе: взятое сообщение и ответ на вопрос сессии — есть; не взятое, сообщение и ответ другой сессии, следующий ход — нет", async () => {
+    st = await stand({ modules: [chat()] });
     const { s, proc } = await st.open("site");
     /** Ход взял n-е сообщение ввода: процесс назвал его номер на ответе модели, как настоящий SDK; ход идёт дальше. */
     const take = async (n: number) => {
@@ -302,38 +302,35 @@ describe("chat", () => {
       proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
       await until(() => s.state === "idle", "ход кончился");
     };
-    expect(api.word(CS)).toBeNull();
-
-    // ход начал человек: его слова — дословно
     await st.request("message", { to: CS, text: "Хвост боя — 3 с, поправь." }, PULT);
-    expect(api.word(CS)).toBeNull();
+    expect(await waits()).toBe(false);
     await take(0);
-    expect(api.word(CS)).toEqual({ who: PULT, words: "Хвост боя — 3 с, поправь.", id: expect.any(String) });
+    expect(await waits()).toBe(true);
     await end();
 
-    // ход начала сессия: слова человека в нём нет
-    await st.request("message", { to: CS, text: "поправь закреплённое" }, "docs@server");
+    // ход начала сессия; посреди него пишет человек: пока ход его не взял — нет, взял — есть
+    await st.request("message", { to: CS, text: "поправь правило" }, "docs@server");
     await take(1);
-    expect(api.word(CS)).toBeNull();
-
-    // посреди этого хода пишет человек: пока ход его не взял — null, взял — его слова
+    expect(await waits()).toBe(false);
     await st.request("message", { to: CS, text: "да, хвост — 3 с" }, ANYA);
     await st.settle(CS);
-    expect(api.word(CS)).toBeNull();
+    expect(await waits()).toBe(false);
     await take(2);
-    expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с", id: expect.any(String) });
+    expect(await waits()).toBe(true);
+    await end();
 
-    // в том же ходе сессия спросила: ответ человека позже его сообщения — слово это ответ; ответ сессии-родителя словом человека не становится
+    // ответ на вопрос сессии: ответ другой сессии словом человека не становится
+    await st.request("message", { to: CS, text: "и ещё" }, "docs@server");
+    await take(3);
     const asks = async (id: string, by: string) => {
-      void proc.ask("AskUserQuestion", { questions: [{ question: "Закрепить?", options: [{ label: "Да" }] }] }, id);
+      void proc.ask("AskUserQuestion", { questions: [{ question: "Записать?", options: [{ label: "Да" }] }] }, id);
       await until(() => !!(s.row() as { ask?: unknown }).ask, "вопрос в строке");
       expect((await st!.request("answer", { to: CS, ask: id, answer: "Да" }, by)).ok).toBe(true);
     };
-    await asks("q-1", PULT);
-    expect(api.word(CS)).toEqual({ who: PULT, words: "Закрепить? → Да", id: "q-1" });
-    await asks("q-2", "lead@server");
-    expect(api.word(CS)).toMatchObject({ id: "q-1" });
-    await end();
+    await asks("q-1", "lead@server");
+    expect(await waits()).toBe(false);
+    await asks("q-2", PULT);
+    expect(await waits()).toBe(true);
   });
 
   // чьё: тикет «слово человека не переживает свой ход» (совет группы «модули Host Б»): процесс вышел посреди хода — записи конца хода нет,
@@ -342,7 +339,6 @@ describe("chat", () => {
   // чьё: слово владельца — «пользователь может войти в сессию, написать ей что-то, и она должна стать пользовательской»: копии он не писал
   it("копия и копия на другом харнесе сессии «с человеком» открываются без отметки", async () => {
     st = await stand({ modules: [chat()] });
-    const CS = "site@laptop";
     await st.open("site");
     expect(await st.request("session.update", { to: CS, patch: { human: "~yuri@example.com" } }, PULT)).toMatchObject({ ok: true });
     for (const [name, other] of [["copy", {}], ["other", { key: "gemini", model: "gemini-4-neon-low" }]] as const) {
@@ -352,28 +348,25 @@ describe("chat", () => {
   });
 
   it("эталон 3 · рабочей сессии пишет человек, затем сосед, затем сессия по слову «дальше сама» снимает отметку: с человеком — да · да · нет; слова человека в ходе соседа нет", async () => {
-    const m = chat();
-    st = await stand({ modules: [m] });
-    const api = m.api as ChatApi;
-    const CS = "site@laptop";
+    st = await stand({ modules: [chat()] });
     const { s, proc } = await st.open("site");
-    await st.request("message", { to: CS, text: "закреплённое правь: хвост — 3 с" }, PULT);
+    await st.request("message", { to: CS, text: "правь правило: хвост — 3 с" }, PULT);
     await until(() => proc.inputs.length === 1, "сообщение во вводе");
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
-    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
+    await taken(PULT);
     await until(() => human(), "отметка «с человеком» стоит");
     expect(s.rec.spec.human).toBe("~yuri@example.com");
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
     const next = st.proc(CS);
-    await st.request("message", { to: CS, text: "тикет: поправь закреплённое" }, "docs@server");
+    await st.request("message", { to: CS, text: "тикет: поправь правило" }, "docs@server");
     // перед ним во вводе — весть о смерти прежнего процесса
     await until(() => next.inputs.length === 2, "сообщение сессии во вводе");
     next.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     next.send({ type: "assistant", uuid: "b0", user_message_uuids: next.inputs.map((i) => i.uuid), message: { content: [] } });
     await until(() => st!.talk().some((r) => r.kind === "in" && r.from === "docs@server"), "ход взял сообщение сессии");
-    expect(api.word(CS)).toBeNull();
+    expect(await waits()).toBe(false);
     expect(human()).toBe(true);
     expect(await st.request("session.update", { to: CS, patch: { human: null } }, CS)).toMatchObject({ ok: true, result: { now: ["human"], later: [] } });
     expect(human()).toBe(false);
@@ -381,32 +374,28 @@ describe("chat", () => {
   });
 
   // чьё: тот же тикет: слова человека — из записи входящего, которую несёт ядро; подмену Host они переживают вместе с очередью ввода
-  it("сообщение человека принято, Host подменён, ход его взял: слово человека несёт его слова", async () => {
-    const CS = "site@laptop";
+  it("сообщение человека принято, Host подменён, ход его взял: слово человека в ходе есть", async () => {
     const first = await stand({ modules: [chat()] });
     const { proc } = await first.open("site");
     await first.request("message", { to: CS, text: "да, хвост — 3 с" }, PULT);
     await until(() => proc.inputs.length === 1, "сообщение во вводе");
     // обрыв — после того как держатель получил подтверждения: неподтверждённое он отдал бы новому хозяину заново
     await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
-    const m = chat();
-    st = await crashed(first, { modules: [m] });
+    st = await crashed(first, { modules: [chat()] });
     old = first;
-    const api = m.api as ChatApi;
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle", "сессия подхвачена новым Host");
-    expect(api.word(CS)).toBeNull();
+    expect(await waits()).toBe(false);
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
-    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
-    expect(api.word(CS)).toEqual({ who: PULT, words: "да, хвост — 3 с", id: expect.any(String) });
+    await taken(PULT);
+    expect(await waits()).toBe(true);
     expect(human()).toBe(true);
   });
 
   // чьё: тикет hostb-chat-6 (совет группы «модули Host Б»): кто начал ход и слово человека — из поля хода ядра и записей разговора, а не из памяти модуля
   for (const [name, starter] of [["человек", PULT], ["тикет", "docs@server"]] as const) {
     it(`ход начал ${name}, человек дописал посреди хода, Host подменён посреди хода: сессия с человеком, слово — второе сообщение`, async () => {
-      const CS = "site@laptop";
       const first = await stand({ modules: [chat()] });
       const { s: was, proc } = await first.open("site");
       const take = (n: number) => proc.send({ type: "assistant", uuid: `a${n}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
@@ -421,19 +410,16 @@ describe("chat", () => {
       await until(() => first.talk().filter((r) => r.kind === "in").length === 2, "ход взял второе сообщение");
       // обрыв — после того как держатель получил подтверждения: неподтверждённое он отдал бы новому хозяину заново
       await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
-      const m = chat();
-      st = await crashed(first, { modules: [m] });
+      st = await crashed(first, { modules: [chat()] });
       old = first;
-      const api = m.api as ChatApi;
       await until(() => st!.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
       expect(human()).toBe(true);
-      expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с", id: expect.any(String) });
+      expect(await waits()).toBe(true);
     });
   }
 
   // чьё: приёмка hostb-chat-6: после подмены Host память модуля пуста, а ход идёт — дописанное человеком не первое сообщение хода
   it("ход начал тикет, Host подменён посреди хода, человек дописал после подмены: ход кончился — сессия с человеком", async () => {
-    const CS = "site@laptop";
     const first = await stand({ modules: [chat()] });
     const { s: was, proc } = await first.open("site");
     const take = (n: number) => proc.send({ type: "assistant", uuid: `a${n}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
@@ -443,16 +429,14 @@ describe("chat", () => {
     take(0);
     await until(() => was.rec.turn !== undefined, "ход начат");
     await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
-    const m = chat();
-    st = await crashed(first, { modules: [m] });
+    st = await crashed(first, { modules: [chat()] });
     old = first;
-    const api = m.api as ChatApi;
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "busy", "подключение застало ход");
     await st.request("message", { to: CS, text: "да, хвост — 3 с" }, ANYA);
     await until(() => proc.inputs.length === 2, "второе сообщение во вводе");
     take(1);
-    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
+    await taken(ANYA);
     proc.send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
     await until(() => s.state === "idle", "ход кончился");
@@ -469,7 +453,6 @@ describe("chat", () => {
 
 // Дизайн «Разговор голосом»: сказанное голосом уходит процессу тегом <voice>, лента и запись разговора несут слова и пометку voice.
 describe("голос", () => {
-  const CS = "site@laptop";
   /** Перебил на этих словах: кавычка, амперсанд и угловые скобки должны пройти туда и обратно без потерь. */
   const HEARD = '…слова с кавычкой " и <угловой скобкой> & амперсандом';
   const HEARD_ESC = "…слова с кавычкой &quot; и &lt;угловой скобкой&gt; &amp; амперсандом";
@@ -546,7 +529,6 @@ describe("голос", () => {
 
   // чьё: слово владельца 10 дек. — дизайн «Мастерская», панель работы: фраза живёт в строке сессии и уходит вместе с ней
   describe("фраза «сейчас»", () => {
-    const CS = "site@laptop";
     const TEXT = "правлю очередь ввода, жду CI #412";
 
     it("сессия пишет фразу — она и время записи стоят в её строке; чужую фразу не пишет никто; длинная проходит с замечанием", async () => {

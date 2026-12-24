@@ -85,7 +85,7 @@ export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, t
     const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
-    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome === "reopened" ? null : e.outcome }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
+    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { end: e.end ?? null }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
   }
 }
 
@@ -125,7 +125,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
  *  сообщение ему. Роль автора своей работой не будят. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
-export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
+export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; trace: string }): Promise<void> {
   try {
     const sh = await shopIn(env, w, fleet, e.project, e.trace), { roles: all } = sh.def;
     const roles = Object.entries(all).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(all, e.author) !== name);

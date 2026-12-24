@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Скил</title>
 <!-- Образец документа «Скил» для прототипа «Скилы из документов». Страница скила — его шаги цепочкой: что на входе, что делается,
-     что на выходе; закреплённое стоит на своём шаге (data-part). Текст шагов для агента лежит в рабочем тексте документа —
+     что на выходе. Текст шагов для агента лежит в рабочем тексте документа —
      у настоящей страницы это блок script type="text/markdown" в том же файле. Какой скил показать — в адресе: page. -->
 <link rel="stylesheet" href="/mock-site/page.css">
 <style>
@@ -22,10 +22,10 @@
 (() => {
   const q = new URLSearchParams(location.search);
   const id = q.get("page") ?? "triage";
-  // шаг: подпись в две строки и часть документа, которая на нём закреплена или предложена
+  // шаг: подпись в две строки и секция документа, которая на нём стоит
   const SKILLS = {
     triage: { title: "Разбор случая", from: "тикет со случаем", to: "знатоку: класс, кадр, место", steps: [["Запись", "по кадрам"], ["Первый кадр", "ухода от «должно»", "triage-frame"], ["Класс", "из словаря разбора", "triage-class"], ["Место в коде", "по журналу"], ["Сдать", "знатоку", "triage-repeat"]] },
-    "sign-etalon": { title: "Подпись эталона", from: "новая запись", to: "ждёт слова человека", steps: [["Запись", "целиком"], ["«Должно»", "одной строкой"], ["Предложение", "«запись — образец»", "sign-expert"]] },
+    "sign-etalon": { title: "Подпись эталона", from: "новая запись", to: "ждёт человека", steps: [["Запись", "целиком"], ["«Должно»", "одной строкой"], ["Предложение", "«запись — образец»", "sign-expert"]] },
     "dodge-check": { title: "Проверка уклонения", from: "срез боя", to: "в сдачу: число красных", steps: [["Прогон", "эталоны места"], ["Красные", "запись и «должно»", "dodge-red"], ["Число", "и имена"]] },
     deliver: { title: "Довести до прода", from: "принятый дизайн", to: "на флоте", steps: [["Код", "со своей проверкой"], ["PR", "проверка в CI"], ["Слияние", "выкладка на тест"], ["Второй проход", "дизайн против результата"]] },
   };
@@ -40,7 +40,7 @@
   svg += `<g id="in"><rect class="io" x="6" y="8" width="${Math.min(BW, 200)}" height="26" rx="13"/><text class="s" x="20" y="25">${s.from}</text><path class="ln" d="M${6 + 30},34 L${6 + 30},${Y - 3}" marker-end="url(#ar)"/></g>`;
   s.steps.forEach(([a, b, part], i) => {
     const x = 6 + i * (BW + GAP);
-    svg += `<g id="step-${i + 1}"${part ? ` data-part="${part}"` : ""}><rect class="box" x="${x}" y="${Y}" width="${BW}" height="${BH}" rx="10"/><text class="step-n" x="${x + 12}" y="${Y + 18}">${i + 1}</text><text x="${x + 12}" y="${Y + 37}">${a}</text><text class="s" x="${x + 12}" y="${Y + 53}">${b}</text>${part ? `<circle data-part-pin cx="${x + BW - 14}" cy="${Y + 14}" r="1" opacity="0"/>` : ""}</g>`;
+    svg += `<g id="step-${i + 1}"${part ? ` data-sect="${part}"` : ""}><rect class="box" x="${x}" y="${Y}" width="${BW}" height="${BH}" rx="10"/><text class="step-n" x="${x + 12}" y="${Y + 18}">${i + 1}</text><text x="${x + 12}" y="${Y + 37}">${a}</text><text class="s" x="${x + 12}" y="${Y + 53}">${b}</text></g>`;
     if (i < n - 1) svg += `<path class="ln" d="M${x + BW},${Y + BH / 2} L${x + BW + GAP - 3},${Y + BH / 2}" marker-end="url(#ar)"/>`;
   });
   const lx = 6 + (n - 1) * (BW + GAP) + BW - 30, tw = Math.min(W - 12, 260);

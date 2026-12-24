@@ -83,7 +83,7 @@ export const USES = {
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
   "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
   // проект и записи
-  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.say": "memory-word",
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen",
   // ресурсы
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
