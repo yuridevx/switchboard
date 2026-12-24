@@ -215,7 +215,8 @@ await check(async (t: any) => {
     const reply = await s.turn(turn(TOOLS.command("echo 77"), say(word)));
     // ход дошёл: команда вернула своё число, ответ после неё дан
     const ran = answerOf(reply.records, TOOLS.command("").tool);
-    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done" || !reply.has(word)) throw new Failed(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done") throw new Failed(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    reply.named(word);
     const row = await settled(s, `ответ «${word}»`, (r) => said(r.result, word));
     if (row.account === full || !real.includes(row.account)) throw new Failed(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
     await logged("call", s, `отказ 429 у ${full}`, (l) => l.account === full && l.status === 429);
@@ -275,7 +276,8 @@ await check(async (t: any) => {
     await t.must("session.start", { to: s.callsign });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
-    if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    if (next.end.stop !== "done") throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    next.named(word);
     return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · запуск без годных: отказов служебным запросам ${service.length} · после возврата ход дошёл`;
   });
 
@@ -295,7 +297,7 @@ await check(async (t: any) => {
       await t.wait(`модель ${set.model} в документе ${first.callsign}`, async () => (await first.row())?.spec.model === set.model);
       // слово хода своё у каждой модели: строка, в которой оно есть, догнала именно этот ход
       const word = `model${i}-${t.tag}`;
-      await first.turn(turn(say(word)));
+      (await first.turn(turn(say(word)))).named(word);
       const after = await settled(first, `ответ «${word}»`, (r) => said(r.result, word));
       if (after.answers) drift.push(`${after.spec.model} → ${after.answers}`);
     }
