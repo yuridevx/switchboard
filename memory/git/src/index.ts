@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { inRoot, layout, placed, type Entry } from "@memory/core";
+import { inRoot, layout, MARKS, placed, type Entry } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
 export type { Entry } from "@memory/core";
@@ -149,7 +149,8 @@ export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
   return !had;
 }
 
-/** Ветка — в клон. Рядом заводят копию соседа, а git сверяет и её HEAD, ещё не дописанный: получение отказано на этот миг — берётся снова. */
+/** Ветка — в клон. Рядом заводят копию соседа, а git сверяет и её HEAD, ещё не дописанный; сессия зовёт git в своей копии, и ссылку ветки двигает он:
+ *  получение отказано на этот миг — берётся снова. */
 async function pull(g: Run, r: Repo): Promise<void> {
   for (let round = 1; ; round++) {
     const got = await g(["fetch", END, "origin", r.branch]);
@@ -350,7 +351,6 @@ export const texts = (r: Repo, at: string[], signal?: AbortSignal): Promise<(str
 /* ===== Запись и получение. Своих коммитов копия не держит: её HEAD — то, что ветка из копии уже несёт, всё сверх него в папках копии —
    правка читателя, которой в ветке ещё нет. Сведение идёт деревьями, мимо файлов копии: git под читателем посреди шага не сводит. ===== */
 
-const MARKS = /^(<{7}|>{7})( |$)/m;
 /** Слова автору о несведённом: в одних файлах метки, другие одна сторона убрала или переименовала, а другая поправила — git оставил их с правкой.
  *  rest — остальные правки копии: они идут одной записью с этими и ждут вместе с ними. */
 async function apart(g: Run, tree: string, files: string[], rest: string[]): Promise<{ marked: boolean; why: string }> {
@@ -370,18 +370,18 @@ async function merged(g: Run, from: string, mine: string, to: string): Promise<{
   return { tree, ...(met.code === 1 ? { files } : {}) };
 }
 
-/** Исходы записи, которым рабочая копия не нужна. tree — сведённое. */
-type Landed<V> = ({ state: "clean" } | { state: "sent"; commit: string; verdict: V } | { state: "refused"; verdict: V }) & { base: string; tree: string } | Extract<Written<V>, { state: "race" }>;
-/** Правка — коммит mine поверх from — в ветку: получение, сведение деревьев, судья, отправка; отправку отклонила гонка — круг заново.
- *  Файлов на диске не трогает: чья правка — копии сессии или слово человека, которому копия не нужна, — ему всё равно. */
-async function land<V extends { ok: boolean }>(r: Repo, g: Run, w: { from: string; mine: string; words: string; roots: string[]; judge: Judge<V> }): Promise<Landed<V> | { state: "torn"; base: string; tree: string; files: string[] }> {
+/** Исходы сведения с веткой. tree — сведённое. */
+type Landed<V> = ({ state: "clean" } | { state: "sent"; commit: string; verdict: V } | { state: "refused"; verdict: V } | { state: "torn"; files: string[] }) & { base: string; tree: string } | Extract<Written<V>, { state: "race" }>;
+/** Правка — коммит mine поверх HEAD копии — в ветку: получение, сведение деревьев, судья, отправка; отправку отклонила гонка — круг заново.
+ *  Файлов на диске не трогает. */
+async function land<V extends { ok: boolean }>(r: Copy, g: Run, w: { mine: string; words: string; judge: Judge<V> }): Promise<Landed<V>> {
   for (let round = 0; round < ROUNDS; round++) {
     await pull(g, r);
     const [base, was] = (await g.ok(["rev-parse", tip(r), `${tip(r)}^{tree}`])).out.trim().split("\n") as [string, string];
-    const { tree, files } = await merged(g, w.from, w.mine, base);
+    const { tree, files } = await merged(g, "HEAD", w.mine, base);
     if (files) return { state: "torn", base, tree, files };
     if (tree === was) return { state: "clean", base, tree };
-    const verdict = await w.judge({ folders: await judged(g, w.roots, base, tree) });
+    const verdict = await w.judge({ folders: await judged(g, r.roots, base, tree) });
     if (!verdict.ok) return { state: "refused", base, tree, verdict };
     const commit = (await g.ok(["commit-tree", tree, "-p", base, "-F", "-"], w.words)).out.trim();
     const push = await g(["push", "--porcelain", "origin", `${commit}:refs/heads/${r.branch}`]);
@@ -411,8 +411,7 @@ async function lay(c: Copy, g: Run, mine: string, tree: string, to: string): Pro
 const stand = (g: Run, commit: string) => g.ok(["update-ref", "--no-deref", "HEAD", commit]);
 
 /** Запись копии: снимок изменённого, сведение с веткой, судья, отправка — и копия на новой ветке, каким бы ни был исход: отказанная и несведённая
- *  правка лежит поверх неё, чужих правок она не держит. message — слова коммита по изменённым путям репозитория: с ними в историю идёт и слово
- *  человека. Ничего не изменено — писать нечего, сети запись не трогает. held — снимок, которому судья уже отказал: та же правка второй раз не судится. */
+ *  правка лежит поверх неё, чужих правок она не держит. message — слова коммита по изменённым путям репозитория. Ничего не изменено — писать нечего, сети запись не трогает. held — снимок, которому судья уже отказал: та же правка второй раз не судится. */
 export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (paths: string[]) => string; judge: Judge<V>; signal?: AbortSignal; held?: string }): Promise<Written<V>> {
   const g = git(c, c.dir, w.signal, who(c.author)), changed = await dirty(g, c.roots);
   if (!changed.length) return { state: "clean" };
@@ -421,7 +420,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   if (held === w.held) return { state: "clean" };
   const words = w.message(changed.map((l) => l.slice(3)));
   const mine = (await g.ok(["commit-tree", held, "-p", "HEAD", "-F", "-"], words)).out.trim();
-  const out = await land(c, g, { from: "HEAD", mine, words, roots: c.roots, judge: w.judge });
+  const out = await land(c, g, { mine, words, judge: w.judge });
   if (out.state === "race") return out;
   // остановка Host этого не снимает: остановленная на полпути копия сводила бы своё с самой собой
   const after = git(c, c.dir), landed = out.state === "sent" || out.state === "clean";
@@ -449,20 +448,4 @@ export async function receive(c: Copy, signal?: AbortSignal, o: { held?: string;
   const was = (await g.ok(["write-tree"])).out.trim(), held = was === o.held;
   const met = await merged(g, "HEAD", (await g.ok(["commit-tree", was, "-p", "HEAD", "-m", "правка"])).out.trim(), at);
   return !met.files && (await lay(c, g, was, met.tree, at)) ? { at, unsent: { tree: met.tree, held } } : { unsent: { tree: was, held } };
-}
-
-/** Новые тексты файлов — коммитом в ветку без рабочей копии: содержимое складывается в своём индексе клона, дальше — путь записи. files —
- *  по путям от корня репозитория, от ветки, какой её знает клон. */
-export async function put<V extends { ok: boolean }>(r: Omit<Copy, "dir">, w: { files: Map<string, string>; words: string; judge: Judge<V>; signal?: AbortSignal }): Promise<Landed<V> | { state: "conflict"; why: string }> {
-  const index = join(r.clone, ".git", "put.index"), g = git(r, r.clone, w.signal, { ...who(r.author), GIT_INDEX_FILE: index });
-  try {
-    const from = await rev(g, tip(r));
-    await g.ok(["read-tree", from]);
-    for (const [path, text] of w.files) await g.ok(["update-index", "--add", "--cacheinfo", `100644,${(await g.ok(["hash-object", "-w", "--stdin"], text)).out.trim()},${path}`]);
-    const mine = (await g.ok(["commit-tree", (await g.ok(["write-tree"])).out.trim(), "-p", from, "-F", "-"], w.words)).out.trim();
-    const out = await land(r, g, { from, mine, words: w.words, roots: r.roots, judge: w.judge });
-    return out.state === "torn" ? { state: "conflict", why: `тот же текст поправили другие: ${out.files.join(", ")}` } : out;
-  } finally {
-    await rm(index, { force: true });
-  }
 }

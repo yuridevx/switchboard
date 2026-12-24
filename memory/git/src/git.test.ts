@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
+import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -704,23 +704,6 @@ describe("устройство записи: копия своих коммит�
     const ops: string[] = [];
     expect(await write({ ...a, ran: (op) => void ops.push(op) }, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
     expect(ops).toEqual(["git status"]);
-  });
-
-  it("новые тексты уходят в ветку без рабочей копии: чужая правка другого места цела, спор — отказ с файлом", async () => {
-    const { dir: _, ...r } = b;
-    put(a, NOTE, PORTS.replace("порт 443", "порт 8443"));
-    await write(a, { message: () => "запись a", judge: yes });
-    const say = (text: string) => putFiles(r, { files: new Map([[NOTE, PORTS.replace("порт 8080", text)]]), words: "слово", judge: yes });
-    expect((await say("порт 1")).state).toBe("sent");
-    expect(remoteFile(NOTE)).toContain("порт 1");
-    expect(remoteFile(NOTE)).toContain("порт 8443");
-    expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("b: слово");
-    // то же место тем временем поправила копия другого клона: этот о ней ещё не знает
-    await recv(a);
-    put(a, NOTE, get(a, NOTE).replace("порт 1", "порт 2"));
-    expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
-    expect(await say("порт 3")).toMatchObject({ state: "conflict", why: expect.stringContaining(NOTE) });
-    expect(remoteFile(NOTE)).toContain("порт 2");
   });
 });
 

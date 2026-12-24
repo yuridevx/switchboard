@@ -163,9 +163,8 @@ export function make(o: { /** адрес репозитория для git; те
   const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
   const calls = new Map<string, Set<string>>();
-  /** Копия сессии без входа в сеть: завести её вход не нужен. */
-  const ownOf = (s: SessionApi, p: Place, cost?: Cost): Copy => ({ ...local(p.repo, cost), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
-  const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...ownOf(s, p, cost), env: await auth(p.repo) });
+  /** Копия сессии без входа в сеть: он нужен одной записи — остальное берёт ветку из клона. */
+  const copyOf = (s: SessionApi, p: Place, cost?: Cost): Copy => ({ ...local(p.repo, cost), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
   /** Сбой операции — в журнал словами. git не взял замок (его оставил git, оборванный выходом Host по сроку или падением) — это
    *  не несведённые правки: слово «locked» и ответ автору с путём замка; сам замок модуль не убирает. */
   const warn = (s: SessionApi, what: string) => (e: unknown) => {
@@ -231,7 +230,7 @@ export function make(o: { /** адрес репозитория для git; те
     if (existsSync(dir) && !(kept && same(kept, p))) await discard(s, kept ?? { repo: p.repo, project: s.spec.project! });
     /** Ветка получена — шаг копии. */
     const step = async <T>(name: "copy" | "receive", fn: (c: Copy) => Promise<T>): Promise<T> => {
-      const add = name === "copy", b = await (add ? intime(s, p.repo) : fetched(p.repo)), c = add ? ownOf(s, p, cost) : await copyOf(s, p, cost);
+      const add = name === "copy", b = await (add ? intime(s, p.repo) : fetched(p.repo)), c = copyOf(s, p, cost);
       if (b) (cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms);
       return inLine(add ? `copies/${p.repo}` : dir, () => {
         const from = host.clock.now();
@@ -336,7 +335,7 @@ export function make(o: { /** адрес репозитория для git; те
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !isReady(s.state)) return;
-    const c = await copyOf(s, g);
+    const c = copyOf(s, g);
     const got = await receive(c, host.signal, { held: g.held, ...(await ahead(c, g)) }), { unsent } = got;
     // отказанная правка легла поверх новой ветки — она та же; спорит с ней — дальше ведёт запись: метки в файле и письмо автору с обоими текстами
     if (unsent?.held && g.torn !== MARKED) s.store<Given>().update((cur) => cur && { ...cur, held: got.at ? unsent.tree : undefined });
@@ -498,7 +497,7 @@ export function make(o: { /** адрес репозитория для git; те
     if (!g || !existsSync(dirOf(s))) return;
     // сон не довели: снятая к нему правка устарела
     if (g.unsent) s.store<Given>().set({ ...g, unsent: undefined });
-    const t0 = host.clock.now(), cost: Cost = { git: 0 }, c = await copyOf(s, g, cost);
+    const t0 = host.clock.now(), cost: Cost = { git: 0 }, c = { ...copyOf(s, g, cost), env: await auth(g.repo) };
     let put: Put = { paths: [], records: [], sites: [] }, wrote: Writing = { folders: [] };
     const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots }),
