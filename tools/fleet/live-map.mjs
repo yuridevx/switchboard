@@ -26,6 +26,8 @@ await check(async (t) => {
     [`${P}/memory/d-talks.md`]: `---\nname: "Дизайн: разговоры"\ndescription: "Как разговор переживает обновление"\ntype: rules\ntags: [ядро]\naim: at/system/talks ${today} проба «ок» ${way}\n---\n\n<svg viewBox="0 0 200 40"><g data-tip="Разговор стоит."><rect x="4" y="4" width="192" height="32"/><text x="100" y="25" text-anchor="middle">схема ${t.tag}</text></g></svg>\n\n${words}.\n`,
     [`${P}/memory/system/talks/fork.md`]: record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`),
     [`${P}/memory/system/talks/fork.html`]: html,
+    [`${P}/memory/system/talks/system-talks.md`]: record("Разговоры", "Говорить с сессией"),
+    [`${P}/memory/system/talks/system-talks.html`]: `<!doctype html><title>Разговоры</title><svg viewBox="0 0 1200 900" aria-label="проба"><g data-part="page/fork" data-at="600 450 200" data-tip="Проба"><circle cx="600" cy="450" r="200"/></g></svg>`,
     [`${P}/memory/system/files/share.md`]: record("Показать файл", "Файл прямо в ленте"),
   };
   // проект уходит раньше своей корневой: пока она корневая, флот её не уберёт
@@ -50,15 +52,15 @@ await check(async (t) => {
   });
 
   await t.step("страница: карта первым экраном — тикет, который назвал файл фичи в части для машин, в своей области, под именем — куда она идёт, а не сказано — что это; ниже — новое за неделю", async () => {
-    const { id: ticket } = await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts" });
+    await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts" });
     page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
     await page.goto(`${t.base}/#/workshop/${P}`);
-    const area = page.locator('.areas .rr[data-line="system/talks"]');
-    await t.wait("тикет в области «Разговоры»", () => area.locator(`[data-ticket="${ticket}"]`).first().isVisible());
-    await t.wait("куда идёт область", async () => (await area.locator(".rr-aim").textContent()) === way && (await page.locator('.areas [data-line="system/files"] .rr-what').textContent()) === "Файлы сессий");
+    const at = (path) => page.locator(`.at-cell[data-place="system/${path}"]`);
+    await t.wait("тикет в области «Разговоры»", () => at("talks").locator(".ar-n a.free", { hasText: "1" }).isVisible());
+    await t.wait("куда идёт область", async () => (await at("talks").locator(".at-goal").textContent()) === `цель: ${way}` && (await at("files").locator(".at-what").textContent()) === "Файлы сессий");
     await t.wait("новость фичи под картой", () => page.locator('.nw [data-page="fork"]', { hasText: "копия открывается одним нажатием" }).isVisible());
     await page.screenshot({ path: path.join(t.shots(), "1-map.png") });
-    const lines = await page.locator(".areas [data-line]").evaluateAll((l) => l.map((x) => x.dataset.line));
+    const lines = await page.locator(".areas :is([data-line], [data-place])").evaluateAll((l) => l.map((x) => x.dataset.line ?? x.dataset.place));
     if (lines.join() !== "all,system/talks,system/files") throw new Failed(`строки карты: ${lines.join()}`);
     return lines.join(" · ");
   });
@@ -73,7 +75,7 @@ await check(async (t) => {
   });
 
   // рамке грузиться неоткуда, где у сайтов нет своих адресов
-  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; у области от дизайна — одна его схема", async () => {
+  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; у области от дизайна — одна его схема, а сцена её записи пришла картинкой", async () => {
     await page.goto(`${t.base}/#/docs/${P}/page/fork`);
     const frame = page.frameLocator('iframe[name="sb-doc"]');
     await t.wait("слова нарисованной страницы в рамке", () => frame.locator('section[data-block][id="how"]', { hasText: words }).isVisible());
@@ -81,6 +83,7 @@ await check(async (t) => {
     await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
     const scheme = page.frameLocator('.scheme[data-aim="d-talks"] iframe');
     await t.wait("схема дизайна в рамке", () => scheme.getByText(`схема ${t.tag}`).isVisible());
+    await t.wait("предмет сцены", () => page.locator(".at-thing", { hasText: "Форк сессии" }).isVisible());
     if (await scheme.getByText(words).count()) throw new Failed("в рамке схемы стоит и текст дизайна");
     await page.screenshot({ path: path.join(t.shots(), "3-aim.png") });
     return words;

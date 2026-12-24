@@ -5,18 +5,19 @@
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с корневой проекта или с той, кого выбрал человек.
-import { bySerial, docsSite, type KindDef, peopleList, siteGet, workDictionary, workshopGet } from "@sb/protocol";
+import { bySerial, docsSite, type KindDef, peopleList, workDictionary, workshopGet } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconSearch, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
-import { aimAt, areaOf } from "../lib/map.ts";
+import { aimAt, areaOf, areaPath } from "../lib/map.ts";
+import { usePages } from "../lib/thumb.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { About, AboutArea } from "./docs/about.tsx";
+import { About } from "./docs/about.tsx";
 import { Aim } from "./docs/aim.tsx";
 import { useBook } from "./docs/book.ts";
 import { SessionPick, useNotes } from "./docs/chat.tsx";
@@ -49,7 +50,7 @@ export function Docs() {
   const book = useBook(mem);
   const { rows, refs, aims } = book, has = rows.length > 0;
   // адрес страниц спрашивают вместе с реестром, а не после него: реестр читает git две секунды, и страница записи ждала бы дважды
-  const site = useCall(siteGet, mem ? { name: siteName } : null);
+  const urlOf = usePages(mem);
   // рабочая сессия: какую выбрал человек; не выбрал — корневая проекта: она всегда живая. Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
@@ -90,22 +91,22 @@ export function Docs() {
       toTag: (x) => { setFind(`#${x}`); setTree(true); },
       toTalk: (session) => go(`/work/${session}`),
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
-      urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
+      urlOf,
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, aims, words, talks, name, site.data, base, go, setTree]);
+  }, [pick, rows, refs, aims, words, talks, name, urlOf, base, go, setTree]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  const def = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }).data?.def, map = def?.map;
+  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), def = onDef.data?.def, map = def?.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
   // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит. Словарь и реестр ещё идут — шапка проекта и его места уже стоят, молчит
   // только то, что говорит о записях
   if (!people.data || !pick) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
-  const wait = !words || (!!mem && !book.loaded);
+  const wait = !words || (!!mem && !book.loaded) || (!pageId && !!splat && onDef.isPending);
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) : undefined;
@@ -113,11 +114,11 @@ export function Docs() {
   // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека и комментариев
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
-  // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
-  const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
-  // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
-  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} />;
-  const say = known && <Say key={addr} project={def && pick} to={root} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} about={addr} />;
+  // область — место прямо под корнем карты: её страница — на карте
+  if (!pageId && map !== undefined && at && areaOf(at, map) === at) return <Navigate to={areaPath(pick, at)} replace />;
+  // колонка «О ней» — у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
+  const known = !!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map))), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = known && <>{wide && aim}<About row={row} /></>;
+  const say = known && <Say key={addr} project={onDef.data && pick} to={root} at={`${pick}/${addr}`} ask={`Сказать о «${row.title}»`} head={head} about={addr} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
   const deep = !!pageId || !!at, over = (row ? row.place : pathUp(at).at(-2)) ?? "";
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
@@ -133,8 +134,8 @@ export function Docs() {
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} over={!wide && known && aim} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} vision={map !== undefined && at === map ? book.vision : undefined} under={!wide && known && told} />{!wide && say}</>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} over={!wide && known && aim} under={!wide && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} vision={map !== undefined && at === map ? book.vision : undefined} /></>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -152,9 +153,9 @@ export function Docs() {
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
         {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
-        {wide && <aside className="pane tchat" aria-label={known && side === "about" ? `О «${named}»` : "Рабочая сессия"}>
+        {wide && <aside className="pane tchat" aria-label={known && side === "about" ? `О «${row.title}»` : "Рабочая сессия"}>
           {!wait && known && (
-            <nav className="ab-tabs" role="tablist" aria-label={`Рядом с «${named}»`}>
+            <nav className="ab-tabs" role="tablist" aria-label={`Рядом с «${row.title}»`}>
               {([["about", "О ней"], ["talk", "Разговор"]] as const).map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}>{word}</button>)}
             </nav>
           )}

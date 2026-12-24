@@ -35,6 +35,10 @@ export const arenaFeats = (T: number): Entity[] => ([
 ] as Array<[id: string, place: string, title: string, about: string, code: string[], news?: string]>).map(([id, place, title, about, code, news], i) => ({
   id, place, kind: "feature", title, about, rev: 1, at: T - (i + 2) * DAY, code, ...(i < 4 ? { drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` } : {}), ...(news ? { news: { at: T - 2 * DAY, text: news } } : {}),
 }));
+/** Запись о самой области «Бой»: её страница — сцена для карты. */
+export const arenaPlace = (T: number): Entity => ({ id: "fight", place: "fight", kind: "feature", title: "Бой", about: "Как бот бьётся и чем бьёт", rev: 1, at: T - DAY, drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: "fight", title: "Бой", pic: "layers", scene: "1" })}` });
+/** Сцена по договору карты: рамка 1200×900, у предмета — чья запись (data-part), где стоит (data-at: x y r), порядок обхода (data-n) и что значит (data-tip). */
+export const ARENA_SCENE = `<!doctype html><title>Бой</title><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" aria-label="щит стоит против стрелы"><g data-tip="Земля арены"><path d="M60 760Q600 640 1140 760L1140 860L60 860Z" fill="var(--art-land)" stroke="var(--art-ink)" stroke-width="3"/></g><g data-part="page/rewind" data-at="380 440 190" data-n="1" data-tip="Щит: на нём записано, что умеет босс"><path d="M240 280L380 230L520 280Q520 560 380 650Q240 560 240 280Z" fill="var(--art-steel)" stroke="var(--art-ink)" stroke-width="5"/><path class="d2" d="M380 270L380 610" stroke="var(--art-ice)" stroke-width="6"/></g><g data-part="page/fork" data-at="840 440 100" data-n="2" data-tip="Стрела выбирает, кого бить первым"><path d="M740 440L920 440M880 400L930 440L880 480" fill="none" stroke="var(--art-sand)" stroke-width="16"/></g></svg>`;
 /** Дизайны «Арены», чью схему одобрил человек: область, запись и то, чего ещё нет. */
 const AIMED: Array<[id: string, title: string, place: string, page: string | undefined, say: string]> = [
   ["d-fight", "Дизайн: бой без смертей", "fight", undefined, "бой без смертей на любой карте"],
