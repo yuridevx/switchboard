@@ -2,7 +2,7 @@
 // Правило сменилось у машины — список краснеет у Host, поправленный список — у мока: разойтись молча они не могут.
 import type { Reply } from "../src/frame.ts";
 
-export const PROBE = "probe@laptop", OPUS = "claude-opus-5-5", HAIKU = "claude-haiku-4-5-20251001", FABLE = "claude-fable-5-2";
+export const PROBE = "probe@laptop", OPUS = "claude-opus-5-5", HAIKU = "claude-haiku-4-5-20251001", FABLE = "claude-fable-5-2", K3 = "k3.1-pro";
 const MISSING = "~/projects/nope", spec = (name: string, more: object = {}) => ({ to: "@laptop", spec: { name, cwd: "DIR", key: "claude", model: FABLE, ...more } });
 const patch = (more: object) => ({ to: PROBE, patch: more }), call = (method: string, args?: unknown[]) => ({ to: PROBE, method, ...(args ? { args } : {}) });
 
@@ -17,6 +17,10 @@ export const MACHINE: Ask[] = [
   ["у модели нет уровней усилия", "session.open", spec("x5", { model: HAIKU, effort: "max" }), "bad_effort"],
   ["уровня нет у модели", "session.open", spec("x5", { effort: "nope" }), "bad_effort"],
   ["проекта нет", "session.open", spec("x6", { project: "nope" }), "no_project"],
+  // провайдер другой — сверка та же
+  ["Kimi: модели нет в каталоге", "session.open", spec("k1", { key: "kimi", model: FABLE }), "no_model"],
+  ["Kimi: чужой уровень", "session.open", spec("k1", { key: "kimi", model: K3, effort: "medium" }), "bad_effort"],
+  ["Kimi: открыть остановленной", "session.open", { ...spec("k1", { key: "kimi", model: K3, effort: "max" }), stopped: true }, "да"],
   ["открыть", "session.open", spec("probe"), "да", "idle"],
   ["имя занято", "session.open", spec("probe"), "name_taken"],
   ["заголовок", "session.update", patch({ title: "Имя" }), "сразу: title"],

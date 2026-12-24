@@ -2,7 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { FABLE, HAIKU, MACHINE_SAYS, OPUS, walkMachine } from "@sb/protocol/testing";
+import { FABLE, HAIKU, K3, MACHINE_SAYS, OPUS, walkMachine } from "@sb/protocol/testing";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
@@ -19,7 +19,7 @@ it("на каждую просьбу страницы машина отвеча�
   const h = st.services.handlers, project = (id: string) => ({ id, name: id, members: ["~yuri@example.com"], repo: `team/kit/${id}` });
   h["people.list"] = () => ({ people: [], projects: [project("site"), project("infra")] });
   h["keys.list"] = () => ({ keys: [{ name: "claude/yuri@example.com", protocol: "claude", at: 1, tail: "t" }] });
-  h["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000, efforts: EFFORTS }, { id: OPUS, window: 1_000_000, efforts: EFFORTS }, { id: HAIKU, window: 200_000 }] });
+  h["keys.models"] = ({ name }: any) => ({ models: name === "kimi" ? [{ id: K3, window: 262_144, efforts: ["low", "high", "max"] }] : [{ id: FABLE, window: 1_000_000, efforts: EFFORTS }, { id: OPUS, window: 1_000_000, efforts: EFFORTS }, { id: HAIKU, window: 200_000 }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });

@@ -38,4 +38,18 @@ describe("мок флота", () => {
       (callsign, state) => vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(100); expect(m.state.sessions[callsign]?.state).toBe(state); }));
     expect(got).toEqual(MACHINE_SAYS);
   });
+  // чьё: факт — модель у спящего служба не сверяет (services/src/modules/hire.test.ts, «место на одну работу»)
+  it("спящий компьютер: просьба открыть сессию ждёт подъёма; машина отказала — пустое место убрано с причиной, компьютер с сессиями на связи", async () => {
+    const m = createMock({ now: () => T, live: false, latency: 0, hired: true }), ask = async (type: string, f: object) => (await m.transport.call({ type, id: "1", ...f })).result as any;
+    const { name } = await ask("hire.order", { driver: "aws" });
+    for (const to of [name, "night"]) {
+      expect(await ask("session.open", { to: "@" + to, spec: { name: "x", cwd: "~/x", key: "claude", model: "claude-nope-1" } })).toEqual({ callsign: `x@${to}`, queued: true });
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(m.state.sessions[`x@${to}`]).toBeUndefined();
+    }
+    const orders = (await ask("hire.get", {})).orders as { name: string }[], of = (n: string) => orders.find((o) => o.name === n);
+    expect(of(name)).toMatchObject({ state: "asleep", why: expect.stringContaining("машина отказала: no_model") });
+    expect(of("night")).toMatchObject({ state: "up" });
+    expect(of("night")).not.toHaveProperty("why");
+  });
 });

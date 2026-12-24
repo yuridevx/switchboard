@@ -1200,10 +1200,9 @@ export function createMock(o: MockOptions = {}) {
       "session.open": (f: Frame) => {
         const name = hire.asleep(String(f.to));
         if (!name) return open!(f);
-        if (!catalogs[String((f.spec as { key?: string }).key)]?.models.some((x) => x.id === (f.spec as { model?: string }).model)) throw new Refusal("no_model", "такой модели у провайдера нет");
         if (f.number) throw new Refusal("asleep", `${name} спит: имя называйте сами — занятые знает только машина`);
         const callsign = `${(f.spec as { name: string }).name}@${name}`;
-        hire.wake(name, () => void open!(f), callsign);
+        hire.wake(name, () => void open!({ ...f, mkdir: true }), callsign);
         return { callsign, queued: true };
       },
       message: (f: Frame) => {
