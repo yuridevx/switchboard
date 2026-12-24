@@ -35,7 +35,7 @@ export function seatsIn(who: string[]): (f: Fleet) => Fleet {
   let key: string | undefined, was: Fleet;
   return (f) => { const now = seatsNow(f, who); if (now !== key) ((key = now), (was = f)); return was; };
 }
-const seatsNow = (f: Fleet, who: string[]): string => who.map((c) => { const r = f.sessions[c]; if (!r) return ""; const st = stIn(f, r); return st === "off" ? `off${f.machines[machineOfCall(c)]?.since}` : `${st}${atWork(r)}`; }).join();
+const seatsNow = (f: Fleet, who: string[]): string => who.map((c) => { const r = f.sessions[c]; if (!r) return ""; const st = stIn(f, r); return st === "off" ? `off${f.machines[machineOfCall(c)]?.since}` : `${st}${atWork(r)}${r.now?.at ?? ""}`; }).join();
 
 export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, paused }: { def?: WorkshopDef; prod?: number; paused?: WsPause } = {}): Shop {
   const rows = new Map<string, WsRow>(), human = new Set<string>(), titles = titlesOf(boards);
@@ -55,6 +55,11 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
     items.set(t.id, { t, down, fate: human.has(t.id) ? "you" : since !== undefined ? "stuck" : down || pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: t.due, since });
   }
   for (const x of items.values()) if (x.t.root) x.root = items.get(x.t.root);
+  // срок у взятого — ещё не ожидание: сессия ставит его и тому, что делает прямо сейчас. У занятой в руках то, что она сама назвала своей фразой, а не назвала —
+  // её единственный; их несколько — не гадаем. Чего ждут от других — запроса, тикета, меры, — то не в руках
+  const dated = new Map<string, Item[]>(), sure = new Set<string>();
+  for (const x of items.values()) { const r = f.sessions[x.t.holder ?? ""]; if (!r || !AT_WORK.has(stIn(f, r))) continue; if (x.fate === "work") sure.add(r.callsign); else if (x.fate === "wait" && !x.down && !x.t.waits?.length) dated.set(r.callsign, [...(dated.get(r.callsign) ?? []), x]); }
+  for (const [who, l] of dated) { const said = (f.sessions[who].now?.text.match(/\bw\d+\b/g) ?? []).flatMap((w) => l.find((x) => x.t.id.endsWith(`-${w}`)) ?? [])[0], x = said ?? (sure.has(who) || l.length > 1 ? undefined : l[0]); if (x) x.fate = "work"; }
   const open = [...items.values()].filter((x) => x.t.state !== "closed"), asks = open.filter((x) => x.fate === "you").sort((a, b) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || (a.since ?? Infinity) - (b.since ?? Infinity) || a.t.since - b.t.since);
   const deeds = open.flatMap((it): Line[] => { const all = (it.t.pieces?.all ?? []).flatMap((p) => items.get(p) ?? []); return all.length ? [{ id: it.t.id, title: it.t.title, deed: it, done: all.filter((x) => x.fate === "done").sort((a, b) => a.at! - b.at!), open: all.filter((x) => x.t.state !== "closed") }] : []; });
   // что в руках сейчас — выше; дальше — чей срок ближе; без срока — ниже; всё сделано, осталось закрыть — последними
