@@ -58,8 +58,8 @@ function OfflineBar() {
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );
-  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, иначе над меню разделов
-  const spot = wide ? null : document.querySelector(".feed-wrap, .app:not(.in-talk) .tabbar");
+  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, у записи и области — над полем «Сказать», иначе над меню разделов
+  const spot = wide ? null : document.querySelector(".feed-wrap, .tmain > .ab-say, .app:not(.in-talk) .tabbar");
   return spot ? createPortal(bar, spot) : bar;
 }
 

@@ -154,9 +154,9 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .page { padding: 12px 14px 32px; }
   .app.in-talk .tabbar { display: none; }
   .banner.over { top: calc(env(safe-area-inset-top, 0px) + 62px); left: 8px; right: 8px; }
-  .tabbar { position: relative; }
+  .tabbar, .tmain > .ab-say { position: relative; }
   .feed-wrap > .banner.over { position: absolute; top: auto; bottom: 8px; }
-  .tabbar > .banner.over { position: absolute; top: auto; bottom: calc(100% + 8px); }
+  .tabbar > .banner.over, .ab-say > .banner.over { position: absolute; top: auto; bottom: calc(100% + 8px); }
   .feed-wrap:has(> .banner) .to-last { bottom: 60px; }
   /* уведомление — под шапкой: внизу оно на свои пять секунд закрывало бы поле ввода и ряд под ним */
   .mantine-Notifications-root[data-position="bottom-right"] { inset: calc(env(safe-area-inset-top, 0px) + 62px) 8px auto; width: auto; max-width: none; }
