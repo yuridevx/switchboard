@@ -2,10 +2,10 @@
 // на следующий аккаунт; короткая пауза, разовый 404 Google и вход, который служба уже сменила, — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
+import { CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
+import { closed, credits, FABLE, FIVE, read, refusalHeaders, shutWord, told, WEEK, type Headers } from "./limits.ts";
 import type { Quoted } from "./probe.ts";
 import { AUTH_DOWN } from "./upstream.ts";
 
@@ -66,27 +66,21 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, na
       return { act: "next" };
     }
     if (r.status === 429) {
-      // закрытое окно Claude называет словом; ChatGPT — теми же заголовками, что и открытое: выбранное окно служба узнаёт числом
+      // закрытое окно Claude называет словом; ChatGPT — теми же заголовками, что и открытое: выбранное окно — числом
       const gpt = c.kind === CHATGPT, window = gpt ? undefined : closed(r.headers), after = Number(r.headers["retry-after"]);
-      if (window) {
-        line(KIND[window.name]);
-        o.log.info("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} — всё потрачено${window.resets ? `, закрыто до ${clock(window.resets)}` : ""}` });
-        await o.ladder.report(name, { ...fresh, [window.name]: { used: 1, resets: window.resets, at: t } });
+      const shut: typeof fresh = window ? { [window.name]: { used: 1, resets: window.resets, at: t } } : gpt ? Object.fromEntries(Object.entries(fresh).filter(([, w]) => w.used >= 1)) : {}, names = Object.keys(shut);
+      const short = after > 0 && after <= THROTTLE_MAX_S && !r.waited;
+      // аккаунт уже отвечал сверх этих окон (кредиты ChatGPT), и провайдер назвал короткий срок — отказ не о них
+      if (names.length && !(gpt && short && names.every((n) => spent.get(name)?.split(",").includes(n)))) {
+        line(window ? KIND[window.name] : "limit");
+        for (const n of names) o.log.info("account.closed", { account: name, ...c.who, kind: KIND[n] ?? n, why: shutWord(name, n, shut[n]!.resets) });
+        await o.ladder.report(name, { ...fresh, ...shut });
         return { act: "next" };
       }
       // окно не выбрано, а провайдер назвал короткий срок — пауза и тот же вызов на том же аккаунте (факт дев-флота 17 дек.: ChatGPT,
       // «Codex is at capacity», retry-after 5–6 с при неделе 18 %). Повторный такой отказ идёт дальше
-      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited && !(gpt && Object.values(fresh).some((w) => w.used >= 1))) {
-        line("throttle");
-        return { act: "wait", ms: after * 1000 };
-      }
-      if (gpt) {
-        line("limit");
-        await o.ladder.report(name, told(c.kind, fresh, r.status));
-        return { act: "next" };
-      }
-      line("concurrents");
-      return { act: "next", paused: true };
+      line(short ? "throttle" : "concurrents");
+      return short ? { act: "wait", ms: after * 1000 } : { act: "next", paused: true };
     }
     line(r.status === 529 ? "overloaded" : undefined);
     // Google разово отвечает 404 «Requested entity was not found», а следующий вызов тем же аккаунтом проходит (факт: прод, 14 за две недели,

@@ -134,6 +134,17 @@ describe("рассадка", () => {
     expect([s.clock.pending().includes(HOUR), s.clock.pending().includes(HOUR / 2)]).toEqual([true, false]);
   });
 
+  // чьё: факт среды — таймер дольше 24,8 суток Node кончает сразу; месяц Kimi бывает закрыт дольше: посредник перечитывал лестницу по кругу
+  it("до часа «закрыт до» дальше предела таймера среды: таймер — на предел, лестница перечитана, и сессия ждёт того же часа", async () => {
+    const MAX = 2 ** 31 - 1, opens = T0 + 27 * 24 * HOUR, { s, host, secret } = await model([rung(A, { until: opens })]);
+    expect((await ask(s, secret)).status).toBe(429);
+    expect(s.clock.pending().filter((ms) => ms >= MAX)).toEqual([MAX]);
+    s.clock.advance(MAX);
+    await until(() => s.clock.pending().includes(opens - T0 - MAX), "таймер на остаток");
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop")] });
+    expect(frames(host, "proxy.seat")).toMatchObject([{ wait: opens }]);
+  });
+
   it("аккаунт закрыт обычным моделям только запасом Fable: сессия ждёт с причиной «остаток сохранён для Fable» и в названный час получает его — без новых ответов провайдера", async () => {
     const opens = T0 + HOUR, plain = session(S1, "site@laptop", { pair: { ...pair, model: "claude-opus-5-5" } });
     const { s, host, secret } = await model([rung(A, { until: opens, kept: true })], [plain]);

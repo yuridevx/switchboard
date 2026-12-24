@@ -7,12 +7,13 @@
 // Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
 // его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, BASE_OF, clock, KIND_WORD, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
+import { ANTIGRAVITY, BASE_OF, KIND_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
 import { ORG_BARRED } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
+import { shutWord } from "./limits.ts";
 import type { Secrets } from "./secret.ts";
 import { once } from "./upstream.ts";
 
@@ -85,7 +86,7 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       if (!Object.keys(fresh).length) throw new Error(`в ответе ${who} о квоте нет окон`);
       const was = shut.get(name), full = Object.entries(fresh).filter(([, w]) => w.used >= 1);
       shut.set(name, new Set(full.map(([n]) => n)));
-      for (const [n, w] of full) if (!was?.has(n)) o.log.info("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} — всё потрачено${w.resets ? `, закрыто до ${clock(w.resets)}` : ""}` });
+      for (const [n, w] of full) if (!was?.has(n)) o.log.info("account.closed", { account: name, kind: n, why: shutWord(name, n, w.resets) });
       await o.ladder.report(name, fresh, { ok: true });
     } catch (e) {
       o.log.warn("probe", { account: name, why: `квота ${name}: ${say(e)}` });
