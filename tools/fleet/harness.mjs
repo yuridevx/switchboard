@@ -69,7 +69,8 @@ const atHand = (name) => contract.tools().some((d) => d.atHand && d.name.replace
  *  сообщение ведёт ход дальше. У инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
-    command: (command) => tool("Bash", { command }),
+    // «долгое — сразу в фон» говорит модели промпт машины: команду, на которой проверка держит ход, просят не в фоне
+    command: (command) => tool("Bash", { command, run_in_background: false }),
     background: (command) => tool("Bash", { command, run_in_background: true }),
     write: (path, content) => tool("Write", { file_path: path, content }),
     read: (path) => tool("Read", { file_path: path }),
