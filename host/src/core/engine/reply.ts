@@ -9,8 +9,6 @@ export class Reply {
   said = false;
   /** расход: уходит с ближайшей записью ответа */
   usage: Usage | undefined;
-  /** вызовы хода, которые отклонил человек, и его причина */
-  readonly denied = new Map<string, { why?: string }>();
   private parts: OutPart[] = [];
   /** готовое в собираемом ответе и слово модели при нём: к ним ответ возвращается, когда вызов оборван */
   private done: { parts: OutPart[]; last: string } = { parts: [], last: "" };
@@ -75,17 +73,15 @@ export class Reply {
     return this.out();
   }
 
-  /** Итог вызова — своя запись; отклонённый человеком несёт его причину. */
+  /** Итог вызова — своя запись. */
   result(id: string, text: string, failed: boolean, pics: EnginePic[] = []): EngineRecord {
-    const no = failed ? this.denied.get(id) : undefined;
-    return { kind: "tool", id, text, ...(pics.length ? { pics } : {}), ...(failed ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) };
+    return { kind: "tool", id, text, ...(pics.length ? { pics } : {}), ...(failed ? { error: true } : {}) };
   }
 
   /** Конец хода: остаток ответа и запись конца. */
   end(stop: "done" | "interrupted" | "refused" | "error", why: string): Partial<Step> {
     const { last, said } = this, records: EngineRecord[] = [...this.out(), { kind: "end", stop, ...(last ? { text: last } : {}), ...(stop === "error" ? { why } : {}) }];
     this.start();
-    this.denied.clear();
     return { records, ended: true, ...(said ? { answered: true } : {}), state: "idle" };
   }
 }
