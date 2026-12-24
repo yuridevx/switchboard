@@ -87,6 +87,36 @@ describe("эталоны страницы «Низ разговора»", () => 
     expect(mock.state.sessions["docs@laptop"]).toBeTruthy();
   });
 
+  // чьё: факт — 23 дек. владелец трижды убрал со страницы работника роли, и мастерская трижды открыла его снова; тикет pmx6r0757-w1305
+  it("«Убрать» у работника роли: окно говорит, что мастерская откроет его снова, и предлагает «Остановить»; у остановленного — убрать; у прочих сессий проекта окно прежнее", async () => {
+    let n = 0;
+    const seat = (name: string) => { const docs = mock.state.sessions["docs@laptop"], c = `${name}@server`; mock.setRow(c, { ...structuredClone(docs), callsign: c, serial: `s-0000000${++n}-3333-4333-8333-333333333333`, spec: { ...docs.spec, name, project: "arena" } }); return c; };
+    const spy = vi.spyOn(apiModule.api, "call"), asked = () => spy.mock.calls.map(([d, i]) => [d.name, i]).filter(([name]) => /^session\.(stop|remove)$/.test(name as string));
+    const ask = async (c: string) => {
+      await waitFor(() => expect(useFleet.getState().sessions[c]).toBeTruthy());
+      const { unmount } = page(<Conversation callsign={c} />, `/work/${c}`);
+      fireEvent.click(await within(await screen.findByRole("group", { name: "Действия" })).findByRole("button", { name: "Ещё" }));
+      fireEvent.click(await screen.findByText("Убрать сессию"));
+      return { sheet: await waitFor(() => { const el = document.querySelector<HTMLElement>('[data-step="confirm"]'); expect(el).toBeTruthy(); return within(el!); }), unmount };
+    };
+    const coder = seat("coder-2"), again = /Это работник роли «Кодер»\. Убранного мастерская откроет снова/;
+    const live = await ask(coder);
+    expect(live.sheet.getByText(again).textContent).toContain("Остановленный стоит, пока вы его не запустите");
+    expect(live.sheet.queryByRole("button", { name: "Убрать" })).toBeNull();
+    fireEvent.click(live.sheet.getByRole("button", { name: "Остановить" }));
+    await waitFor(() => expect(mock.state.sessions[coder].state).toBe("stopped"));
+    expect(asked()).toEqual([["session.stop", { to: coder }]]);
+    live.unmount();
+    const still = await ask(coder);
+    still.sheet.getByText(again);
+    fireEvent.click(still.sheet.getByRole("button", { name: "Убрать" }));
+    await waitFor(() => expect(mock.state.sessions[coder]).toBeUndefined());
+    still.unmount();
+    const guest = await ask(seat("guest"));
+    guest.sheet.getByText("Сессия уйдёт с машины. Точки в архиве останутся.");
+    guest.sheet.getByRole("button", { name: "Убрать" });
+  });
+
   // чьё: сверка функций 23 дек. 2026 — остановка и запуск на машине под тестами, а просьбу кнопки не держало ничего; тикет pmx6r0757-w752
   it("«Остановить» и «Запустить» под лентой: нажатие — одна просьба своей сессии, кнопка меняется по её состоянию; запуск есть и в шапке", async () => {
     page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
