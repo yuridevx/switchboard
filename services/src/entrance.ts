@@ -131,8 +131,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     } else {
       // проект назван адресом или в документе сессии — открывают ли её в нём или переводят в него: спросивший — его участник
       const project = def.target === "project" ? String(input.project) : undefined, named = project ?? ((input.spec ?? input.patch) as { project?: string | null } | undefined)?.project;
-      if (named) await member({ platform, fleet, who: who! }, named);
-      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
+      const p = named ? await member({ platform, fleet, who: who! }, named) : undefined;
+      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, p!) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);
