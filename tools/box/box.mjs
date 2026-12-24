@@ -42,7 +42,7 @@ const command = process.argv.slice(2);
 const FLEET = "box" + process.pid, DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KEY = "box";
 // чего в коробке нет: проверки и шаги, которым это нужно, на ней не идут (tools/fleet/harness.mjs, lacks)
 // история флота — настоящий ClickHouse: коробка его не запускает, а получает адрес в SB2_BOX_CH (http://пользователь:пароль@хост:порт);
-// на раннере это служба работы, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
+// на раннере её поднимает tools/box/images.mjs, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
