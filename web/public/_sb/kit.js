@@ -101,7 +101,7 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   // блок — элемент с data-block и своим id; на странице без таких блок один — вся страница
   const marked = [...document.querySelectorAll("[data-block][id]")];
   let blocks = marked.length ? marked : [document.body];
-  /** Лист карты: рисунок, блок, в котором он лежит на странице записи, и заголовок для комментария. */
+  /** Лист карты: рисунок, блок, в котором он лежит на странице записи, и имя. */
   let sheet = null;
   const idOf = (b) => (b === document.body ? "" : b.id);
   /** Блок, к которому ляжет комментарий: у документа место вне блоков — тоже место, у сайта — нет. */
@@ -213,8 +213,8 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   /** Комментарий к элементу — строка базы сайта; пульт узнаёт о ней и отправляет сессии. */
   const note = async (b, e, quote, t) => {
     // у документа комментарий называет и секцию — ближайший заголовок над местом: сессия узнаёт, о какой сказано, и когда человек говорил у
-    // строки внутри неё
-    const name = nameOf(e), near = DOC && !MAP && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = sheet?.head ?? (near && nameOf(near));
+    // строки внутри неё; у места на листе карты вместо секции — имя листа: заголовок перед ним на странице сказан не о нём
+    const name = nameOf(e), leaf = e.closest("svg[data-sheet]"), near = DOC && !leaf && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = leaf ? sheet?.title ?? (leaf.dataset.name || nameOf(document.querySelector("h1") ?? leaf)) : near && nameOf(near);
     const rows = await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
     if (rows?.[0]) tell({ sb: "note", id: rows[0].id });
     await load();
