@@ -15,7 +15,7 @@ export function Drawn({ k, pick, join: from }: { k: Sketch; pick?: Pick; join?: 
         if (!a || !b) return null;
         const { d, round } = line(a, b, k.steps);
         // снятую связь, на место которой встал шаг, вокруг него не ведут: она только путала бы
-        if (w.cut && round) return null;
+        if (round && (w.cut || a.cut || b.cut)) return null;
         return <g key={i} data-way={i} className={`sk-way ${w.add ? "add" : w.cut || a.cut || b.cut ? "cut" : ""} ${pick?.way === i ? "on" : ""}`}><path className="sk-hit" d={d} /><path d={d} /></g>;
       })}
       {k.steps.map((s) => (
@@ -76,8 +76,8 @@ export function See({ run, wait, head, picks, note, send }: { run?: Run; /** х�
         </> : way ? <button type="button" className="bad" onClick={() => { put(dropWay(now, pick.way!)); choose({}); }}><IconTrash size={16} />{way.cut ? "Вернуть связь" : "Убрать связь"}</button>
           : <><span>Нажмите на шаг или стрелку</span><button type="button" onClick={add}><IconPlus size={16} />Шаг</button></>}
         <i />
-        <button type="button" aria-pressed={mode === "ink"} aria-label="От руки" onClick={() => (choose({}), turn(mode === "ink" ? undefined : "ink"))}><IconPencil size={16} /></button>
-        <button type="button" aria-label="Отменить" disabled={!past.length} onClick={() => { set(past.at(-1)); setPast(past.slice(0, -1)); choose({}); turn(undefined); }}><IconArrowBackUp size={16} /></button>
+        <button type="button" aria-pressed={mode === "ink"} aria-label="От руки" title="От руки" onClick={() => (choose({}), turn(mode === "ink" ? undefined : "ink"))}><IconPencil size={16} /></button>
+        <button type="button" aria-label="Отменить" title="Отменить" disabled={!past.length} onClick={() => { set(past.at(-1)); setPast(past.slice(0, -1)); choose({}); turn(undefined); }}><IconArrowBackUp size={16} /></button>
       </div>}
       {lines.length > 0 && <ul className="see-lines" aria-label="Что меняется">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
       <form className="see-send" onSubmit={(e) => (e.preventDefault(), void go())}>

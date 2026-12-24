@@ -18,6 +18,8 @@ import type { Area, Atlas } from "./useMap.ts";
 
 /** Вопрос ответственному: он знает место, а человек — у листа. Ответ — решения, принятые за человека: их дешевле поправить до стройки, чем после. */
 const ASK = (part: string, lines: string[], words: string) => `Человек перерисовал «${part}» на карте проекта. Что изменил:\n${lines.map((l) => `- ${l}`).join("\n") || "- ничего, сказал словами"}\nЕго слова: ${words || "нет"}\n\nНазови от двух до четырёх решений, которые ты приняла бы за него, начиная строить: только то, чего на рисунке нет и что меняет поведение, — срок, как часто, о ком, что при отказе, что с прежним. Каждое — строка до 90 знаков, на которую отвечают «да» или «нет, а…», простыми словами, без внутренних имён. Есть необратимое — строка с него: «Необратимо: …». Без вступления.`;
+/** Решение, с которым человек не согласен. */
+const NOT = "не так: ";
 const answersIn = (text: string) => text.split("\n").map((l) => l.replace(/^[\s\-–•*\d.)]+/, "").trim()).filter(Boolean).slice(0, 5);
 
 /** Рисунок человека картинкой: чужой svg в документ не вставляют — в адресе приложения пропуск. */
@@ -75,8 +77,9 @@ export function Vision({ s, area, map, def, hands, root, home, project, urlOf }:
 function Understood({ sent, done }: { sent: Sent; done: () => void }) {
   const [no, setNo] = useState<Record<number, string>>({}), [yes, setYes] = useState<Record<number, boolean>>({}), { asks, who } = sent, [over, setOver] = useState(false);
   const some = asks?.some((_, i) => yes[i] || no[i]?.trim());
-  const tell = async () => {
-    const all = asks!.flatMap((a, i) => (no[i]?.trim() ? [`нет: ${a} — а ${no[i].trim()}`] : yes[i] ? [`да: ${a}`] : [])), bad = all.filter((l) => l.startsWith("нет"));
+  const tell = async (every?: boolean) => {
+    if (every) setYes(Object.fromEntries(asks!.map((_, i) => [i, true])));
+    const all = asks!.flatMap((a, i) => (no[i]?.trim() ? [`${NOT}${a} — нужно: ${no[i].trim()}`] : every || yes[i] ? [`да: ${a}`] : [])), bad = all.filter((l) => l.startsWith(NOT));
     if (await act(boardDo, { do: "add", ticket: sent.ticket, line: bad.join("; ") || "Согласен с тем, как поняли", machine: `Решения человека — условия готовности:\n${all.map((l) => `- ${l}`).join("\n")}` })) setOver(true);
   };
   if (!asks) return <p className="see-wait" role="status"><i />{who ? <>Ушло. {sessionName(who)} говорит, как поняла, — до минуты</> : "Ушло"} <button type="button" onClick={done}>Не ждать</button></p>;
@@ -84,7 +87,7 @@ function Understood({ sent, done }: { sent: Sent; done: () => void }) {
   if (over) return (
     <div className="see-got">
       <h3>Принято — строить будут так</h3>
-      <ol>{asks.map((a, i) => <li key={a} className="said"><span>{no[i]?.trim() ? <><s>{a}</s> {no[i]}</> : a}</span></li>)}</ol>
+      <ol>{asks.map((a, i) => <li key={a} className="said"><span>{no[i]?.trim() ? <><s>{a}</s> {no[i]}</> : yes[i] ? a : <>{a} <small>решит сама</small></>}</span></li>)}</ol>
       <div><button type="button" className="main" onClick={done}>К области</button><Link to={ticketPath(sent.ticket)}>Тикет</Link></div>
     </div>
   );
@@ -92,7 +95,7 @@ function Understood({ sent, done }: { sent: Sent; done: () => void }) {
     <div className="see-got">
       <h3>{who ? `${sessionName(who)}: понято так` : "Понято так"}</h3>
       <ol>{asks.map((a, i) => <li key={a} className={/^необратимо/i.test(a) ? "hard" : ""}><span>{a}</span><button type="button" aria-pressed={!!yes[i]} onClick={() => (setYes({ ...yes, [i]: !yes[i] }), setNo({ ...no, [i]: "" }))}>Да</button><input aria-label={`Нет, а — ${a}`} placeholder="нет, а…" value={no[i] ?? ""} onChange={(e) => (setNo({ ...no, [i]: e.currentTarget.value }), setYes({ ...yes, [i]: false }))} /></li>)}</ol>
-      <div><button type="button" className="main" disabled={!some} onClick={() => void tell()}>Ответить</button><button type="button" onClick={done}>Пусть решает сама</button></div>
+      <div><button type="button" className="main" disabled={!some} onClick={() => void tell()}>Ответить</button>{!some && <button type="button" onClick={() => void tell(true)}>Согласен со всем</button>}</div>
     </div>
   );
 }
