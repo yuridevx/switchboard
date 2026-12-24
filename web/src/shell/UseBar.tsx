@@ -35,7 +35,7 @@ export function screenOf(path: string): Row["action"] | undefined {
 
 /** Открытый экран. На первом адресе проекта их два: карта, а у кого её нет — дела; какой из них человек увидел, говорит определение. */
 function useScreen(on: boolean): Row["action"] | undefined {
-  const path = useLocation().pathname, [at, project, tab] = path.split("/").slice(1), first = at === "workshop" && !tab, def = useCall(workshopGet, on && first && project ? { project } : null, { quiet: true });
+  const path = useLocation().pathname, [at, project, tab] = path.split("/").slice(1), first = at === "workshop" && !tab, def = useCall(workshopGet, on && first && project ? { project, full: true } : null, { quiet: true });
   return !first ? screenOf(path) : def.isPending ? undefined : def.data?.def.map === undefined ? "screen:workshop:deeds" : "screen:workshop";
 }
 

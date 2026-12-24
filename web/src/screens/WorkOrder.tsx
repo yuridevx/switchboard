@@ -1,8 +1,7 @@
 // Порядок проектов в списке «Работы»: заголовок тянут мышью или пальцем, либо «Выше» и «Ниже» в его меню. Порядок — настройка человека: он один на всех
 // его устройствах. Жест — тот же, что у строк сессий; на его время проекты стоят одними заголовками: сквозь проект на шестьдесят строк не дотянуться.
-import { notifications } from "@mantine/notifications";
 import { type PointerEvent, type RefObject, useLayoutEffect, useRef } from "react";
-import { Undo } from "../common.tsx";
+import { undoable } from "../common.tsx";
 import { EDGE_PX as EDGE, useRowDrag } from "../lib/drag.ts";
 import { placed } from "../lib/work.ts";
 
@@ -19,8 +18,7 @@ export function useProjectOrder({ box, ghost, order, saved, seen, nameOf, save }
     const next = placed(order, seen, id, before);
     if (next.join() === order.join()) return false;
     save(next);
-    notifications.hide(ORDER);
-    notifications.show({ id: ORDER, autoClose: 6000, message: <Undo label={`${nameOf(id)} — ${how}`} onUndo={() => (notifications.hide(ORDER), save(saved))} /> });
+    undoable(ORDER, `${nameOf(id)} — ${how}`, () => save(saved));
     return true;
   };
   const drag = useRowDrag({ box, ghost, group: ORDER, onDrop: ({ id, before }) => {

@@ -7,7 +7,7 @@ const SAMPLES = {
   compact: { ...base, what: "compact", text: "говорили о шапке сайта", size: 9000 },
   open: { ...base, what: "open", harness: "claude", way: "own", was: "agy", upto: 2, from: "t-0", by: "pult~yuri@example.com", text: "Откат к «поправь шапку»" },
   clear: { ...base, what: "clear" },
-  answer: { ...base, what: "answer", id: "q-1", by: "phone~yuri@example.com", asked: { q: { id: "q-1", kind: "question", text: "Какую ветку?" }, answer: "main", via: "push" } },
+  answer: { ...base, what: "answer", id: "q-1", by: "phone~yuri@example.com", asked: { q: { id: "q-1", kind: "question", text: "Какую ветку?" }, answer: "main" } },
   dropped: { ...base, what: "dropped", id: "m-1", from: "pult~yuri@example.com", text: "сделай срез", why: "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен" },
 } as const;
 
@@ -32,6 +32,10 @@ describe("отметка разговора: у каждого вида своя
     const { way: _w, ...noWay } = SAMPLES.open;
     expect(MarkRecord.safeParse(noHarness).success).toBe(false);
     expect(MarkRecord.safeParse(noWay).success).toBe(false);
+  });
+  // чьё: слово пользователя 24 дек. — убрать кнопку ответа в уведомлении; записи прежних ответов с пометкой via остаются в истории
+  it("итог вопроса с пометкой via от прежней сборки читается, пометка отброшена", () => {
+    expect(TalkRecord.parse({ ...SAMPLES.answer, asked: { ...SAMPLES.answer.asked, via: "push" } })).toEqual(SAMPLES.answer);
   });
   it("поле чужого вида в отметку не попадает; вид вне списка — не отметка", () => {
     expect(MarkRecord.parse({ ...SAMPLES.clear, upto: 2, size: 5 })).toEqual(SAMPLES.clear);

@@ -2,9 +2,9 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
+import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
-import { projectFor, projects } from "../../project.ts";
+import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { ensure, set } from "../clock/contract.ts";
@@ -148,7 +148,6 @@ export const running = async (env: Env, w: Outside, fleet: string, project: stri
 
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
 export const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
-export const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
 /** Чья сессия: работник роли — сессия с позывным работника И проектом этой мастерской. Сессия с тем же позывным в другом проекте или без
  *  проекта работником не бывает: её не останавливают, не будят и строкой роли не показывают. Правило одно — здесь; через него идут применение,
  *  побудка, панель и «держатель — работник роли». */

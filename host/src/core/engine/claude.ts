@@ -133,16 +133,15 @@ const REFUSAL = "The user doesn't want to proceed with this tool use.";
 const sdkAnswer = (r: PermissionResult): unknown =>
   r.behavior === "allow" ? r : { behavior: "deny", message: "cancelled" in r ? "cancelled" : "by" in r ? (r.why ? `${REFUSAL} Reason: ${r.why}` : REFUSAL) : r.message };
 
-/** Память движка между кусками вывода: память переводчика и отказы человека, ждущие записи результата. v — номер формы. */
-type Kept = { v: 1; t: Translated & { /** прежняя сборка: сжатие, ждавшее сводки */ compacted?: { size?: number } | null }; denied: Array<[string, { why?: string }]>; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
+/** Память движка между кусками вывода: память переводчика. v — номер формы. */
+type Kept = { v: 1; t: Translated & { /** прежняя сборка: сжатие, ждавшее сводки */ compacted?: { size?: number } | null }; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
 const EMPTY: Translated = { v: 1, kinds: [], refused: null };
 /** Вызов из памяти прежней сборки, на одну сборку: она держала и его слова (rec), и пришедшее за ними (after, n — порядок потоков). */
 type Held = Call & { after?: EngineRecord[]; n?: number };
 
-/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
- *  denied — отказ человека по номеру вызова. */
-function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept: Translated | undefined, calls: Array<[string, Call]>) {
-  const t = translate(sent, now, denied, kept, calls);
+/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
+function translator(sent: (id: string) => boolean, now: () => number, kept: Translated | undefined, calls: Array<[string, Call]>) {
+  const t = translate(sent, now, kept, calls);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
   /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
@@ -229,8 +228,9 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
 }
 
 /** О своей фоновой работе — строкой промпта, и только у Claude Code: он сам начинает ход, когда она кончилась. Codex так не будит, а Antigravity ход
- *  до её конца не кончает. Без строки давние сессии сторожат её циклом: 24 дек. 2026 из 1000 писем 29 ждали его дольше двух минут. */
-const OWN_WORK = "Следующему шагу нужен итог твоей фоновой работы (Bash с run_in_background, субагент) — кончи ход: её конец разбудит тебя сам, и ты продолжишь с того же места. Циклом со sleep её не сторожи: пока он идёт, письма сессий и слова человека до тебя не доходят. Долгое запускай сразу с run_in_background: о конце nohup и «&» тебе никто не скажет.";
+ *  до её конца не кончает. Без строки давние сессии сторожат её циклом: 24 дек. 2026 из 1000 писем 29 ждали его дольше двух минут. Порог назван
+ *  словами: на «долгое — сразу в фон» Opus уводил туда и сорокасекундное, 10 из 10, — лишнее обращение к модели на каждую команду. */
+const OWN_WORK = "Следующему шагу нужен итог твоей фоновой работы (Bash с run_in_background, субагент) — кончи ход: её конец разбудит тебя сам, и ты продолжишь с того же места. Циклом со sleep её не сторожи: пока он идёт, письма сессий и слова человека до тебя не доходят. Команду короче пары минут выполняй в ходе, не в фоне. Дольше — сразу с run_in_background: о конце nohup и «&» тебе никто не скажет.";
 /** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
@@ -278,8 +278,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
 
     start(o: StartOpts): Wire {
       const kept = o.kept as Kept | undefined;
-      /** вызовы, которые отклонил человек, и его причина — до записи результата вызова: по ним запись результата несёт denied и why */
-      const denied = new Map<string, { why?: string }>(kept?.denied);
       /** идущие вопросы о разрешении по номеру вызова: тот же вопрос, пришедший второй раз (кусок повторён, а процесс после подключения
        *  назвал его ждущим), человеку второй раз не задаётся */
       const deciding = new Map<string, Promise<unknown>>();
@@ -287,10 +285,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         const id = typeof opts.toolUseID === "string" ? opts.toolUseID : undefined;
         const going = id ? deciding.get(id) : undefined;
         if (going) return going;
-        const answer = o.decide(tool, input, { ...opts, act: claudeCall(tool, input), rule: ruleOf(opts.suggestions) }).then((r) => {
-          if (r.behavior === "deny" && "by" in r && id) denied.set(id, r.why ? { why: r.why } : {});
-          return sdkAnswer(r);
-        });
+        const answer = o.decide(tool, input, { ...opts, act: claudeCall(tool, input), rule: ruleOf(opts.suggestions) }).then(sdkAnswer);
         if (id) deciding.set(id, answer), void answer.catch(() => {}).then(() => deciding.delete(id));
         return answer;
       };
@@ -298,11 +293,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       const calls = parts.map(([key, { after: _after, n: _n, ...call }]): [string, Call] => [key, { ...call, rec: { ...call.rec, parts: [] } }]);
       /** Вызовы — как их хранит ядро. first и after — для прежней сборки: вернули её — счёт этих вызовов она дочитает. */
       const rows = (list: Array<[string, Call | null]>): Step["parts"] => list.map(([key, call]) => [key, call && { first: {}, ...call, after: [] }]);
-      const t = translator(o.sent, o.now, (id) => {
-        const no = denied.get(id);
-        denied.delete(id);
-        return no;
-      }, kept?.t, calls);
+      const t = translator(o.sent, o.now, kept?.t, calls);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = kept?.summary ?? "";
@@ -315,7 +306,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       };
       const keep = (): Kept | null | undefined => {
         const translated = t.keep();
-        const text = translated || denied.size || summary ? JSON.stringify({ v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } satisfies Kept) : "";
+        const text = translated || summary ? JSON.stringify({ v: 1, t: translated ?? EMPTY, ...(summary ? { summary } : {}) } satisfies Kept) : "";
         if (text === stored) return undefined;
         stored = text;
         return text ? (JSON.parse(text) as Kept) : null;

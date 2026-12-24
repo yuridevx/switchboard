@@ -152,9 +152,9 @@ describe("вход: только владелец машины", () => {
     // Аня достаёт до машин Юры через общий проект: пометки «только владельцу» у скриптов нет
     expect((await s.ask("shell.run", { to: "@laptop", script: "date" }, "kanya1")).ok).toBe(true);
     expect((await s.ask("shell.run", { to: "@server", script: "date" }, "kanya1")).ok).toBe(true);
-    expect((await s.ask("shell.info", { to: "@server" }, "klaptop", "site@laptop")).ok).toBe(true);
+    expect((await s.ask("shell.wait", { to: "@server", run: "r1" }, "klaptop", "site@laptop")).ok).toBe(true);
     expect(s.seen.delivered.map((f) => [f.type, f.to, f.from])).toEqual([
-      ["shell.run", ".keeper@laptop", "pult~anya@example.com"], ["shell.run", ".keeper@server", "pult~anya@example.com"], ["shell.info", ".keeper@server", "site@laptop"],
+      ["shell.run", ".keeper@laptop", "pult~anya@example.com"], ["shell.run", ".keeper@server", "pult~anya@example.com"], ["shell.wait", ".keeper@server", "site@laptop"],
     ]);
     // Олег с Юрой проектов не делит
     expect(await s.ask("shell.run", { to: "@server", script: "date" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden", why: "до машины server вы не достаёте" });
@@ -178,6 +178,17 @@ describe("вход: только владелец машины", () => {
     }
     expect((await s.ask("session.update", { to: "site@oleg-mac", patch: { project: null } }, "koleg1")).ok).toBe(true);
     expect(s.seen.delivered).toHaveLength(7);
+  });
+
+  // чьё: приёмка code-triage 24 дек. — отказ перечислял любому вошедшему все проекты флота, и чужие тоже
+  it.each([
+    ["человек", "koleg1", undefined, "проекта нет-такого нет"],
+    ["сессия участника", "kolegm", "site@oleg-mac", "проекта нет-такого нет; ваши: site — Сайт"],
+    ["сессия админа", "klaptop", "site@laptop", "проекта нет-такого нет; ваши: site — Сайт, docs — Документы"],
+  ])("проекта нет: %s — в отказе только то, что ему видно", async (_, key, as, why) => {
+    const s = stand();
+    s.state.projects = [{ id: "site", name: "Сайт", members: ["~oleg@example.com"] }, { id: "docs", name: "Документы", members: ["~anya@example.com"] }];
+    expect(await s.ask("board.get", { project: "нет-такого" }, key, as)).toMatchObject({ ok: false, error: "no_project", why });
   });
 
   it("машина для скриптов: запрос сессии и запрос Host — scripts_only, кадр не доставлен; на обычной машине те же запросы доставлены", async () => {
