@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-const code = `const m = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, "dev.mjs")).href)});
+const code = `const m = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, "../dev.mjs")).href)});
 console.log(JSON.stringify([m.readSecret(m.cloudflareFile).CLOUDFLARE_API_TOKEN, m.readSecret(m.fleetSecretFile).SB2_BOOT, m.pass("test", "cli")]));`;
 /** Что скрипт выкладки прочтёт при такой папке настроек и таком окружении. */
 const keys = (SB2_DEV, env = {}) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", code], { env: { PATH: process.env.PATH, SB2_DEV, ...env }, encoding: "utf8" }));
