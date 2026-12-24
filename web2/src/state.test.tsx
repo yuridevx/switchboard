@@ -54,14 +54,14 @@ test("«Убрать» не рвёт ход: просит убрать посл�
 // чьё: слово code-front 22 дек. — сессия в отдыхе и ждущая смены модели не выглядят сломанными
 test("отдых, фон и сброс лимита — не «свободна»: лампа и слова говорят, чего сессия ждёт", async () => {
   const until = new Date(new Date().setHours(23, 59, 0, 0)).getTime(), seen: unknown[] = [];
-  for (const row of [{ state: "idle", rest: { until, text: "сверю числа" } }, { state: "idle", background: true }, { state: "busy", wait: until }, { state: "idle" }] as const) {
+  for (const row of [{ state: "idle", rest: { until } }, { state: "idle", background: true }, { state: "busy", wait: until }, { state: "idle" }] as const) {
     wire.picture(row);
     const { container } = render(<TalkPage callsign={C} />);
     await act(async () => {});
     seen.push([container.querySelector(".head .lamp")!.getAttribute("aria-label"), container.querySelector("[data-pause]")?.textContent]);
     cleanup();
   }
-  expect(seen).toEqual([["отдыхает", "отдыхает до 23:59: сверю числа"], ["работает", undefined], ["работает", "ждёт сброса лимита до 23:59"], ["свободна", undefined]]);
+  expect(seen).toEqual([["отдыхает", "отдыхает до 23:59"], ["работает", undefined], ["работает", "ждёт сброса лимита до 23:59"], ["свободна", undefined]]);
 });
 
 test("смена модели ждёт: в шапке — откуда и куда, выбрана новая; выбор прежней её снимает", async () => {

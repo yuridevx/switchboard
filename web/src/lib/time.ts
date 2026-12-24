@@ -17,8 +17,8 @@ export const localWord = (text: string) => text.replace(HOUR, (_, y?: string, mo
 
 /** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
 export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;
-/** Отдых непрерывной сессии: до какого часа или условия и что она проверит, проснувшись; отдых поставила машина — text пуст. */
-export const restWord = (r: { until: number; when?: string; text: string }) => `отдыхает до ${resetWord(r.until)}${r.when ? ` или ${r.when}` : ""}${r.text && ` · ${r.text}`}`;
+/** Отдых непрерывной сессии: в этот час её разбудит машина. */
+export const restWord = (r: { until: number }) => `отдыхает до ${resetWord(r.until)}`;
 
 /** Сколько прошло: коротко, для строки списка. */
 export function ago(t: number, now = Date.now()) {
