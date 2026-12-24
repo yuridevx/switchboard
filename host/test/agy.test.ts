@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort, type Mode, RULES, type TalkRecord, transcript as viewOf } from "@sb/protocol";
+import { ANTIGRAVITY, denialOf, openPort, type Mode, RULES, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -1059,7 +1059,7 @@ describe("движок agy: уровень усилия", () => {
 });
 
 describe("запись результата инструмента: движок agy", () => {
-  const tools = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}), ...(r.denied ? { denied: true } : {}), ...(r.why !== undefined ? { why: r.why } : {}) }] : []));
+  const tools = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}) }] : []));
   /** Вопрос agy о разрешении вызова id и ответ человека на него. */
   const asked = async (agy: ReturnType<Stand["agy"]>, id: string) => {
     const reply = agy.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
@@ -1068,7 +1068,7 @@ describe("запись результата инструмента: движок
   };
 
   // чьё: дизайн «Договор: три формы», блок 3 — отказ человека у agy: его ответ на session/request_permission, поля — при статусе failed этого вызова
-  it("человек отклонил вызов — запись результата несёт denied и причину; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied", async () => {
+  it("человек отклонил вызов — отказ и причина — в отметке ответа; сбой инструмента, снятый ходом вопрос и запрет модуля — просто ошибка", async () => {
     const guard = probe("guard", { before: () => "тикет не взят" });
     await fleet(guard.module);
     const { s } = await st!.open("site", { ...GEMINI, mode: "ask" });
@@ -1095,11 +1095,12 @@ describe("запись результата инструмента: движок
     await dropped.reply;
     await until(() => s.state === "idle", "ход кончился");
     expect(tools()).toEqual([
-      { id: "p-1", text: "User rejected the tool call", error: true, denied: true, why: "не надо" },
+      { id: "p-1", text: "User rejected the tool call", error: true },
       { id: "t-1", text: "exit status 1", error: true },
       { id: "t-2", text: "тикет не взят", error: true },
       { id: "p-2", text: "cancelled", error: true },
     ]);
+    expect(st!.talk().flatMap((r) => { const no = r.kind === "mark" && r.what === "answer" && denialOf(r); return no ? [[r.id, no.why]] : []; })).toEqual([["p-1", "не надо"]]);
   });
 });
 

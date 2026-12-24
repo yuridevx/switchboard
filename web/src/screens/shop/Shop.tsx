@@ -27,7 +27,8 @@ export function Workshop() {
   useEffect(() => { if (!project && pick) go(shopPath(pick), { replace: true }); }, [project, pick, go]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
-  return <Screen key={project} project={project} own={people.data.projects.find((p) => p.id === project)} tab={tab ?? ""} />;
+  const own = people.data.projects.find((p) => p.id === project);
+  return own ? <Screen key={project} project={project} own={own} tab={tab ?? ""} /> : <div className="hole">Проекта {project} нет</div>;
 }
 
 /** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
@@ -39,7 +40,7 @@ function usePlace(at: string, /** содержимое на экране: ран
   return { ref, onScroll: () => void (ready && places.set(key, ref.current!.scrollTop)) };
 }
 
-function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
+function Screen({ project, own, tab }: { project: string; own: Project; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def);
@@ -55,11 +56,11 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
     if (tab === "setup") return <Setup project={project} root={root} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        {!tab && has && (map.atlas?.vision || root) && <div className="aim-row">{map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}<Say to={root} at={project} ask="Сказать проекту" head={own?.name ?? project} /></div>}
+        {!tab && has && (map.atlas?.vision || root) && <div className="aim-row">{map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}<Say to={root} at={project} ask="Сказать проекту" head={own.name} /></div>}
         {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Road s={s} home={home} /></>}
+        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} rows={map.atlas.areas.length + 1 + Number(map.atlas.rest.open.length > 0)} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Road s={s} home={home} /></>}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;

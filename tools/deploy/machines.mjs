@@ -101,7 +101,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [], before }
   const args = [String(build), "--upload", fleet, device, ...(local() ? ["--own"] : []), ...remake.flatMap((p) => ["--remake", p])];
   const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), ...args], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
-  const files = (await call("builds.list")).builds.find((b) => b.build === build).parts;
+  const files = (await call("builds.list", { full: true })).builds.find((b) => b.build === build).parts;
   const parts = buildParts(files);
   // сборка собрана и загружена, машины её ещё не знают: последний миг до подмены — тому, кто звал (проба выкладки открывает свои сессии)
   await before?.();
@@ -146,7 +146,7 @@ export const rollBad = (r) => [r.lost.length ? `пропали ${r.lost.join(", 
  *  каталога. Сборка без частей — сверять нечем, ждать некого. Не вставшая машина, назвавшая сбой этого назначения, ожидание кончает: сама
  *  служба тот же план не повторит. Итог и отказ — как у rollWait. */
 export async function standWait(call, ask, opts = {}) {
-  const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list"), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
+  const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list", { full: true }), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
   const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
   if (!files) return { on: [], skipped: [] };
   const want = { rev: events[0]?.data?.rev ?? 0, ...buildParts(files) }, from = events[0]?.at ?? 0;

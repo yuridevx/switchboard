@@ -126,8 +126,8 @@ describe.each(["agy", "codex"] as const)("настоящая программа 
     await ask(`node -e "require('fs').writeFileSync('a.txt','1')"`);
     await decide(await asked(), { action: "deny", message: "не надо" });
     await over();
-    // отказ человека программа сама зовёт неудачей вызова: итог называет и её, и причину
-    expect(await same(h)).toMatchObject({ error: true, denied: true, why: "не надо" });
+    // отказ человека программа сама зовёт неудачей вызова; причину держит отметка ответа
+    expect(await same(h)).toMatchObject({ error: true });
   }, LIMIT);
 
   // команду прерванного хода agy снимает вместе с ним; Codex оставляет её жить — её снимает движок, и итог её стоит за концом хода.

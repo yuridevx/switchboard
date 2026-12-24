@@ -201,7 +201,6 @@ describe("архив: разговор", () => {
 
   // чьё: договор points.delete — expect: память, которую человек видел; сессия сохранилась ещё раз — отказ changed
   it("удаление называет архиву ту память, что была на экране, и говорит, что останется", async () => {
-    await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));
     page(`/archive/${BILLING}`);
     const { sid, point } = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0];
     fireEvent.click(screen.getByLabelText("Действия с разговором"));

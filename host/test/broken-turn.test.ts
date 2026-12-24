@@ -634,6 +634,39 @@ describe("процесс умер посреди хода", () => {
     expect(marks()).toHaveLength(1);
   });
 
+  // чьё: факт — dev-lin, 24 дек. 12:33 UTC: Host сменили через 0,6 с после смерти процесса, новый ещё поднимался, и вопрос человеку пропал
+  it.each(["посреди хода", "под вопросом человеку"])("процесс умер %s, и Host сменился раньше, чем новый процесс готов: весть сказана новым Host, и один раз", async (how) => {
+    const st = await working(undefined, PULT), was = st.proc(CS), { home, holders } = st;
+    if (how !== "посреди хода") {
+      was.send({ ...running, state: "requires_action" });
+      void was.ask("AskUserQuestion", { questions: [{ question: "Дальше?", options: [{ label: "Да" }, { label: "Нет" }] }] }, "q-1").catch(() => {});
+      await until(() => !!st.kernel.sessions.get(CS)!.row().ask, "вопрос у человека");
+    }
+    holders.failInitNext = 1;
+    was.exit(null, "", "SIGKILL");
+    await until(() => holders.procs.get(CS) !== was && holders.procs.get(CS)?.initializes === 1, "новый поднимается");
+    await st.kernel.shutdown("подмена");
+    const next = keep(await stand({ home, holders, modules: [chat()], start: false })), starting = next.kernel.start(), proc = holders.procs.get(CS)!;
+    await until(() => proc.initializes === 2, "новый Host подключился");
+    proc.init();
+    await starting;
+    const s = next.kernel.sessions.get(CS)!;
+    if (how === "посреди хода") {
+      await until(() => proc.inputs.length === 1, "весть у процесса");
+      expect(texts(proc)[0]).toContain("Продолжи с места");
+    } else {
+      await until(() => s.state === "idle", "готова");
+      await next.settle(CS);
+      expect([proc.inputs.length, s.row().ask]).toMatchObject([0, { id: "q-1", gone: true }]);
+    }
+    // ещё одна смена Host: сказанное не повторяется
+    await next.kernel.shutdown("подмена");
+    const last = keep(await stand({ home, holders, modules: [chat()] }));
+    await until(() => last.kernel.sessions.get(CS)?.state !== "starting", "подключён");
+    await last.settle(CS);
+    expect(proc.inputs).toHaveLength(how === "посреди хода" ? 1 : 0);
+  });
+
   // чьё: приёмка code-trim 23 дек. — запись не легла, а весть считалась взятой: следующему процессу о ней не сказали бы
   it.each(["запись", "курсор"])("база отказала, когда ход брал весть (%s): весть не взята, пока записи нет", async (where) => {
     const st = await working(), next = await killed(st), { rec } = st.kernel.sessions.get(CS)! as any, { boundary } = st.kernel.sessions.get(CS)! as any;

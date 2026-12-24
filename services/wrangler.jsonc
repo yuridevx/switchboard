@@ -23,7 +23,7 @@
       { "queue": "sb2-log", "max_batch_size": 100, "max_batch_timeout": 5, "max_retries": 0 }
     ]
   },
-  "vars": { "FILES_BUCKET": "sb2-files", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-t.pfarm.app" },
+  "vars": { "FILES_BUCKET": "sb2-files", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-t.pfarm.app", "HIRE_PAID": "1" },
   // Прод — отдельный Worker sb2-services-prod со своей платформой, бакетом и очередью: wrangler --env prod.
   "env": {
     "prod": {

@@ -120,10 +120,10 @@ export const wiped = (r: TalkRecord): r is Extract<TalkRecord, { kind: "mark" }>
  *  другой машине оставляет себе всё. */
 export const shared = <T extends Partial<Spec>>({ under: _under, at: _at, human: _human, persist: _persist, ...same }: T) => same;
 
-/** «Своя» сессии mother: она её открыла, и та стоит под ней. Одно правило: своей задача при открытии уходит поручением, и со своими за плечами не уходят. */
-export const ownKid = (kid: { by: string; openerSerial?: string; under?: string }, mother: { callsign: string; serial?: string }): boolean =>
+/** «Своя» сессии mother: она её открыла, и та стоит под ней — в том же проекте: в дереве проекты врозь. Одно правило: своей задача при открытии уходит поручением, и со своими за плечами не уходят. */
+export const ownKid = (kid: { by: string; openerSerial?: string; spec?: Partial<Spec> }, mother: { callsign: string; serial?: string; spec: Partial<Spec> }): boolean =>
   // у открытых до 24 дек. 2026 номера открывшей нет — их она узнаёт по адресу. Ветвь снять, когда таких во флоте не останется
-  (kid.openerSerial ? kid.openerSerial === mother.serial : kid.by === mother.callsign) && !!kid.under && kid.under === mother.serial;
+  (kid.openerSerial ? kid.openerSerial === mother.serial : kid.by === mother.callsign) && !!kid.spec?.under && kid.spec.under === mother.serial && kid.spec.project === mother.spec.project;
 
 /** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. row — запись сессии. */
 export const unseen = (row: { view?: { msg?: string } }): boolean => !!row.view && row.view.msg === undefined;

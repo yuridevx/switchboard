@@ -85,7 +85,8 @@ export function Shell() {
   ]);
   const inTalk = /^\/(work|archive)\/.+/.test(loc.pathname);
   const path = "/" + (loc.pathname.split("/")[1] ?? ""), section = sectionOf(path);
-  const lamp = LAMP[link];
+  // лампа — только о беде: зелёную, «на связи», принимали за новость
+  const lamp = link !== "open" && LAMP[link];
 
   return (
     <div className={`app${inTalk ? " in-talk" : ""}`}>
@@ -102,11 +103,14 @@ export function Shell() {
           </Tooltip>
         ))}
         <div style={{ flex: 1 }} />
+        {/* первой в нижнем ряду: зажглась или погасла — кнопки под ней стоят на месте */}
+        {lamp && (
+          <Tooltip label={`${personWord(you?.person ?? "")} · ${linkWord(link)}`} position="right">
+            <div style={{ padding: 8 }} role="img" aria-label={linkWord(link)}><span className={`lamp ${lamp}`} style={{ marginTop: 0 }} /></div>
+          </Tooltip>
+        )}
         <Tooltip label="Найти (Ctrl K)" position="right"><ActionIcon variant="subtle" size="lg" aria-label="Найти" onClick={() => go("/find")}><IconSearch size={18} /></ActionIcon></Tooltip>
         <Tooltip label={scheme.word} position="right"><ActionIcon variant="subtle" size="lg" aria-label="Сменить тему" onClick={scheme.flip}><scheme.Icon size={18} /></ActionIcon></Tooltip>
-        <Tooltip label={`${personWord(you?.person ?? "")} · ${linkWord(link)}`} position="right">
-          <div style={{ padding: 8 }} role="img" aria-label={linkWord(link)}><span className={`lamp ${lamp}`} style={{ marginTop: 0 }} /></div>
-        </Tooltip>
       </nav>
       <main className="main">
         {stale && <StaleBar />}
@@ -126,8 +130,8 @@ export function Shell() {
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={21} />Новая</button>
         {["/workshop", "/docs", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to} className={section === to ? "active" : ""}><I size={21} stroke={1.6} />{word}</NavLink>; })}
-        {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
-        <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
+        {/* лампа связи на телефоне — у «Ещё»: жёлтая при подключении, красная без связи */}
+        <NavLink to="/more"><IconDots size={21} />Ещё{lamp && <span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} />}</NavLink>
       </nav>
     </div>
   );
