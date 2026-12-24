@@ -144,6 +144,8 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .trow { grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; }
 .tforms { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-right: -6px; }
 .tforms button { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 5px; color: var(--muted); }
+.tnote { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border-radius: 8px; font-size: 13px; color: var(--muted); } .tnote:hover, .tnote:focus-visible { color: var(--mantine-color-text); background: var(--surface-2); } .tnote[aria-pressed="true"] { background: var(--st-busy-weak); color: var(--st-busy-text); font-weight: 550; }
+.tsent { font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); min-width: 0; overflow: hidden; text-overflow: ellipsis; } .tsent:hover { color: var(--mantine-color-text); }
 .tforms button:hover, .tforms button:focus-visible, .gwhere:hover, .gwhere:focus-visible { color: var(--mantine-color-text); outline: none; }
 .tforms button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
 /* обзор «Сессия»: сообщение памяти текстом, как его получит модель */
@@ -218,7 +220,7 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .ttoggle.out { top: 2px; left: 6px; }
   .tphead .tsess { max-width: 46vw; }
   /* имя — первой строкой, действия — второй: в одну на телефоне они не помещаются. Теги места не просят */
-  .tphead { height: auto; min-height: 44px; padding: 2px 10px 2px 8px; gap: 2px 8px; } .tphead:has(.tunsent, .tpager) { flex-wrap: wrap; } .tphead .tforms { margin: 0; }
+  .tphead { height: auto; min-height: 44px; padding: 2px 10px 2px 8px; gap: 2px 8px; } .tphead:has(.tunsent, .tsent, .tpager) { flex-wrap: wrap; } .tnote { min-width: 44px; height: 40px; justify-content: center; } .tphead .tforms { margin: 0; }
   .tphead h2 { max-width: 100%; }
   .tspace.notree .tphead, .tspace.notree .thub { padding-left: 8px; } .tphead .tback { flex: 0 2 auto; margin-left: 0; } .tphead .ttoggle { margin: 0; }
   .tphead .tclip { flex-basis: 0; }

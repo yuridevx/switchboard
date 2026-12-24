@@ -97,7 +97,9 @@ export function Docs() {
     };
   }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide]);
 
-  const unsent = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
+  const choose = (callsign: string) => { setPicked(callsign); take(); };
   useDrawn(pick, journal, rows, chat, (id) => { setSide("talk"); ctx.toPage(id); });
   const map = useCall(workshopGet, pick ? { project: pick } : null, { quiet: true }).data?.def.map;
 
@@ -116,7 +118,7 @@ export function Docs() {
   const spot = map !== undefined && !pageId && !tag ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
-  const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
+  const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
   const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
@@ -133,8 +135,8 @@ export function Docs() {
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />{!wide && say}</>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -160,7 +162,7 @@ export function Docs() {
           {known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
-              title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
+              title: <SessionPick value={chat} project={pick} onPick={choose} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
               top: <div className="tabout" data-about={addr}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: words.asks,
@@ -168,7 +170,7 @@ export function Docs() {
           ) : (
             // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
             <div className="hole tnochat">
-              <SessionPick value="" project={pick} onPick={setPicked} />
+              <SessionPick value="" project={pick} onPick={choose} />
               <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>
             </div>
           )}

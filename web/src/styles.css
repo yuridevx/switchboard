@@ -172,7 +172,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 @media (min-width: 861px) { .narrow-only { display: none !important; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .hljs-keyword, .hljs-built_in, .hljs-type { color: var(--st-busy); }
-.hljs-string, .hljs-attr { color: var(--st-idle); }
+.hljs-string, .hljs-attr { color: var(--st-idle-text); }
 .hljs-comment { color: var(--muted); }
 .hljs-number, .hljs-literal { color: var(--st-waiting-text); }
 
