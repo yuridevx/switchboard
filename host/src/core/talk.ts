@@ -35,7 +35,6 @@ export class TalkLog {
   constructor(dir: string, disk: Disk) {
     this.dir = dir;
     this.disk = disk;
-    mkdirSync(dir, { recursive: true });
     this.place = disk.section<number>(SENT);
     this.was = disk.table(WAS, { src: "select file, pos, len from talk where src = ? and talk = ?" });
     this.q = disk.table(TABLE, {

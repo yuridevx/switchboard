@@ -41,6 +41,14 @@ describe("карта", () => {
     await still();
     expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
   });
+  // чьё: дев-флот 24 дек. — первый день после выкладки: «никто за 0 дней» под каждой записью
+  it("счёт включили, а записей в нём ещё нет ни за один день — столбиков нет: никого не считали, а не «никто»", async () => {
+    served((def, r) => (def === "use.get" ? { of: 0, rows: r.rows.map((x: any) => ({ ...x, sign: "none", people: [] })) } : r));
+    open("/workshop/arena");
+    await row("fight");
+    await still();
+    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" })]).toEqual([0, null]);
+  });
   it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
     const { unmount } = open("/workshop/arena");
     await row("fight");

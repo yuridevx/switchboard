@@ -59,7 +59,7 @@ export type InputOpts = {
 /** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своего с диска. */
 export const OUTER_MS = 5_000;
 /** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
-export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
+export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "under" | "harness"> : never) : never;
 
 /** Сессия глазами модуля. Чего сессия или её процесс не смогли — отказ словом (Refusal): ошибка выключила бы в сессии модуль, который просил. */
 export interface SessionApi {

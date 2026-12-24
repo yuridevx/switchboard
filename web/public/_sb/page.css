@@ -11,6 +11,8 @@ header { margin: 0 0 18px; } header p { font-size: 17px; color: var(--muted); ma
 section, details { background: var(--card); border-radius: 16px; padding: 18px; margin: 0 0 14px; } section > .note { margin-top: 14px; }
 details > summary { cursor: pointer; font-weight: 600; list-style: none; } details > summary::before { content: "+"; display: inline-block; width: 16px; color: var(--muted); } details[open] > summary { margin-bottom: 14px; } details[open] > summary::before { content: "–"; }
 .note { font-size: 14.5px; color: var(--muted); text-wrap: pretty; } .note b, .cap b { color: var(--fg); font-weight: 600; }
+/* рисунок без своей ширины — во всю колонку: Safari в сетке брал её от высоты ряда, и рисунок ложился на соседа */
+:where(svg:not([width], [height])) { width: 100%; height: auto; }
 /* колонки и дорога: на телефоне — друг под другом, стрелка разворачивается вниз */
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--w, 210px)), 1fr)); gap: 12px; }
 .way { display: flex; gap: 10px; align-items: stretch; } .way > * { flex: 1 1 0; min-width: 0; } .way > .to { flex: none; align-self: center; }
