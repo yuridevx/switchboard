@@ -82,23 +82,29 @@ const shipped = async (c: Cloud, st: Stand, what: string) => {
   st.clock.advance(SHIP_MS);
   await until(() => c.told.some((r) => JSON.stringify(r).includes(what)), `в истории «${what}»`);
 };
+/** Сессия открыта, и снимок при открытии уже в архиве: под нагрузкой он ждёт очереди машины, застаёт сессию посреди дела теста, и тот принимал его за
+ *  снимок по сроку. */
+const opened = async (c: Cloud, st: Stand, name: string) => {
+  const x = await st.open(name);
+  await until(() => c.saved.some((p) => p.serial === x.s.rec.serial), `снимок ${name} при открытии`);
+  return x;
+};
 /** Срок снимка настал у всех, кто изменился; ждём снимок сессии. */
 const snapshot = async (c: Cloud, st: Stand, cs = CS) => {
   await st.clock.due(SAVE_MS);
   await caught(c, st, cs);
 };
-/** В архиве снимок сессии с её нынешним местом разговора и памятью. Снимок при открытии не подходит: он ждёт очереди машины и под нагрузкой
- *  застаёт сессию уже посреди хода. */
+/** В архиве снимок сессии с памятью: у снимка при открытии её ещё нет. */
 const caught = async (c: Cloud, st: Stand, cs: string) => {
-  const { serial, seq } = st.kernel.sessions.get(cs)!.rec;
-  await until(() => c.saved.some((p) => p.serial === serial && (p.seq ?? 0) === seq && p.files.length > 1), `снимок ${cs}`);
+  const { serial } = st.kernel.sessions.get(cs)!.rec;
+  await until(() => c.saved.some((p) => p.serial === serial && p.files.length > 1), `снимок ${cs}`);
 };
 
 describe("новый компьютер под прежним именем", () => {
   // чьё: эталоны 3, 4, 5 и 7 «Машин и мест»: строки картины целы, номера записей не повторяются, взятое не приходит второй раз, уведомление одно
   it("сессия продолжает свой разговор: тот же номер, позывной и память; сказанное после снимка — видом, не взятое сообщение — в ходе, взятое — нет", async () => {
     const c = await cloud(), was = await c.computer();
-    const { s, proc } = await was.open("site");
+    const { s, proc } = await opened(c, was, "site");
     await send(was, "запомни слово ГРАНАТ");
     await was.settle(CS);
     await was.turn(CS, [answer("a1", "запомнил")]);
@@ -144,8 +150,7 @@ describe("новый компьютер под прежним именем", () 
   // чьё: эталон 3 «Машин и мест»; находка живой проверки 22 дек. — первая точка снята до первого слова, номера разговора в ней не было
   it("снимок застал сессию до первого слова: сказанное после него идёт в тот же разговор и доходит до модели", async () => {
     const c = await cloud(), was = await c.computer();
-    const { s } = await was.open("site");
-    await until(() => c.saved.some((p) => p.serial === s.rec.serial), "снимок при открытии");
+    const { s } = await opened(c, was, "site");
     await send(was, "запомни слово ГРАНАТ");
     await was.settle(CS);
     await was.turn(CS, [answer("a1", "запомнил ГРАНАТ")]);
@@ -166,8 +171,8 @@ describe("новый компьютер под прежним именем", () 
   // чьё: договор «Машины и места», раздел 2 — «был открыт ход — уведомление начинает следующий ход само»
   it("компьютер погиб посреди хода, в очереди пусто: уведомление приходит сообщением и начинает ход; свободной сессии — вложением к первому сообщению", async () => {
     const c = await cloud(), was = await c.computer();
-    const { proc, s } = await was.open("site");
-    await was.open("calm");
+    const { proc, s } = await opened(c, was, "site");
+    await opened(c, was, "calm");
     for (const cs of [CS, "calm@laptop"]) {
       await send(was, "начни", cs);
       await was.settle(cs);
@@ -175,7 +180,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { from: PULT, since: 1 }));
+    s.edit(() => (s.rec.turn = { since: 1 }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await caught(c, was, "calm@laptop");
@@ -195,8 +200,8 @@ describe("новый компьютер под прежним именем", () 
   // чьё: совет по выкладке 23 дек. (GPT Astra) — точку мог снять Host сборки 136: о прерванном ходе он писал «да» без причины
   it.each([["нынешняя запись", { why: "asked", by: PULT }], ["запись сборки 136", true]])("компьютер погиб, а ход человек велел прервать (%s): сессия сама его не продолжает, весть едет с его следующим сообщением", async (_form, stopped) => {
     const c = await cloud(), was = await c.computer();
-    const { proc, s } = await was.open("site");
-    await was.open("calm");
+    const { proc, s } = await opened(c, was, "site");
+    await opened(c, was, "calm");
     for (const cs of [CS, "calm@laptop"]) {
       await send(was, "начни", cs);
       await was.settle(cs);
@@ -204,7 +209,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { from: PULT, since: 1, stopped: stopped as never }));
+    s.edit(() => (s.rec.turn = { since: 1, stopped: stopped as never }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await shipped(c, was, "начни");
@@ -225,7 +230,7 @@ describe("новый компьютер под прежним именем", () 
     const running = { type: "system", subtype: "session_state_changed", state: "running" };
     /** Ход идёт, снимок снят, ход кончился как сказано, и конец в истории; компьютер погиб — сессия на новом. */
     async function later(turn: object | undefined, end: object | "done", more: object = {}): Promise<Stand> {
-      const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
+      const c = await cloud(), was = await c.computer(), { s, proc } = await opened(c, was, "site");
       await send(was, "сделай дело");
       await was.settle(CS);
       await was.turn(CS, [answer("a1", "начала")]);
@@ -284,7 +289,7 @@ describe("новый компьютер под прежним именем", () 
       const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" }), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
       const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = { ...took("@laptop"), tag: { kind: "news", cut: true as const } }, event = { ...took("@laptop"), tag: { kind: "news" } }, order: TalkRecord = { ...at, kind: "in", id: "i", text: "/compact" };
       it("прервал человек до снимка, а снимок сделала сборка 136: видно по записям до него", () => {
-        const b = cutLater({ state: "idle", tasks: ["bg"] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
+        const b = cutLater({ state: "idle", tasks: [{ t: "task", id: "bg" }] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
         expect(goes(b)).toBe(false);
       });
       it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
@@ -328,7 +333,7 @@ describe("новый компьютер под прежним именем", () 
 
   it("история молчит — Host не стартует и на связь не выходит; следующий старт забирает сессии; забрал — больше не спрашивает", async () => {
     const c = await cloud(), was = await c.computer();
-    await was.open("site");
+    await opened(c, was, "site");
     await send(was, "начни");
     await was.settle(CS);
     await was.turn(CS);
@@ -373,12 +378,12 @@ describe("новый компьютер под прежним именем", () 
   // чьё: проходы стыка 1 и 2 — без разделов модулей сессия в непрерывном режиме не проснётся; сводка — память сессии о деле
   it("непрерывный режим: отдых прежний, сводка приехала, первым ходом — текст режима со здешним путём", async () => {
     const c = await cloud(), all = () => [chat(), machine(), points(), persist()], was = await c.computer({ modules: all() });
-    const { s } = await was.open("site");
+    const { s } = await opened(c, was, "site");
     expect((await was.request("session.update", { to: CS, patch: { persist: was.clock.now() + 9 * 3_600_000 } }, PULT)).ok).toBe(true);
     await send(was, "убери дубли");
     await was.settle(CS);
     remember(was, CS, "убери дубли");
-    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Направление** — убери дубли\n");
+    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Задача** — убери дубли\n");
     expect((await was.request("session.rest", { to: CS, in: "3h", text: "проверить сборку" }, CS)).ok).toBe(true);
     await was.turn(CS);
     const rest = was.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest;
@@ -398,7 +403,7 @@ describe("новый компьютер под прежним именем", () 
   // чьё: проход стыка 2 — сменили харнес, ничего не написали, машина умерла: ждущий вид едет с сессией; проход 3 — копия такой точки своей памяти не берёт
   it("вид, которого модель не взяла, остаётся ждущим: первым ходом — разговор с начала; копия из этой точки начинает новый разговор харнеса видом", async () => {
     const c = await cloud(), was = await c.computer();
-    const { s } = await was.open("site");
+    const { s } = await opened(c, was, "site");
     await send(was, "запомни слово ЯШМА");
     await was.settle(CS);
     await was.turn(CS, [answer("a1", "запомнил ЯШМУ")]);
@@ -428,9 +433,7 @@ describe("перенос занятой сессии", () => {
   /** Сессия site@laptop посреди хода, в очереди два сообщения: первое отдано процессу и не взято, оба — слова человека. Рядом — машина server,
    *  её просьбы к прежней машине идут настоящему Host. */
   async function busy(queue = ["первое из очереди", "второе из очереди"]) {
-    const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
-    // перенос начинает с последней точки архива: снимок при открытии уже там
-    await until(() => c.saved.some((p) => p.serial === s.rec.serial), "снимок при открытии");
+    const c = await cloud(), was = await c.computer(), { s, proc } = await opened(c, was, "site");
     await send(was, "большая работа");
     await was.settle(CS);
     remember(was, CS, "большая работа");
@@ -467,6 +470,24 @@ describe("перенос занятой сессии", () => {
     expect(heard(now, MOVED_CS).split("второе из очереди")).toHaveLength(2);
     expect(got()).toEqual(ids);
     expect(was.kernel.sessions.has(CS)).toBe(false);
+  });
+
+  // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется
+  it("письма «к сведению» переезжают: отданное процессу и слитое с невзятым сообщением — по разу, перед его словами", async () => {
+    const { was, now, s, move } = await busy([]);
+    const letter = (text: string) => was.request("message", { to: CS, text, priority: "quiet" }, "docs@laptop");
+    await letter("ветка слита");
+    await until(() => heard(was).includes("ветка слита"), "письмо у процесса");
+    s.pause("rewind", true);
+    await letter("поезд ушёл");
+    await send(was, "что с веткой?");
+    s.pause("rewind", false);
+    await until(() => heard(was).includes("что с веткой?"), "сообщение у процесса");
+    expect(await move()).toMatchObject({ ok: true });
+    await until(() => heard(now, MOVED_CS).includes("что с веткой?"), "очередь дошла");
+    const text = heard(now, MOVED_CS), at = ["ветка слита", "поезд ушёл", "что с веткой?"].map((x) => text.indexOf(x));
+    expect(at.every((n, i) => n >= 0 && (!i || n > at[i - 1]!)), text).toBe(true);
+    for (const x of ["ветка слита", "поезд ушёл"]) expect(text.split(x)).toHaveLength(2);
   });
 
   it("очередь пуста — оборванный ход начинает уведомление о переезде", async () => {

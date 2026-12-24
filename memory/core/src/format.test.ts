@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { fixed, index, memoryChanged, memoryMessage, parse, sectionText, words, type Entry } from "./index.ts";
+import { index, memoryChanged, memoryMessage, parse, type Entry } from "./index.ts";
+import { wordsOf } from "./record.ts";
 
 const FIGURE = `<svg viewBox="0 0 360 200" role="img">
   <g data-tip="Очередь одна; сборка > 3 в сутки ждёт &quot;завтра&quot;.">
@@ -24,14 +25,13 @@ tags: [процесс, код]
 
 Вступление.
 
-## 🔒 Выкладка — только через очередь {#deploy-queue held=code instead=deploy-old}
-нарушена: выкладка рукой 9 дек. — code-2
+## Выкладка — только через очередь {#deploy-queue held=code}
 
 ${FIGURE}
 
 Выкладывает только очередь.
 
-## 🟡 Ночное окно {#night-window}
+## Ночное окно {#night-window}
 
 Окно с 01:00 до 04:00.
 
@@ -54,42 +54,21 @@ const FOLDER: Entry[] = [
 const SKILLS: Entry[] = [{ path: "skills/test-report/SKILL.md", text: "---\nname: test-report\ndescription: Отчёт о прогоне тестов\n---\n\n1. Первая строка.\n" }];
 
 test("шапка: name, description, type и tags читаются из шапки файла; файл без шапки — head: null", () => {
-  expect(parse(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"], whole: false });
+  expect(parse(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"], code: [] });
   expect(parse(CHARTER).lead.body.startsWith("# Устав")).toBe(true);
   expect(parse("Файл без шапки.")).toMatchObject({ head: null, lead: { body: "Файл без шапки." }, sections: [] });
 });
 
-test("три вида секций: 🔒 — закреплена, 🟡 — ждёт слова, без знака — рабочая; заголовок в ограде кода секцию не начинает", () => {
+test("секции: имя и заголовок — из строки «## », прочее в скобках имени не читается; заголовок в ограде кода секцию не начинает", () => {
   const rec = parse(CHARTER);
-  expect(rec.sections.map((s) => [s.state, s.title, s.name])).toEqual([["fixed", "Выкладка — только через очередь", "deploy-queue"], ["ask", "Ночное окно", "night-window"], ["work", "Рабочее", ""]]);
+  expect(rec.sections.map((s) => [s.title, s.name])).toEqual([["Выкладка — только через очередь", "deploy-queue"], ["Ночное окно", "night-window"], ["Рабочее", ""]]);
   expect(rec.lead.body).toBe("# Устав\n\nВступление.");
   expect(rec.sections[2]!.body).toBe("```\n## не секция\n```\nРоли: ведущий, два кодера.");
 });
 
-test("свойства секции: held и instead читаются из скобок заголовка; не названы — пусто", () => {
-  const [a, b] = parse(CHARTER).sections;
-  expect([a!.held, a!.instead]).toEqual(["code", "deploy-old"]);
-  expect([b!.held, b!.instead]).toEqual(["", ""]);
-});
-
-test("fixed: whole — запись закреплена целиком, одной частью с именем записи", () => {
-  const whole = "---\nname: Правило ответа\ndescription: Как отвечать\ntype: rules\ntags: [код]\nfixed: whole\n---\n\nОтвечай коротко.\n\n## Где\n\nВ чате.\n";
-  expect(parse(whole).head!.whole).toBe(true);
-  expect(fixed(whole).map((s) => [s.title, s.state, sectionText(s)])).toEqual([["Правило ответа", "fixed", "Отвечай коротко.\n\n## Где\n\nВ чате."]]);
-  expect(fixed(CHARTER).map((s) => s.name)).toEqual(["deploy-queue"]);
-});
-
-test("строка «нарушена» стоит под заголовком и текстом секции не считается; строки происхождения в формате нет — «слово: …» под заголовком остаётся текстом", () => {
-  const s = parse(CHARTER).sections[0]!;
-  expect(s.broken).toEqual(["выкладка рукой 9 дек. — code-2"]);
-  expect(sectionText(s)).not.toMatch(/нарушена:/);
-  const clean = parse(CHARTER.replace(/^нарушена:.*\n/gm, "")).sections[0]!;
-  expect(words(clean)).toBe(words(s));
-  expect(sectionText(parse("## 🔒 Правило {#r}\nслово: «да» — владелец\n\nТекст.").sections[0]!)).toBe("слово: «да» — владелец\n\nТекст.");
-});
-
-test("svg → текст: пояснение узла строкой «· …», подписи строками под ним — парой, и у вложенного узла", () => {
-  expect(sectionText(parse(CHARTER).sections[0]!).split("\n")).toEqual([
+test("svg → текст: пояснение узла строкой «· …», подписи строками под ним — парой, и у вложенного узла; <title> и <desc> рисунка — для читалок, в слова не идут", () => {
+  const body = `${FIGURE.replace("<g data-tip", "<title>Схема</title><desc>для читалок</desc><g data-tip")}\n\nВыкладывает только очередь.`;
+  expect(wordsOf(`---\nname: Устав\n---\n${body}`).split("\n")).toEqual([
     "· Очередь одна; сборка > 3 в сутки ждёт \"завтра\".",
     "очередь выкладки",
     "  · Ночное окно закрыто.",
@@ -98,20 +77,6 @@ test("svg → текст: пояснение узла строкой «· …»,
     "",
     "Выкладывает только очередь.",
   ]);
-});
-
-test("слова секции равны при перерисованном рисунке и меняются с подписью или пояснением", () => {
-  const redrawn = CHARTER.replace(FIGURE, `<svg viewBox="0 0 720 300">
-<g class="node" data-tip='Очередь одна; сборка > 3 в сутки ждёт "завтра".' transform="translate(4 4)"><circle r="40"/>
-  <text y="10" x="90">очередь   выкладки</text>
-      <g data-tip="Ночное окно закрыто."><text><tspan dy="1.2em">с 01:00</tspan> <tspan dy="1.2em">до 04:00</tspan></text></g></g>
-<!-- стрелка -->
-<path data-tip="Из очереди сборка идёт на стенд." d="M1 1 H 300" stroke="red"></path></svg>`);
-  const was = words(parse(CHARTER).sections[0]!);
-  expect(redrawn).not.toBe(CHARTER);
-  expect(words(parse(redrawn).sections[0]!)).toBe(was);
-  expect(words(parse(CHARTER.replace("Ночное окно закрыто.", "Ночное окно открыто.")).sections[0]!)).not.toBe(was);
-  expect(words(parse(CHARTER.replace(">очередь выкладки<", ">очередь сборки<")).sections[0]!)).not.toBe(was);
 });
 
 test("индекс из шапок: строка на запись, поправки человека первой группой; отбор по тегам читателя, файл без шапки в индекс не идёт", () => {
@@ -128,15 +93,12 @@ test("индекс из шапок: строка на запись, поправ
 
 const sections = (message: string) => message.split("\n").filter((l) => l.startsWith("## ") || l.startsWith("# ") || l.startsWith("<")).join(" | ");
 
-test("память целиком для читающей модели: писать нельзя, новое — строкой «Для памяти»; закреплённое дословно, индекс, скилы, граница", () => {
+test("память целиком для читающей модели: писать нельзя, новое — строкой «Для памяти»; индекс, скилы, граница", () => {
   const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER, skills: SKILLS });
-  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Закреплено | ## Индекс | ## Скилы | </fleet>`);
+  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Индекс | ## Скилы | </fleet>`);
   expect(text).toContain("Память проекта — папка /work/memory:");
   expect(text).toContain("Записывать в неё на твоей модели нельзя");
   expect(text).toContain("закончи ответ строкой «Для памяти: …»");
-  expect(text).toContain("### Выкладка — только через очередь (запись charter.md)\nнарушена: выкладка рукой 9 дек. — code-2\n· Очередь одна;");
-  expect(text).not.toContain("<svg");
-  expect(text).not.toContain("Окно с 01:00 до 04:00.");
   expect(text).toContain("- test-report — Отчёт о прогоне тестов (файл skills/test-report/SKILL.md)");
   expect(text.endsWith("</fleet>\nКонец памяти. Дальше — сообщение, на которое нужно ответить.")).toBe(true);
 });
@@ -147,132 +109,114 @@ test("память целиком для пишущей модели: что и 
   expect(text).toContain('Цвет в рисунке называй именем цвета страницы, а не числом: fill="var(--go)" — хорошо и «должно», var(--bad) — плохо и «сейчас», var(--blue) — акцент');
   expect(text).toContain("Цвет числом не меняется с тёмной темой");
   expect(memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER })).not.toContain("Цвет в рисунке");
-  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Закреплено | ## Индекс | </fleet>`);
+  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Индекс | </fleet>`);
   expect(text).toContain("Ты её читаешь и пишешь обычными инструментами файлов; коммит делает машина.");
   expect(text).not.toContain("Для памяти");
   expect(text).not.toContain("Записывать в неё на твоей модели нельзя");
-  // теги читателя: чужое закреплённое и чужие записи не приходят
-  expect(text).not.toContain("Выкладка — только через очередь");
+  // теги читателя: чужие записи не приходят
   expect(text).toContain("## Индекс\n- ops/backup.md — Копии: О чём «Копии»\n</fleet>");
 });
 
-test("инструкции в памяти целиком: тексты файлов дословно под своим путём, общая папка раньше проекта, между «Как пользоваться» и «Закреплено»; не названы — раздела нет", () => {
+test("инструкции в памяти целиком: тексты файлов дословно под своим путём, общая папка раньше проекта, между «Как пользоваться» и индексом; не названы — раздела нет", () => {
   const instructions: Entry[] = [{ path: "../common/CLAUDE.md", text: "# Общее\n\nСимптом — в тему.\n" }, { path: "CLAUDE.md", text: "Проект «Маяк»: отвечай по-русски.\n" }];
   const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER, instructions });
-  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Инструкции | # Общее | ## Закреплено | ## Индекс | </fleet>`);
-  expect(text).toContain("\n\n## Инструкции\n### ../common/CLAUDE.md\n# Общее\n\nСимптом — в тему.\n### CLAUDE.md\nПроект «Маяк»: отвечай по-русски.\n\n## Закреплено\n");
+  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Инструкции | # Общее | ## Индекс | </fleet>`);
+  expect(text).toContain("\n\n## Инструкции\n### ../common/CLAUDE.md\n# Общее\n\nСимптом — в тему.\n### CLAUDE.md\nПроект «Маяк»: отвечай по-русски.\n\n## Индекс\n");
   expect(memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER })).not.toContain("## Инструкции");
 });
 
-test("«память изменилась»: новое закреплённое, закреплённое с другими словами и новая запись; перерисованный рисунок и чужие теги — не изменение", () => {
-  const now: Entry[] = [
-    ...FOLDER.filter((r) => r.path !== "charter.md"),
-    { path: "charter.md", text: CHARTER.replace("Ночное окно закрыто.", "Ночное окно сдвинуто.").replace("## 🟡 Ночное окно", "## 🔒 Ночное окно") },
-    { path: "code/auth.md", text: record("Вход на шлюз", "reference", "код") },
-    { path: "ops/alerts.md", text: record("Тревоги", "reference", "ops") },
-  ];
-  const text = memoryChanged({ was: FOLDER, now, tags: ["код"] });
-  expect(text.split("\n").filter((l) => /^[-<К]/.test(l) || l.startsWith("Память"))).toEqual([
-    `<fleet kind="memory">`,
-    "Память проекта изменилась:",
-    "- Закреплённое изменено (запись charter.md): Выкладка — только через очередь",
-    "- Теперь действует (запись charter.md): Ночное окно",
-    "- Новая запись: code/auth.md — Вход на шлюз: О чём «Вход на шлюз»",
-    "</fleet>",
-    "Конец памяти. Дальше — сообщение, на которое нужно ответить.",
-  ]);
-  expect(text).toContain("  · Ночное окно сдвинуто.");
-  // описание длиннее меры в заметку и в индекс целиком не идёт (находка теста памяти 12 дек.)
-  const long = [...FOLDER, { path: "code/long.md", text: record("Длинная", "reference", "код").replace(/^description: .*$/m, `description: ${"о".repeat(400)}`) }];
-  expect(memoryChanged({ was: FOLDER, now: long })).toContain(`- Новая запись: code/long.md — Длинная: ${"о".repeat(200)}…\n`);
-  expect(text).toContain("Ночное окно\nОкно с 01:00 до 04:00.");
-  const redrawn = FOLDER.map((r) => (r.path === "charter.md" ? { ...r, text: r.text.replaceAll('x="180"', 'x="90"') } : r));
-  expect(redrawn).not.toEqual(FOLDER);
-  expect(memoryChanged({ was: FOLDER, now: redrawn })).toBe("");
+// чьё: слово владельца 24 дек. — «видение или направление… пишутся только по запросу, не директивные и гибкие»; текст строки прошёл пробу на трёх моделях
+const LEAD = (body: string): Entry => ({ path: "site/memory/direction.md", text: record("Направление", "charter", "", body) });
+const SAYS = "- «Направление» ниже — куда человек ведёт проект", LEADS = `Маяк — система, где сессии работают вместе.\n\n${FIGURE}\n\n## Важно\n\n- **Просто.** Меньше кода.`;
+const LEADS_TEXT = "Маяк — система, где сессии работают вместе.\n\n  · Очередь одна; сборка > 3 в сутки ждёт \"завтра\".\nочередь выкладки\n  · Ночное окно закрыто.\nс 01:00 до 04:00\n  · Из очереди сборка идёт на стенд.\n\n### Важно\n\n- **Просто.** Меньше кода.";
+
+test("направление приходит целиком и мимо тегов, перед индексом, со строкой, что это ориентир; в индексе его нет; записи нет — ни раздела, ни строки", () => {
+  const all = (records: Entry[]) => memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records, tags: ["ops"] });
+  const own = LEAD(LEADS), text = all([...FOLDER, { ...own, text: own.text.replace("tags: []", "tags: [код]") }]);
+  expect(text).toContain(`\n\n## Направление (запись site/memory/direction.md)\n${LEADS_TEXT}\n\n## Индекс\n- ops/backup.md — Копии: О чём «Копии»\n</fleet>`);
+  expect(text).toContain(SAYS);
+  expect(all(FOLDER)).not.toMatch(/направлени/i);
+  // когда запись правят, говорят пишущей; читающей то же сообщение говорит, что писать она не может
+  expect(text).toContain("Запись меняешь, когда человек назвал её сам");
+  const reader = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: [own] });
+  expect([reader.includes(SAYS), reader.includes("Запись меняешь")]).toEqual([true, false]);
 });
 
-test("папка-образец base2: разделы «Закреплено» и «Индекс» совпадают с выводом прототипа евала", () => {
+test("«память изменилась»: слова направления другие — новый текст целиком, мимо тегов; появилось — ещё и строка, что это; убрано — «снято»; те же слова с перерисованным рисунком — молчит", () => {
+  const said = (was: Entry[], now: Entry[]) => memoryChanged({ writes: true, was, now, tags: ["ops"] }).split("\n").slice(2, -2).join("\n"), own = LEAD(LEADS), path = "(запись site/memory/direction.md)";
+  expect(said([own], [LEAD("Другое.")])).toBe(`- Направление изменено ${path}:\nДругое.`);
+  const came = said([], [own]);
+  expect(came.startsWith(SAYS)).toBe(true);
+  expect(came.endsWith(`\n- Направление появилось ${path}:\n${LEADS_TEXT}`)).toBe(true);
+  expect(memoryChanged({ writes: false, was: [], now: [own] })).not.toContain("Запись меняешь");
+  expect(said([own], [])).toBe(`- Направление снято ${path}`);
+  const redrawn = { ...own, text: own.text.replaceAll('x="180"', 'x="90"').replace('>очередь выкладки<', '>очередь   выкладки<') };
+  expect(redrawn).not.toEqual(own);
+  expect(said([own], [redrawn])).toBe("");
+});
+
+test("«память изменилась»: инструкции с другими словами — новый текст целиком под путём файла, новые — тоже, убранные — «сняты»; те же — молчит", () => {
+  const file = (path: string, text: string): Entry => ({ path, text });
+  const said = (was: Entry[], now: Entry[]) => memoryChanged({ writes: true, was: FOLDER, now: FOLDER, instructions: { was, now } }).split("\n").slice(2, -2).join("\n");
+  const own = file("site/CLAUDE.md", "Отвечай по-русски.\n");
+  expect(said([own], [file("site/CLAUDE.md", "# Правила\n\nОтвечай по-английски.\n")])).toBe("- Инструкции изменены (файл site/CLAUDE.md):\n# Правила\n\nОтвечай по-английски.");
+  expect(said([own], [own, file("fleet/CLAUDE.md", "Общее.\n")])).toBe("- Инструкции появились (файл fleet/CLAUDE.md):\nОбщее.");
+  expect(said([own], [])).toBe("- Инструкции сняты (файл site/CLAUDE.md)");
+  expect(said([own], [file("site/CLAUDE.md", "Отвечай  по-русски.")])).toBe("");
+});
+
+test("«память изменилась»: новая запись — строкой индекса; описание длиннее меры обрезано; чужие теги — не изменение", () => {
+  const now: Entry[] = [...FOLDER, { path: "code/auth.md", text: record("Вход на шлюз", "reference", "код") }, { path: "ops/alerts.md", text: record("Тревоги", "reference", "ops") }];
+  expect(memoryChanged({ writes: true, was: FOLDER, now, tags: ["код"] })).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Новая запись: code/auth.md — Вход на шлюз: О чём «Вход на шлюз»\n</fleet>\nКонец памяти. Дальше — сообщение, на которое нужно ответить.`);
+  // описание длиннее меры в заметку и в индекс целиком не идёт (находка теста памяти 12 дек.)
+  const long = [...FOLDER, { path: "code/long.md", text: record("Длинная", "reference", "код").replace(/^description: .*$/m, `description: ${"о".repeat(400)}`) }];
+  expect(memoryChanged({ writes: true, was: FOLDER, now: long })).toContain(`- Новая запись: code/long.md — Длинная: ${"о".repeat(200)}…\n`);
+});
+
+test("папка-образец base2: индекс совпадает с выводом прототипа евала", () => {
   const sample = path.join(import.meta.dirname, "../sample");
   const dir = path.join(sample, "base2");
   const files = (fs.readdirSync(dir, { recursive: true }) as string[]).map((f) => f.replaceAll(path.sep, "/")).filter((f) => f.endsWith(".md"));
   const entries = files.map((f) => ({ path: f, text: fs.readFileSync(path.join(dir, f), "utf8") }));
   const records = entries.filter((e) => !e.path.startsWith("skills/"));
   expect(records.length).toBe(46);
-  const cut = (text: string) => text.slice(text.indexOf("## Закреплено"), text.indexOf("## Скилы"));
+  const cut = (text: string) => text.slice(text.indexOf("## Индекс"), text.indexOf("## Скилы"));
   const ours = memoryMessage({ project: "Маяк", dir: "base2", writes: false, records, skills: entries.filter((e) => e.path.endsWith("SKILL.md")) });
   const prototype = fs.readFileSync(path.join(sample, "base2.prototype.txt"), "utf8");
   expect(cut(ours).length).toBeGreaterThan(3000);
   expect(cut(ours)).toBe(cut(prototype));
 });
 
-// чьё: код — тесты «закреплённое для сессии несёт исход проверки» службы и «промпт: … нарушенная — с заметкой, державшаяся — без»,
-// «на ходу: секция стала нарушенной» машины; что строка идёт в сообщение — решение сессии дизайна 10 дек.
-test("нарушенная закреплённая секция в памяти целиком: строки «нарушена» стоят под её заголовком перед текстом; у державшейся их нет", () => {
-  const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER });
-  expect(text).toContain("### Выкладка — только через очередь (запись charter.md)\nнарушена: выкладка рукой 9 дек. — code-2\n· Очередь одна;");
-  const held = FOLDER.map((r) => ({ ...r, text: r.text.replace(/^нарушена:.*\n/gm, "") }));
-  const clean = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: held });
-  expect(clean).not.toContain("нарушена:");
-  expect(clean).toContain("### Выкладка — только через очередь (запись charter.md)\n· Очередь одна;");
-});
-
-test("«память изменилась»: новая строка «нарушена» у закреплённой секции — «Закреплённое названо нарушенным» с заметкой; строки сняты — «Закреплённое снова держится» (слово code-design-3 10 дек.); без перемен — молчит; чужие теги — молчит", () => {
-  const held = FOLDER.map((r) => ({ ...r, text: r.text.replace(/^нарушена:.*\n/gm, "") }));
-  const text = memoryChanged({ was: held, now: FOLDER });
-  expect(text.split("\n").slice(1, 4)).toEqual(["Память проекта изменилась:", "- Закреплённое названо нарушенным (запись charter.md): Выкладка — только через очередь", "выкладка рукой 9 дек. — code-2"]);
-  expect(text).not.toContain("Очередь одна");
-  expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
-  expect(memoryChanged({ was: FOLDER, now: held }).split("\n").slice(1, -2)).toEqual(["Память проекта изменилась:", "- Закреплённое снова держится (запись charter.md): Выкладка — только через очередь"]);
-  expect(memoryChanged({ was: held, now: FOLDER, tags: ["ops"] })).toBe("");
-  const second = FOLDER.map((r) => ({ ...r, text: r.text.replace("нарушена: выкладка рукой", "нарушена: и ночью тоже — code\nнарушена: выкладка рукой") }));
-  expect(memoryChanged({ was: FOLDER, now: second })).toContain("Выкладка — только через очередь\nи ночью тоже — code\n</fleet>");
-});
-
 // чьё: слово code-design-3 10 дек. (приёмка памяти 4б): кому скилы идут строками, тот узнаёт о новом и изменённом скиле строкой
-test("«память изменилась» держит копию читателя свежей: убранная запись, другая строка индекса и снятое закреплённое — строкой; правка текста при прежней строке индекса и чужие теги — молчит (чьё: находка теста памяти 12 дек.; правило «данные флота без слепков»)", () => {
-  const body = (now: Entry[], tags?: string[]) => memoryChanged({ was: FOLDER, now, ...(tags ? { tags } : {}) }).split("\n").slice(2, -2);
-  const other = FOLDER.find((r) => r.path !== "charter.md")!;
+test("«память изменилась» держит копию читателя свежей: убранная запись, другая строка индекса — строкой; правка текста при прежней строке индекса и чужие теги — молчит (чьё: находка теста памяти 12 дек.; правило «данные флота без слепков»)", () => {
+  const body = (now: Entry[]) => memoryChanged({ writes: true, was: FOLDER, now }).split("\n").slice(2, -2);
+  const other = FOLDER[0]!;
   expect(body(FOLDER.filter((r) => r !== other))).toEqual([`- Запись убрана: ${other.path}`]);
   const renamed = FOLDER.map((r) => (r === other ? { ...r, text: r.text.replace(/^description: .*$/m, "description: Другое описание") } : r));
   expect(body(renamed)).toHaveLength(1);
   expect(body(renamed)[0]).toContain(`- Строка записи в индексе изменена: ${other.path} — `);
   expect(body(renamed)[0]).toContain(": Другое описание");
   expect(body(FOLDER.map((r) => (r === other ? { ...r, text: `${r.text}\nЕщё строка текста.\n` } : r)))).toEqual([]);
-  const freed = FOLDER.map((r) => (r.path === "charter.md" ? { ...r, text: r.text.replace("## 🔒 Выкладка", "## Выкладка") } : r));
-  expect(body(freed)).toEqual(["- Закреплённое снято (запись charter.md): Выкладка — только через очередь"]);
-  expect(body(freed, ["ops"])).toEqual([]);
-});
-
-test("память целиком: заголовки внутри записи, закреплённой целиком, уходят глубже разделов сообщения — «## Индекс» остаётся разделом (чьё: находка теста памяти 12 дек.)", () => {
-  const rule: Entry = { path: "rule.md", text: "---\nname: Правило ответа\ndescription: Как отвечать\ntype: charter\ntags: [код]\nfixed: whole\n---\n\nОтвечай коротко.\n\n## Секция внутри\n\nИ по делу.\n" };
-  const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records: [rule] });
-  expect(text.split("\n").filter((l) => l.startsWith("## "))).toEqual(["## Как пользоваться", "## Закреплено", "## Индекс"]);
-  expect(text).toContain("#### Секция внутри");
 });
 
 test("«память изменилась» со списками скилов: новый скил, изменённый и убранный — строкой «имя — когда брать (файл путь)»; прежний — молчит; списков нет — о скилах ни слова", () => {
   const skill = (name: string, about: string, body = "Шаги.") => ({ path: `skills/${name}/SKILL.md`, text: `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n` });
   const was = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог")];
   const now = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог", "Шаги и число."), skill("triage", "Когда пришёл красный эталон")];
-  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now } }).split("\n").slice(1, -2)).toEqual([
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, skills: { was, now } }).split("\n").slice(1, -2)).toEqual([
     "Память проекта изменилась:",
     "- Скил изменён: report — Когда пишешь итог (файл skills/report/SKILL.md)",
     "- Новый скил: triage — Когда пришёл красный эталон (файл skills/triage/SKILL.md)",
   ]);
-  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was } })).toBe("");
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, skills: { was, now: was } })).toBe("");
   // чьё: дизайн скилов 22 дек. — убранный скил читатель иначе брал бы по прежней строке списка
-  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was.slice(1) } }).split("\n").slice(2, -2)).toEqual(["- Скил убран: deploy (файл skills/deploy/SKILL.md)"]);
-  expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, skills: { was, now: was.slice(1) } }).split("\n").slice(2, -2)).toEqual(["- Скил убран: deploy (файл skills/deploy/SKILL.md)"]);
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER })).toBe("");
 });
 
-// чьё: сверка закреплённого 12 дек. — секции «расхождение идёт к секции» и «адрес документа — ссылка» дизайнов документов:
-// сессии на памяти эти указания не были сказаны
-test("память целиком говорит, как назвать запись и как сообщить о расхождении: адрес page/имя — каждому; строка «нарушена» — только пишущей", () => {
-  const writer = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records: FOLDER });
-  const reader = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER });
-  for (const text of [writer, reader]) expect(text).toContain("называй адресом её страницы: page/имя файла без «.md» (code/ports.md — page/ports)");
-  expect(writer).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»: слова человека для этого не нужно");
-  expect(reader).not.toContain("впиши сразу под её заголовком");
+// чьё: сверка памяти 12 дек. — «адрес документа — ссылка»: сессии на памяти это указание не было сказано
+test("память целиком говорит, как назвать запись: адрес page/имя — и пишущей, и читающей", () => {
+  for (const writes of [true, false]) expect(memoryMessage({ project: "Маяк", dir: "/work/memory", writes, records: FOLDER })).toContain("называй адресом её страницы: page/имя файла без «.md» (code/ports.md — page/ports)");
 });
 
 // чьё: тикет pmx6r0757-w878 (23 дек.) — «кто заменил и что было», одна заметка на запись
@@ -281,9 +225,9 @@ test("строки читателя заменили другие: строка 
     { path: "site/memory/a.md", was: ["порт 1", "  порт 2"], now: ["порт 9"], by: ["b@m", "c@m"] },
     { path: "site/memory/b.md", was: ["о".repeat(300)], now: [], by: ["b@m"] },
   ];
-  expect(memoryChanged({ was: FOLDER, now: FOLDER, tags: ["ops"], replaced: { at: "0123456789abcdef", files } }).split("\n").slice(2, -2)).toEqual([
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, tags: ["ops"], replaced: { at: "0123456789abcdef", files } }).split("\n").slice(2, -2)).toEqual([
     "- Твои строки заменены (файл site/memory/a.md, b@m, c@m): было «порт 1 / порт 2», стало «порт 9». Прежний текст целиком: git show 01234567:site/memory/a.md",
     `- Твои строки убраны (файл site/memory/b.md, b@m): было «${"о".repeat(200)}…». Прежний текст целиком: git show 01234567:site/memory/b.md`,
   ]);
-  expect(memoryChanged({ was: FOLDER, now: FOLDER, replaced: { at: "0123456789abcdef", files: [] } })).toBe("");
+  expect(memoryChanged({ writes: true, was: FOLDER, now: FOLDER, replaced: { at: "0123456789abcdef", files: [] } })).toBe("");
 });

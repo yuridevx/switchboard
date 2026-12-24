@@ -313,6 +313,23 @@ describe("сон и подъём", () => {
     expect(w.got.map((f) => f.text)).toEqual(["раз", "два"]);
   });
 
+  // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — ради него компьютер не поднимают, и пропасть оно не может
+  it("письмо «к сведению» спящего не поднимает; подняло другое сообщение — приходят оба, по порядку", async () => {
+    const w = await world();
+    await up(w);
+    await w.tick(56 * MIN);
+    expect(await w.s.ask("message", { to: "site@box", text: "слито", priority: "quiet" })).toMatchObject({ ok: true, result: { queued: true } });
+    for (let i = 0; i < 3; i++) await w.tick();
+    expect(w.did()).toEqual(["create box", "destroy box"]);
+    await w.s.ask("message", { to: "site@box", text: "раз" });
+    await w.tick();
+    expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
+    w.join("box");
+    await w.tick();
+    await w.tick();
+    expect(w.got.map((f) => [f.text, f.priority])).toEqual([["слито", "quiet"], ["раз", undefined]]);
+  });
+
   // чьё: факт — дев-флот, 23 дек.: место на связи, а сообщение ждало ещё 19 секунд обычного такта
   it("спящего подняли сообщением — такты идут раз в 10 секунд, и ждавшее уходит на ближайшем после выхода на связь", async () => {
     const w = await world();
@@ -403,7 +420,7 @@ describe("сон и подъём", () => {
     const w = await world(), answer = w.s.state.answer, { name } = (await w.order({})).result as { name: string };
     for (const n of names) await w.s.ask("session.open", { to: "@" + name, spec: { name: n, cwd: "~", key: "k", model: "m" } });
     // строка новой сессии в картину ещё не пришла: о ней говорит только ответ Host
-    w.s.state.answer = (f) => (f.type !== "session.open" || !w.machine(name)!.online ? answer(f) : (f.spec as { name: string }).name === "bad" ? fail(f.id!, "bad_model", "модели нет") : ok(f.id!, { callsign: "good@" + name }));
+    w.s.state.answer = (f) => (f.type !== "session.open" || !w.machine(name)!.online ? answer(f) : (f.spec as { name: string }).name === "bad" ? fail(f.id!, "no_model", "модели нет") : ok(f.id!, { callsign: "good@" + name }));
     w.join(name);
     await w.tick();
     await w.tick();
@@ -434,7 +451,7 @@ describe("сон и подъём", () => {
         // пока Host отказывал, на компьютере открыли другую напрямую — или на нём пошёл скрипт
         if (more.row) w.row("other@" + name);
         w.running = more.running ?? 0;
-        return fail(f.id!, "bad_model", "модели нет");
+        return fail(f.id!, "no_model", "модели нет");
       };
       w.join(name);
       await w.tick();

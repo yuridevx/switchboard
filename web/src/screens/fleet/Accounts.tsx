@@ -2,20 +2,20 @@
 // записывает инструмент флота): пулы, что дано проектам, полосы и рычаги каналов;
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
-import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
+import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type FleetLine, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { type Column, columns } from "../../lib/accounts.ts";
 import { Resources, useIcon, Who } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
-import { ago, nSessions, num, plural } from "../../lib/time.ts";
+import { ago, localWord, nSessions, num, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 /** «a = b» построчно ⇄ запись. Пустые строки и строки без «=» пропускаются. */
@@ -55,14 +55,14 @@ function TokenForm({ account, onDone }: { /** имя ресурса, чей то
 /** Вид события аккаунта — по концу имени строки: moved — переход, closed — окно закрыто, token — токен не годен. */
 const MOVE_ICON: Record<string, React.ReactNode> = { moved: <IconArrowsShuffle size={14} />, closed: <IconHourglass size={14} />, token: <IconKeyOff size={14} /> };
 /** Строка о рычаге аккаунта: значок — его новое положение. */
-const moveIcon = (l: LogRow) => (moveKind(l) === "use" ? useIcon(l.kind ?? "auto") : MOVE_ICON[moveKind(l)]);
-const moveKind = (l: LogRow) => l.msg.slice(l.msg.indexOf(".") + 1);
+const moveIcon = (l: FleetLine) => (moveKind(l) === "use" ? useIcon(l.kind ?? "auto") : MOVE_ICON[moveKind(l)]);
+const moveKind = (l: FleetLine) => l.msg.slice(l.msg.indexOf(".") + 1);
 
 /** Одно и то же событие — одной строкой: час последнего и сколько раз. Иначе повтор раз в десять секунд вытесняет с экрана всё остальное. */
-export function folded(lines: LogRow[]): Array<LogRow & { times: number }> {
-  const out = new Map<string, LogRow & { times: number }>();
+export function folded(lines: FleetLine[]): Array<FleetLine & { times: number }> {
+  const out = new Map<string, FleetLine & { times: number }>();
   for (const l of lines) {
-    const key = [l.msg, l.machine, l.text ?? `${l.session} ${l.account}`].join("\n"), had = out.get(key);
+    const key = [l.msg, l.machine, l.why ?? `${l.callsign} ${l.account}`].join("\n"), had = out.get(key);
     if (had) had.times++;
     else out.set(key, { ...l, times: 1 });
   }
@@ -71,15 +71,16 @@ export function folded(lines: LogRow[]): Array<LogRow & { times: number }> {
 
 /** Слова события: ресурс зовётся в них, как на «Ресурсах», а не полным именем ключа; удалённого ресурса в списке нет — тогда по его имени.
  *  Адрес человека (~почта) бывает той же почтой: он остаётся. */
-export function moveText(l: LogRow, cols: Column[]): Array<string | Column> {
-  const own = cols.find((c) => c.name === l.account), text = l.text ?? [l.session, l.account].filter(Boolean).join(" · "), short = own && resourceLabel(own.name);
+export function moveText(l: FleetLine, cols: Column[]): Array<string | Column> {
+  const own = cols.find((c) => c.name === l.account), text = localWord(l.why ?? [l.callsign, l.account].filter(Boolean).join(" · ")), short = own && resourceLabel(own.name);
+  // в журнале час назван по UTC: пояса читателя у службы нет
   const led = own && text.startsWith(`${short}:`) ? [own] : [];
   // нечётные куски — имена ключей
   const parts = (led.length ? text.slice(short!.length) : text).split(/(?<![~\w.-])((?:(?:claude|chatgpt|gemini)\/)?[\w.+-]+@[\w.-]+\.\w+)/);
   return [...led, ...parts.map((x, i) => (i % 2 ? cols.find((c) => c.name === x) ?? (x.includes("/") ? resourceLabel(x) : x) : x))];
 }
 /** Удачный обмен токена — служебный шаг, а не событие ресурса. */
-const routine = (l: LogRow) => l.msg === "account.out" && (l.data as { status?: number } | undefined)?.status === 200;
+const routine = (l: FleetLine) => l.msg === "account.out" && l.status === 200;
 
 /** Что система сделала с аккаунтами сама: переходы сессий, закрытые окна, негодные токены — строки истории флота. */
 function Moves() {
@@ -91,8 +92,8 @@ function Moves() {
   return (
     <div className="card" data-card="history"><div className="moves" data-card="moves">
       {lines.map((l, i) => (
-        <div key={`${l.at}-${i}`} className="line move">
-          <span className="move-at">{ago(l.at)}</span>
+        <div key={`${l.t}-${i}`} className="line move">
+          <span className="move-at">{ago(l.t)}</span>
           <span className={`move-kind ${moveKind(l)}`} aria-hidden>{moveIcon(l)}</span>
           <span className="grow" style={{ overflowWrap: "anywhere" }}>{moveText(l, cols).map((x, n) => (typeof x === "string" ? x : <Who key={n} c={x} />))}</span>
           {l.times > 1 && <span className="muted move-m">{num(l.times)} {plural(l.times, "раз", "раза", "раз")}</span>}
@@ -128,8 +129,8 @@ export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.c
   const env = parsePairs(f.env);
   const cache = f.cache.trim() ? Number(f.cache) : 0;
   if (!Number.isFinite(cache) || cache < 0) return { ok: false, why: "Срок кэша — число минут" };
-  // пустое поле у записанного ключа снимает срок: ноль
-  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(cache || !f.isNew ? { cache } : {}), ...(f.value ? { value: f.value } : {}), ...(f.base ? { base: f.base } : {}), ...(settings ? { settings } : {}), ...(Object.keys(env).length ? { env } : {}) } };
+  // форма записанного ключа показывает его свойства целиком: пустое поле — снять; у нового снимать нечего
+  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(cache || !f.isNew ? { cache } : {}), ...(f.value ? { value: f.value } : {}), ...(f.base || !f.isNew ? { base: f.base.trim() } : {}), ...(settings || !f.isNew ? { settings: settings ?? {} } : {}), ...(Object.keys(env).length || !f.isNew ? { env } : {}) } };
 }
 
 /** Провайдеры: ключ флота открывает весь каталог моделей провайдера; модель выбирают в списке моделей сессии. */

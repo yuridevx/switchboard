@@ -3,46 +3,20 @@
 // Ячейка — случай смены: что из разговора есть у новой модели и что осталось цело. Ячейка читает готовое состояние, а не ждёт чуда: чего нет сразу
 // после хода новой модели, того нет. Идёт частями (SB2_PART): talk — один разговор со всеми случаями подряд, wait — смена, которая ждёт, past —
 // прошлое, которого у новой модели нет: на настоящих моделях вся матрица в бюджет одной проверки не входит.
-import zlib from "node:zlib";
+import fs from "node:fs";
 import { transcript } from "@sb/protocol";
-import { check, Failed, HARNESS, Strayed } from "./harness.mjs";
+import { check, Failed, HARNESS, short, Strayed } from "./harness.mjs";
 import { mark as latin, said, say, tool, turn as script } from "./turn.mjs";
 
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
-const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
+// уровень снимает тот, кто меняет модель, как страница: у новой сессии он записан, и чужого машина не принимает
+const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1), effort: null };
 
-/** Число для картинки по метке проверки: четыре цифры из 0, 1, 4 и 7, соседние разные. Знаки 3×5 у них расходятся на четыре точки и больше; у «2» и «3» —
- *  на две, и GPT прочла 3155 как 2155 (дев-флот 23 дек. 2026). */
-function readable(tag) {
-  let v = parseInt(tag, 16), n = "147"[v % 3];
-  while (n.length < 4) n += "0147".replace(n.at(-1), "")[(v = Math.floor(v / 3)) % 3];
-  return n;
-}
-/** Картинка с числом: цифры 3×5 точек, точка — 24 пикселя. */
-function digits(n) {
-  const FONT = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];
-  const K = 24, W = (n.length * 4 + 1) * K, H = 7 * K, rows = [];
-  for (let y = 0; y < H; y++) {
-    const line = Buffer.alloc(W + 1, 255);
-    line[0] = 0;
-    const r = Math.floor(y / K) - 1;
-    for (let x = 0; x < W; x++) {
-      const c = Math.floor(x / K) - 1, d = Math.floor(c / 4), bit = c - d * 4;
-      if (c >= 0 && r >= 0 && r < 5 && bit < 3 && n[d] !== undefined && FONT[n[d]][r] & (4 >> bit)) line[x + 1] = 0;
-    }
-    rows.push(line);
-  }
-  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4); len.writeUInt32BE(data.length); crc.writeUInt32BE(zlib.crc32(body)); return Buffer.concat([len, body, crc]); };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(W, 0);
-  head.writeUInt32BE(H, 4);
-  head.set([8, 0, 0, 0, 0], 8);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
-}
-
+/** Число на картинке fixtures/number.png: ни в просьбах, ни в имени файла его нет — назвать его может только тот, кто картинку видел. Цифры взяты
+ *  из 0, 1, 4 и 7: «2» и «3» GPT путала, 3155 прочла как 2155 (дев-флот 23 дек. 2026). */
+const PICTURE = "41704";
 /** Команда, которая остаётся идти после хода. agy уводит её в фон сам — по сроку, который называет вызов. */
 const background = A.background ?? ((command) => tool(A.command(command).tool, { ...A.command(command).fields, WaitMsBeforeAsync: 1000 }));
-const short = (v, n = 140) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 /** Знаков в «длинном» разговоре: больше, чем переносилось вложением на любом из направлений. */
 const LONG = 290_000;
 
@@ -183,8 +157,8 @@ await check(async (t) => {
     await t.step("возврат: открытое до ухода", async () => {
       // итог последнего вызова до ухода есть только в памяти самой модели; настоящую об этом спрашивает картинка — двойник их не видит
       if (!t.lacks("mind")) {
-        const n = readable(t.tag), image = `eyes-${t.tag}.png`, x = await open("eyes");
-        await x.turn("На приложенной картинке число. Открой её и запомни число: спрошу позже. Сейчас ответь одним словом: готово.", { files: [await t.put(image, digits(n))] });
+        const n = PICTURE, image = "eyes.png", x = await open("eyes");
+        await x.turn("На приложенной картинке число. Открой её и запомни число: спрошу позже. Сейчас ответь одним словом: готово.", { files: [await t.put(image, fs.readFileSync(new URL("./fixtures/number.png", import.meta.url)))] });
         for (const doc of [next, home]) {
           await move(x, doc);
           await x.turn("Ответь: на месте.");

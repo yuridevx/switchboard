@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
+import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -25,8 +25,6 @@ const recv = async (c: Copy) => (await fetch(c), receive(c));
 const MARKS = /^<{7} /m;
 /** Проверка, какой её ставит Host: текст с метками несведённой правки в ветку не идёт. */
 const clean = (w: Writing) => ({ ok: !w.folders.some((f) => f.now.some((e) => MARKS.test(e.text))) });
-/** Слово названо после отказа: запись идёт в ветку и без новых правок. Чем об этом сказано пакету, знает только эта строка. */
-const rewrite = (c: Copy, w: Parameters<typeof write>[1]) => write(c, w);
 
 /** root — мир теста, всегда по одному пути: клоны и копии помнят пути друг друга; made — мир, каким его собрала подготовка. */
 let base: string, root: string, made: string, remote: string, a: Copy, b: Copy;
@@ -239,8 +237,8 @@ it("копия с двумя папками: правка в каждой — с
   await fetch(b);
   const diff = await changed(b, c.roots, base, remoteTip());
   expect(diff.map((d) => d.root)).toEqual(["sbdev", "shared"]);
-  expect(memoryChanged(diff[0]!)).toContain("Новая запись: memory/stand.md — stand: о чём stand");
-  expect(memoryChanged(diff[1]!)).toContain("Новая запись: memory/rules.md — rules: о чём rules");
+  expect(memoryChanged({ ...diff[0]!, writes: true })).toContain("Новая запись: memory/stand.md — stand: о чём stand");
+  expect(memoryChanged({ ...diff[1]!, writes: true })).toContain("Новая запись: memory/rules.md — rules: о чём rules");
 });
 
 // видимое · чьё: та же секция — «правки в разных местах git сводит сам»; «проверка идёт на машине после сведения с чужими правками и перед отправкой»
@@ -394,20 +392,19 @@ it("гонка отправки: три отклонения подряд — о
   expect(remoteFile(NOTE)).toContain("порт 8080");
 });
 
-it("разница двух коммитов даёт «было» и «стало»: memoryChanged называет новую запись и изменённое закреплённое", async () => {
-  const charter = (words: string) => record("charter", `## 🔒 Правило {#rule}\n${words}\n`);
-  put(a, "memory/charter.md", charter("отвечать коротко"));
-  const first = await write(a, { message: () => "устав", judge: yes });
-  put(a, "memory/charter.md", charter("отвечать коротко и по делу"));
+it("разница двух коммитов даёт «было» и «стало»: memoryChanged называет новую запись и изменённое направление", async () => {
+  put(a, "memory/direction.md", record("direction", "отвечать коротко\n"));
+  const first = await write(a, { message: () => "направление", judge: yes });
+  put(a, "memory/direction.md", record("direction", "отвечать коротко и по делу\n"));
   put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
-  await write(a, { message: () => "правка устава", judge: yes });
+  await write(a, { message: () => "правка направления", judge: yes });
 
   const from = (first as { commit: string }).commit, to = await fetch(b);
   expect(to).toBe(remoteTip());
   const [diff] = await changed(b, [""], from, to);
-  expect(diff!.was.map((e) => e.path).sort()).toEqual(["CLAUDE.md", "memory/charter.md", NOTE]);
-  const said = memoryChanged(diff!);
-  expect(said).toContain("Закреплённое изменено (запись memory/charter.md): Правило\nотвечать коротко и по делу");
+  expect(diff!.was.map((e) => e.path).sort()).toEqual(["CLAUDE.md", NOTE, "memory/direction.md"]);
+  const said = memoryChanged({ ...diff!, writes: true });
+  expect(said).toContain("Направление изменено (запись memory/direction.md):\nотвечать коротко и по делу");
   expect(said).toContain("Новая запись: memory/code/stand.md — stand: о чём stand");
 });
 
@@ -523,38 +520,12 @@ it.skipIf(process.platform !== "linux").each([["git ждёт хук", "sleep 600
   expect(process.kill(pid, "SIGKILL")).toBe(true);
 });
 
-// чьё: сверка закреплённого 12 дек. — секция «очередь по силам человека»: «да» карточке из четырёх секций шло за один
-it("«закрепил за неделю» считает секции, а не коммиты: «да» записи с четырьмя ждущими секциями — 4; правка без слова и слово без закрепления счёт не меняют", async () => {
-  const since = Date.now() - 60_000, CARD = "memory/code/card.md";
-  const card = (sign: string, n = 4) => record("card", Array.from({ length: n }, (_, k) => `## ${sign} Шаг ${k + 1} {#s${k + 1}}\nтекст ${k + 1}\n`).join("\n"));
-  const word = { who: "~yuri@example.com", words: "да" };
-  const words = (paths: string[]) => message({ by: "site@laptop", paths, roots: a.roots, word });
-  put(a, CARD, card("🟡"));
-  expect((await write(a, { message: () => "предложение", judge: yes })).state).toBe("sent");
-  expect(await agreed(a, a.roots, since)).toBe(0);
-  put(a, CARD, card("🔒"));
-  expect((await write(a, { message: words, judge: yes })).state).toBe("sent");
-  expect(await agreed(a, a.roots, since)).toBe(4);
-  // новый коммит со словом трогает ту же запись, закреплённое прежнее: секции второй раз не считаются
-  put(a, CARD, card("🔒") + "\n## Заметки\nрабочее\n");
-  expect((await write(a, { message: words, judge: yes })).state).toBe("sent");
-  expect(await agreed(a, a.roots, since)).toBe(4);
-});
-
-// видимое · чьё: закреплённая секция «Слово человека — в истории git» — «„Да“ — коммит с именем и словами человека»
-it("слово названо после отказа: отказанная правка идёт в ветку с ним одним коммитом — слово человека в истории ветки", async () => {
-  const tip = remoteTip(), since = Date.now() - 60_000;
+it("отказанная правка ждёт в копии: принятая позже идёт в ветку тем же составом одним коммитом; слова коммита называют записи именами, прочее — путём", async () => {
+  const tip = remoteTip(), words = (paths: string[]) => message({ by: "site@laptop", paths, roots: a.roots });
   put(a, NOTE, PORTS.replace("порт 8080", "порт 1"));
-  expect((await write(a, { message: () => "без слова", judge: () => ({ ok: false }) })).state).toBe("refused");
-  expect(await agreed(a, a.roots, since)).toBe(0);
-  // слово названо после отказа: новых правок нет — запись идёт в ветку с тем, что ждёт в копии
-  const word = { who: "~yuri@example.com", words: "Да, порт 1.\nИ закрепи." };
-  const words = (paths: string[]) => message({ by: "site@laptop", paths, roots: a.roots, word });
-  expect((await rewrite(a, { message: words, judge: yes })).state).toBe("sent");
-  expect(sh(remote, "log", "--format=%B", `${tip}..main`).trim()).toBe("site@laptop: ports\n\nСлово человека: ~yuri@example.com\n> Да, порт 1.\n> И закрепи.");
-  // слово принято, но закреплённых секций запись не несёт: человек ничего не закрепил
-  expect(await agreed(a, a.roots, since)).toBe(0);
-  // слова коммита без слова человека: записи — именами, прочее — путём
+  expect((await write(a, { message: words, judge: () => ({ ok: false }) })).state).toBe("refused");
+  expect((await write(a, { message: words, judge: yes })).state).toBe("sent");
+  expect(sh(remote, "log", "--format=%B", `${tip}..main`).trim()).toBe("site@laptop: ports");
   expect(message({ by: "b@laptop", paths: ["site/memory/code/ports.md", "site/sites/shop/index.html"], roots: ["fleet", "site"] })).toBe("b@laptop: ports, site/sites/shop/index.html");
 });
 
@@ -608,15 +579,6 @@ it("удаление против чужой правки: получение ф
   expect(() => remoteFile(NOTE)).toThrow();
 });
 
-// чьё: закреплённый рисунок «слово живёт в истории git»: «коммит „Да“: кто сказал · его слова · разговор»
-it("слова коммита со словом человека называют разговор, где оно сказано: сессия и номер сообщения; said читает их обратно; без места — прежние слова", () => {
-  const word = { who: "~yuri@example.com", words: "Да.\nЗакрепи." }, at = { session: "lead@desk", id: "m-7" };
-  const text = message({ by: "site@laptop", paths: ["memory/code/ports.md"], roots: [""], word: { ...word, at } });
-  expect(text).toBe("site@laptop: ports\n\nСлово человека: ~yuri@example.com\n> Да.\n> Закрепи.\nСказано: lead@desk, сообщение m-7");
-  expect(said(text)).toEqual({ ...word, at });
-  expect(said(message({ by: "site@laptop", paths: ["memory/code/ports.md"], roots: [""], word }))).toEqual(word);
-});
-
 // чьё: факт — 18 дек. жёсткое падение машины оставило в общем клоне памяти 9 объектов git нулевой длины
 it("git памяти сбрасывает на диск и объекты россыпью: каждая команда идёт с core.fsync=committed, настроек машины для этого не нужно", async () => {
   expect((await runner({ cwd: a.clone, env: ENV, limit: 30_000 }).ok(["config", "--get", "core.fsync"])).out.trim()).toBe("committed");
@@ -642,6 +604,17 @@ describe("устройство записи: копия своих коммит�
     expect(get(a, FIRST)).toContain("правка посреди записи");
     expect((await write(a, { message: () => "запись второй", judge: yes })).state).toBe("sent");
     expect(sh(remote, "log", "-2", "--format=%s", "main").split("\n")).toEqual(["запись второй", "запись первой"]);
+  });
+
+  // чьё: раздача пропускает копию, чьи папки ветка не меняла (pmx6r0757-w1108): «дано» не должно обгонять файлы копии
+  it("чужая правка файла, который автор правит в миг отправки: запись ушла, файлы на новую ветку не встали — base не назван", async () => {
+    const OTHER = "memory/code/other.md";
+    put(b, OTHER, record("other", "чужое\n"));
+    expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+    put(a, NOTE, PORTS.replace("порт 443", "порт 1"));
+    const out = await write(a, { message: () => "запись a", judge: () => (put(a, OTHER, record("other", "своё\n")), { ok: true }) });
+    expect(out).toMatchObject({ state: "sent", base: undefined });
+    expect(get(a, OTHER)).toContain("своё");
   });
 
   it("спор, пока автор правит тот же файл: его текст цел, меток нет; запись этой правки сводит", async () => {

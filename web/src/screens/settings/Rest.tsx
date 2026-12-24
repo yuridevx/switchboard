@@ -2,8 +2,9 @@
 import { githubApp, githubSetup, parsePass, peopleList, reposGet, reposSet } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
+import { confirmDanger } from "../../lib/Page.tsx";
 import { act, isMock, keyStore } from "../../api.ts";
-import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { Failed, personWord, useCall } from "../../common.tsx";
 import { confirmWipe } from "../../shell/Gate.tsx";
 import { nameIn } from "../../lib/names.tsx";
 import { useFleet } from "../../store/fleet.ts";

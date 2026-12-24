@@ -78,6 +78,18 @@ describe("проект тянут за заголовок", () => {
     await waitFor(() => expect(lines()).toBeGreaterThan(0));
     expect([projects(), saves(spy)]).toEqual([was, []]);
   });
+  // источник: Safari на iPhone не слушает подписанного уже во время касания — взятую строку увела бы прокрутка списка
+  it("палец: до удержания список прокручивается, взятая строка его держит — тем слушателем, что стоял до касания", async () => {
+    const late = [window, document, pane(), pane().querySelector(".dragbox")!].map((x) => vi.spyOn(x, "addEventListener"));
+    const moved = () => !fireEvent(head("Инфра"), new Event("touchmove", { bubbles: true, cancelable: true }));
+    fireEvent.pointerDown(head("Инфра"), at(400, "touch"));
+    expect(moved()).toBe(false);
+    await waitFor(() => expect(pane().querySelector(".proj.dragging")).toBeTruthy());
+    expect(moved()).toBe(true);
+    drop("touch");
+    expect(moved()).toBe(false);
+    expect(late.flatMap((x) => x.mock.calls.map((c) => c[0])).filter((x) => x === "touchmove")).toEqual([]);
+  });
   it("«Отменить» возвращает порядок, каким он был записан", async () => {
     const was = projects();
     await lift("Switchboard");
@@ -160,20 +172,18 @@ describe("порядок без мыши и с другого устройств
     await waitFor(() => expect(projects()[0]).toBe("Switchboard"));
     expect(box.scrollTop).toBe(170);
   });
-  // чьё: сверка снимков 23 дек. — настройки пришли раньше имён, проекты встали по именам, а список остался прокрученным к прежнему месту
-  it("имена проектов пришли последними — список встал заново и показан с начала", async () => {
+  // чьё: сверка снимков 23 дек. — настройки пришли раньше имён, проекты встали по именам заново
+  it("имена проектов пришли последними — список ждёт их и встаёт один раз", async () => {
     cleanup();
     reads.clear();
     let named = () => {};
     const wait = new Promise<void>((r) => (named = r)), real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => { if (def === peopleList) await wait; return real(def, input, o); }) as never);
     page(<Work />, "/work/docs@laptop", "/work/:callsign?");
-    await waitFor(() => { expect(projects()[0]).toBe("bot"); expect(reads.getQueryData(["prefs.get", {}])).toBeTruthy(); });
-    const box = pane().querySelector(".dragbox")!;
-    box.scrollTop = 170;
+    await waitFor(() => expect(reads.getQueryData(["prefs.get", {}])).toBeTruthy());
+    expect([projects(), pane().querySelector(".dragbox")!.textContent]).toEqual([[], ""]);
     named();
     await waitFor(() => expect(projects()[0]).toBe("Бот"));
-    expect(box.scrollTop).toBe(0);
   });
   it("проект исчез, пока ложился, — страница цела", async () => {
     await lift("Бот");

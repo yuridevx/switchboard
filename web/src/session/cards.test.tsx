@@ -173,6 +173,12 @@ describe("входящие и размышление", () => {
     fireEvent.click(screen.getByRole("button", { name: "свернуть" }));
     expect(document.querySelector(".peer-clamp")).toBeTruthy();
   });
+  it("письмо, которое хода не начинает, помечено «к сведению», а не «в очереди»; снятое — «снято с очереди»", async () => {
+    const row = { k: "in", via: "session", kind: "message", from: "pen@wsl", text: "слито", at: "12:00", quiet: true } as const;
+    rows([{ ...row, key: "1", state: "queued" }, { ...row, key: "2", state: "cancelled" }]);
+    expect(await screen.findByText("12:00 · к сведению")).toBeTruthy();
+    expect(screen.getByText("12:00 · снято с очереди")).toBeTruthy();
+  });
   it("размышление раскрывается разметкой; пустое — строкой «Размышлял»; сводка сжатия — разметкой", async () => {
     rows([
       { k: "reply", key: "1", parts: [{ k: "think", text: "Сначала проверю\n\n- пункт плана" }, { k: "think", text: "" }] },

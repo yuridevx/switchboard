@@ -1,12 +1,12 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { nameOf, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { foldersFor, nameOf, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
@@ -24,7 +24,7 @@ describe("лента: живой ответ", () => {
   it("печать: текст растёт с пометкой «идёт»; запись ответа встаёт на её место без пометки", () => {
     const live = feed(say("Привет", T), delta("think", "Думаю"), delta("text", "Пишу "), delta("text", "ответ"));
     const r = live.rows.at(-1)!;
-    expect(r).toMatchObject({ k: "reply", parts: [{ k: "think", text: "Думаю", live: true }, { k: "text", text: "Пишу ответ", live: true }] });
+    expect(r).toMatchObject({ k: "reply", parts: [{ k: "think", text: "Думаю", live: false }, { k: "text", text: "Пишу ответ", live: true }] });
     const done = feed(say("Привет", T), delta("text", "Пишу ответ"), reply([text("Пишу ответ целиком")], T));
     expect(done.rows).toHaveLength(2);
     expect(done.rows.at(-1)).toMatchObject({ k: "reply", key: "2:0", parts: [{ k: "text", text: "Пишу ответ целиком" }] });
@@ -130,7 +130,13 @@ describe("инструменты и фокус", () => {
     const md = exportMd("site@laptop", v);
     expect(md).toMatch(/^# site@laptop/);
     expect(md).toContain("## yuri@example.com\n\nПочини шапку");
-    expect(md).toContain("## Claude");
+    expect(md).toContain("## Fable 5.2\n");
+  });
+  // источник: w1173 — выгрузка подписывала «Claude» ответы любой модели
+  it("выгрузка: над ответом — имя его модели; сменили посреди разговора — у каждого своё", () => {
+    const of = (model: string, words: string) => ({ ...reply([text(words)], T), model });
+    const md = exportMd("site@laptop", feed(say("Раз", T), of("claude-opus-5-6", "от Claude"), say("Два", T), of("gpt-6.3-astra", "от GPT")));
+    expect(md.match(/^## .*$/gm)).toEqual(["## yuri@example.com", "## Opus 5.6", "## yuri@example.com", "## gpt-6.3-astra"]);
   });
   // чьё: код — вопрос и план ждут человека: в фокусе они на виду у любого харнеса, по роду действия, а не по имени инструмента
   it("фокус: вопрос и план на виду по роду действия — как бы харнес ни звал инструмент", () => {
@@ -244,9 +250,11 @@ describe("новая сессия", () => {
     const m = (name: string, online: boolean, owner: string): MachineRow => ({ name, online, owner, since: 1 });
     expect(sortMachines([m("base2", false, "~me@x.y"), m("anya-pc", true, "~anya@x.y"), m("server", true, "~me@x.y")], "~me@x.y").map((x) => x.name)).toEqual(["server", "anya-pc", "base2"]);
   });
-  it("недавние места — пары «машина + папка» без повторов", () => {
-    const a = { machine: "laptop", cwd: "~/p/site" }, b = { machine: "server", cwd: "~/p/site" };
-    expect(pushPlace([a, b], b)).toEqual([b, a]);
+  // чьё: дев-флот 23 дек. — форма ставила первой папку, которую уже убрали, и «Открыть» кончалось отказом
+  it("папки на выбор: где человек открывал сам, новые раньше; убранной с диска нет, повторов нет", () => {
+    const row = (callsign: string, by: string, since: number, cwd: string) => [callsign, { callsign, by, since, spec: { cwd } } as SessionRow] as const, me = "~me@x.y";
+    const rows = Object.fromEntries([row("a@server", me, 1, "~/p/site"), row("b@server", me, 3, "/tmp/gone"), row("c@server", me, 2, "~/p/docs"), row("d@laptop", me, 4, "~/p/bot"), row("e@server", "a@server", 5, "~/p/infra")]);
+    expect(foldersFor(["~/p/bot", "~/p/infra", "~/p/site", "~/p/docs"], rows, "server", me)).toEqual(["~/p/docs", "~/p/site", "~/p/bot", "~/p/infra"]);
   });
 });
 

@@ -1,0 +1,76 @@
+// Разделы проекта из его мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство. Чтения на весь экран одни (useShop).
+import { bookHistory, bySerial, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
+import { Failed, useCall } from "../../common.tsx";
+import { docsPath } from "../../session/index.ts";
+import { useFleet } from "../../store/fleet.ts";
+import { Areas } from "./Areas.tsx";
+import { Boards } from "./Boards.tsx";
+import { useHands } from "./hands.ts";
+import { ProjectHead, useLastProject } from "./Head.tsx";
+import { Look } from "./Look.tsx";
+import { News } from "./News.tsx";
+import { Numbers } from "./Numbers.tsx";
+import { Peek } from "./Peek.tsx";
+import { People } from "./People.tsx";
+import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
+import { Road } from "./Road.tsx";
+import { Say } from "./Say.tsx";
+import { Setup } from "./Setup.tsx";
+import { useMap } from "./useMap.ts";
+import { useShop } from "./useShop.ts";
+import "./shop.css";
+
+export function Workshop() {
+  const { project, tab } = useParams(), go = useNavigate(), people = useCall(peopleList, {}), pick = useLastProject(project, people.data?.projects);
+  useEffect(() => { if (!project && pick) go(shopPath(pick), { replace: true }); }, [project, pick, go]);
+  if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
+  if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
+  return <Screen key={project} project={project} own={people.data.projects.find((p) => p.id === project)} tab={tab ?? ""} />;
+}
+
+/** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
+const places = new Map<string, number>();
+function usePlace(at: string, /** содержимое на экране: раньше места, куда вернуться, ещё нет */ ready: boolean) {
+  const ref = useRef<HTMLDivElement>(null), { key } = useLocation(), back = useNavigationType() === "POP";
+  // только на смене раздела: набор поиска и отбор меняют адрес, а место — нет
+  useLayoutEffect(() => { if (ready) ref.current!.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ref, onScroll: () => void (ready && places.set(key, ref.current!.scrollTop)) };
+}
+
+function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
+  const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
+  // карту включает определение; у остальных первым стоят «Дела»
+  const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => bySerial(Object.values(f.sessions), own?.root)?.callsign);
+  const [q] = useSearchParams(), wait = !s || !def || !boards || ((!tab || q.has("a")) && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait);
+  const body = () => {
+    if (refused) return <Failed error={refused} retry={retry} />;
+    if (!s || !def || !boards || wait) return <div className="sh-wait" />;
+    // в адресе — область карты, а память не ответила: чьи тикеты показывать, неизвестно, и «ноль» было бы неправдой
+    if (tab === "boards" && q.has("a") && !map.atlas && map.error) return <Failed error={map.error} retry={map.retry} />;
+    if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} map={map.atlas} />;
+    if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
+    if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
+    if (tab !== "numbers") return (
+      <>
+        {!tab && has && (map.atlas?.vision || root) && <div className="aim-row">{map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}<Say to={root} at={project} ask="Сказать проекту" head={own?.name ?? project} /></div>}
+        {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
+        {/* над картой — только сами числа: подробности на своих разделах */}
+        <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
+        {!tab && has ? map.atlas ? <><Areas s={s} map={map.atlas} home={home} project={project} /><News map={map.atlas} project={project} /></> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
+      </>
+    );
+    return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
+  };
+  return (
+    <div className="scroll" {...place}>
+      <Peek s={s} map={map.atlas}>
+        <div className="page shop">
+          <ProjectHead project={project} tab={tab} shop={shop} working={working} />
+          {body()}
+        </div>
+      </Peek>
+    </div>
+  );
+}

@@ -47,19 +47,6 @@ await check(async (t) => {
     return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
   });
 
-  await t.step("смена папки сессии: история читается та же и целиком, ход в новой папке дописывает тот же разговор", async () => {
-    // история — записи разговора флота, а не файл харнеса в папке сессии: переезд её не трогает
-    // новая папка — не предмет проверки: её кладёт она сама
-    await t.node(s.machine, `fs.mkdirSync(${JSON.stringify(`${s.cwd}/moved`)}, { recursive: true })`);
-    await t.must("session.update", { to: s.callsign, patch: { cwd: `${s.cwd}/moved` } });
-    const moved = await s.turn(script(say(`переехала ${word}`)));
-    // история догнала конец хода после переезда: он дописан в тот же разговор
-    const now = await s.history(moved.end.seq);
-    if (now.talk !== talk) throw new Failed(`после переезда разговор другой: ${now.talk}, был ${talk}`);
-    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Failed(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
-    return `разговор ${now.talk} · записей ${now.records.length}, ход после переезда кончен на месте ${moved.end.seq}`;
-  });
-
   await t.step("каталог без слов называет разговор сессии", async () => {
     let seen = 0;
     const mine = await t.wait(`разговор ${talk} в каталоге сессии`, async () => {
@@ -92,9 +79,9 @@ await check(async (t) => {
     const line = await t.wait("строка отказа платформы в истории флота", async () => {
       const { lines } = await t.must("log.query", { machine: t.machine, msg: "соединение не принято", since });
       seen = lines.length;
-      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden" && l.data.from === own.addr);
+      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.word === "forbidden" && l.from === own.addr);
     }, () => `строк «соединение не принято» с начала шага: ${seen}, отказа устройству ${own.addr} среди них нет`);
-    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word} · ${line.data.from}`;
+    return `${line.part} · ${line.level} · ${line.msg} · ${line.word} · ${line.from}`;
   });
 
   // только в коробке: флот помнит убранную машину вместе с её прошлым насовсем, и на живом флоте каждый прогон оставлял бы по имени

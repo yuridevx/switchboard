@@ -14,7 +14,7 @@ tags: [образец]
   <g data-tip="На флот выкладывает только CI."><rect x="254" y="24" width="96" height="44" rx="8"/><text x="302" y="51" text-anchor="middle">флот</text></g>
 </svg>
 
-## 🟡 Очередь одна {#one-queue}
+## Очередь одна {#one-queue}
 
 <svg viewBox="0 0 360 150" role="img">
   <g data-tip="Сейчас: две очереди, сборки обгоняют друг друга."><rect x="10" y="10" width="160" height="130" rx="10" fill="none" stroke="var(--bad)" stroke-width="2"/><text x="90" y="36" text-anchor="middle" fill="var(--bad)">сейчас</text><rect x="28" y="52" width="124" height="30" rx="6"/><text x="90" y="72" text-anchor="middle">очередь 1</text><rect x="28" y="92" width="124" height="30" rx="6"/><text x="90" y="112" text-anchor="middle">очередь 2</text></g>

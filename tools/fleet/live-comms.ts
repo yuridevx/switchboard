@@ -5,12 +5,11 @@
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import { partIn, type TalkRecord } from "@sb/protocol";
-import { answerOf, callsOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, callOf, callsOf, check, Failed, short, TOOLS } from "./harness.mjs";
 import { last, say, tool, turn as script } from "./turn.mjs";
 
 /** Просьба родителю: один вызов message сервера fleet с задачей дочери — инструментом харнеса пробных сессий (SB2_HARNESS). */
 const give = (to: string, task: string) => script(TOOLS.fleet("message", { to, text: task }), say("задача отдана"));
-const short = (v: string, n = 60) => v.replace(/\s+/g, " ").slice(0, n);
 
 await check(async (t: any) => {
   const stepTalk = t.only("talk");
@@ -30,19 +29,19 @@ await check(async (t: any) => {
 
   let parent: any, child: any;
   /** Родитель отдаёт дочери задачу с этой меткой. Ответ — сколько раз отдал, по записям его вызовов: столько её и должно прийти дочери. Не отдал —
-   *  красный сразу, его словами: ждать у дочери нечего. */
+   *  поступок модели, сразу: ждать у дочери нечего. */
   const hand = async (task: string, mark: string): Promise<number> => {
     const got = await parent.turn(give(child.callsign, task));
     const sent = callsOf(got.records).filter((c: { tool: string; input: unknown }) => c.tool.endsWith("message") && JSON.stringify(c.input).includes(mark)).length;
-    if (!sent) throw new Failed(`${parent.callsign} задачу дочери не передал · ${got.quote}`);
+    if (!sent) callOf(got.records, `message с «${mark}»`, () => false);
     return sent;
   };
   await t.step("родитель пишет дочери — сообщение приходит, и дочь доводит ход", async () => {
     parent = await t.session({ name: "cm-lead" });
     child = await t.session({ name: "cm-kid", cwd: parent.cwd, place: { under: parent.callsign } });
-    await hand(script(say("принято")), "принято");
+    await hand(script(say(`taken-${t.tag}`)), `taken-${t.tag}`);
     const tasks = await more(child, parent.callsign, "message", 0);
-    await child.after("принято");
+    await child.after(`taken-${t.tag}`);
     return `задач у дочери ${tasks.length}, ход доведён`;
   });
 
@@ -58,9 +57,9 @@ await check(async (t: any) => {
     if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Failed(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
     if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "message")) throw new Failed(`задачи от ${parent.callsign} в прочитанном нет`);
     if (text.includes('"signature"')) throw new Failed("в ответе модели осталась подпись размышления");
-    // строка о вызове инструмента message — в data строки истории флота
+    // строка о вызове инструмента message
     const line = await t.wait("строка журнала о вызове message родителем", async () =>
-      (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => (typeof l.data === "string" ? JSON.parse(l.data || "{}") : l.data ?? {}).tool === "message"));
+      (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => l.tool === "message"));
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
@@ -129,7 +128,11 @@ await check(async (t: any) => {
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
     const sent = await hand(script(TOOLS.command(g.command()), say("подмена пережита")), g.id);
-    await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records()).some((c: { input: unknown }) => JSON.stringify(c.input).includes(g.id)));
+    const gated = (c: { input: unknown }) => JSON.stringify(c.input).includes(g.id);
+    await t.wait(`${child.callsign} стоит на воротах`, async () => {
+      const all = (await child.records()) as TalkRecord[], turn = all.slice(all.findLastIndex((r) => r.kind === "in" && r.text.includes(g.id)) + 1);
+      return callsOf(turn).some(gated) || void (turn.length < all.length && turn.some((r) => r.kind === "end") && callOf(turn, "команды с воротами", gated));
+    });
     const keeper = `.keeper@${t.machine}`;
     const pid = partIn(await t.must("keeper.state", { to: keeper }), "host")!.pid;
     await t.must("part.restart", { to: keeper, part: "host" });
@@ -198,7 +201,7 @@ await check(async (t: any) => {
     // инструмент модель называет как видит его сама — mcp__fleet__message — или коротким именем message
     // позывной модель называет с машиной или без неё (1 дек. 2026: «cm-kid-7a49d2»): шаг закрепляет, что сессия помнит своё имя, — оно до «@»
     const name = child.callsign.split("@")[0]!;
-    if (!a.has(name) || !a.has("message")) throw new Failed(`в ответе нет ${a.has(name) ? "инструмента message" : "позывного " + name}`);
+    for (const word of [name, "message"]) a.named(word);
     return `названы ${name} и message`;
   });
 });

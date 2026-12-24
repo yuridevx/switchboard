@@ -91,6 +91,9 @@ describe("ключи флота: выход с токеном аккаунта �
 
 
   // чьё: закреплённое «Прокси не пустил — вход цел»: запись входа цела, прежний токен работает до своего срока, следующий вопрос пробует снова
+  /** Сервер входа не ответил: следующая попытка — через минуту. */
+  const minute = () => (vi.useFakeTimers({ toFake: ["Date"] }), void vi.setSystemTime(Date.now() + 60_001));
+
   it("прокси не пустил, прежний токен служит: отдан он, спросить снова — через минуту; запись входа та же, отметки «вход умер» нет, напрямую — 0; прокси вернулся — вход новый", async () => {
     const s = fleet();
     expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
@@ -103,6 +106,7 @@ describe("ключи флота: выход с токеном аккаунта �
     const after = await row(s, GPT);
     expect([after.tail, after.ok]).toEqual([before.tail, true]);
     s.state.answer = served;
+    minute();
     expect(((await s.ask("keys.value", { name: GPT }, "klaptop")).result as { value: string }).value.endsWith(`.${held}`)).toBe(false);
   });
 
@@ -117,6 +121,7 @@ describe("ключи флота: выход с токеном аккаунта �
     expect((await row(s, GPT)).ok).toBe(true);
     s.state.answer = served;
     life = 7200;
+    minute();
     expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
   });
 

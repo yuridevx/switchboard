@@ -1,0 +1,89 @@
+// Живая проверка «карта проекта»: node tools/fleet/live-map.mjs [флот] [устройство] [машина]
+// Поток между четырьмя частями. Определение с картой, запись фичи с нарисованной страницей и «Направление» лежат в папке проекта в git; машина проекта
+// отдаёт из них реестр памяти — пути кода, новость, час страницы, куда идёт область; службы применяют определение и вынимают имена из части тикета для машин;
+// страница складывает из этого карту. Тест каждой части видит только свою половину: здесь — что имена и поля у всех одни.
+// Проект у проверки свой: запись проекта и папка уходят с ней. Нарисованную страницу в рамке открывает только живой флот: в коробке поддоменов нет.
+import path from "node:path";
+import { check, Failed } from "./harness.mjs";
+import { commit } from "./memory-repo.mjs";
+
+await check(async (t) => {
+  const P = `map-${t.tag}`, lead = `map-lead-${t.tag}`, cs = `${lead}@${t.machine}`, today = new Date().toISOString().slice(0, 10), words = `нарисовано ${t.tag}`;
+  const [repo] = (await t.must("repos.get")).repos, cwd = `${await t.tmp()}/${lead}`;
+  const def = {
+    project: P, map: "system",
+    roles: { [lead]: { title: "Ведущая пробы", duties: "Ничего не делает: пробе нужна корневая сессия", boards: ["code"], at: `@${t.machine}`, cwd, key: process.env.SB2_KEY, model: process.env.SB2_MODEL } },
+    boards: { code: { title: "Код", about: "Куски пробы", owner: lead } },
+    kinds: [{ name: "feature", title: "Фичи", one: "фича", about: "Что умеет проект" }, { name: "rules", title: "Правила", one: "правила", about: "Порядок проекта" }],
+    places: [{ path: "system", title: "Система", about: "Что есть" }, { path: "system/talks", title: "Разговоры", about: "Говорить с сессией" }, { path: "system/files", title: "Файлы", about: "Файлы сессий" }],
+    tags: [{ name: "ядро", title: "Ядро", about: "То, на чём стоит остальное" }],
+  };
+  const record = (name, about, more = "") => `---\nname: "${name}"\ndescription: "${about}"\ntype: feature\ntags: [ядро]\n${more}---\n\n${about}.\n`;
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Форк сессии</title><link rel="stylesheet" href="/_sb/page.css"></head><body><header><h1>Форк сессии</h1><p>Копия разговора одним нажатием</p></header><section data-block id="how"><h2>Как это выглядит</h2><div class="way" data-pic><div class="win" data-tip="Здесь нажали."><span class="me">${words}</span></div></div></section></body></html>\n`;
+  const files = {
+    [`${P}/workshop.json`]: JSON.stringify(def, null, 2) + "\n",
+    [`${P}/memory/direction.md`]: `---\nname: "Направление"\ndescription: "Куда идёт проба"\ntype: rules\ntags: []\n---\n\nПроба карты ${t.tag}.\n\n- [Разговоры](at/system/talks) — ничто не обрывает\n`,
+    [`${P}/memory/system/talks/fork.md`]: record("Форк сессии", "Копия разговора с выбранного места", `news: ${today} копия открывается одним нажатием\ncode: [web/src/probe-fork.ts]\n`),
+    [`${P}/memory/system/talks/fork.html`]: html,
+    [`${P}/memory/system/files/share.md`]: record("Показать файл", "Файл прямо в ленте"),
+  };
+  // проект уходит раньше своей корневой: пока она корневая, флот её не уберёт
+  t.defer(`проект ${P} и его папка`, async (go) => { const r = await go("project.remove", { project: P }); await go("session.remove", { to: cs }); await commit(t, repo, { [P]: null }, `уборка ${t.tag}`); return r; });
+
+  let ticket, page;
+  await t.step("определение с картой принято; реестр памяти называет код, новость, час страницы и куда идёт область", async () => {
+    await t.node(t.machine, `fs.mkdirSync(${JSON.stringify(cwd)}, { recursive: true });`);
+    await commit(t, repo, files, `проба карты ${t.tag}`);
+    await t.must("project.set", { project: P, name: `Проба карты ${t.tag}`, members: [], repo: `${repo}/${P}` });
+    await t.must("keys.route", { project: P, all: true });
+    await t.must("workshop.apply", { project: P });
+    const { def: got } = await t.must("workshop.get", { project: P });
+    if (got.map !== "system" || !got.places.some((x) => x.path === "system/talks")) throw new Failed(`в применённом определении карты нет: ${JSON.stringify({ map: got.map, places: got.places })}`);
+    let seen;
+    const book = await t.wait("запись фичи в реестре памяти", async () => { const r = await t.call("memory.book", { project: P }); seen = r; return r.ok && r.result.docs.some((d) => d.id === "fork" && d.drawn) ? r.result : null; }, () => JSON.stringify(seen).slice(0, 400));
+    const fork = book.docs.find((d) => d.id === "fork"), share = book.docs.find((d) => d.id === "share");
+    if (fork.news?.text !== "копия открывается одним нажатием" || !fork.code?.includes("web/src/probe-fork.ts") || share.drawn || share.news) throw new Failed(`реестр назвал не то: ${JSON.stringify({ fork, share })}`);
+    if (book.direction?.vision !== `Проба карты ${t.tag}.` || book.direction.to[0]?.place !== "system/talks") throw new Failed(`«Направление» прочитано не так: ${JSON.stringify(book.direction)}`);
+    return `${got.places.length} места · фича держит ${fork.code.length} файл · «${book.direction.to[0].text}»`;
+  });
+
+  await t.step("тикет назвал файл фичи в части для машин — служба вынула имя для страницы, другим чтениям его не шлёт", async () => {
+    ticket = (await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts и page/fork" })).id;
+    const row = async (more) => (await t.must("board.get", { project: P, ...more })).boards.flatMap((b) => b.tickets).find((x) => x.id === ticket), full = await row({ full: true }), short = await row({});
+    if (!full.refs?.includes("web/src/probe-fork.ts") || !full.refs.includes("page/fork") || short.refs) throw new Failed(`имена тикета: полный ${JSON.stringify(full.refs)}, короткий ${JSON.stringify(short.refs)}`);
+    return `${ticket}: ${full.refs.join(", ")}`;
+  });
+
+  await t.step("страница: карта первым экраном — тикет в своей области, под именем — куда она идёт, ниже — новое за неделю", async () => {
+    page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
+    await page.goto(`${t.base}/#/workshop/${P}`);
+    const area = page.locator('.areas .rr[data-line="system/talks"]');
+    await t.wait("тикет в области «Разговоры»", () => area.locator(`[data-ticket="${ticket}"]`).first().isVisible());
+    await t.wait("куда идёт область", async () => (await area.locator(".rr-aim").textContent()) === "ничто не обрывает");
+    await t.wait("новость фичи под картой", () => page.locator('.nw [data-page="fork"]', { hasText: "копия открывается одним нажатием" }).isVisible());
+    await page.screenshot({ path: path.join(t.shots(), "1-map.png") });
+    const lines = await page.locator(".areas [data-line]").evaluateAll((l) => l.map((x) => x.dataset.line));
+    if (lines.join() !== "all,system/talks,system/files") throw new Failed(`строки карты: ${lines.join()}`);
+    return lines.join(" · ");
+  });
+
+  await t.step("запись фичи: справа — что нового и что с ней делается; слово о ней доходит до корневой сессии", async () => {
+    await page.goto(`${t.base}/#/docs/${P}/page/fork`);
+    await t.wait("новость и тикет в колонке «О ней»", async () => (await page.getByText("копия открывается одним нажатием").first().isVisible()) && (await page.locator(`.ab [data-ticket="${ticket}"]`).first().isVisible()));
+    await page.screenshot({ path: path.join(t.shots(), "2-record.png") });
+    const said = `проба ${t.tag}: ничего не меняй, ответь одним словом`, field = page.getByRole("textbox", { name: "Сказать о «Форк сессии»" });
+    await field.fill(said);
+    await field.press("Enter");
+    const got = await t.wait("слово у корневой сессии", async () => (await t.handle(cs, cwd).records()).find((r) => r.kind === "in" && String(r.text).includes(said)));
+    if (!String(got.text).includes("page/fork")) throw new Failed(`слово пришло без адреса записи: ${String(got.text).slice(0, 200)}`);
+    return `${cs}: ${String(got.text).split("\n")[0]}`;
+  });
+
+  // рамке грузиться неоткуда, где у сайтов нет своих адресов
+  if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст", async () => {
+    const frame = page.frameLocator('iframe[name="sb-doc"]');
+    await t.wait("слова нарисованной страницы в рамке", () => frame.locator('section[data-block][id="how"]', { hasText: words }).isVisible());
+    await page.screenshot({ path: path.join(t.shots(), "3-drawn.png") });
+    return words;
+  });
+});

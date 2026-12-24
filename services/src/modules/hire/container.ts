@@ -10,6 +10,7 @@ export const IMAGE = `FROM docker.io/library/ubuntu:24.04
 RUN (apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl) >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -s /bin/bash sb
 ENTRYPOINT ["sh", "/sb2/entry"]
 `;
+export const imageTag = async () => `sb2-seat:${(await sha256hex(IMAGE)).slice(0, 12)}`;
 /** Первый процесс — от root самого контейнера, на машине это тот же обычный пользователь: службе нужны права на группы процессов, а сессии в режиме «разрешено всё» под root не идут. Из корня групп уходят все
  *  процессы, вместе с первым: иначе ядро не включит в нём счёт памяти. Свои файлы, и приглашение с ними, он стирает, прочитав. */
 const ENTRY = `set -eu
@@ -38,7 +39,7 @@ async function run(c: Net, def: HireContainer, script: string, wait: number, std
 
 export const container: Driver<HireContainer> = {
   async create(c, def, { name, size, start }) {
-    const { cpu, ram } = def.sizes[size]!, box = boxOf(c.fleet, name), image = `sb2-seat:${(await sha256hex(IMAGE)).slice(0, 12)}`;
+    const { cpu, ram } = def.sizes[size]!, box = boxOf(c.fleet, name), image = await imageTag();
     await run(c, def, [
       "set -eu",
       `[ "$(podman inspect -f '{{.State.Running}}' ${box} 2>/dev/null)" = true ] && exit 0`,

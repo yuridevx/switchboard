@@ -49,16 +49,26 @@ describe("правила замены: чтение", () => {
     expect(await carried(s, secret, "тут ( секрет")).toBe("тут ( новое");
   });
 
-  // чьё: код — служба правил молчит после удачного чтения: посредник работает по прежним правилам
-  it("чтение правил не удалось после удачного: правила прежние, в журнале rules_unavailable «правила прежние», вызов идёт", async () => {
+  // чьё: код — служба правил молчит после удачного чтения: посредник работает по прежним правилам и снова спрашивает её ближайшим вызовом
+  it("чтение правил не удалось после удачного: правила прежние, в журнале rules_unavailable «правила прежние», вызов идёт; служба ответила — следующий вызов идёт по новым", async () => {
     const { s, host, secret } = await ruled([literal("секрет", "секрет", "старое")]);
     s.fleet.rules = [literal("секрет", "секрет", "новое")];
     s.fleet.refuse["rewrite.get"] = "module_failed";
     await host.call(proxyChanged, { what: "rewrite" });
     await until(() => lines(s, "rule").some((l) => l.word === "rules_unavailable"), "отказ чтения правил в журнале");
     expect(lines(s, "rule").filter((l) => l.word === "rules_unavailable")).toMatchObject([{ level: "warn", why: expect.stringContaining("правила прежние") }]);
-    expect(await carried(s, secret, "тут секрет")).toBe("тут старое");
-    expect(lines(s, "rules.read")).toHaveLength(1);
+    // чьё: журнал рабочего флота, 8–23 дек. — 32 таких отказа: слово о правке второй раз не приходит, и машина работала по прежним до новой правки;
+    // приёмка code-triage 24 дек. — молчащая служба правил работу моделей не тормозит. Служба не отвечает вовсе: вызовы уходят, чтение одно
+    delete s.fleet.refuse["rewrite.get"];
+    s.fleet.hold.add("rewrite.get");
+    const n = asked(s, "rewrite.get").length;
+    expect([await carried(s, secret, "тут секрет"), await carried(s, secret, "ещё секрет")]).toEqual(["тут старое", "ещё старое"]);
+    expect([asked(s, "rewrite.get").length, lines(s, "rules.read").length]).toEqual([n + 1, 1]);
+    // ответила — следующий вызов идёт по новым и службу больше не спрашивает
+    asked(s, "rewrite.get").at(-1)!.reply();
+    await until(() => lines(s, "rules.read").length === 2, "правила прочитаны со второго раза");
+    expect(await carried(s, secret, "тут секрет")).toBe("тут новое");
+    expect(asked(s, "rewrite.get")).toHaveLength(n + 1);
   });
 
   // чьё: код — слово службы могло пройти мимо, пока канала не было: открытие канала значит «изменилось всё»; слово о ключах правил не трогает
@@ -328,6 +338,14 @@ describe("квота Antigravity", () => {
     expect((await ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`)).status).toBe(403);
     await until(() => frames(host, "proxy.seat").length === 1, "кадр места");
     expect(frames(host, "proxy.seat")).toMatchObject([{ serial: S1, wait: resets }]);
+  });
+
+  // чьё: факт прода 17–20 дек. 2026 — каталог моделей Codex 4 464 раза за трое суток ушёл провайдеру токеном, который тот уже отверг
+  it("вход аккаунта отвергнут: служебный запрос его токеном к провайдеру не идёт — отказ словами", async () => {
+    const { s, host } = await model([rung(G, { until: 0 }, { kind: "gemini", ok: false })], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    expect((await ask(s, entry, { body: "{}" }, `/agy/${S1}/v1internal:loadCodeAssist`)).status).toBe(403);
+    expect(s.provider.seen).toEqual([]);
   });
 
   // чьё: замечание совета о выкладке на прод 12 дек. — служебный запрос, исчерпав аккаунты, уходил в общий выбор и записывал сессии ожидание

@@ -30,17 +30,17 @@ export const wireModel = (model: string): string => (model.endsWith(WIDE) ? mode
 /** Окно модели при запуске — всегда, когда каталог его назвал: с названным Claude Code сжимает разговор заранее. Имя, которого он не знает (модель
  *  вышла позже него), без этого окна растёт до отказа провайдера, а узкому имени он даёт миллион; знакомому окно назначает сервер Anthropic, без его
  *  настроек — 400 тысяч (пробы 23 дек. 2026: 2.1.353 и 2.1.357, w1003). Не снимать и с выпуском, который все нынешние модели знает. Codex и Antigravity
- *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. */
-export const capOf = (p: Pick<Pair, "key" | "window">): number | undefined => (harnessOf(p.key) !== CLAUDE || p.window === undefined ? undefined : Math.min(p.window, COMPACT_WINDOW));
+ *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. compact — окно уже, которое назвал проект. */
+export const capOf = (p: Pick<Pair, "key" | "window">, compact = COMPACT_WINDOW): number | undefined => (harnessOf(p.key) !== CLAUDE || p.window === undefined ? undefined : Math.min(p.window, compact, COMPACT_WINDOW));
 
-/** Окружение запуска, которое зависит от пары: предел окна и окружение ключа. Процесс с другим окружением перезапускают после хода. */
-export function launchEnv(p: Pair): Record<string, string> {
-  const cap = capOf(p);
+/** Окружение запуска, которое зависит от пары и проекта: предел окна и окружение ключа. Процесс с другим окружением перезапускают после хода. */
+export function launchEnv(p: Pair, compact?: number): Record<string, string> {
+  const cap = capOf(p, compact);
   return { ...p.env, ...(cap ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(cap) } : {}) };
 }
 
 /** Подпись окружения запуска: по ней видно, поднят ли процесс с тем, что нужно паре. */
-export const launchSig = (p: Pair): string => JSON.stringify([Object.entries(launchEnv(p)).sort(), p.settings ?? {}]);
+export const launchSig = (p: Pair, compact?: number): string => JSON.stringify([Object.entries(launchEnv(p, compact)).sort(), p.settings ?? {}]);
 
 /** Запись кэша разговора: о модели, которая ответила. ttl — срок, мс: нет — провайдер его не называет и на ключе он не задан. */
 export type Cache = { at: number; size: number; read: number; ttl?: number; model: string };

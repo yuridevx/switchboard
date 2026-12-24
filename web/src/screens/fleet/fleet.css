@@ -19,7 +19,7 @@
 .rs-sum-one { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .rs-sum-one > b { font-weight: 700; font-size: 13px; color: var(--mantine-color-text); font-variant-numeric: tabular-nums; }
 .rs-sum-one > b i { margin-left: 1px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
-.rs-blind { font-size: 11px; font-weight: 600; color: var(--st-waiting); }
+.rs-blind { font-size: 11px; font-weight: 600; color: var(--st-waiting-text); }
 /* строка ресурса */
 .rs-res { display: grid; grid-template-columns: 26px 138px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rs-res:last-child { border-bottom: 0; }
@@ -44,11 +44,11 @@
 .rs-when i { display: block; font-size: 10.5px; font-style: normal; font-weight: 500; }
 .rs-five { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* горячий аккаунт: пять часов идут быстрее времени — новая сессия не сядет до названного часа */
-.rs-hot { display: inline-flex; align-items: center; gap: 2px; color: var(--st-waiting); font-weight: 600; }
+.rs-hot { display: inline-flex; align-items: center; gap: 2px; color: var(--st-waiting-text); font-weight: 600; }
 /* метка «беречь Fable» */
 .rs-keep { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 12px; }
 .rs-keep:disabled, .uselever button:disabled { cursor: default; }
-.rs-keep[aria-checked="true"] { border-color: var(--st-busy); background: color-mix(in srgb, var(--st-busy) 14%, transparent); color: var(--st-busy); font-weight: 600; }
+.rs-keep[aria-checked="true"] { border-color: var(--st-busy); background: color-mix(in srgb, var(--st-busy) 14%, transparent); color: var(--st-busy-text); font-weight: 600; }
 .rs-keep:focus-visible, .pchip:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; }
 /* индикатор окна: дорожка — окно на оси времени, заливка — потрачено, отметка — сейчас. Первый канал вида — цветом «занята», второй — «свободна»:
    один цвет у заливки и у значка рычага */
@@ -138,7 +138,7 @@
 .cal-cell { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 /* неделя: полдень — тонкой чертой посреди дня */
 .cal.week .cal-cell { background-image: linear-gradient(90deg, transparent calc(50% - .5px), color-mix(in srgb, var(--line) 60%, transparent) calc(50% - .5px), color-mix(in srgb, var(--line) 60%, transparent) calc(50% + .5px), transparent calc(50% + .5px)); }
-.cal-nowword { position: absolute; top: 0; z-index: 4; padding: 0 5px; border-radius: 4px; background: var(--st-busy); color: #fff; font-size: 10.5px; font-style: normal; line-height: 14px; white-space: nowrap; transform: translateX(-50%); }
+.cal-nowword { position: absolute; top: 0; z-index: 4; padding: 0 5px; border-radius: 4px; background: var(--st-busy); color: var(--surface); font-size: 10.5px; font-style: normal; line-height: 14px; white-space: nowrap; transform: translateX(-50%); }
 /* начало суток: подпись не уходит за левый край */
 .cal-nowword.edge { transform: none; margin-left: -1px; }
 /* подпись наведения: что это, от — до, длина интервала; рядом с указателем, поверх всего; у правого края встаёт слева от него */
@@ -173,11 +173,10 @@
 .cal-paid.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
 .cal-row.bad .cal-who b { color: var(--st-failed); }
 .gl-mark { position: absolute; top: 2px; bottom: 2px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
-.gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
-.gl-mark.pay, .gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.pay b, .gl-mark.t10x b { background: var(--st-idle); }
+.gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: var(--surface); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.gl-mark.pay, .gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.pay b, .gl-mark.t10x b { background: var(--st-idle-text); }
 .gl-mark.bill { border-left-color: var(--muted); } .gl-mark.bill b { background: var(--muted); }
 .gl-mark.t5x { border-left-color: var(--tier-5x); } .gl-mark.t5x b { background: var(--tier-5x); }
-.gl-mark.step b { color: var(--mantine-color-body); }
 .gl-mark.step.late b { outline: 2px solid var(--st-waiting); }
 .gl-mark.sel b, .gl-mark:hover b { outline: 2px solid var(--mantine-color-text); }
 /* пояснение под календарём: о нажатом блоке, иначе — легенда */
@@ -204,7 +203,7 @@
 .line.move { gap: 10px; font-size: 13px; padding: 4px 0; }
 .move-at { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .move-kind { flex: none; display: inline-flex; color: var(--muted); }
-.move-kind.closed { color: var(--st-waiting); }
+.move-kind.closed { color: var(--st-waiting-text); }
 .move-kind.use { color: var(--mantine-color-text); }
 .move-kind.token { color: var(--st-failed); }
 .move-m { flex: none; font-size: 11.5px; }

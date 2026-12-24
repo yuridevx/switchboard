@@ -64,6 +64,7 @@ const ABLE: Able = {
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
   turnEnd: true,
+  serverWords: true,
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора.
@@ -401,8 +402,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Raw | null {
         const out: Raw = { records: [], live: [], lines: [] };
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        // ход взял сообщение: о каждом процесс говорит своим событием, раньше ответа на него. Список взятого, который несут прочие кадры хода, кончается на
+        // 64 номерах; он читается на одну сборку: о взятом при прежней события уже не будет
+        const taken = m.type === "command_lifecycle" && m.state === "started" ? [m.command_uuid as string] : Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : [];
         if (taken.length) out.taken = taken;
         // вложение, взятое уже после конца хода: свой итог у него есть, а хода не было — ни шагов модели, ни причины конца, ни команды
         if (m.type === "result" && m.subtype === "success" && m.num_turns === 0 && !m.result && !m.terminal_reason && !m.local_command) return out;
@@ -518,6 +520,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         call(name, args) {
           // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
           if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
+          // подсказка следующей реплики — вызов модели на всём разговоре после каждого хода. Просьбу о ней процесс запоминает при запуске, а переменную сверяет в
+          // конце хода, и меняют её на ходу настройки: пусто — звать, false — нет (проба на 0.3.357)
+          if (name === "hints") return q.applyFlagSettings({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: args[0] ? "" : "false" } });
           return q[name](...args);
         },
         async act(method, args) {

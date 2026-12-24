@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -109,8 +109,6 @@ export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { sess
   return word ? { who: personOf(word.who)!, words: word.words } : null;
 }
 
-/** Что делать при отказе сверки слова тому, кто нёс его закреплённому — документу или записи памяти. */
-export const FIXED_HINT = "Закреплённое меняет его слово: предложи замену — она будет ждать слова";
 /** Слово человека по ссылке на его сообщение — одна сверка на флот: сессия ссылки стоит в проекте project, и запись её разговора
  *  с этим номером есть в истории. Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word: что не сошлось и hint. */
 export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }, /** что делать спросившему при отказе — у каждого своё: документу — предложить замену, тикету — своя строка */ hint: string): Promise<{ who: string; words: string }> {
@@ -328,8 +326,6 @@ export const analytics: Module = {
       return { talk: seg.talk, records: seg.records, cut: seg.cut, ...(troubles.length ? { troubles } : {}) };
     }),
 
-    handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at, FIXED_HINT)),
-
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей и в размышлениях модели; у найденного разговора —
      *  первая запись со словом. */
     handle(talkFind, async (i, ctx) => {
@@ -379,10 +375,12 @@ export const analytics: Module = {
       const query = `SELECT toUnixTimestamp64Milli(at) AS ms, machine, part, level, msg, session, account, status, kind, text, data FROM ${LOG} FINAL
         WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT {limit:UInt32}`;
       const data = await rowsOf(ctx.env, ctx.fetch, LOG, query, params);
-      const lines: LogRow[] = data.slice(0, limit).map((r) => ({
-        at: Number(r.ms), machine: String(r.machine), part: String(r.part), level: String(r.level), msg: String(r.msg),
-        ...(r.session ? { session: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),
-        ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { text: String(r.text) } : {}), ...(r.data ? { data: JSON.parse(String(r.data)) as unknown } : {}),
+      // колонки складываются обратно в строку журнала: имена у неё те же, какими её записала машина
+      const lines = data.slice(0, limit).map((r) => ({
+        ...(r.data ? (JSON.parse(String(r.data)) as Record<string, unknown>) : {}),
+        t: Number(r.ms), machine: String(r.machine), part: String(r.part), level: String(r.level) as FleetLine["level"], msg: String(r.msg),
+        ...(r.session ? { callsign: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),
+        ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { why: String(r.text) } : {}),
       }));
       return { lines, cut: data.length > limit };
     }),

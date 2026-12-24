@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"switchboard/keeper/hold"
 )
@@ -92,4 +93,17 @@ func shellPath(name string) string {
 		return filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	}
 	return onPath(name)
+}
+
+// shellLine — строка команды sb: из Git Bash (sh на пути) — для sh, иначе — для PowerShell. Там переменные vars видны и как $X — так их пишут в
+// любой оболочке, — а код выхода — самой команды.
+func shellLine(line string, vars []string) []string {
+	if onPath("sh") != "" {
+		return []string{"sh", "-c", line}
+	}
+	head := strings.TrimPrefix(psUTF8, "\ufeff")
+	for _, v := range vars {
+		head += "$" + v + " = $env:" + v + "\n"
+	}
+	return append(append([]string{"powershell"}, psArgs...), "-Command", head+line+"\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1")
 }

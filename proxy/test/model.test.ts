@@ -100,6 +100,21 @@ describe("вызов модели", () => {
     expect(asked(s, "keys.limits")).toHaveLength(0);
   });
 
+  // чьё: слово code-chief 24 дек. — «пауза провайдера, при которой сессия не должна сменить аккаунт»
+  it("короткая пауза, и за неё лестница закрыла аккаунт: повтор идёт им же, места сессия не меняет", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const res = ask(s, secret);
+    await reply(s, 0, 429, { "retry-after": "2" }, LIMIT);
+    await until(() => s.clock.pending().includes(2000), "пауза поставлена");
+    s.clock.advance(1000);
+    fleetOf(s, [rung(A), rung(B, { pressure: 2, until: s.clock.now() + HOUR })]);
+    await changed(s, host, "keys");
+    s.clock.advance(1000);
+    expect(by(await reply(s, 1))).toBe(B);
+    expect((await res).status).toBe(200);
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }]);
+  });
+
   it("служба молчит после 429: вызов уходит на следующий аккаунт по последней лестнице, в журнале строка, сессия не падает", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     s.fleet.hold.add("keys.limits");

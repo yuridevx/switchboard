@@ -42,6 +42,7 @@ describe("эталон: кусок вывода — ровно один раз",
     const before = st.talk().length;
     // обрыв — сразу после первой записи куска: операция базы с нею и курсором не закрыта
     const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === before + 1 });
+    proc.told(ids);
     proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: ids });
     const next = keep(await crash);
     expect(next.talk().slice(before)).toEqual([]);
@@ -67,6 +68,23 @@ describe("эталон: кусок вывода — ровно один раз",
     expect(next.talk().filter((r) => r.kind === "out")).toMatchObject([{ parts: [{ t: "text", text: "ответ" }], usage: { in: 10, out: 42 } }]);
     // память отдана — строки при курсоре больше нет
     expect(next.kernel.disk.section<Kept>(PART, serial(next)).get()).toBeUndefined();
+  });
+
+  // чьё: факт — 16 дек. 2026 отметка сжатия Antigravity терялась: движок отдал кусок двумя шагами, и ядро приняло второй за повтор (pmx6r0757-w1105)
+  it("кусок отдан двумя шагами: в разговоре записи обоих; пришёл повторно новому Host — вторых копий нет", async () => {
+    const { st, proc } = await opened(), before = st.talk().length;
+    /** Шаги, какими их отдал бы движок: оба из одного куска. */
+    const give = (x: Stand) => {
+      const s = x.kernel.sessions.get(CS)! as unknown as { run: object; step(run: object, step: object): void };
+      for (const what of ["первый", "второй"]) s.step(s.run, { seq: 900, live: [], lines: [], records: [{ kind: "mark", what: "compact", text: what }] });
+    };
+    const got = (x: Stand) => x.talk().slice(before).map((r) => (r as { text?: string }).text);
+    give(st);
+    expect(got(st)).toEqual(["первый", "второй"]);
+    const next = keep(await crashed(st, { modules: [chat()] }));
+    await until(() => next.kernel.sessions.get(CS)!.state === "idle", "подключение к тому же процессу");
+    give(next);
+    expect([got(next), next.holders.spawns.length, proc.alive]).toEqual([["первый", "второй"], 1, true]);
   });
 
   // чьё: условие ведущей потока 5 — память движка пишется, только когда изменилась; её размер — придержанные записи, а не весь ход

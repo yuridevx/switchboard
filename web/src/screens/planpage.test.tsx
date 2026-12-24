@@ -435,6 +435,9 @@ describe("экран «План»: оплата", () => {
     expect(gpt.steps).toBeUndefined();
     expect([...cal(GPT)!.querySelectorAll<HTMLElement>("[data-mark]")].map((m) => m.dataset.mark)).toEqual(["renew"]);
     expect(paidWord(GPT)!.textContent).toMatch(/^продление \d/);
+    // чьё: pmx6r0757-w1194 — день тот, что в счёте, где бы его ни читали: срок записан концом дня по UTC, и к востоку от него был на день позже
+    const till = new Date(`${gpt.bill!.end}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
+    expect(paidWord(GPT)!.textContent).toBe(`продление ${till}`);
     // окна стоят встык и за днём продления
     const weeks = gpt.lanes[0].windows;
     expect(weeks.some((w) => w.from < gpt.paid! && w.to > gpt.paid!)).toBe(true);
@@ -451,6 +454,9 @@ describe("экран «План»: оплата", () => {
     fireEvent.click(paidWord(GPT)!);
     await waitFor(() => expect(info().querySelector("[data-bill]")).toBeTruthy());
     expect(info().querySelector("[data-bill]")!.textContent).toMatch(/· ChatGPT Pro · \$200 ·/);
+    // подпись, карточка срока и период в ней называют один день — тот, что в счёте
+    expect(info().querySelector("b")!.textContent).toMatch(new RegExp(`продление ${till}$`));
+    expect(info().querySelector("[data-bill]")!.textContent).toMatch(new RegExp(`— ${till}$`));
     expect(info().querySelector('input[type="datetime-local"], [data-act]')).toBeNull();
     // ресурс без счёта
     expect(paidWord("chatgpt/team@example.com")).toBeNull();

@@ -9,7 +9,7 @@
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, changedWhat, CHECK_EARLY, checkRun, errFields, inGoal, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, bookHistory, changedWhat, CHECK_EARLY, checkRun, errFields, goalUnit, inGoal, PROD_UNITS, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -17,7 +17,7 @@ import { projectFor, rootOf } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
-import { password } from "../keys/contract.ts";
+import { password } from "../secrets/contract.ts";
 import { applied, byLink, lined, MEASURES, named, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
@@ -59,7 +59,7 @@ function valueOf(first: unknown, raw: string): Measured {
 }
 
 /** Мера-запрос: база подключения — либо, у готовой меры без подключения, история флота доступом служб; только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
- *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. Текст — файл определения (stored) либо готовая мера
+ *  строк нет или там NULL — «рано». Пароль — секрет проекта, читается сейчас. Текст — файл определения (stored) либо готовая мера
  *  мастерской по имени, взятая сейчас; параметры запроса — флот, проект и params числа. */
 async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, stored: string | null): Promise<Measured> {
   const sql = x.measure ? MEASURES[x.measure] : stored;
@@ -73,7 +73,7 @@ async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: N
   try {
     // корневую называет платформа, и нужна она одной мере
     const root: Record<string, string> = x.measure && sql.includes("{root:") ? { root: (await rootOf(w, fleet, def.project)) ?? "" } : {};
-    text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) } : own!, sql, {
+    text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, def.project, conn.key), ...accessOf(env, conn.url) } : own!, sql, {
       settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project, ...(x.measure ? { workers: WORKERS(def) } : {}), ...root }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
@@ -102,6 +102,13 @@ async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
   const out = (got.out ?? "").trim();
   return valueOf(out.split("\n")[0]!.trim().split(/\s+/)[0], out);
 }
+
+/** Как менялись числа проекта: за HISTORY_DAYS — последний снимок каждого отрезка, отрезков HISTORY_POINTS. Строки служб лежат без имени
+ *  машины: названо оно — база читает по ключу только их. */
+const HISTORY_DAYS = 4, HISTORY_POINTS = 60;
+const HISTORY = `SELECT JSONExtractString(data, 'number') AS number, toUnixTimestamp64Milli(max(at)) AS t, argMax(JSONExtractFloat(data, 'value'), at) AS value FROM sb2_log
+  WHERE fleet = {fleet:String} AND machine = '' AND file = '${NAME}' AND msg = 'number' AND kind = 'snapshot' AND JSONExtractString(data, 'project') = {project:String} AND at > now() - INTERVAL ${HISTORY_DAYS} DAY
+  GROUP BY number, intDiv(toUnixTimestamp(at), ${(HISTORY_DAYS * 86_400) / HISTORY_POINTS}) ORDER BY number, t DESC LIMIT ${HISTORY_POINTS} BY number`;
 
 /** Значение словами: до шести значащих цифр. */
 const shown = (v: number) => String(Number(v.toPrecision(6)));
@@ -134,7 +141,8 @@ on(PASS, async (env, fleet, input, w) => {
     let ticket: string | undefined;
     if (out && !was?.out && x.board)
       ticket = (await post(env, w, fleet, project, link, {
-        by: BOOK, board: x.board, links: [link], title: `${x.title}: ${words}`, gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
+        by: BOOK, board: x.board, links: [link], title: `${x.title}: вне цели ${x.goal}`, // без значения: заголовок живёт дольше снимка, нынешнее скажет книга
+        gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
         ready: `число в цели: ${x.goal}`, line: `ушло от цели: ${words}`, machine: got.raw,
       })).id;
     // условие побудки: на переходе роль будят, дальше — строка к её следующей побудке; в цели — строка снята
@@ -166,9 +174,9 @@ on(PASS, async (env, fleet, input, w) => {
 // определение мастерской применяется: тексты запросов читаются из его папки — файла нет, определение не принято; числа, которых
 // в определении больше нет, уходят со снимками и сроками; число получает срок по своему расписанию
 onApply(async (ctx, project, def, from) => {
-  // пароль подключения — ключ своего проекта: нет его, не того вида или чужой — определение не принято
+  // пароль подключения — секрет своего проекта: в сейфе его нет — определение не принято
   for (const [name, c] of Object.entries(def.connections))
-    await password(ctx.env, ctx.fleet, c.key, project).catch((e: unknown) => {
+    await password(ctx.env, ctx.fleet, project, c.key).catch((e: unknown) => {
       throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
     });
   const names = Object.keys(def.numbers);
@@ -211,8 +219,20 @@ export const book: Module = {
         const quiet = mine.filter((r) => r.asked !== null && !early(r)).sort((x, y) => y.asked! - x.asked!)[0];
         return { name, kind: c.kind, url: c.url, user: c.user, ...(at ? { at } : {}), ...(quiet && quiet.asked! > at ? { silent: { at: quiet.asked!, why: quiet.why ?? "" } } : {}) };
       });
+      // сколько ждёт прода самое старое слитое, говорит число с отметкой prod: раньше его снимка на столько — уже в проде
+      const old = numbers.find((n) => a.def.numbers[n.name]!.prod && n.value !== undefined);
       // главное число проекта — первым; остальные — в порядке определения
-      return { now: Date.now(), numbers: [...numbers.filter((n) => n.main), ...numbers.filter((n) => !n.main)], connections };
+      return { now: Date.now(), numbers: [...numbers.filter((n) => n.main), ...numbers.filter((n) => !n.main)], connections, ...(old ? { prod: Math.round(old.at! - old.value! * PROD_UNITS[goalUnit(old.goal)]!) } : {}) };
+    }),
+    // отдельно от книги: её читают сессии и Host, а зависшая история держала бы и их
+    handle(bookHistory, async (i, ctx) => {
+      const project = (await projectFor(ctx, i.project)).id, base = fleetBase(ctx.env), { def } = await applied(ctx.env, ctx.fleet, project);
+      if (!base) throw new Refusal("analytics_unavailable", "история флота не подключена");
+      const text = await clickhouse(ctx.fetch, base, HISTORY, { settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", final: "1" }, params: { fleet: ctx.fleet, project }, ms: (QUERY_SEC + 5) * 1000 })
+        .catch((e: unknown) => { throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e)); });
+      const points: Record<string, [number, number][]> = {};
+      for (const [name, t, value] of (JSON.parse(text) as { data: [string, string | number, number][] }).data) if (def.numbers[name]) (points[name] ??= []).unshift([Number(t), value]);
+      return { points };
     }),
   ],
 };

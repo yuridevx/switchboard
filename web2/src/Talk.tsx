@@ -1,10 +1,10 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, askActions, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, haltWord, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, askActions, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, haltWord, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, nameOfRow, sessionOpen, sessionRemove, type SessionRow, sessionStart, sessionStop, sessionUpdate, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { byWord, lampOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
+import { byWord, lampOf, onlineAt, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
@@ -40,7 +40,7 @@ function Head({ callsign, s }: { callsign: string; s?: SessionRow }) {
     <header className="head">
       <a className="back" href={href(back)} aria-label="Назад">‹</a>
       {s && <LampDot lamp={lampOf(f, s)} />}
-      <h1>{s ? titleOf(s) : callsign}</h1>
+      <h1>{s ? nameOfRow(s) : callsign}</h1>
       {s && size && window ? <span className="gauge" title={`Занято ${Math.round(size / 1000)} из ${Math.round(window / 1000)} тыс. токенов`} style={{ "--full": Math.min(1, size / window) } as React.CSSProperties} /> : null}
       {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{swap ? `${modelWord(s.spec.model)} → ${modelWord(swap.model)}` : `${modelWord(s.spec.model)}${s.spec.effort ? ` · ${s.spec.effort}` : ""}`}</button>}
       {s && open && <Passport s={s} />}
@@ -82,13 +82,13 @@ const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "ход�
 /** Паспорт сессии: чем она занята, на чём идёт, что с ней можно сделать. Один уровень, всё на виду. */
 function Passport({ s }: { s: SessionRow }) {
   const f = useFleet(), models = useModels();
-  const [sure, setSure] = useState(false), [title, setTitle] = useState(titleOf(s));
+  const [sure, setSure] = useState(false), [title, setTitle] = useState(nameOfRow(s));
   const to = s.callsign, off = !isUp(s.state), swap = swapOf(s);
   const patch = (p: SpecEdit) => act(sessionUpdate, { to, patch: p });
   const call = async (method: "compact" | "restart", done: string) => callSession(api, to, method).then(() => toast(done), (e) => toast(sayError(e), true));
   return (
     <div className="passport">
-      <input aria-label="Название" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== titleOf(s) && patch({ title: title || null })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+      <input aria-label="Название" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== nameOfRow(s) && patch({ title: title || null })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
       <div className="fields">
         {/* смена ждёт — выбрана уже новая: выбор прежней её снимает */}
         <ModelSelect value={swap ?? s.spec} onChange={(key, model) => {
@@ -113,7 +113,7 @@ function Passport({ s }: { s: SessionRow }) {
 
 /** Форк — одно нажатие: имя исходной с номером, остальное как у неё. text — слово, с которого человек хочет пойти иначе. */
 async function fork(s: SessionRow, upto?: number, text?: string): Promise<void> {
-  const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { name: nameOf(s.callsign) }, number: true, source: { session: s.callsign, ...(upto === undefined ? {} : { upto }) } });
+  const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { name: s.spec.name }, number: true, source: { session: s.callsign, ...(upto === undefined ? {} : { upto }) } });
   if (r?.failed) toast(r.failed, true);
   if (!r?.callsign) return;
   if (text) setDraft(r.callsign, text);
@@ -154,12 +154,12 @@ function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me:
   const here = !!s && onlineAt(f, s.callsign);
   return (
     <section className="word" data-mine={mine || undefined} data-wait={x.wait ? (lost ? "lost" : "on") : undefined}>
-      {!mine && <header className="meta">{from ? <a href={href({ at: "session", id: x.from })}>{titleOf(from)}</a> : x.from.replace(/^\./, "")}{x.tag && KINDS[x.tag.kind] ? ` · ${KINDS[x.tag.kind]}` : ""}</header>}
+      {!mine && <header className="meta">{from ? <a href={href({ at: "session", id: x.from })}>{nameOfRow(from)}</a> : x.from.replace(/^\./, "")}{x.tag && KINDS[x.tag.kind] ? ` · ${KINDS[x.tag.kind]}` : ""}</header>}
       {mine ? x.text && <p className="plain">{x.text}</p> : <Prose text={long && !full ? x.text.slice(0, 240) + "…" : x.text} />}
       {long && <button className="quiet" onClick={() => setFull(!full)}>{full ? "Свернуть" : "Целиком"}</button>}
       {x.files?.map((file, i) => <FileView key={i} file={file} />)}
       <footer className="meta">
-        {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
+        {x.wait === "queued" ? (x.quiet ? "к сведению" : "ждёт конца хода") : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
         {back && s && here && <Rewind s={s} upto={x.key} onDone={(text) => (setBack(false), onDraft(text ?? x.text))} onClose={() => setBack(false)} />}
         {!x.wait && !x.past && !back && s && mine && here && <span className="hover">
           <button className="quiet" onClick={() => setBack(true)}>Откатить сюда</button>
@@ -198,7 +198,7 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
       {x.text && <Prose text={x.text} />}
       {x.opened.map((c) => {
         const o = f.sessions[c];
-        return o ? <a key={c} className="opened" href={href({ at: "session", id: c })}><LampDot lamp={lampOf(f, o)} /><b>{titleOf(o)}</b><span className="meta">{o.now?.text ?? c}</span></a> : <p key={c} className="mark">{c}: сессии уже нет</p>;
+        return o ? <a key={c} className="opened" href={href({ at: "session", id: c })}><LampDot lamp={lampOf(f, o)} /><b>{nameOfRow(o)}</b><span className="meta">{o.now?.text ?? c}</span></a> : <p key={c} className="mark">{c}: сессии уже нет</p>;
       })}
       {x.sent.map((o, i) => "url" in o
         ? <a key={o.url} className="opened" href={o.url} target="_blank" rel="noreferrer"><b>{o.title ?? "Сайт"}</b><span className="meta">{o.url.replace(/^https?:\/\//, "")}</span></a>

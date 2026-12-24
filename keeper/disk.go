@@ -234,7 +234,7 @@ func (k *Keeper) fetch(what, sha, dst string) error {
 // метка загрузки ОС: по ней Host сверяет записи о процессах своих сессий. SB_HOLDER, SB_CLAUDE, SB_AGY и SB_CODEX — готовые пути программ, которые
 // часть называет: путей она не выводит.
 func (k *Keeper) env(name string, build int, progs map[string]string) []string {
-	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
+	env := append(k.environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
 		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.partData(name), "SB_BOOT="+hold.Boot())
 	for name, path := range progs { // SB_HOLDER, SB_CLAUDE, SB_AGY, SB_CODEX
 		if name != wire.WireProgramNameNode {
@@ -354,8 +354,8 @@ const waitDelay = 5 * time.Second
 func (k *Keeper) prune(p plan) {
 	k.sweep()
 	rs, err := readProcs(k.home)
-	if err == nil && rs.starting != "" {
-		err = fmt.Errorf("%s: держатель стартует: замок взят, записи о процессе ещё нет", rs.starting)
+	if err == nil && rs.hidden != "" {
+		err = errors.New(rs.hidden)
 	}
 	for _, r := range append(rs.dead, rs.live...) {
 		if r.Proto != wire.WireHoldProto {

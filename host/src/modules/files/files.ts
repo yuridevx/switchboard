@@ -5,7 +5,8 @@ import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
-import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
+import { siteNotes } from "@memory/core";
+import { CALL_MS, filesGet, filesPut, type Note, Refusal, SITE_CHECK, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { clientPath } from "../../core/paths.ts";
 import { fileHash, refuse, sha256, storeInto, storePut } from "./store.ts";
@@ -47,13 +48,9 @@ export function make(): Module {
     if (within.aborted) refuse(within.reason, step);
   };
 
-  /** Хэши файлов папки сайта, посчитанные выкладкой, которая не дошла до конца: сессия → её папка, в ней файл → отметка файла и хэш.
-   *  Выкладка, не уложившаяся в предел, повтором продолжает с этого места, а не хэширует заново: большой сайт выкладывается за несколько запросов.
-   *  Запись у сессии одна: её снимает выложенный сайт, заменяет выкладка другой папки и уносит с собой сессия. */
-  const hashed = new Map<string, { root: string; seen: Map<string, { stamp: string; size: number; hash: string }> }>();
-  /** Отметка файла, пока она та же, хэш годен: размер, время правки, время смены и номер файла. Время правки ставит и тот, кто пишет файл
-   *  (распаковка с сохранёнными датами), время смены и номер — только ОС: подменённый файл при тех же размере и дате хэшируется заново. */
-  const stampOf = (f: { size: number; mtimeMs: number; ctimeMs: number; ino: number }) => `${f.size}:${f.mtimeMs}:${f.ctimeMs}:${f.ino}`;
+  /** Замечания к странице сайта глазами человека: меры — одни с проверкой памяти проекта, место замечания — блок страницы. */
+  const notesOf = async ({ path, file }: { path: string; file: string }): Promise<Array<{ path: string; note: Note }>> =>
+    siteNotes(await readFile(file, "utf8"), path).map(({ sign, text, section }) => ({ path, note: { sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) } }));
 
   /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
   const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);
@@ -108,12 +105,6 @@ export function make(): Module {
       return { file, have: false };
     });
   }
-
-  /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
-  const onDisk = (e: unknown): never => {
-    if (e instanceof Refusal || typeof (e as NodeJS.ErrnoException)?.syscall !== "string") throw e;
-    throw new Refusal("bad_dir", `папка сессии: ${(e as Error).message}`);
-  };
 
   /** Места файла в uploads/ по порядку: своё имя, дальше — рядом, с номером. */
   function* slots(dir: string, f: FileIn): Generator<string> {
@@ -190,8 +181,7 @@ export function make(): Module {
     start(h) {
       host = h;
     },
-    on: { removed: (callsign) => void hashed.delete(callsign) },
-    api: { put, attach: (...a) => attach(...a).catch(onDisk) } satisfies FilesApi,
+    api: { put, attach } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
         const s = host.session(to)!;
@@ -208,28 +198,17 @@ export function make(): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        const kept = hashed.get(to);
-        const seen = kept?.root === root ? kept.seen : new Map<string, { stamp: string; size: number; hash: string }>();
-        hashed.set(to, { root, seen });
         // обход, хэширование, загрузка и запись сайта — одно действие под одним пределом и сигналом остановки: остановка — между каталогами,
-        // между кусками файла и перед записью сайта. Сделанное до предела остаётся: хэши — в seen, содержимое — в хранилище
-        const { found, files, fresh, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
+        // между кусками файла и перед записью сайта. Загруженное до предела остаётся в хранилище: повтор грузит только недостающее
+        const { found, files, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
           const found = await walk(root, within);
           const byHash = new Map<string, { path: string; file: string; size: number }>();
           const files: Array<{ path: string; hash: string; size: number }> = [];
-          let fresh = 0;
           for (const { path, file } of found.files) {
-            const stamp = stampOf(await stat(file));
-            alive(within, "хэширование файлов сайта");
-            let known = seen.get(file);
-            if (known?.stamp !== stamp) {
-              let size = 0;
-              const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
-              seen.set(file, (known = { stamp, size, hash }));
-              fresh++;
-            }
-            byHash.set(known.hash, { path, file, size: known.size });
-            files.push({ path, hash: known.hash, size: known.size });
+            let size = 0;
+            const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
+            byHash.set(hash, { path, file, size });
+            files.push({ path, hash, size });
           }
           // между хэшем и загрузкой — запрос к службе, а служба хэш не сверяет: хэш считается и по тому чтению, чьи байты идут в хранилище
           const read = async (hash: string) => {
@@ -240,21 +219,29 @@ export function make(): Module {
           };
           const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
           const at = await commitOf(root);
+          const pages = found.files.filter(({ path }, n) => path.endsWith(".html") && files[n]!.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages);
+          let checked: Awaited<ReturnType<typeof notesOf>> | undefined = [];
+          try {
+            // по одной: страница в полмегабайта занимает главный поток на 20–40 мс, и между страницами он свободен
+            for (const page of pages) checked.push(...(await notesOf(page)));
+          } catch (e) {
+            // замечания — подсказка автору: их сбой сайт записать не мешает
+            checked = undefined;
+            ctx.log.warn("site_notes", { site: name, why: `замечания выкладки не посчитаны: ${(e as Error).message}` });
+          }
           alive(within, "запись сайта");
-          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
-          return { found, files, fresh, sent, at, ...put };
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...(checked ? { notes: checked } : {}), ...at, ...(title ? { title } : {}), ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+          return { found, files, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
-          throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места (хэшей посчитано ${seen.size}, загруженное — в хранилище)`);
+          throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места, загруженное — в хранилище`);
         });
-        // запись у сессии одна, и её могла заменить выкладка другой папки, начатая позже: чужую запись конец этой выкладки не снимает
-        if (hashed.get(to)?.seen === seen) hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
       },
 
-      // проверка страниц без выкладки: в хранилище ничего не идёт — текст первых страниц уходит службе в самом запросе
+      // проверка страниц без выкладки: в хранилище ничего не идёт
       async "site.check"({ to, dir }: { to: string; dir: string }, ctx: Ctx) {
         const s = host.session(to)!;
         const t0 = host.clock.now();
@@ -263,15 +250,15 @@ export function make(): Module {
         if (!statSync(root).isDirectory()) throw new Refusal("not_dir", `${dir}: это файл, а проверяют папку со страницами — назови папку, где он лежит`);
         const seen = { dirs: 0 };
         const { pages, notes } = await limited(ctx.signal, async (within) => {
-          const pages: Array<{ path: string; text: string }> = [];
+          const pages: Array<Awaited<ReturnType<typeof notesOf>>> = [];
           // обход кончается на последней нужной странице: каталоги после неё не читаются
           for await (const { path, file } of tree(root, within, seen)) {
             if (!path.endsWith(".html") || (await stat(file)).size > SITE_CHECK.bytes) continue;
-            pages.push({ path, text: await readFile(file, "utf8") });
+            pages.push(await notesOf({ path, file }));
             alive(within, "чтение страниц");
             if (pages.length === SITE_CHECK.pages) break;
           }
-          return { pages, ...(await host.call(sitesCheck, { callsign: to, pages })) };
+          return { pages, notes: pages.flat().map((x) => x.note) };
         });
         ctx.log.info("site_check", { callsign: to, pages: pages.length, dirs: seen.dirs, notes: notes.length, ms: host.clock.now() - t0 });
         return { pages: pages.length, notes };

@@ -380,10 +380,12 @@ function replyGemini(res, body) {
 // имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
 // вторая — с окном меньше разговора: на неё проверка переводит сессию через сжатие
 // уровни — как в файле моделей Codex: у gpt-6.3-astra семь, с ultra и persistent
-export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] },
-  // модель вне списка пишущих память, с полным окном: на ней шаг «запрет перед инструментом» у Codex
-  { id: "gpt-5.5", window: 272_000, efforts: ["low", "medium", "high", "xhigh"] }];
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+/** Вход с одноразовым долгим токеном, как у OpenAI, — заказ «rotating-метка~0»: обмен отдаёт следующий, ~1, ~2…; второй обмен тем же токеном губит вход
+ *  целиком. Первый токен доступа провайдер не принимает. Семья входа → какими токенами просили обмен. */
+const spent = new Map();
+const ROTATING = /(rotating-[\w-]+)~(\d+)/;
 /** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
  *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
 function chatgpt(req, res, url, raw, log) {
@@ -391,11 +393,22 @@ function chatgpt(req, res, url, raw, log) {
   if (req.method === "POST" && url.pathname === "/oauth/token") {
     const refresh = String((raw ? JSON.parse(raw) : {}).refresh_token ?? "");
     if (!refresh || refresh.includes("dead-login")) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." }), true;
+    const [, family, n] = ROTATING.exec(refresh) ?? [];
+    if (family) {
+      const was = spent.get(family) ?? [];
+      spent.set(family, [...was, Number(n)]);
+      if (was.length !== new Set(was).size || was.includes(Number(n))) return json(401, { error: { code: "refresh_token_reused", message: "Your refresh token has already been used." } }), true;
+    }
+    const next = family ? `${family}~${Number(n) + 1}` : refresh;
     // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
-    return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
+    return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: next } })}.${family ? `r${String(Number(n) + 1).padStart(3, "0")}` : "box"}`, refresh_token: next }), true;
   }
+  // какими токенами службы просили обмен этого входа — спрашивает живая проверка
+  if (req.method === "GET" && url.pathname === "/oauth/spent") return json(200, spent.get(url.searchParams.get("family")) ?? []), true;
   if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, default_reasoning_level: "low", supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
+  // отвергнутый токен доступа: словами OpenAI, тело не читается
+  if (/\.r001$/.test(req.headers.authorization ?? "")) return log("ChatGPT · первый токен доступа одноразового входа → отказ 401"), json(401, { error: { message: "Your authentication token has expired." } }), true;
   if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
     const body = JSON.parse(raw);
     const b = replyResponses(res, body);

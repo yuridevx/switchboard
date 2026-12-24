@@ -1,6 +1,6 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
 import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, within } from "@sb/protocol";
-import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
+import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi, unkeyed } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
@@ -116,7 +116,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
           host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
           // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
           // отметка несёт сам вопрос: из него страница собирает карточку ответа
-          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer, ...(via ? { via } : {}) } });
+          // поля формы ушли серверу как есть, а отметку читают все: ключа в ней нет
+          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer: ask.kind === "form" ? unkeyed(answer, () => "[ключ]") : answer, ...(via ? { via } : {}) } });
           resolve(result);
         },
       });
@@ -193,6 +194,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         return { action: a.action, ...(a.content !== undefined ? { content: a.content } : {}) };
       }, { action: "cancel" });
     },
+    /** Ответ на вопрос — поля формы сервера, а не слова сессии. */
+    fields: (cs: string, id: string): boolean => open.get(cs)?.get(id)?.ask.kind === "form",
     /** Запрос answer: первый ответ выигрывает. */
     answer(cs: string, id: string, answer: unknown, from: string, via?: "push"): void {
       const p = open.get(cs)?.get(id);

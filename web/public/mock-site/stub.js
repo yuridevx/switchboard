@@ -2,11 +2,9 @@
 // флота в пульте — страница в рамке спрашивает его сообщениями окна. Комментарии человека лежат у него
 // в «базе сайта»: они переживают переход между страницами, а пульт видит комментарии все и отправляет сессии разом. У базы
 // настоящего сайта страницы в ключе комментариев ещё нет — здесь её к каждому запросу подставляет эта заглушка.
-// Данные частей страница несёт в себе (script#sb-parts), как настоящая страница записи: заглушка кладёт их из ответа мока.
-// Без пульта (страница открыта сама) комментарии — в памяти, частей нет.
+// Без пульта (страница открыта сама) комментарии — в памяти, секций нет.
 // Страница задаёт window.sbPage = { site, page, place, title } до этого скрипта; page — имя документа.
-// Часть документа, которой страница не дала своего элемента, встаёт карточкой в конце страницы (блок #parts): у настоящей страницы
-// каждую часть рисует агент — здесь за него эта заглушка.
+// Секция документа, которой страница не дала своего элемента (data-sect), встаёт карточкой в конце страницы (блок #parts).
 // В рамке пульта страница не повторяет свой заголовок (он стоит в пульте); thumb=1 в адресе — страница показана миниатюрой.
 (() => {
   const P = window.sbPage ?? { site: "bot" };
@@ -33,7 +31,7 @@
 .thumb .pcard { font-size: 26px; padding: 22px 26px; border-radius: 16px; }
 .thumb #parts { gap: 18px; grid-template-columns: 1fr 1fr; }`;
   document.head.append(style);
-  // блок для частей без своего элемента стоит с самого начала: панель сайта знает его как блок страницы
+  // блок для секций без своего элемента стоит с самого начала: панель сайта знает его как блок страницы
   const box = document.createElement("section");
   box.id = "parts"; box.dataset.block = ""; box.hidden = true;
   (document.querySelector("main") ?? document.body).append(box);
@@ -42,12 +40,12 @@
   const comments = [];
   let seq = 0, ticket = 0, asks = 0;
   const run = (sql, a) => {
-    if (/^INSERT INTO sb_comments/.test(sql)) return comments.push({ id: ++seq, block: a[0], el: a[1], label: a[2], quote: a[3], text: a[4], at: a[5], ticket: null, reply: null }), [];
+    if (/^INSERT INTO sb_comments/.test(sql)) return comments.push({ id: ++seq, block: a[0], el: a[1], label: a[2], quote: a[3], text: a[4], at: a[5], ticket: null, reply: null }), [{ id: seq }];
     if (/^DELETE FROM sb_comments/.test(sql)) return comments.splice(comments.findIndex((c) => c.id === a[0] && !c.ticket), 1), [];
     if (/^SELECT id, block/.test(sql)) return comments.map((c) => ({ ...c }));
     throw new Error("заглушка базы не знает запроса: " + sql.slice(0, 40));
   };
-  /** Вопрос пульту: ответ придёт сообщением с тем же номером. Без пульта (страница открыта сама) частей нет. */
+  /** Вопрос пульту: ответ придёт сообщением с тем же номером. Без пульта (страница открыта сама) секций нет. */
   const ask = (body) => new Promise((done) => {
     if (!framed) return done({ rows: [] });
     const n = ++asks;
@@ -56,28 +54,17 @@
     parent.postMessage({ sbAsk: n, site: P.site, page: P.page, place: P.place, ...body }, "*");
   });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  // образец записи (record.html) данные частей уже принёс
-  const data = document.getElementById("sb-parts") ? null : document.createElement("script");
-  if (data) { data.type = "application/json"; data.id = "sb-parts"; data.textContent = JSON.stringify({ rows: [] }); document.body.append(data); }
-  /** Части документа, которым страница не дала своего элемента, — карточками в конце; данные всех частей страницы — в ней самой. */
+  /** Секции документа, которым страница не дала своего элемента, — карточками в конце. */
   const drawOwn = async () => {
     const { rows = [] } = await ask({ own: true });
-    const drawn = new Set([...document.querySelectorAll("[data-part]")].filter((e) => !box.contains(e)).map((e) => e.dataset.part));
-    const rest = rows.filter((r) => !drawn.has(r.id));
+    const drawn = new Set([...document.querySelectorAll("[data-sect]")].map((e) => e.dataset.sect)), rest = rows.filter((r) => !drawn.has(r.id));
     box.hidden = !rest.length;
-    // секция, которую агент перерисовал, несёт рисунок: слева — как нельзя, справа — как надо
+    // рисунок секции: слева — как нельзя, справа — как надо
     const pic = (p) => (p ? `<div class="ppic"><div class="pno"><b>✕</b><span>${esc(p[0])}</span></div><div class="pyes"><b>✓</b><span>${esc(p[1])}</span></div></div>` : "");
-    box.innerHTML = rest.map((r) => `<div class="pcard" data-part="${esc(r.id)}"><h3>${esc(r.text)}</h3>${pic(r.pic)}</div>`).join("");
-    if (data) {
-      const { rows: all = [], own } = await ask({ ids: [...new Set([...document.querySelectorAll("[data-part]")].map((e) => e.dataset.part))] });
-      data.textContent = JSON.stringify({ rows: all, own });
-    }
+    box.innerHTML = rest.map((r) => `<div class="pcard" id="${esc(r.id)}"><h3>${esc(r.text)}</h3>${pic(r.pic)}</div>`).join("");
     window.sb?.fresh?.();
   };
-  if (framed) {
-    void drawOwn();
-    addEventListener("message", (e) => { if (e.source === parent && e.data?.sb === "fresh") void drawOwn(); });
-  }
+  if (framed) void drawOwn();
   const real = window.fetch.bind(window);
   const json = (body) => new Response(JSON.stringify(body));
   window.fetch = async (path, init) => {

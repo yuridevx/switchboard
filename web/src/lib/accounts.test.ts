@@ -33,7 +33,8 @@ describe("аккаунты и провайдеры", () => {
     expect(pairsText({ a: "b", c: "d" })).toBe("a = b\nc = d");
     const f = { name: "orca", protocol: "anthropic", value: "", base: "https://api.orca.example", settings: "", env: "A = 1", cache: "", isNew: true };
     expect(keyInput(f)).toEqual({ ok: false, why: "Нужно значение ключа" });
-    expect(keyInput({ ...f, isNew: false })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", cache: 0, base: "https://api.orca.example", env: { A: "1" } } });
+    // записанный ключ уходит целиком: пустое поле снимает то, что в нём стояло (pmx6r0757-w1194)
+    expect(keyInput({ ...f, isNew: false })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", cache: 0, base: "https://api.orca.example", settings: {}, env: { A: "1" } } });
     // срок кэша провайдера — минуты; у нового ключа пустое поле в запрос не идёт
     expect(keyInput({ ...f, value: "sk-1", cache: "30" })).toMatchObject({ ok: true, input: { cache: 30 } });
     expect(keyInput({ ...f, value: "sk-1" })).toEqual({ ok: true, input: { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://api.orca.example", env: { A: "1" } } });

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type BookConnection, bookGet, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
+import { basePassword, FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
 import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
@@ -22,7 +22,7 @@ const HOUR = 3_600_000;
 const STEP = 15 * 60_000;
 
 type Base = { answer: (query: string, url: URL, init?: RequestInit) => Response };
-/** Флот с проектом-мастерской «site»: определение и файл запроса лежат в репозитории ролей, пароль базы — ключом флота; база проекта —
+/** Флот с проектом-мастерской «site»: определение и файл запроса лежат в репозитории ролей, пароль базы — секретом проекта; база проекта —
  *  подделка сети по адресу подключения. */
 async function shop(def: unknown = DEF, files: Record<string, string> = { "numbers/deaths.sql": SQL }) {
   const repo: Repo = { files: { ...files, [FILE]: JSON.stringify(def) }, sha: "c1" };
@@ -30,7 +30,7 @@ async function shop(def: unknown = DEF, files: Record<string, string> = { "numbe
   const base: Base = { answer: () => new Response("нет ответа", { status: 500 }) };
   const net = s.state.net;
   s.state.net = (url, init) => (url.startsWith(BASE) ? base.answer(String(init?.body ?? ""), new URL(url), init) : net(url, init));
-  expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" })).toMatchObject({ ok: true });
+  expect(await basePassword(s, "falcon-db")).toMatchObject({ ok: true });
   return { s, base, repo };
 }
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
@@ -76,9 +76,6 @@ describe("книга метрик", () => {
     expect(asked).toHaveLength(1);
     await fire(s.env, s.fleet, outside(s), t0 + 15 * 60_000);
     expect((await number(s)).at).toBe(t0 + 15 * 60_000);
-    // пароль базы — не провайдер модели: машине и каталогу моделей он не отдаётся
-    expect(refused(await s.ask("keys.value", { name: "falcon-db" }, "klaptop"))).toBe("no_key");
-    expect(refused(await s.ask("keys.models", { name: "falcon-db" }))).toBe("no_key");
   });
 
   it("число три прохода подряд вне цели: тикет один, строка в нём одна, снимков три; возврат в цель сам, без держателя, закрывает его «ложной тревогой»; новый уход — второй тикет", async () => {
@@ -98,7 +95,7 @@ describe("книга метрик", () => {
     expect(crossed()).toEqual(["book/site"]);
     const open = (await board(s)).tickets;
     expect(open).toHaveLength(1);
-    expect(open[0]).toMatchObject({ id: "site-w1", state: "free", key: "number:deaths", count: 1, title: "Смертей в час: 8.6 при цели ≤ 7.7 в час" });
+    expect(open[0]).toMatchObject({ id: "site-w1", state: "free", key: "number:deaths", count: 1, title: "Смертей в час: вне цели ≤ 7.7 в час" });
     const first = await ticket(s, "site-w1");
     expect(first).toMatchObject({ by: ".book", ready: "число в цели: ≤ 7.7 в час", links: ["number:deaths"] });
     expect(first.lines.map((l) => l.text)).toEqual(["ушло от цели: 8.6 при цели ≤ 7.7 в час"]);
@@ -243,12 +240,12 @@ describe("книга метрик", () => {
     await fire(s.env, s.fleet, outside(s), t0 + step);
     expect(await number(s)).toMatchObject({ value: 7, at: t0, silent: { at: t0 + step, why: expect.stringContaining("Timeout exceeded") } });
     expect((await board(s)).tickets).toEqual([]);
-    // ключа с паролем нет — тоже «не ответила», словами
-    await s.ask("keys.remove", { name: "falcon-db" });
+    // секрета с паролем нет — тоже «не ответила», словами
+    await s.ask("secret.remove", { project: "site", name: "falcon-db" });
     await fire(s.env, s.fleet, outside(s), t0 + 2 * step);
-    expect((await number(s)).silent).toMatchObject({ at: t0 + 2 * step, why: expect.stringContaining("keys_set") });
+    expect((await number(s)).silent).toMatchObject({ at: t0 + 2 * step, why: "в сейфе проекта нет: falcon-db" });
     // значение не число — не снимок
-    await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" });
+    await basePassword(s, "falcon-db");
     base.answer = () => rows(["много", 1, 1]);
     await fire(s.env, s.fleet, outside(s), t0 + 3 * step);
     expect(await number(s)).toMatchObject({ value: 7, at: t0, silent: { why: expect.stringContaining("не число") } });
@@ -297,12 +294,13 @@ describe("книга метрик", () => {
     // машина меры-команды сверяется с картиной флота тем же местом, что машина роли
     const { from: _f, query: _q, ...plain } = DEF.numbers.deaths;
     expect(await bad({ ...DEF, numbers: { deaths: { ...plain, check: { at: "@nowhere", run: "true", for: "30s" } } } })).toMatch(/^bad_workshop: numbers\.deaths\.check\.at: машины nowhere нет во флоте/);
-    // пароль базы принадлежит проекту: без проекта не записывается; ключ чужого проекта подключение не получает
-    expect(await s.ask("keys.set", { name: "other-db", protocol: "clickhouse", value: "x" })).toMatchObject({ ok: false, error: "bad_input" });
-    expect(await s.ask("keys.set", { name: "other-db", protocol: "clickhouse", value: "x", project: "hardphone" })).toMatchObject({ ok: true });
-    expect(((await s.ask("keys.list", {})).result as { keys: { name: string; project?: string }[] }).keys.find((k) => k.name === "other-db")).toMatchObject({ project: "hardphone" });
-    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "other-db" } } })).toBe("bad_workshop: connections.journal.key: ключ other-db — пароль базы проекта hardphone; проекту site он не дан");
-    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "none-db" } } })).toMatch(/^bad_workshop: connections\.journal\.key: ключа флота none-db вида clickhouse нет/);
+    // пароль базы — секрет своего проекта: чужой и тот, которого нет, для подключения одно и то же
+    s.state.projects = [...s.state.projects, { id: "hardphone", name: "Сосед", members: ["~yuri@example.com"] }];
+    expect(await basePassword(s, "other-db", "hardphone")).toMatchObject({ ok: true });
+    for (const key of ["other-db", "none-db"]) expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key } } })).toBe(`bad_workshop: connections.journal.key: в сейфе проекта нет: ${key}`);
+    // у пароля базы одна переменная: какая из двух пароль, книга не угадывает
+    await s.ask("secret.put", { project: "site", name: "para-db", about: "База: вход", vars: { DB_USER: "Имя", DB_PASSWORD: "Пароль" }, values: { DB_USER: "a", DB_PASSWORD: "b" } });
+    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "para-db" } } })).toBe("bad_workshop: connections.journal.key: секрет para-db: паролю базы нужна одна переменная, а их 2");
     // ни одно не применилось: действует встроенное, чисел в нём нет
     expect((await s.ask("book.get", { project: "site" })).result).toMatchObject({ numbers: [], connections: [] });
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
@@ -509,7 +507,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: вне цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
     const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
@@ -528,7 +526,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: вне цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
   });
 
   // чьё: закреплённое «Книга метрик: у числа одна мера и хозяин»; находка 23 дек. — описание звало к двум снятым мерам и молчало о пяти
@@ -634,6 +632,56 @@ describe("книга метрик: числа — условия побудки 
     const events = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"ticket"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string })
       .map((l) => { const d = JSON.parse(l.data) as { ticket: string; urgent?: boolean }; return [l.kind, d.ticket, d.urgent ?? false]; });
     expect(events).toEqual([["post", hot, true], ["post", calm, false], ["add", hot, true], ["urgent", calm, true], ["urgent", hot, false]]);
+  });
+
+  // чьё: page/d-shop, «Договор» → «Книга»: «готово ли и в проде ли» — 39 вопросов владельца за 13 суток
+  it("час прода: число в днях и в часах дают один час; снимка или отметки нет — поля нет; двух отметок и чужой единицы определение не принимает", async () => {
+    const n = (goal: string, more = {}) => ({ title: "Ждёт прода", owner: "fight", check: { at: "@laptop", run: "true", for: "30s" }, goal, every: "15m", ...more });
+    const def = (numbers: object) => ({ ...DEF, connections: {}, numbers });
+    const { s, repo } = await shop(def({ days: n("≤ 2 дн", { prod: true }), hours: n("≤ 48 ч") }), {});
+    const answer = s.state.answer;
+    let out = "1.5";
+    s.state.answer = (f: Frame) => (f.type === "shell.run" ? ok(f.id!, { state: "done", code: 0, out }) : answer(f));
+    const prod = async () => ((await s.ask("book.get", { project: "site" })).result as { prod?: number }).prod;
+    await apply(s);
+    expect(await prod()).toBeUndefined();
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await prod()).toBe(t0 - 36 * HOUR);
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 дн"), hours: n("≤ 48 ч", { prod: true }) }));
+    await apply(s);
+    out = "36";
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(await prod()).toBe(t0 + STEP - 36 * HOUR);
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 дн", { prod: true }), hours: n("≤ 48 ч", { prod: true }) }));
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.days.prod, numbers.hours.prod: число о часе прода у проекта одно") });
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 %", { prod: true }) }));
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.days.prod: единица цели — ч или дн, а не «%»") });
+  });
+
+  it("история чисел: точки от старых к новым только у чисел определения; база не ответила или не подключена — отказ, а книга отвечает; не участнику — отказ", async () => {
+    const { s, base } = await shop();
+    base.answer = () => rows([7, 14, 2]);
+    await apply(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000);
+    const history = (as?: string) => s.ask("book.history", { project: "site" }, as);
+    expect(await history()).toMatchObject({ ok: false, error: "analytics_unavailable" });
+    const CH = "https://ch.fleet:8443/", net = s.state.net, asked: URL[] = [];
+    let down = false;
+    s.env.CH_URL = CH;
+    s.state.net = (url, init) => {
+      if (!url.startsWith(CH) || !String(init?.body ?? "").includes("snapshot'")) return net(url, init);
+      asked.push(new URL(url));
+      return down ? new Response("Code: 159. DB::Exception: Timeout exceeded", { status: 500 }) : Response.json({ data: [["deaths", "3000", 9], ["deaths", "2000", 8.5], ["gone", "2000", 1]] });
+    };
+    expect(await history()).toMatchObject({ ok: true, result: { points: { deaths: [[2000, 8.5], [3000, 9]] } } });
+    expect(((await history()).result as { points: object }).points).not.toHaveProperty("gone");
+    expect(Object.fromEntries(asked[0]!.searchParams)).toMatchObject({ readonly: "1", param_fleet: s.fleet, param_project: "site" });
+    down = true;
+    expect(await history()).toMatchObject({ ok: false, error: "analytics_unavailable", why: expect.stringContaining("Timeout exceeded") });
+    expect(await number(s)).toMatchObject({ value: 7 });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, members: ["~yuri@example.com"] }));
+    expect(await history("kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
   it("подключение: когда последний раз ответило мере; база не ответила — silent с причиной, время ответа прежнее; «рано» — ответ", async () => {

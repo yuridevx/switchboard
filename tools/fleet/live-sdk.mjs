@@ -9,10 +9,9 @@
 // прерывание, и оно её снимает. Держится это на порядке «прерывание → закрытие ввода» внутри SDK: сменится он — остановка тихо уйдёт
 // в kill через ступень ожидания (строка stop_late журнала машины), и шаг покраснеет.
 import { CALL_REPLY } from "@sb/protocol";
-import { check, Failed } from "./harness.mjs";
+import { check, Failed, short } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
-const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 /** Отказ, который значит «метода в этой версии нет», а не отказ по сути. */
 const MISSING = /is not a function|unsupported|unknown (control|request|subtype)|not supported|не умеет|мимо формы/i;
 
