@@ -48,7 +48,7 @@ export function useScene(url?: string, section = ""): Scene | null | undefined {
     if (!url || !key) return;
     let on = true;
     inks ??= getText(new URL("_sb/art.css", document.baseURI).href);
-    if (!read.has(key)) read.set(key, Promise.all([getText(url), inks]).then(([page, css]) => sceneOf(page, css, section), () => (read.delete(key), undefined)));
+    if (!read.has(key)) read.set(key, Promise.all([getText(url), inks]).then(([page, css]) => sceneOf(page, css, section), () => { read.delete(key); inks = undefined; return undefined; }));
     void read.get(key)!.then((scene) => on && set({ key, scene: scene ?? null }));
     return () => { on = false; };
   }, [url, key, section]);
