@@ -50,5 +50,7 @@ describe("правка ключа меняет только названное",
     expect(await own()).toEqual([full.base, full.settings, full.env, 30]);
     expect(await s.ask("keys.set", { name: "orca", protocol: "anthropic", base: "", settings: {}, env: {}, cache: 0 })).toMatchObject({ ok: true });
     expect(await own()).toEqual([null, undefined, undefined, undefined]);
+    // само значение пустым не снимается: ключ без него не позовёт ни одну модель
+    expect(await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
