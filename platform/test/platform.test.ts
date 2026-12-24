@@ -276,6 +276,16 @@ describe("кто пришёл и что может", () => {
     expect(all[ANYA]!.length).toBeLessThan(all[YURI]!.length);
   });
 
+  // чьё: приёмка 24 дек. — человеку видны его проекты и люди в них
+  it("список людей и проектов: админу и его машине — весь; участнику и его машине — его проекты и люди в них; вне проектов — он сам", async () => {
+    const t = await trio(), IVAN = "~ivan@example.com", ivan = await pass(t.fleet, t.yuri, "pult" + IVAN);
+    const list = async (key: string) => { const r = (await ask(t.fleet, key, { type: "people.list" })).result as { people: Array<{ person: string; projects: string[] }>; projects: Array<{ id: string }> }; return [r.projects.map((p) => p.id), Object.fromEntries(r.people.map((p) => [p.person, p.projects]))]; };
+    const all = [["infra", "site"], { [YURI]: ["infra", "site"], [ANYA]: ["site"], [OLEG]: ["infra"], [IVAN]: [] }], anya = [["site"], { [YURI]: ["site"], [ANYA]: ["site"] }];
+    expect([await list(t.yuri), await list(t.laptop)]).toEqual([all, all]);
+    expect([await list(t.anya), await list(t.apc)]).toEqual([anya, anya]);
+    expect(await list(ivan)).toEqual([[], { [IVAN]: [] }]);
+  });
+
   it("отзыв пропуска закрывает его соединения", async () => {
     const t = await trio();
     const h = await host(t.fleet, "laptop", t.laptop);
