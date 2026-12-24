@@ -13,12 +13,12 @@ export async function rootOf(w: Pick<Outside, "platform">, fleet: string, projec
   return root && bySerial(await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии"), root)?.callsign;
 }
 
-/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
+/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. Сессии отказ называет, из чего выбрать, — только её проекты; человеку перечень не нужен. */
 export async function member(ctx: Pick<Ctx, "platform" | "fleet" | "who">, project: string): Promise<Project> {
-  const all = await projects(ctx, ctx.fleet);
+  const all = await projects(ctx, ctx.fleet), own = (x: Project) => ctx.who.admin || x.members.includes(ctx.who.person);
   const p = all.find((x) => x.id === project);
-  if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
-  if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
+  if (!p) throw new Refusal("no_project", `проекта ${project} нет${kindOf(ctx.who.addr) === "session" ? `; ваши: ${all.filter(own).map((x) => `${x.id} — ${x.name}`).join(", ") || "ни одного"}` : ""}`);
+  if (!own(p)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
   return p;
 }
 
