@@ -215,11 +215,12 @@ describe("карта", () => {
     fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
     await row("fight");
   });
-  it("«Направления» нет и схем никто не одобрил — нет ни фразы, ни слов у областей", async () => {
-    served((def, r) => (def === "memory.book" ? { ...r, vision: undefined, aims: [] } : r));
+  // чьё: приёмка code-front, 24 дек. — машина проекта обновляется позже страницы: на её прежнем реестре карта падала целиком
+  it.each([["схем никто не одобрил", []], ["реестр отдала машина старше страницы: списка схем в нём нет", undefined]] as const)("«Направления» нет, %s — карта стоит, у областей — что это", async (_, aims) => {
+    served((def, r) => (def === "memory.book" ? { ...r, vision: undefined, aims } : r));
     open("/workshop/arena");
-    await row("fight");
-    expect([all(".aim").length, all(".rr-aim").length]).toEqual([0, 0]);
+    const fight = await row("fight");
+    expect([all(".aim").length, all(".rr-aim").length, fight.querySelector(".rr-what")!.textContent]).toEqual([0, 0, "Как бот бьётся и чем бьёт"]);
   });
   it("под картой — новое за неделю: что стало иначе, ссылкой на запись; старше недели — уже не новое", async () => {
     open("/workshop/arena");

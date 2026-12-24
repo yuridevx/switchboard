@@ -4,7 +4,7 @@ import { type MemoryDoc, memoryBook, type OutputOf, useGet, type UseRow, type Wo
 import { useMemo } from "react";
 import { useCall } from "../../common.tsx";
 import { count } from "../../lib/time.ts";
-import { areaOf, type Spot, spotter } from "../../lib/map.ts";
+import { aimsIn, areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { type Fate, type Item, type Shop, workOf } from "./model.ts";
 import { useShop } from "./useShop.ts";
@@ -33,7 +33,7 @@ export function spotOf(def: WorkshopDef, book: Book) {
 const layOf = (def: WorkshopDef, book: Book) => spotter(onMap(def, book).map(({ doc }) => ({ id: doc.id, place: doc.place, code: doc.code ?? [] })), book.refs.map((r) => ({ from: r.from, to: r.to.replace(/^page\//, "") })), def.map ?? "", def.boards);
 export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
   const root = def.map ?? "", /* счёта ещё нет ни за один день — «никто» было бы неправдой */ used = new Map(use?.of ? use.rows.map((r) => [r.page, r]) : []);
-  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: book.aims.find((a) => !a.page && a.place === p.path)?.say ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
+  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aimsIn(book).find((a) => !a.page && a.place === p.path)?.say ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
   const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, soon: !!doc.news && s.prod !== undefined && doc.news.at > s.prod, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
   const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };

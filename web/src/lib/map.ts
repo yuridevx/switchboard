@@ -47,5 +47,8 @@ export function spotter(feats: Held[], links: Pick<Ref, "from" | "to">[], root: 
   };
 }
 
+const NONE: MemoryAim[] = [];
+/** Одобренные схемы проекта. Реестр ещё не пришёл или его отдала машина старше страницы — схем нет, а не пустой экран. */
+export const aimsIn = (book: { aims?: MemoryAim[] } | undefined): MemoryAim[] => book?.aims ?? NONE;
 /** Чья схема ведёт место, а названа page — запись в нём: своя, а нет её — ближайшего места сверху. */
 export const aimAt = (aims: readonly MemoryAim[], place: string, page?: string): MemoryAim | undefined => aims.find((a) => (page ? a.page === page : !a.page && a.place === place)) ?? (page || place.includes("/") ? aimAt(aims, page ? place : place.slice(0, place.lastIndexOf("/"))) : undefined);
