@@ -10,7 +10,7 @@ import "./atlas.css";
 
 export type Place = { path: string; title: string; about?: string; /** куда идёт */ goal?: string; /** кто отвечает — имя роли */ owner?: string; /** адрес страницы со сценой */ scene?: string; /** кому и что даёт */ gives: Array<{ to: string; text: string }>; /** её адрес на карте */ href: string };
 /** Предмет сцены словами: имя, куда ведёт, что с ним сейчас — и словом под именем. */
-export type Named = { title: string; href: string; state?: "work" | "stuck"; word?: string; /** люди на нём спотыкаются — словом */ trip?: string };
+export type Named = { title: string; href: string; state?: "work" | "stuck"; word?: string; /** люди на нём спотыкаются: сколько раз — словом */ trip?: string };
 type Tie = { from: string; to: string; text: string };
 
 /** Растёт и сходит обратно один рисунок: имя перехода у карты одно. Роутер различает адреса без «?», поэтому, чей это рисунок, помнит полотно. */
@@ -23,7 +23,7 @@ const Owner = ({ of }: { of?: string }) => <span className={`at-who${of ? "" : "
 function Cell({ p, children, style, ties }: { p: Place; children?: ReactNode; style?: CSSProperties; /** путь к выбранной области, словами; пусто — его нет; никакая не выбрана или это она — не сказано */ ties?: string[] }) {
   const scene = useScene(p.scene), dark = useDark(), was = p.path === last;
   return (
-    <article className={`at-cell${ties && !ties.length ? " off" : ""}`} data-place={p.path} style={style} onClickCapture={(e) => grow(e.currentTarget)}>
+    <article className={`at-cell${ties && !ties.length ? " dim" : ""}`} data-place={p.path} style={style} onClickCapture={(e) => grow(e.currentTarget)}>
       <Link viewTransition to={p.href} className="at-pic" aria-label={p.title} style={{ viewTransitionName: was ? GROWS : undefined }}>{scene ? <img src={scene.paint(dark, false)} alt="" /> : <i />}</Link>
       <div className="at-say"><Link viewTransition to={p.href} className="at-name">{p.title}</Link>{children}<Owner of={p.owner} /></div>
       {p.about && <p className="at-what">{p.about}{!!ties?.length && <span>{ties.join(" ")}</span>}</p>}
@@ -82,7 +82,7 @@ export function Region({ p, places, back, names }: { p: Place; places: Place[]; 
       <div className="at-roll" ref={roll}>
         <div className="at-scene" style={{ minWidth: Math.round((WORD / tight) * W), viewTransitionName: GROWS, "--gap": `${(tight / W) * 100}cqw` } as CSSProperties}>
           {scene && <img src={scene.paint(dark, true)} alt="" />}
-          {things.map((t) => { const n = names.get(t.id)!; return <Link key={t.id} to={n.href} title={t.tip} className={`at-thing ${t === at ? "at" : n.state ?? ""}`} style={{ left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--d": `${(t.r / W) * 200}cqw` } as CSSProperties}><i /><b>{n.title}</b>{n.word && <small>{n.word}</small>}{n.trip && <small className="trip"><IconAlertTriangle size={13} stroke={2.2} />{n.trip}</small>}</Link>; })}
+          {things.map((t) => { const n = names.get(t.id)!; return <Link key={t.id} to={n.href} title={[t.tip, n.trip].filter(Boolean).join(" · ")} className={`at-thing ${t === at ? "at" : n.state ?? ""}`} style={{ left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--d": `${(t.r / W) * 200}cqw` } as CSSProperties}><i /><b>{n.title}</b>{n.word && <small>{n.word}</small>}{n.trip && <small className="trip"><IconAlertTriangle size={13} stroke={2.2} />спотыкаются</small>}</Link>; })}
         </div>
       </div>
       {rest.length > 0 && <p className="at-ties">{scene && "Ещё не нарисовано: "}{rest.map(([id, n]) => <Link key={id} to={n.href}>{n.title}</Link>)}</p>}
