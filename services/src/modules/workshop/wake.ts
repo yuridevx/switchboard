@@ -165,7 +165,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
       ? ["UPDATE pending SET role = role || ' ' || ?1 WHERE role IN (SELECT value FROM json_each(?2)) RETURNING rowid AS at, key, text", sent, boxes]
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
     [`SELECT l.n, l.by, l.text, t.title, l.sys = ${LINE.words} AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0) AS said
-        FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${mark("line", "?2")} AND l.by <> ?1
+        FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${mark("line", "?2")} AND l.by <> ?1 AND l.sys <> ${LINE.told}
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY said DESC, l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${mark("ticket", "?3")} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on, serial],
     [`${text} WHERE ${free} AND t.n <= ${mark("ticket", "?3")} AND l.rowid > ${mark("line", "?3")} AND l.by <> ?1
@@ -274,6 +274,18 @@ export async function resumed(sh: Shop): Promise<void> {
   }
 }
 
+/** Одно слово сессии, мимо сводки и паузы мастерской. */
+async function word(sh: Shop, to: string, source: string, text: string): Promise<boolean> {
+  const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name: sessionName(to), text });
+  await history(sh, { msg: "wake", kind: r.ok ? source : "failed", who: to, text: r.ok ? text : r.why, data: { worker: to, source, lines: 1 } });
+  return r.ok;
+}
+/** Дождался тикет себе: ожидание поставила сессия, а не мастерская, и пауза его не держит. Сессия стоит или машина не взяла — придёт со сводкой. */
+export async function awoke(sh: Shop, holder: string | null, text: string): Promise<void> {
+  const me = workerOf(sh, bySerial(await sh.sessions(), holder));
+  if (me && !(await word(sh, me.callsign, "term", text))) await put(sh, boxOf(me), text);
+}
+
 /** Срок паузы: час, что тогда сделают и кого разбудить — номер сессии или адрес человека. */
 export type PauseTerm = { at: number; text: string; who: string };
 /** Час паузы пришёл — мимо самой паузы: поставившей сессии одно слово её машине, накопленное ждёт снятия. Её нет, она стоит или машина не
@@ -282,9 +294,7 @@ export async function pauseDue(sh: Shop, o: PauseTerm): Promise<void> {
   const human = kindOf(o.who) === "person", row = human ? undefined : bySerial(await sh.sessions(), o.who);
   if (row && alive({ callsign: row.callsign, row })) {
     const text = `— час твоей паузы мастерской проекта ${sh.project} пришёл: ${o.text}. Пауза стоит, без тебя её не снимут. Кончила — workshop_pause {on: false}; нужна ещё — workshop_pause {on: true, in, or}`;
-    const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(row.callsign)}`, name: sessionName(row.callsign), text });
-    await history(sh, { msg: "wake", kind: r.ok ? "pause" : "failed", who: row.callsign, text: r.ok ? text : r.why, data: { worker: row.callsign, source: "pause", lines: 1 } });
-    if (r.ok) return;
+    if (await word(sh, row.callsign, "pause", text)) return;
   }
   for (const to of human ? [o.who] : await peopleOf(sh))
     await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: "Мастерская стоит на паузе", text: `${human ? "Вы собирались" : `Поставила ${row?.callsign ?? "сессия, которой уже нет"}, её не разбудить. Собиралась`}: ${o.text}`, kind: "alert", subject: `pause/${sh.project}`, path: shopPath(sh.project), force: true })
