@@ -72,6 +72,15 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(direct(s)).toEqual([]);
   });
 
+  // чьё: код — «токен не принят — спросить следующим аккаунтом»: прокси — тоже беда одного аккаунта. Без каталога не открыть и не перевести ни одну сессию вида
+  it.each([["claude", "sk-ant-oat-test", "claude-fable-5-2"], ["gemini", agy("rt-g"), "gemini-3-pro"]] as const)("прокси первого аккаунта %s не пускает: каталог отдаёт следующий", async (kind, value, id) => {
+    const s = fleet(), bad = "bad.example.com:1080";
+    for (const [name, host] of [["a", bad], ["b", HOST]] as const) expect(await s.ask("keys.set", { name: `${kind}/${name}@example.com`, protocol: kind, value, base: PROVIDER, proxy: `socks5://box:pass@${host}` })).toMatchObject({ ok: true });
+    s.state.answer = (f) => ((f as Fetch).proxy.includes(bad) ? fail(f.id!, "upstream", `через прокси ${bad}: соединения нет`) : served(f));
+    expect((await s.ask("keys.models", { name: kind }, "kanya1")).result).toMatchObject({ models: [{ id }] });
+    expect(direct(s)).toEqual([]);
+  });
+
   // чьё: дизайн, «Правка», п. 4 — спросившая машина, если её Host на связи; иначе та, что дольше всех на связи, кроме машин для скриптов
   it("какая машина: спросил человек — та, что дольше всех на связи, но не для скриптов; спросила машина не на связи — тоже она; никого нет — отказ словами, вход тот же", async () => {
     const s = fleet();
