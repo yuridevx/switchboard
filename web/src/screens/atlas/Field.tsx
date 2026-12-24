@@ -1,18 +1,20 @@
-// Поле карты: проект → область → часть → её ход, одним приближением. Области стоят на своих местах, вошли — рисунок во всё поле, у предметов имена; подошли к
-// предмету — его ход схемой. О тикетах, записях и адресах поле не знает: знаки и ссылки ему отдаёт экран.
+// Поле карты: проект → область → лист → лист глубже, одним приближением и без предела глубины. Области стоят на своих местах, вошли — рисунок во всё поле, у
+// предметов имена; подошли к предмету — его лист: рисунок или ход схемой, а в нём любой предмет или шаг может раскрыться дальше. О тикетах, записях и адресах поле не знает: знаки и ссылки ему отдаёт экран.
 import { useComputedColorScheme } from "@mantine/core";
 import { IconArrowRight, IconMinus, IconPlus } from "@tabler/icons-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Flow } from "./Flow.tsx";
-import { layOf, type Run } from "./flow.ts";
-import { CUT, H, useScene, W } from "./scene.ts";
+import { type Laid, layOf, type Run } from "./flow.ts";
+import { CUT, H, plainOf, type Scene, type Thing, useScene, W } from "./scene.ts";
 import { type Marks, marksSay, Signs } from "./Signs.tsx";
 import "./atlas.css";
 
 export type Place = { path: string; title: string; about?: string; marks: Marks; /** адрес страницы со сценой */ scene?: string; /** кому и что даёт */ gives: Array<{ to: string; text: string }>; /** её адрес на карте */ href: string };
 /** Предмет сцены — часть: имя, знаки и её адрес на карте. */
-export type Named = { title: string; href: string; marks: Marks };
+export type Named = { title: string; /** открывается свой лист */ href?: string; marks?: Marks };
+/** Лист глубже области: рисунок или ходы. Форма одна на любой глубине — что понятнее, решает рисующий. */
+export type Leaf = { /** путь к нему от области */ key: string; scene?: Scene; runs?: Run[]; /** куда ведёт шаг хода */ hrefOf: (open?: string) => string | undefined };
 
 /** Места поля — доли его ширины и высоты: где область по счёту словаря, там она и стоит всегда; первая — посередине и крупнее, новая берёт следующее место, и прежние не
  *  сдвигаются. Ряды не ровные: по ровной сетке место не запоминают. */
@@ -30,7 +32,7 @@ const MAIN = 6;
 export type Picked = { key: string; title: string; say: string; href?: string };
 type View = { x: number; y: number; k: number };
 type Spot = { p: Place; x: number; y: number; w: number; h: number };
-type Aim = { x: number; y: number; href: string };
+type Aim = { x: number; y: number; r: number; id: string; /** раскрывается свой лист */ href?: string };
 type Tie = { from: string; to: string; text: string };
 
 /** Путь от рисунка к рисунку: от края до края, чуть выгнут. */
@@ -46,13 +48,27 @@ function cross(a: Tie, b: Tie, by: Map<string, Spot>): boolean {
   return side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q);
 }
 
-function Star({ s, near, open, on, picked, names }: { s: Spot; near: boolean; open: boolean; /** выбрана она */ on: boolean; /** выбрана её часть */ picked?: string; names?: Map<string, Named> }) {
-  const { p } = s, scene = useScene(p.scene), dark = useComputedColorScheme("light") === "dark";
+/** Предметы рисунка: каждый отдельной картинкой — выделяется сам. */
+function Things({ scene, nameOf, picked }: { scene: Scene; nameOf: (t: Thing) => Named | undefined; picked?: string }) {
+  const dark = useComputedColorScheme("light") === "dark";
+  return scene.things.map((t) => {
+    const n = nameOf(t);
+    if (!n) return null;
+    const src = scene.one(dark, t), body = <><i>{src ? <img src={src} alt="" draggable={false} style={{ width: `${CUT * 100}%`, margin: `${(1 - CUT) * 50}%` }} /> : <b className="at-dot" />}</i><span><b>{n.title}</b>{n.marks && <Signs m={n.marks} />}</span></>, own = { "data-part": t.id, className: `at-thing${picked === t.id ? " on" : ""}`, style: { left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties };
+    return n.href ? <Link key={t.id} to={n.href} {...own}>{body}</Link> : <div key={t.id} role="button" tabIndex={0} {...own}>{body}</div>;
+  });
+}
+/** Рисунок листом: глубже области он лежит на своём поле. */
+function Drawn({ scene, nameOf, picked, gap }: { scene: Scene; nameOf: (t: Thing) => Named | undefined; picked?: string; gap: number }) {
+  const dark = useComputedColorScheme("light") === "dark";
+  return <div className="lf" style={{ width: W, height: H, "--w": `${W}px`, "--gap": `${gap}px` } as CSSProperties}><img src={scene.bare(dark)} alt="" draggable={false} /><Things scene={scene} nameOf={nameOf} picked={picked} /></div>;
+}
+
+function Star({ s, near, on, picked, scene, nameOf }: { s: Spot; near: boolean; /** выбрана она */ on: boolean; /** выбрана её часть */ picked?: string; /** в неё вошли: её рисунок с предметами */ scene?: Scene; nameOf: (t: Thing) => Named | undefined }) {
+  const { p } = s, own = useScene(p.scene), dark = useComputedColorScheme("light") === "dark", src = scene ? scene.bare(dark) : own?.paint(dark, near);
   return (
-    <article className={`star${on ? " on" : ""}${open ? " open" : ""}`} data-place={p.path} style={{ left: s.x, top: s.y, "--w": `${s.w}px`, "--h": `${s.h}px` } as CSSProperties}>
-      <div className="star-pic">{scene ? <img src={open ? scene.bare(dark) : scene.paint(dark, near)} alt="" draggable={false} /> : <i />}
-        {open && names && scene?.things.filter((t) => names.has(t.id)).map((t) => { const n = names.get(t.id)!; return <Link key={t.id} to={n.href} data-part={t.id} className={`at-thing${picked === t.id ? " on" : ""}`} style={{ left: `${(t.x / W) * 100}%`, top: `${((t.y - t.r) / H) * 100}%`, "--dy": `${(t.r / H) * 200}` } as CSSProperties}><i><img src={scene.one(dark, t)} alt="" draggable={false} style={{ width: `${CUT * 100}%`, margin: `${(1 - CUT) * 50}%` }} /></i><span><b>{n.title}</b><Signs m={n.marks} /></span></Link>; })}
-      </div>
+    <article className={`star${on ? " on" : ""}${scene ? " open" : ""}`} data-place={p.path} style={{ left: s.x, top: s.y, "--w": `${s.w}px`, "--h": `${s.h}px` } as CSSProperties}>
+      <div className="star-pic">{src ? <img src={src} alt="" draggable={false} /> : !scene && <i />}{scene && <Things scene={scene} nameOf={nameOf} picked={picked} />}</div>
       <div className="star-say"><Link to={p.href} className="at-name" tabIndex={near ? -1 : undefined}>{p.title}</Link><Signs m={p.marks} /></div>
     </article>
   );
@@ -81,18 +97,23 @@ function tipAt(box: HTMLElement, el: Element, text: string): Tip {
 /** Нажали с клавиатуры — считается середина предмета. */
 const centreOf = (el: Element) => { const r = (el.querySelector("i") ?? el).getBoundingClientRect(); return { clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }; };
 
-export function Field({ places, open, part, wide, names, runs, sel, onPick, back }: { places: Place[]; /** область, в которую вошли */ open?: string; /** часть, в которую вошли */ part?: string; wide: boolean; names?: Map<string, Named>; /** ходы части; ещё читаются — нет */ runs?: Run[]; sel?: Picked; onPick: (p?: Picked) => void; /** на уровень выше */ back: string }) {
+const tightOf = (things: Thing[]) => Math.min(W, ...things.flatMap((t, i) => things.slice(i + 1).flatMap((o) => (Math.abs(t.y + t.r - o.y - o.r) < 80 ? Math.abs(t.x - o.x) : []))));
+export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPick, back }: { places: Place[]; /** область, в которую вошли */ open?: string; /** её часть, в которую вошли */ part?: string; /** открытый лист глубже области; ещё читается — нет */ leaf?: Leaf; wide: boolean; nameOf: (t: Thing) => Named | undefined; /** части открытой области: места тем, кого не нарисовали */ order: string[]; sel?: Picked; onPick: (p?: Picked) => void; /** на лист выше */ back: string }) {
   const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), view = useRef<View>({ x: 0, y: 0, k: 1 }), rest = useRef(0), goal = useRef<{ s: Aim; at: number }>(undefined), go = useNavigate(), [size, setSize] = useState<{ w: number; h: number }>(), [near, setNear] = useState(false), [tip, setTip] = useState<Tip>();
   useLayoutEffect(() => { const el = box.current!, see = () => setSize((s) => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight })), eye = new ResizeObserver(see); see(); eye.observe(el); return () => eye.disconnect(); }, []);
   const spots = useMemo(() => (size ? places.map((p, i): Spot => { const [x, y] = slot(i, wide), w = Math.min((size.w * (wide ? PIC.wide : PIC.slim)) / 100, size.h * 0.24) * (i ? 1 : PIC.first); return { p, x: (x * size.w) / 100, y: (y * size.h) / 100 - (wide ? 14 : 12), w, h: (w * H) / W }; }) : []), [places, size, wide]), by = useMemo(() => new Map(spots.map((s) => [s.p.path, s])), [spots]);
   const ties = useMemo(() => places.flatMap((p) => p.gives.flatMap((g): Tie[] => (places.some((o) => o.path === g.to) ? [{ from: p.path, to: g.to, text: g.text }] : []))), [places]);
   // главные: у области посередине — через неё идёт всё; место осталось — другие, если никого не пересекают
   const main = useMemo(() => { const hub = places[0]?.path, keep: Tie[] = []; if (spots.length) for (const t of [...ties].sort((a, b) => Number(b.from === hub || b.to === hub) - Number(a.from === hub || a.to === hub))) if (keep.length < MAIN && !keep.some((o) => cross(o, t, by) || (o.from === t.to && o.to === t.from))) keep.push(t); return keep; }, [ties, spots, by, places]);
-  const into = spots.find((s) => s.p.path === open), scene = useScene(into?.p.scene), things = (scene?.things ?? []).filter((t) => names?.has(t.id));
-  const tight = Math.min(W, ...things.flatMap((t, i) => things.slice(i + 1).flatMap((o) => (Math.abs(t.y + t.r - o.y - o.r) < 80 ? Math.abs(t.x - o.x) : [])))), full = (s: Spot) => Math.min((size!.w * (wide ? 0.96 : 0.9)) / s.w, (size!.h * 0.86) / s.h);
-  const placed = things.map((t): Aim => ({ x: into!.x + (t.x / W - 0.5) * into!.w, y: into!.y + (t.y / H - 0.5) * into!.h, href: names!.get(t.id)!.href })), inPart = !!part && !!into, laid = useMemo(() => (inPart && runs?.length && size ? layOf(runs, { w: size.w * 0.94, h: size.h * 0.84 }, wide) : undefined), [inPart, runs, size, wide]);
+  const into = spots.find((s) => s.p.path === open), drawn = useScene(into?.p.scene), scene = useMemo(() => (into ? drawn ?? (drawn === null ? plainOf(order) : undefined) : undefined), [!!into, drawn, order.join()]), things = (scene?.things ?? []).filter((t) => nameOf(t)); // eslint-disable-line react-hooks/exhaustive-deps
+  // вплотную — рисунок целиком; именам предметов места столько, сколько до соседа той же высоты
+  const tight = tightOf(things), full = (s: Spot) => Math.min((size!.w * (wide ? 0.96 : 0.9)) / s.w, (size!.h * 0.86) / s.h);
+  const placed = things.flatMap((t): Aim[] => [{ x: into!.x + (t.x / W - 0.5) * into!.w, y: into!.y + (t.y / H - 0.5) * into!.h, r: (t.r / W) * into!.w, id: t.id, href: nameOf(t)!.href }]), inPart = !!part && !!into;
+  const laid = useMemo((): Laid | undefined => (!inPart || !leaf || !size ? undefined : leaf.scene ? { w: W, h: H, at: [] } : leaf.runs?.length ? layOf(leaf.runs, { w: size.w * 0.94, h: size.h * 0.84 }, wide) : undefined), [inPart, leaf, size, wide]);
   // мельче читать нельзя: ходов много — поле возят
-  const fit = laid && size ? Math.max(wide ? 0.94 : 0, Math.min((size.w * 0.94) / laid.w, wide ? (size.h * 0.84) / laid.h : 9, 1.7)) : 1;
+  const fit = laid && size ? Math.max(wide && !leaf!.scene ? 0.94 : 0, Math.min((size.w * (leaf!.scene && !wide ? 0.9 : 0.94)) / laid.w, wide || leaf!.scene ? (size.h * 0.84) / laid.h : 9, leaf!.scene ? 9 : 1.7)) : 1;
+  /** Что на листе раскрывается дальше и где стоит. */
+  const inner = leaf?.scene ? leaf.scene.things.flatMap((t): Aim[] => { const n = nameOf(t); return n ? [{ x: t.x, y: t.y, r: t.r, id: t.id, href: n.href }] : []; }) : laid && leaf?.runs ? leaf.runs.flatMap((r, i) => r.steps.map((s): Aim => ({ x: laid.at[i].x + s.x + s.w / 2, y: laid.at[i].y + s.y + s.h / 2, r: s.w / 2, id: `${i} ${s.id}`, href: leaf.hrefOf(s.open) }))) : [];
   // слова едут за выбранным вместе с полем; остановилось — встают заново
   const place = (key = sel?.key) => { const own = key === undefined ? undefined : box.current?.querySelector(`[data-step="${CSS.escape(key)}"], [data-part="${CSS.escape(key)}"], .star:not(.open)[data-place="${CSS.escape(key)}"], [data-near="${CSS.escape(key.replace(/^near /, ""))}"]`); return own?.querySelector(".star-pic, i, rect") ?? own ?? undefined; };
   const settled = useRef(0), follow = (fly: boolean) => { if (!sel) return; clearTimeout(settled.current); setTip(undefined); settled.current = window.setTimeout(() => put2.current(), fly ? 600 : 130); }, put2 = useRef(() => {});
@@ -118,17 +139,19 @@ export function Field({ places, open, part, wide, names, runs, sel, onPick, back
     const now = performance.now();
     if (!size || now < rest.current) return;
     const { x, y, k } = view.current, to = k * f, leave = (href: string) => { rest.current = now + REST; goal.current = undefined; void go(href); }, hand = (q: number): View => ({ k: q, x: px - ((px - x) * q) / k, y: py - ((py - y) * q) / k });
-    if (part) { if (f < 1 && (!laid || to < fit * LEAVE)) leave(back); else if (laid) put(hand(Math.min(to, fit * 3)), fly); return; }
-    if (into && to < base * LEAVE) { leave(back); return; }
-    const aims = into ? placed : spots.map((s): Aim => ({ x: s.x, y: s.y, href: s.p.href })), far = (s: Aim) => Math.hypot((px - x) / k - s.x, (py - y) / k - s.y), door = base * (into ? DEEPER : ENTER), top = Math.max(into ? 0 : 1, to);
-    if (!aims.length || top <= base) { put(hand(top), fly); return; }
+    if (part && (!laid || (f < 1 && to < fit * LEAVE))) { if (f < 1) leave(back); return; }
+    if (into && !part && to < base * LEAVE) { leave(back); return; }
+    const floor = part ? fit : base, aims = part ? inner.filter((a) => a.href) : into ? placed.filter((a) => a.href) : spots.map((s): Aim => ({ x: s.x, y: s.y, r: s.w / 2, id: s.p.path, href: s.p.href })), far = (s: Aim) => Math.hypot((px - x) / k - s.x, (py - y) / k - s.y), door = floor * (into ? DEEPER : ENTER), top = Math.max(into ? 0 : 1, to);
+    const mine = hand(Math.min(top, part ? floor * 3 : Infinity)), s0 = aims.length ? aims.reduce((a, b) => (far(a) < far(b) ? a : b)) : undefined;
+    // на листе, который читают, приближают и просто так: раскрывается то, что под рукой
+    if (!s0 || top <= floor || (part && !(goal.current && now - goal.current.at <= PAUSE) && far(s0) > s0.r * 1.3)) { put(mine, fly); return; }
     // куда ведёт движение: то, что было под рукой в его начале. Приближаясь, поле само ставит его посередине — у края оно не обрезается
-    if (!goal.current || now - goal.current.at > PAUSE) goal.current = { s: aims.reduce((a, b) => (far(a) < far(b) ? a : b)), at: now };
+    if (!goal.current || now - goal.current.at > PAUSE) goal.current = { s: s0, at: now };
     goal.current.at = now;
     const { s } = goal.current;
     if (sel && sel.href !== s.href) onPick(undefined);
-    if (top >= door) { leave(s.href); return; }
-    const u = (top - base) / (door - base), mine = hand(top); put({ k: top, x: mine.x * (1 - u) + (size.w / 2 - s.x * top) * u, y: mine.y * (1 - u) + (size.h / 2 - s.y * top) * u }, fly);
+    if (top >= door) { leave(s.href!); return; }
+    const u = (top - floor) / (door - floor); put({ k: top, x: mine.x * (1 - u) + (size.w / 2 - s.x * top) * u, y: mine.y * (1 - u) + (size.h / 2 - s.y * top) * u }, fly);
   };
   const latest = useRef(zoom), move = useRef((v: View) => put(v, false)); latest.current = zoom; move.current = (v) => put(v, false);
   useEffect(() => {
@@ -150,22 +173,21 @@ export function Field({ places, open, part, wide, names, runs, sel, onPick, back
   const centre = (f: number) => {
     rest.current = 0;
     if (f < 1 && (part || (into && view.current.k <= base * 1.01))) { void go(back); return; }
-    const { x, y, k } = view.current, i = into ? things.findIndex((t) => t.id === sel?.key) : -1, a = f > 1 && !part ? (into ? placed[i] : (() => { const s = spots.find((q) => q.p.path === sel?.key); return s && { x: s.x, y: s.y, href: s.p.href }; })()) : undefined;
+    const { x, y, k } = view.current, a = f > 1 && sel?.href ? (part ? inner : into ? placed : spots.map((s): Aim => ({ x: s.x, y: s.y, r: 0, id: s.p.path, href: s.p.href }))).find((q) => q.id === sel.key) : undefined;
     if (a) goal.current = { s: a, at: performance.now() };
     zoom(f, a ? x + a.x * k : size!.w / 2, a ? y + a.y * k : size!.h * 0.47, true);
   };
   /** Что под нажатием: имя — своё, рисунок — ближайший из тех, на чьё место попали; земля области не выбирается. */
   const hit = (e: { target: EventTarget; clientX: number; clientY: number }): Picked | undefined => {
-    const el = e.target as Element, o = box.current!.getBoundingClientRect(), { x, y, k } = view.current, px = (e.clientX - o.x - x) / k, py = (e.clientY - o.y - y) / k, about = (say: string | undefined, m: Marks) => [say, marksSay(m)].filter(Boolean).join(". ");
+    const el = e.target as Element, o = box.current!.getBoundingClientRect(), { x, y, k } = view.current, px = (e.clientX - o.x - x) / k, py = (e.clientY - o.y - y) / k, about = (say: string | undefined, m?: Marks) => [say, m && marksSay(m)].filter(Boolean).join(". ");
     const next = el.closest<HTMLElement>("[data-near]")?.dataset.near, q = next && places.find((o) => o.path === next);
     if (q) return { key: `near ${q.path}`, title: q.title, say: `${q.title}: ${[...q.gives.filter((g) => g.to === open), ...places.find((o) => o.path === open)!.gives.filter((g) => g.to === q.path)].map((g) => g.text).join("; ")}`, href: q.href };
-    if (inPart) { const key = el.closest<SVGElement>("[data-step]")?.dataset.step; if (!key || !runs) return undefined; const [i, id] = key.split(" "), s = runs[Number(i)].steps.find((t) => t.id === id)!; return { key, title: s.lines.map((l) => l.t).join(" "), say: s.tip ?? "" }; }
+    if (inPart && leaf?.runs) { const key = el.closest<SVGElement>("[data-step]")?.dataset.step; if (!key) return undefined; const [i, id] = key.split(" "), s = leaf.runs[Number(i)].steps.find((t) => t.id === id)!; return { key, title: s.title, say: s.tip ?? "", href: leaf.hrefOf(s.open) }; }
     if (into) {
-      const named = el.closest(".at-thing > span")?.parentElement?.dataset.part, near = placed.map((a, i) => ({ i, d: Math.hypot(px - a.x, py - a.y) / ((things[i].r / W) * into.w) })).sort((a, b) => a.d - b.d)[0];
+      const list = inPart ? inner : placed, own = inPart ? leaf?.scene?.things ?? [] : things, named = el.closest(".at-thing > span")?.parentElement?.dataset.part, near = list.map((a) => ({ a, d: Math.hypot(px - a.x, py - a.y) / a.r })).sort((a, b) => a.d - b.d)[0];
       // чужое имя легло на середину рисунка — нажимали рисунок
-      const at = near && (near.d <= 0.5 || (!named && near.d <= 1.3)) ? near.i : things.findIndex((t) => t.id === named);
-      if (at < 0) return undefined;
-      const t = things[at], n = names!.get(t.id)!; return { key: t.id, title: n.title, say: about(t.tip, n.marks), href: n.href };
+      const id = near && (near.d <= 0.5 || (!named && near.d <= 1.3)) ? near.a.id : named, t = own.find((q) => q.id === id), n = t && nameOf(t);
+      return n && { key: t.id, title: n.title, say: about(t.tip, n.marks), href: n.href };
     }
     const named = el.closest<HTMLElement>(".star-say .at-name, .star-say .sgs")?.closest<HTMLElement>(".star")?.dataset.place, s = spots.find((c) => c.p.path === named) ?? spots.filter((c) => Math.abs(px - c.x) < c.w / 2 && py > c.y - c.h / 2 && py < c.y + c.h / 2 + 44).sort((a, b) => Math.hypot(px - a.x, py - a.y) - Math.hypot(px - b.x, py - b.y))[0];
     return s && { key: s.p.path, title: s.p.title, say: about(s.p.about, s.p.marks), href: s.p.href };
@@ -181,7 +203,7 @@ export function Field({ places, open, part, wide, names, runs, sel, onPick, back
     if (h && h.key === sel?.key) { if (h.href) { rest.current = performance.now() + REST; void go(h.href); } else onPick(undefined); } else onPick(h);
   };
   // выбор живёт, пока открыт его лист: ушли, вернулись — чисто
-  const level = `${open} ${part}`, was = useRef(level);
+  const level = `${open} ${leaf?.key ?? part}`, was = useRef(level);
   useLayoutEffect(() => { if (was.current !== level) { was.current = level; onPick(undefined); } }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { clearTimeout(settled.current); put2.current(); }, [sel?.key, sel?.say, laid, size]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const off = new AbortController(); addEventListener("keydown", (e) => { if (e.key === "Escape" && sel && !(e.target as Element).closest?.("textarea, input, [role=dialog]")) onPick(undefined); }, { signal: off.signal }); return () => off.abort(); }, [sel, onPick]);
@@ -190,9 +212,9 @@ export function Field({ places, open, part, wide, names, runs, sel, onPick, back
     <div className={`fd-box${near ? " near" : ""}${inPart ? " in-part" : ""}`} ref={box} onDragStart={(e) => e.preventDefault()} onClickCapture={press} onKeyDown={(e) => { if (e.key === "Enter" && (e.target as Element).closest("[data-step]")) onPick(hit({ target: e.target, clientX: 0, clientY: 0 })); }}>
       <div className="fd-world" ref={world} inert={inPart}>
         {size && spots.length > 0 && <svg className="fd-ways" aria-hidden width={size.w} height={size.h}><defs><marker id="at-tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L9 5L0 9Z" /></marker></defs>{ways.map((t) => <path key={`${t.from} ${t.to}`} className={lit.includes(t) ? "on" : ""} d={arc(by.get(t.from)!, by.get(t.to)!)} markerEnd="url(#at-tip)" />)}</svg>}
-        <div style={into ? { "--gap": `${(tight / W) * into.w}px` } as CSSProperties : undefined}>{spots.map((s) => <Star key={s.p.path} s={s} near={near} open={s === into} on={!into && sel?.key === s.p.path} picked={s === into ? sel?.key : undefined} names={s === into ? names : undefined} />)}</div>
+        <div style={into ? { "--gap": `${(tight / W) * into.w}px` } as CSSProperties : undefined}>{spots.map((s) => <Star key={s.p.path} s={s} near={near} on={!into && sel?.key === s.p.path} picked={s === into && !part ? sel?.key : undefined} scene={s === into ? scene : undefined} nameOf={nameOf} />)}</div>
       </div>
-      {inPart && laid && runs && <div className="fd-sheet" ref={sheet} key={part}><div className="fd-in"><Flow runs={runs} laid={laid} on={sel?.key} /></div></div>}
+      {inPart && laid && leaf && <div className="fd-sheet" ref={sheet} key={leaf.key}><div className="fd-in">{leaf.scene ? <Drawn scene={leaf.scene} nameOf={nameOf} picked={sel?.key} gap={tightOf(leaf.scene.things)} /> : <Flow runs={leaf.runs!} laid={laid} on={sel?.key} />}</div></div>}
       {p && !part && <nav className="fd-near" aria-label="Соседи">{around("in", places.filter((o) => o.gives.some((g) => g.to === p.path)))}<IconArrowRight size={16} /><b className="fd-self" /><IconArrowRight size={16} />{around("out", places.filter((o) => p.gives.some((g) => g.to === o.path)))}</nav>}
       <p className="fd-tip fd-probe" aria-hidden />
       {tip && <p className="fd-tip" role="status" style={{ left: tip.x, top: tip.y, width: tip.w }}>{tip.text}</p>}

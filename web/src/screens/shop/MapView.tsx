@@ -1,16 +1,17 @@
-// Карта — весь экран проекта: слева поле на три уровня (проект, область, ход части), справа разговор с корневой сессией. Она знает место, которое открыто: оно уходит
+// Карта — весь экран проекта: слева поле: проект, область и листы любой глубины, справа разговор с корневой сессией. Она знает место, которое открыто: оно уходит
 // первой строкой слова человека и меняется с приближением. Дела, доски и записи — на своих разделах.
 import { shopPath } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconMessageCircle, IconTarget, IconX } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useWide } from "../../common.tsx";
 import { areaPath } from "../../lib/map.ts";
 import { usePages } from "../../lib/thumb.ts";
 import { Chat, docsPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { Field, type Named, type Picked, type Place } from "../atlas/Field.tsx";
+import { Field, type Leaf, type Named, type Picked, type Place } from "../atlas/Field.tsx";
 import { runsOf } from "../atlas/flow.ts";
+import { type Thing, useScene } from "../atlas/scene.ts";
 import { type Marks, Signs } from "../atlas/Signs.tsx";
 import { useText } from "../docs/book.ts";
 import type { Item } from "./model.ts";
@@ -21,14 +22,22 @@ const countOf = (list: Item[]): Pick<Marks, "work" | "wait" | "bad"> => { const 
 const FATE = { work: "work", wait: "wait", bad: "stuck" };
 
 export function MapView({ map, project, root, name }: { map: Atlas; project: string; root?: string; name: string }) {
-  const wide = useWide(), urlOf = usePages(project), [q] = useSearchParams(), home = shopPath(project), { areas } = map, area = areas.find((a) => a.path === q.get("at")), feat = area?.feats.find((f) => f.id === q.get("part")), [sel, pick] = useState<Picked>(), [talk, open] = useState(false);
+  const wide = useWide(), urlOf = usePages(project), [q] = useSearchParams(), home = shopPath(project), { areas } = map, area = areas.find((a) => a.path === q.get("at")), // путь от области: записи через точку, раздел записи через «~»; нет такой записи в области — путь пуст
+    path = (q.get("in") ?? "").match(/[.~]?[\w-]+/g) ?? [], feat = area?.feats.find((f) => f.id === path[0]), [sel, pick] = useState<Picked>(), [talk, open] = useState(false);
   const boards = (a: Area) => (what: keyof typeof FATE) => `${home}/boards?${new URLSearchParams({ a: a.path, p: FATE[what] })}`, marksOf = (a: Area): Marks => ({ ...countOf(a.open), goal: a.aim?.aim.say, owner: a.owner ?? null, ...(wide && { to: boards(a) }) });
-  const partPath = (a: Area, id: string) => `${areaPath(project, a.path)}&${new URLSearchParams({ part: id })}`;
+  const pathTo = (a: Area, list: string[]) => `${areaPath(project, a.path)}${list.length ? `&${new URLSearchParams({ in: list.join("") })}` : ""}`;
   const places = useMemo(() => areas.map((a): Place => ({ path: a.path, title: a.title, about: a.about, gives: a.gives, marks: marksOf(a), scene: urlOf(a.page), href: areaPath(project, a.path) })), [areas, urlOf, project, wide]); // eslint-disable-line react-hooks/exhaustive-deps
-  const names = useMemo(() => area && new Map(area.feats.map((f): [string, Named] => { const own = area.open.filter((x) => map.at(x).feat === f.id), m = countOf(own), trip = trips(f) ? f.use!.stuck : 0; return [f.id, { title: f.doc.title, href: partPath(area, f.id), marks: { ...m, bad: m.bad + Number(trip > 0), why: trip ? `люди спотыкаются: ${trip}` : undefined } }]; })), [area, map, project]); // eslint-disable-line react-hooks/exhaustive-deps
-  const back = feat ? areaPath(project, area!.path) : home, here = [area?.title, feat?.doc.title].filter(Boolean) as string[], marks: Marks = feat ? names!.get(feat.id)!.marks : area ? marksOf(area) : countOf([...areas, map.rest].flatMap((a) => a.open));
-  const text = useText({ urlOf: (p) => urlOf(p) }, feat?.doc ?? { ...areas[0].feats[0].doc, page: null }), runs = useMemo(() => (feat && text.data !== undefined ? runsOf(text.data, feat.doc.title) : undefined), [feat, text.data]);
-  const words = [...(here.length || sel ? here : [name]), ...(sel ? [sel.title] : [])], addr = feat ? `page/${feat.id}` : area ? `at/${area.path}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
+  const names = useMemo(() => area && new Map(area.feats.map((f): [string, Named] => { const own = area.open.filter((x) => map.at(x).feat === f.id), m = countOf(own), trip = trips(f) ? f.use!.stuck : 0; return [f.id, { title: f.doc.title, href: pathTo(area, [f.id]), marks: { ...m, bad: m.bad + Number(trip > 0), why: trip ? `люди спотыкаются: ${trip}` : undefined } }]; })), [area, map, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  // лист в конце пути: запись, а с «~» — её раздел; рисунок старше хода — если он есть, агент решил, что так понятнее
+  const last = path.findLastIndex((t) => !t.startsWith("~")), rec = feat && map.feats.get(path[last].replace(".", "")), section = path.slice(last + 1).at(-1)?.slice(1), page = rec && urlOf(rec.doc.page), drawn = useScene(page, section);
+  const text = useText({ urlOf: (p) => urlOf(p) }, rec?.doc ?? { ...areas[0].feats[0].doc, page: null }), runs = useMemo(() => (rec && text.data !== undefined ? runsOf(text.data, section) : undefined), [rec, text.data, section]);
+  /** Куда ведёт предмет или шаг открытого листа. */
+  const deeper = (to?: string) => (!to || !area ? undefined : to.startsWith("#") ? pathTo(area, [...path, `~${to.slice(1)}`]) : map.feats.has(to.replace(/^page\//, "")) ? pathTo(area, [...path, `.${to.replace(/^page\//, "")}`]) : undefined);
+  const leaf = useMemo((): Leaf | undefined => (rec && (drawn || (drawn === null && runs)) ? { key: path.join(""), scene: drawn ?? undefined, runs: drawn ? undefined : runs, hrefOf: deeper } : undefined), [rec, drawn, runs, path.join("")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nameOf = useCallback((t: Thing): Named | undefined => { const own = !leaf ? names?.get(t.id) : undefined, f = map.feats.get(t.id); return own ?? (leaf ? { title: f?.doc.title ?? t.title ?? t.id, href: deeper(t.to) } : f && { title: f.doc.title }); }, [leaf, names, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  const title = section ? drawn?.title ?? runs?.[0]?.title : undefined, up = path.slice(0, -1), back = area && path.length ? pathTo(area, up) : home;
+  const here = [area?.title, ...path.slice(0, last + 1).filter((t) => !t.startsWith("~")).map((t) => map.feats.get(t.replace(".", ""))?.doc.title), title].filter(Boolean) as string[], marks: Marks | undefined = section ? undefined : rec ? names?.get(rec.id)?.marks : area ? marksOf(area) : countOf([...areas, map.rest].flatMap((a) => a.open));
+  const words = [...(here.length || sel ? here : [name]), ...(sel ? [sel.title] : [])], addr = rec ? `page/${rec.id}${section ? `#${section}` : ""}` : area ? `at/${area.path}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
   const live = useFleet((f) => !!root && !!f.sessions[root]);
   const chat = live && root && <Chat callsign={root} slot={{
     wrap: (t) => (t.startsWith("/") ? t : `${head}\n${t}`),
@@ -38,11 +47,11 @@ export function MapView({ map, project, root, name }: { map: Atlas; project: str
   return (
     <div className="mv">
       <section className="mv-map" aria-label="Карта проекта">
-        <Field places={places} open={area?.page ? area.path : undefined} part={feat?.id} wide={wide} names={names} runs={runs} sel={sel} onPick={pick} back={back} />
-        {(wide || area) && <header className={`mv-top${area ? "" : " far"}`}>{area && <Link to={back} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}{here.length > 0 && <h2>{here.at(-1)}</h2>}<Signs m={marks} />{feat && <Link to={docsPath(project, `page/${feat.id}`)} className="mv-doc" aria-label="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}</header>}
-        {feat && runs?.length === 0 && <p className="mv-none">Хода у этой части ещё нет</p>}
+        <Field places={places} open={area?.path} part={feat?.id} leaf={leaf} wide={wide} nameOf={nameOf} order={area?.feats.map((f) => f.id) ?? []} sel={sel} onPick={pick} back={back} />
+        {(wide || area) && <header className={`mv-top${area ? "" : " far"}`}>{area && <Link to={back} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}{here.length > 0 && <h2>{here.at(-1)}</h2>}{marks && <Signs m={marks} />}{rec && <Link to={docsPath(project, `page/${rec.id}`)} className="mv-doc" aria-label="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}</header>}
+        {leaf?.runs?.length === 0 && <p className="mv-none">Здесь ещё ничего не нарисовано</p>}
       </section>
-      {wide ? <aside className="mv-chat" aria-label="Разговор о карте">{chat}</aside> : <><div className="mv-foot"><p>{sel?.say}</p>{!area && !sel && <Signs m={marks} />}{live && <button type="button" className="mv-say" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /><span className="trunc">{words.at(-1)}</span></button>}</div>{talk && <aside className="mv-chat up" aria-label="Разговор о карте">{chat}</aside>}</>}
+      {wide ? <aside className="mv-chat" aria-label="Разговор о карте">{chat}</aside> : <><div className="mv-foot"><p>{sel?.say}</p>{!area && !sel && marks && <Signs m={marks} />}{live && <button type="button" className="mv-say" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /><span className="trunc">{words.at(-1)}</span></button>}</div>{talk && <aside className="mv-chat up" aria-label="Разговор о карте">{chat}</aside>}</>}
     </div>
   );
 }
