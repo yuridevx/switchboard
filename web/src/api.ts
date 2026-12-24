@@ -1,6 +1,6 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
 import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, machineOf, type OutputOf, READ_MS, redeem, type RequestDef, sayError, sayWord, type SdkMethod, sessionCall, sessionOpen } from "@sb/protocol";
-import { notifications } from "@mantine/notifications";
+import { create } from "zustand";
 import { given } from "./given.ts";
 import { type Asked, type AskName, askSays } from "./lib/asks.ts";
 import { kept } from "./lib/local.ts";
@@ -93,23 +93,27 @@ export async function acceptInvite(invite: string): Promise<void> {
 
 export { sayError, sayWord };
 
-/** Действие — запрос вне кэша чтений: отказ — красным тостом: что не вышло, у кого и почему; ответа тогда нет.
- *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: тем, кому важно, отказ это
- *  или молчание; ответ true — о ней уже сказано, тоста нет. */
-export const act = <D extends Asked>(def: D, input: InputOf<D>, done?: string, failed?: (e: unknown) => boolean | void): Promise<OutputOf<D> | undefined> =>
-  told(def.name, input, () => api.call(def, input), done, failed);
+/** Отказ действия — строкой наверху (FailedBar): что не вышло, у кого и почему. Она одна: стоит последний отказ, уходит со следующим удачным действием или по нажатию. */
+export const useRefused = create<{ text: string }>(() => ({ text: "" }));
+export const sayRefused = (text: string): void => useRefused.setState({ text });
+
+/** Действие — запрос вне кэша чтений: удача видна на самом экране, об отказе говорит строка; ответа тогда нет.
+ *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: ответ строкой — свои слова вместо общих, true — говорить не о чем. */
+type Failed = (e: unknown) => string | boolean | void;
+export const act = <D extends Asked>(def: D, input: InputOf<D>, failed?: Failed): Promise<OutputOf<D> | undefined> =>
+  told(def.name, input, () => api.call(def, input), failed);
 /** Действие над живой сессией: тип ответа — по методу. */
-export const actSession = <M extends SdkMethod>(to: string, method: M, args?: unknown, done?: string): Promise<CallReply<M> | undefined> =>
-  told(sessionCall.name, { to, method }, () => callSession(api, to, method, args), done);
-async function told<T>(name: AskName, input: unknown, run: () => Promise<T>, done?: string, failed?: (e: unknown) => boolean | void): Promise<T | undefined> {
+export const actSession = <M extends SdkMethod>(to: string, method: M, args?: unknown): Promise<CallReply<M> | undefined> =>
+  told(sessionCall.name, { to, method }, () => callSession(api, to, method, args));
+async function told<T>(name: AskName, input: unknown, run: () => Promise<T>, failed?: Failed): Promise<T | undefined> {
   try {
     const r = await run();
-    if (done) notifications.show({ message: done, color: "teal" });
+    sayRefused("");
     return r;
   } catch (e) {
-    if (failed?.(e)) return undefined;
-    const offline = e instanceof CallError && e.word === "offline" && useFleet.getState().link !== "open";
-    if (!offline) notifications.show({ title: `Не получилось: ${askSays(name, input)}`, message: sayError(e), color: "red", autoClose: 7000 });
+    const own = failed?.(e), offline = e instanceof CallError && e.word === "offline" && useFleet.getState().link !== "open";
+    if (typeof own === "string") sayRefused(own);
+    else if (!own && !offline) sayRefused(`Не получилось: ${askSays(name, input)} — ${sayError(e)}`);
     return undefined;
   }
 }

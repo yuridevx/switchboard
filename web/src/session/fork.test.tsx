@@ -3,7 +3,6 @@
 // новую сессию с копией разговора. Источник свойств — закреплённые секции дизайна «Форк сессии у сообщения» (слово владельца 11 дек.).
 import { message, sessionHistory, sessionOpen, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -13,7 +12,7 @@ import * as apiModule from "../api.ts";
 import { Steps } from "../lib/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
-import { fleetDown, fleetUp } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, refusal } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -27,7 +26,7 @@ const Back = () => { const go = useNavigate(); return <button onClick={() => voi
 function open() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MantineProvider><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${SRC}`]}>
+    <MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${SRC}`]}>
       <At /><Back /><Steps />
       <Routes><Route path="/work/:c" element={<Talk />} /></Routes>
     </MemoryRouter></QueryClientProvider></MantineProvider>,
@@ -198,7 +197,7 @@ describe("форк сессии из ленты", () => {
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionOpen ? Promise.reject(new (class extends Error { word = "no_memory"; })("памяти до этого места нет")) : real(def, input))) as never);
     const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
     fireEvent.click(links.at(-1)!);
-    await screen.findByText(/памяти до этого места нет/);
+    await waitFor(() => expect(refusal()).toMatch(/памяти до этого места нет/));
     expect(at()).toBe(`/work/${SRC}`);
   });
 });

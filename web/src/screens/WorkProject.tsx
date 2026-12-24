@@ -61,7 +61,7 @@ export const ProjectHead = memo(function ProjectHead({ id, word, on, shows, root
                 {menu === "admin" && <Menu.Item color="red" onClick={() => confirmDanger({
                   title: `Удалить проект «${word}»?`, confirm: "Удалить",
                   body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся, встанут в «Без проекта» и аккаунтов получать не будут, пока им не назовут другой проект.",
-                  onConfirm: async () => (await act(projectRemove, { project: id }, "Проект удалён")),
+                  onConfirm: async () => (await act(projectRemove, { project: id })),
                 })}>Удалить проект</Menu.Item>}
               </Menu.Dropdown>
             </Menu>

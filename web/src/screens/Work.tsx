@@ -8,7 +8,7 @@ import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrow
 import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
-import { KEY, alienOf, NONE, undoable, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
+import { KEY, alienOf, NONE, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -254,28 +254,24 @@ export function Work() {
   const taken = drag.dragging ? sessions[drag.dragging] : undefined, along = taken ? belowOf(seats, taken).length : 0;
   // проекты: порядок ведут все, кого человек знает, — и те, кого сейчас спрятал фильтр
   const order = useMemo(() => [...new Set([...projectOrder, ...groupsOf(all, projectOrder, names).map((g) => g.project)])].filter((id) => id !== NO_PROJECT && (!names || id in names)), [all, projectOrder, names]);
-  const lift = useProjectOrder({ box, ghost, order, saved: projectOrder, seen: groups.map((g) => g.project).filter((id) => id !== NO_PROJECT), nameOf: (id) => names?.[id] ?? id, save: (next) => void prefs.save("projects", () => next) });
+  const lift = useProjectOrder({ box, ghost, order, saved: projectOrder, seen: groups.map((g) => g.project).filter((id) => id !== NO_PROJECT), save: (next) => void prefs.save("projects", () => next) });
   const goes = across ? sessions[across.c] : undefined, goesWith = goes ? belowOf(seats, goes).length : 0;
 
   const [placing, setPlacing] = useState<string>(), [menu, setMenu] = useState<string>();
   const [naming, setNaming] = useState<Naming | null>(null);
   const nameSession = (c: string) => setNaming({ title: "Имя", label: "Имя", button: "Сохранить", name: nameOfRow(sessions[c]), empty: true, save: (name) => act(sessionUpdate, { to: c, patch: { title: name || null } }) });
-  const nameProject = (id: string, name: string) => setNaming({ title: "Переименовать проект", label: "Название проекта", button: "Сохранить", name, save: (name) => act(projectSet, { project: id, name }, "Проект переименован") });
+  const nameProject = (id: string, name: string) => setNaming({ title: "Переименовать проект", label: "Название проекта", button: "Сохранить", name, save: (name) => act(projectSet, { project: id, name }) });
   const nameFolder = (project: string, top?: string) => setNaming({ title: "Новая папка", label: "Название папки", button: "Создать", name: "", save: async (name) => {
     const made = await newFolder(project, name, top), up = top ? sessions[top] : undefined;
     // новую папку видно сразу: свёрнутая ветка раскрывается
     if (made && up && isShut(closed, branchId(up), true)) toggle(branchId(up), true);
     return made;
   } });
-  /** Корневая проекта — другая сессия: она встаёт в заголовок, прежняя — обычной строкой на своё место. Снять нельзя, поэтому отмена есть там, где прежняя была. */
-  const crown = async (c: string) => {
-    const s = sessions[c], project = s?.spec.project, was = project ? bySerial(all, people.data?.projects.find((p) => p.id === project)?.root) : undefined;
-    if (!project || !(await act(projectSet, { project, root: c }))) return;
-    undoable("crown", `Корневая проекта ${names?.[project] ?? project} — «${nameOfRow(s)}»`, was && (() => act(projectSet, { project, root: was.callsign })));
-  };
+  /** Корневая проекта — другая сессия: она встаёт в заголовок, прежняя — обычной строкой на своё место. */
+  const crown = (c: string) => { const project = sessions[c]?.spec.project; if (project) void act(projectSet, { project, root: c }); };
   // с новыми действиями на каждый кадр рисовалась бы заново каждая строка: наружу идёт один объект, нынешнее он берёт из latest
   const acts = {
-    open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), lift: lift.grab, order: lift.shift, rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession, crown: (c: string) => void crown(c),
+    open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), lift: lift.grab, order: lift.shift, rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession, crown,
     shift: (c: string, d: -1 | 1) => { const seen = new Set(rows.map((s) => s.callsign)); shift(c, d, (s) => seen.has(s.callsign)); },
     filter: (id: string) => (useList.setState({ past: false }), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
   };

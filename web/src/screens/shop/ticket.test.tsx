@@ -1,16 +1,14 @@
 // Страница тикета «Мастерской»: что с делом, чего ждёт и кто ждёт за ним, хронология — и действия человека по правилам службы. Дизайн — page/d-shop.
 import { type boardDo, CallError, type InputOf, WorkshopDef } from "@sb/protocol";
-import { notifications } from "@mantine/notifications";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import { UNDO_MS } from "../../common.tsx";
 import { day as dayOf } from "../../lib/time.ts";
 import { reads } from "../../reads.ts";
 import { FailedBar } from "../../shell/FailedBar.tsx";
 import { useFleet } from "../../store/fleet.ts";
-import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../../test-fleet.tsx";
 import { seat } from "./test-shop.tsx";
 import { WorkshopTicket } from "./Ticket.tsx";
 import { Words } from "./Words.tsx";
@@ -208,29 +206,29 @@ describe("что видно", () => {
 
 // чьё: page/d-shop, «С работой человек действует на странице сам» и «Договор» → «Действия»; за девять суток до неё — ни одного действия
 describe("действия человека", () => {
-  it("ответ на вопрос сессии уходит через пять секунд и закрывает его; до того полоса заперта", async () => {
+  it("ответ на вопрос сессии уходит сразу и закрывает его; пока запрос идёт, полоса заперта", async () => {
     const sent = served();
     open(41);
     await read();
     expect([field().placeholder, button("Отправить").disabled]).toEqual(["Возразить", true]);
     type("снять добор");
     fireEvent.click(button("Отправить"));
-    expect([sent, field().closest("fieldset")!.disabled]).toEqual([[], true]);
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(field().closest("fieldset")!.disabled).toBe(true);
+    await waitFor(() => expect(sent.length).toBe(1));
     expect(sent).toEqual([{ ticket: "arena-w41", do: "add", line: "снять добор" }]);
     await waitFor(() => expect(text(".tp-fate")).toMatch(/^сделано/));
     expect(at(".act")).toBeNull();
   });
 
-  it("«Отменить» за пять секунд — ничего не ушло, набранное снова в поле", async () => {
+  // чьё: слово владельца 24 дек. (w1467); набранное одному делу другим нажатием не стирается
+  it("«Срочно» набранного слова не трогает", async () => {
     const sent = served();
-    open(41);
+    open(57);
     await read();
-    type("снять добор");
-    fireEvent.click(button("Отправить"));
-    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
-    expect([sent, field().value, field().closest("fieldset")!.disabled]).toEqual([[], "снять добор", false]);
+    type("сперва дверь");
+    fireEvent.click(button("Срочно"));
+    await waitFor(() => expect([sent.length, field().closest("fieldset")!.disabled]).toEqual([1, false]));
+    expect(field().value).toBe("сперва дверь");
   });
 
   // чьё: page/d-shop; факт — коробка 23 дек.: служба считает срок от минуты нажатия, «1d» сдвигал час на 23 часа. Срок вопросу без срока не дать: служба отпустит всех, кто ждёт ответа, и сама закроет вопрос
@@ -258,7 +256,7 @@ describe("действия человека", () => {
     await read();
     type("проверил сам");
     fireEvent.click(button("Сделано"));
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    await waitFor(() => expect(sent.length).toBe(1));
     expect(sent).toEqual([{ ticket: "arena-w41", do: "close", outcome: "done", line: "проверил сам" }]);
   });
 
@@ -279,28 +277,25 @@ describe("действия человека", () => {
     fireEvent.keyDown(field(), { key: "Escape" });
     expect(field().placeholder).toBe("Сказать coder-2");
     fireEvent.click(button("Снять"));
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
     expect(sent).toHaveLength(2);
     fireEvent.click(button("Снять"));
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent.map(({ ticket: _t, ...f }) => f)).toEqual([{ do: "add", line: "сперва дверь на Валах" }, { do: "urgent", urgent: true }, { do: "close", outcome: "dropped", line: "не нужно" }]);
     await waitFor(() => expect(text(".tp-fate")).toMatch(/^снято/));
   });
 
   it("«Снять», причина, Enter — снято с ней", async () => {
-    const sent = served(), toast = vi.spyOn(notifications, "show");
+    const sent = served();
     open(57);
     await read();
     fireEvent.click(button("Снять"));
     type("оставляем");
     fireEvent.click(button("Отправить"));
-    await vi.advanceTimersByTimeAsync(UNDO_MS);
-    expect([sent.map(({ ticket: _t, ...f }) => f), toast.mock.calls.length]).toEqual([[{ do: "close", outcome: "dropped", line: "оставляем" }], 1]);
+    await waitFor(() => expect(sent.map(({ ticket: _t, ...f }) => f)).toEqual([{ do: "close", outcome: "dropped", line: "оставляем" }]));
   });
 
   // чьё: page/d-shop, «Когда чего-то нет»: тикет закрыли из второй вкладки — отказ словами, набранное остаётся
   it("служба отказала — человеку сказано, что случилось, и набранное цело", async () => {
-    const toast = vi.spyOn(notifications, "show");
     let word = "closed";
     served(undefined, () => new CallError(word, "тикет arena-w57 закрыт (сделано): заведите новый — board_do {do: \"post\"}"));
     open(57);
@@ -309,8 +304,7 @@ describe("действия человека", () => {
     for (const [w, say] of [["closed", "Тикет уже закрыт"], ["changed", "Тикет изменился — нажмите ещё раз"], ["no_ticket", "Такого тикета нет"]]) {
       word = w;
       fireEvent.click(button("Сделано"));
-      await vi.advanceTimersByTimeAsync(UNDO_MS);
-      await waitFor(() => expect((toast.mock.calls.at(-1)![0] as { message: unknown }).message).toBe(say));
+      await waitFor(() => expect(refusal()).toBe(say));
       await waitFor(() => expect(field().closest("fieldset")!.disabled).toBe(false));
       expect(field().value).toBe("сперва дверь");
     }

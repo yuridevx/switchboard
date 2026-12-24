@@ -39,7 +39,7 @@ function Repos({ open }: { open: string[] }) {
   const on = q.data.repos, all = [...new Set([...open, ...on])].sort();
   if (!all.length) return <Text size="sm" className="muted">Репозиториев пока нет</Text>;
   // список меняется целиком: берётся нынешний, а не показанный — две отметки подряд не затрут друг друга
-  const save = async (change: (now: string[]) => string[]) => { const now = await act(reposGet, {}); if (now) await act(reposSet, { repos: change(now.repos) }, "Список сохранён"); };
+  const save = async (change: (now: string[]) => string[]) => { const now = await act(reposGet, {}); if (now) await act(reposSet, { repos: change(now.repos) }); };
   const pick = (repo: string, yes: boolean) => {
     if (yes) return void save((now) => [...now, repo]);
     const use = (people.data?.projects ?? []).filter((p) => p.repo === repo || p.repo?.startsWith(`${repo}/`)).map((p) => p.name);
@@ -66,7 +66,7 @@ export function GitHub() {
     q.delete("code");
     q.delete("state");
     history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
-    void act(githubSetup, { code }, "Приложение GitHub сохранено");
+    void act(githubSetup, { code });
   }, []);
   if (app.error) return <Failed error={app.error} retry={app.refetch} />;
   const create = async (replace: boolean) => {

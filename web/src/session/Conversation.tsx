@@ -179,7 +179,7 @@ function save(name: string, text: string) {
 /** Убрать сессию — вопросом. Работника роли мастерская откроет снова: окно говорит это и предлагает остановить — остановленный стоит, пока его не
  *  запустят; уже остановленного остаётся убрать. Определение спрашивают по нажатию; его нет — у проекта и ролей нет. */
 async function dropSession({ callsign: to, state, spec: { project } }: SessionRow) {
-  const roles = project ? (await act(workshopGet, { project }, undefined, (e) => e instanceof CallError && e.word === "no_workshop"))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
+  const roles = project ? (await act(workshopGet, { project }, (e) => e instanceof CallError && e.word === "no_workshop"))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
   const worker = role && `Это работник роли «${roles[role].title}». Убранного мастерская откроет снова, когда придёт работа или поправят роли.`;
   if (worker && state !== "stopped") return confirmDanger({
     title: `Остановить ${to}?`, body: `${worker} Остановленный стоит, пока вы его не запустите.${turn ? " Идущий ход прервётся." : ""}`,
@@ -190,7 +190,7 @@ async function dropSession({ callsign: to, state, spec: { project } }: SessionRo
     title: `Убрать ${to}?`, body: worker ? `${worker} Сейчас он остановлен и стоит, пока вы его не запустите.` : leaves,
     confirm: turn ? "Убрать после хода" : "Убрать",
     // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
-    onConfirm: () => act(sessionRemove, { to, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
+    onConfirm: () => act(sessionRemove, { to, after_turn: true }),
   });
 }
 
@@ -228,7 +228,7 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
 function SessionActs({ s }: { s: SessionRow }) {
   const able = useAble(s)(), live = isUp(s.state), ready = isReady(s.state), to = s.callsign;
   const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
-  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }, "Перезапуск попросили"), !ready);
+  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }), !ready);
   return (
     <>
       <Tooltip label={live ? "Остановить сессию" : "Запустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label={live ? "Остановить сессию" : "Запустить сессию"} {...power} {...able}>{live ? <IconPower size={16} /> : <IconPlayerPlay size={16} />}</ActionIcon></Tooltip>
@@ -246,7 +246,7 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   const put = async () => {
     const title = v!.trim();
     setV(null);
-    if (title !== (s.spec.title ?? "")) await act(sessionUpdate, { to: s.callsign, patch: { title: title || null } }, title ? "Имя записано" : "Имя снято");
+    if (title !== (s.spec.title ?? "")) await act(sessionUpdate, { to: s.callsign, patch: { title: title || null } });
   };
   if (v !== null) return (
     <TextInput size="xs" autoFocus aria-label={`Имя для ${s.callsign}`} placeholder={s.spec.name} value={v} onChange={(e) => setV(e.currentTarget.value)} onBlur={() => void put()}
@@ -377,7 +377,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   const { cancel, resend, drop: forget } = talk;
   const env = useMemo<FeedEnv>(() => ({
     canAct: isUp(s.state) && !link, me, [s.ask?.gone ? "gone" : "waiting"]: s.ask?.id, unable: s.unable,
-    act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
+    act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
     cancel: (id) => void cancel(id).then((text) => text && composer.current?.put(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
     edit: (text) => composer.current?.put(text),

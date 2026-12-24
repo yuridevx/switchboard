@@ -43,8 +43,8 @@ export function Fleetwide() {
   const a = alerts.value ?? {};
   const rows = prices.value ?? [];
   const setAlerts = alerts.edit, setPrices = prices.edit;
-  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults!), "Оповещения сохранены")) alerts.sent(); };
-  const savePrices = async () => { if (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены")) prices.sent(); };
+  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults!))) alerts.sent(); };
+  const savePrices = async () => { if (await act(pricesSet, { prices: pricesOfRows(rows) })) prices.sent(); };
   const setRow = (i: number, p: Partial<PriceRow>) => setPrices(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const admins = (people.data?.people ?? []).filter((p) => p.admin).map((p) => p.name ?? personWord(p.person));
   return (
