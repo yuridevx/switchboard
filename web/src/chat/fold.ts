@@ -79,7 +79,7 @@ type Work = {
   mine: Array<Extract<Row, { k: "me" }>>;
   /** аккаунт последнего ответа основного разговора */
   account?: string;
-  /** ход: вызовы модели в основном разговоре, контекст по последнему из них, последнее сообщение человека */
+  /** ход: вызовы модели в основном разговоре (начало хода не прочитано — NaN: сколько их, лента не знает), контекст по последнему из них, последнее сообщение человека */
   steps: number;
   ctx: number;
   said?: string;
@@ -429,7 +429,7 @@ export function fold(events: readonly Event[], turn = true): View {
   let place = 0;
   const w: Work = {
     v: { rows: [], tools: {}, tasks: {}, hint: "", compacting: false, thinking: null, open: false },
-    sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), waiting: [], mine: [], steps: 0, ctx: 0,
+    sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), waiting: [], mine: [], steps: (records[0]?.seq ?? 1) === 1 ? 0 : NaN, ctx: 0,
     taken: new Set(records.map(settledId)),
   };
   for (const e of events) {
