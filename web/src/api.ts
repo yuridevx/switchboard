@@ -3,7 +3,6 @@ import { type Api, CallError, type CallReply, callSession, createApi, type Frame
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { type Asked, type AskName, askSays } from "./lib/asks.ts";
-import { kvSet } from "./lib/kv.ts";
 import { kept } from "./lib/local.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
@@ -18,12 +17,9 @@ const KEY = "sb2.key";
 
 export const keyStore = {
   get: (): string => kept.get(KEY) ?? "",
-  set: (k: string) => { kept.set(KEY, k); void mirror(k); },
-  clear: () => { kept.set(KEY, null); void mirror(null); },
+  set: (k: string) => kept.set(KEY, k),
+  clear: () => kept.set(KEY, null),
 };
-
-/** Копия пропуска и адреса флота для сервис-воркера: он отвечает на вопрос сессии прямо из уведомления. Метка человека — от прежнего пропуска: новый начинает без неё. */
-export const mirror = (k: string | null) => Promise.all([kvSet("key", k), kvSet("base", k && !isMock ? fleetBase.replace(/\/$/, "") : null), kvSet("hand", null)]);
 
 export let mock: Mock | null = null;
 export let api: Api;
