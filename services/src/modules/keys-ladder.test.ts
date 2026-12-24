@@ -446,12 +446,16 @@ describe("аккаунты флота для страницы — служба �
     }
 
     // чьё: совет prod72 (Astra), воспроизведено на стенде 24 дек. — новый вход получен, а записать его некуда или поздно: долгий токен уже потрачен
-    it("ключ переименовывают между ответом сервера входа и записью: отказ словами, новый вход цел; обмен кончился — переименование проходит", async () => {
-      const { s, spent } = await fleet(), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
+    it.each([
+      ["вход отвергнут", undefined, (s: Stand) => dead(s, "tok1"), "вход аккаунта отвергнут"],
+      ["плановый обмен у срока токена", 3_600, (s: Stand) => s.ask("keys.value", { name: G }, "klaptop"), "идёт обмен входа"],
+    ])("%s, и ключ переименовывают между ответом сервера входа и записью: отказ словами, новый вход цел; обмен кончился — переименование проходит", async (_name, exp, swap, why) => {
+      const { s, spent } = await fleet(exp), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
       let said: Reply | undefined;
       onRecords(s, async (ops) => { if (ops.includes("UPDATE keys SET value") && !said) said = await rename(); });
-      expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: true, tail: "tok2" });
-      expect(said).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("идёт обмен входа") });
+      expect(await swap(s)).toMatchObject({ ok: true });
+      expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "tok2" });
+      expect(said).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining(why) });
       expect(await rename()).toMatchObject({ ok: true });
       expect([of(await ladder(s), to), spent]).toMatchObject([{ ok: true, tail: "tok2" }, ["rt-0", "rt-1"]]);
     });
@@ -531,26 +535,30 @@ describe("аккаунты флота для страницы — служба �
       expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
     });
 
-    // чьё: совет prod72 (Astra, Opus), воспроизведено на стенде 24 дек. — попытка назначена прежнему имени, и под новым их не было
+    // чьё: совет prod72 (Astra, Opus), воспроизведено на стенде 24 дек. — попытка назначена имени: переименованный аккаунт её терял, а новый ключ на
+    // прежнем имени забирал; слово code-dev — «аккаунт, чей вход сейчас отвергнут, не переименовывается, пока он включён»
     it.each([
       ["сервер входа молчит", ["tok1"], [1]],
       ["новый вход отвергнут в тот же час", ["tok1", "tok2"], [60]],
-    ])("%s, и аккаунт переименовывают между попытками, дважды: попытка в свой срок находит его, аккаунт в выборе без человека", async (_name, refused, at) => {
-      const { s, spent, server } = await fleet(), names = [G, "chatgpt/fox@example.com", "chatgpt/elk@example.com"];
+    ])("%s: переименование отвергнутого аккаунта — отказ словами; попытка вернула его без человека — имя меняется", async (_name, refused, at) => {
+      const { s, spent, server } = await fleet(), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
       if (refused.length === 1) server.answer = silent;
       for (const tail of refused) await dead(s, tail);
       server.answer = () => Response.json(token(spent.length));
-      for (const i of [0, 1]) expect(await s.ask("keys.set", { name: names[i], protocol: "chatgpt", rename: names[i + 1] })).toMatchObject({ ok: true });
-      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), names[2]!), await timers(s.env, s.fleet, "keys.cure")]).toMatchObject([at, { ok: true, tail: "tok3" }, []]);
+      expect(await rename()).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("вход аккаунта отвергнут, служба его меняет") });
+      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), G)]).toMatchObject([at, { ok: true, tail: "tok3" }]);
+      expect(await rename()).toMatchObject({ ok: true });
+      expect([of(await ladder(s), to), await timers(s.env, s.fleet, "keys.cure")]).toMatchObject([{ ok: true, tail: "tok3" }, []]);
     });
 
-    it("сервер входа молчит час, аккаунт переименован: серия та же — событие одно, и называет оно новое имя", async () => {
-      const { s, server } = await fleet(), to = "chatgpt/fox@example.com";
+    it("вход отвергли, пока шло переименование: отметка успела раньше — отказ, и попытка находит аккаунт под прежним именем", async () => {
+      const { s, server } = await fleet();
       server.answer = silent;
-      await dead(s, "tok1");
-      await s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
-      expect(await hours(s, T + 4 * HOUR)).toEqual([1, 3, 7, 15, 31, 63, 123, 183]);
-      expect(await board(s)).toMatchObject([{ title: expect.stringContaining(to) }]);
+      let heard: Promise<Reply> | undefined;
+      onRecords(s, async (ops) => { if (ops.includes("UPDATE keys SET name") && !heard) await (heard = dead(s, "tok1")); });
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" })).toMatchObject({ ok: false, error: "busy" });
+      server.answer = () => Response.json(token(3));
+      expect([await hours(s, T + HOUR), of(await ladder(s), G)]).toMatchObject([[1], { ok: true, tail: "tok3" }]);
     });
 
     // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»

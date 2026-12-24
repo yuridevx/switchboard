@@ -25,7 +25,7 @@ const CURE_MS = 3_600_000;
 /** Сколько вызов ждёт чужого обмена: меньше, чем машина ждёт службы. */
 const JOIN_MS = 7_000;
 const CURE = "keys.cure";
-type Cure = { name: string; /** версия отвергнутого входа: по ней попытка находит переименованный аккаунт */ tail: string; project?: string; /** с какого часа вход не меняется */ since: number; tries: number; told?: true };
+type Cure = { name: string; project?: string; /** с какого часа вход не меняется */ since: number; tries: number; told?: true };
 /** Вход ещё не умер, а сменить его сейчас не вышло: служба пробует сама в этот час. Без часа аккаунт ждал бы слова человека. */
 async function later(ctx: Out, at: number, c: Cure): Promise<void> {
   ctx.log.info("account.later", { module: NAME, account: c.name, tries: c.tries, at, why: `${c.name}: вход не сменён, следующая попытка — ${utcWord(at)}` });
@@ -50,12 +50,10 @@ async function fell(ctx: Out, name: string, why: string, project: string | undef
     .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: name, project, ...errFields(e) }));
 }
 on(CURE, async (env, fleet, input, w) => {
-  const was = input as Cure, work: Promise<unknown>[] = [];
-  const ctx: Out = { env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (x) => void work.push(x) }, d = db(env, fleet), marks = await marksOf(d);
-  // имени нет — аккаунт переименовали: отметка о его входе переехала вместе с ним
-  const mark = marks.find((m) => m.name === was.name) ?? marks.find((m) => m.tail === was.tail), s = mark && (await keyOf(d, mark.name)), c = { ...was, ...(s ? { name: s.name, tail: tailOf(s) } : {}) };
+  const c = input as Cure, work: Promise<unknown>[] = [];
+  const ctx: Out = { env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (x) => void work.push(x) }, d = db(env, fleet), s = await keyOf(d, c.name);
   // ключ убрали либо вход сменили без нас: пробовать нечего, машины перечитают лестницу
-  const got = s && markOf(marks, s) ? await cured(ctx, s) : "new";
+  const got = s && markOf(await marksOf(d), s) ? await cured(ctx, s) : "new";
   if (got === "new") await told(ctx);
   else if (got === "later") await silent(ctx, s!, { ...c, tries: c.tries + 1 });
   else if (!isOff(s!)) {
@@ -109,7 +107,7 @@ export const ladderHandlers: Bound[] = [
     // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто
     const marks = await marksOf(d);
     for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => markOf(marks, x))) {
-      if ((await cured(ctx, s, (work) => inLogin(ctx, s.name, work), true)) === "later") await silent(ctx, s, { name: s.name, tail: tailOf(s), since: t, tries: 1 });
+      if ((await cured(ctx, s, (work) => inLogin(ctx, s.name, work), true)) === "later") await silent(ctx, s, { name: s.name, since: t, tries: 1 });
     }
     await changed(ctx, NAME, changedWhat("limits"), t);
     return {};
@@ -152,7 +150,7 @@ export const ladderHandlers: Bound[] = [
     // отметка — раньше обмена: остальные машины и вызовы второго не просят, а ждут итога этого. Новый вход отвергнут в тот же час — следующий обмен через час
     const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), project = i.dead?.project;
     const cure = fresh && !soon ? await cured(ctx, s, (work) => inLogin(ctx, i.name, work)) : undefined, died = fresh && (soon || cure === "dead");
-    const plan: Cure = { name: i.name, tail: tailOf(s), since: Date.now(), tries: 1, ...(project ? { project } : {}) };
+    const plan: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };
     if (fresh && soon && hasLogin(s.provider)) await later(ctx, due, { ...plan, since: due, tries: 0 });
     if (cure === "later") await silent(ctx, s, plan);
     if (now && !fresh && hasLogin(s.provider)) await joined(d, s, JOIN_MS);
