@@ -81,7 +81,7 @@ function First({ s }: { s: Shop }) {
 }
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
-  const n = list.find((x) => x.main), old = n && quiet(n, s.now), bad = list.filter((x) => x.out && !quiet(x, s.now)).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
+  const n = list.find((x) => x.main), old = n && quiet(n, s.now), bad = list.filter((x) => x.out && !quiet(x, s.now)).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left, last } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={old ? "past" : n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}{!old && <Sign n={n} />}</b> <span>{old && n.at ? `снято ${day(n.at)}` : `цель ${goalWord(n)}`}</span></Link></h2>
@@ -93,7 +93,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
   if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
-      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}</span></Link></h2>
+      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</span></Link></h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && <span className="again-n"> · {again} на новом круге</span>}</p>
       <First s={s} />
@@ -132,7 +132,7 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
   const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : HOLD_LINE[y.hold] ?? downWord(y));
   return (
     <section className="ps hold" aria-label="Стоит">
-      {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{!c.x && <small>{whenOf(c, s.now)}</small>}</h2>}
+      {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{(!c.x || c.at !== undefined) && <small className={c.x && "only-short"}>{c.x && "до "}{whenOf(c, s.now)}</small>}</h2>}
       {c && <div className="ps-why">
         <Link to={to(c)} className="ps-hold top" data-ticket={c.x?.t.id}>{c.x && c.hold === "hour" && <><span className="clamp2">{nameParts(c.x.t.title)[0]}</span><span className="ps-hold-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
         {more.map((y) => <Link key={y.key} to={to(y)} className={`ps-hold${y.hot ? " hot" : ""}`} data-ticket={y.x?.t.id}><b><i>ещё</i> {y.n}</b><span className="trunc">{line(y)}</span><span className="ps-hold-when">{whenOf(y, s.now)}</span></Link>)}

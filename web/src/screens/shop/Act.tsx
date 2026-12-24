@@ -20,7 +20,7 @@ const told = (e: unknown) => { const say = e instanceof CallError ? REFUSED[e.wo
 const later24 = (at: number) => `${Math.max(0, Math.round((at - Date.now()) / 60_000)) + 24 * 60}m`;
 
 /** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». */
-export function Act({ t, human }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean }) {
+export function Act({ t, human, said }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean; /** после вопроса сказано ещё: совет в нём мог устареть */ said?: boolean }) {
   const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = usePending((p) => t.id in p.items), line = text.trim(), asked = human && !!t.asker;
   const now = async (f: Do, word?: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word, told); if (ok && f.line) put(t.id, ""); return ok; };
   const soon = (f: Do, label: string) => later({ key: t.id, label, run: () => now(f) });
@@ -29,7 +29,7 @@ export function Act({ t, human }: { t: Pick<WsRow, "id" | "gist" | "asker" | "te
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (line && !waits) asked ? answer(line) : void now({ do: "add", line }, "Записано"); }}>
       <fieldset className="act" disabled={waits}>
-        {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="act-yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
+        {asked && !said && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="act-yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
         <span className="say">
           <input value={text} onChange={(e) => put(t.id, e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответ — он закроет вопрос") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" enterKeyHint="send" />
           <button type="submit" aria-label="Отправить" disabled={!line}><IconArrowUp size={16} stroke={2.2} /></button>

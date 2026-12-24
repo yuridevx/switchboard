@@ -6,7 +6,7 @@ import { useCall } from "../../common.tsx";
 import { count } from "../../lib/time.ts";
 import { areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
-import type { Item, Shop } from "./model.ts";
+import type { Fate, Item, Shop } from "./model.ts";
 import { useShop } from "./useShop.ts";
 import { DAY } from "./words.ts";
 
@@ -17,6 +17,8 @@ export type Area = { path: string; title: string; about?: string; to: string; fe
 export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
+/** Тикеты, что ни на одну область не легли, — в адресе досок. */
+export const REST = "-";
 /** Новое в записи стареет: неделю назад — уже не новое. */
 const NEWS = 7 * DAY;
 /** Записи карты: стоят в её областях; общая папка флота в неё не входит. */
@@ -79,12 +81,12 @@ export function useTickets(project: string, id: string): { s: Shop; open: Item[]
   }, [on, id]);
 }
 /** Об области: её работа по порядку — что в руках, что стоит, что дальше (раньше срок — раньше), что сделано за сутки. */
-export function useArea(project: string, path: string): { s: Shop; area: Area; work: Array<readonly [word: string, list: Item[]]> } | undefined {
+export function useArea(project: string, path: string): { s: Shop; area: Area; work: Array<readonly [word: string, list: Item[], pick: Fate | ""]> } | undefined {
   const on = useAtlas(project);
   return useMemo(() => {
     const area = on?.atlas.areas.find((a) => a.path === path);
     if (!on || !area) return undefined;
     const open = [...area.open].sort(fresh), next = open.filter((x) => x.fate !== "work" && x.fate !== "stuck").sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
-    return { s: on.s, area, work: [["В руках", open.filter((x) => x.fate === "work")], ["Стоит", open.filter((x) => x.fate === "stuck")], ["Дальше", next], ["Сделано за сутки", today(area.done, on.s.now)]] };
+    return { s: on.s, area, work: [["В руках", open.filter((x) => x.fate === "work"), "work"], ["Стоит", open.filter((x) => x.fate === "stuck"), "stuck"], ["Дальше", next, ""], ["Сделано за сутки", today(area.done, on.s.now), "done"]] };
   }, [on, path]);
 }

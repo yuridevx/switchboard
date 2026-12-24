@@ -80,7 +80,7 @@ export function WorkshopTicket() {
           </section>}
           {refs.length > 0 && <section><h3>Ссылки</h3><p className="tp-refs">{refs.map((l) => l.kind === "ticket" ? (/-w\d+$/.test(l.name) ? <Link key={l.name} to={ticketPath(l.name)} data-ticket={l.name}><i className={`tmk ${s.items.get(l.name)?.fate ?? "wait"}`} />{s.items.get(l.name)?.t.title ?? l.name.split("-").at(-1)}</Link> : <Link key={l.name} to={docsPath(project, l.name)}><IconFileText size={15} stroke={1.8} />{l.name.replace(/^page\//, "")}</Link>) : l.kind === "pr" ? <a key={l.name} href={`https://github.com/${l.name.replace("#", "/pull/")}`} target="_blank" rel="noreferrer"><IconGitPullRequest size={15} stroke={1.8} />{l.name.split("#")[1]}</a> : l.kind === "number" ? <Link key={l.name} to={`${home}/numbers?n=${l.name}`}><IconRuler2 size={15} stroke={1.8} />{def.numbers[l.name]?.title ?? l.name}</Link> : <span key={l.name}><IconRuler2 size={15} stroke={1.8} />{def.checks[l.name.split(" ")[0]]?.title ?? l.name}</span>)}</p></section>}
           {t.machine && <details className="tp-machine"><summary>Для машин</summary><pre>{t.machine}</pre></details>}
-          {!closed && <div className="tp-act"><Act t={{ ...t, asker }} human={human} /></div>}
+          {!closed && <div className="tp-act"><Act t={{ ...t, asker }} human={human} said={!!me.t.said} /></div>}
         </div>
       </Peek>
     </RoutePage>

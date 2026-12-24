@@ -1,9 +1,10 @@
 // Новое за неделю — под картой: у каких записей что-то стало иначе. Уменьшенную страницу узнают глазами; у кого её нет — словами, о чём запись.
 import { docsSite, siteGet } from "@sb/protocol";
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import { Link } from "react-router";
 import { useCall } from "../../common.tsx";
 import { thumbOf } from "../../lib/thumb.ts";
+import { byDay } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
 import { type Atlas, type Feat, timesOf } from "./useMap.ts";
 
@@ -21,12 +22,13 @@ export const Card = ({ f, url, project, children }: { f: Feat; url?: string; pro
   </Link>
 );
 export const News = memo(function News({ map, project }: { map: Atlas; project: string }) {
-  const list = [...map.feats.values()].filter((f) => f.news).sort((a, b) => Number(!!b.doc.drawn) - Number(!!a.doc.drawn) || timesOf(b) - timesOf(a)), url = usePageUrl(project, list.length > 0);
+  // свежее первым: что уже видели вчера, сегодня листать не нужно
+  const list = [...map.feats.values()].filter((f) => f.news).sort((a, b) => b.doc.news!.at - a.doc.news!.at || Number(!!b.doc.drawn) - Number(!!a.doc.drawn) || timesOf(b) - timesOf(a)), url = usePageUrl(project, list.length > 0);
   if (!list.length) return null;
   return (
     <section className="nw" aria-label="Новое за неделю">
       <h2>Новое за неделю <b>{list.length}</b></h2>
-      <div className="fcs">{list.map((f) => <Card key={f.id} f={f} url={url(f.doc.page)} project={project}><span className="fc-new">{f.news}</span></Card>)}</div>
+      {byDay(list, (f) => f.doc.news!.at).map(([day, l]) => <Fragment key={day}><h3>{day} <b>{l.length}</b></h3><div className="fcs">{l.map((f) => <Card key={f.id} f={f} url={url(f.doc.page)} project={project}><span className="fc-new">{f.news}</span></Card>)}</div></Fragment>)}
     </section>
   );
 });
