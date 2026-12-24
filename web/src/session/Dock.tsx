@@ -39,7 +39,7 @@ export const startedOf = (r: Run): number | undefined => r.task?.started ?? r.to
 export const runTime = (r: Run, now: number): string => { const at = startedOf(r); return at === undefined ? "" : duration(Math.max(0, now - at)); };
 
 /** Субагент это или команда, и что ей дано сделать. */
-const agentOf = (r: Run) => (r.tool ? isAgent(r.tool) : !!r.task?.agent);
+const agentOf = (r: Run) => !!r.task?.agent || (!!r.tool && isAgent(r.tool));
 const descOf = (r: Run): string => r.task?.desc || (typeof r.tool?.input?.description === "string" ? r.tool.input.description : "");
 
 function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view: View; now: number }) {
