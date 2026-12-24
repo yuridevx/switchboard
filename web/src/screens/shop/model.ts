@@ -120,8 +120,8 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
 /** Одно слово о проекте: идёт, стоит — и за чем, на паузе, всё сделано. */
 export type Verdict = { word: string; tone: "go" | "stop" | "ok" };
 export function verdict(s: Shop, busy: boolean, paused?: WsPause): Verdict {
-  // стоит с последнего сделанного; такого нет — с последнего движения на досках
-  const last = s.made ?? Math.max(0, ...workOf(s).map((x) => x.t.moved)), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
+  // стоит с последнего сделанного; за двое суток такого нет — с последнего движения открытых
+  const last = s.made ?? Math.max(0, ...workOf(s).map((x) => (x.t.state === "closed" ? 0 : x.t.moved))), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
   if (paused) return { word: s.now - paused.at < 60_000 ? "на паузе" : `на паузе ${lasts(paused.at, s.now)}`, tone: "stop" };
   if (busy) return { word: "идёт", tone: "go" };
   // вопрос человеку — не работа: осталось только он — делать нечего

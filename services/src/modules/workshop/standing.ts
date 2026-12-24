@@ -149,8 +149,10 @@ export function deeds(asked: Linking[], open: (Pick<Open, "n" | "state"> & Waits
 export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: (Omit<Linking, "links"> & { links: string })[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
   const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
   if (!ns.length) return new Map();
-  const ended = await d.all<Ended>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns));
-  return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, rounds }, project);
+  // тикет себе ждёт чужие тикеты, а не делится на них: ни делом, ни хозяином кусков он не бывает
+  const [ended, own] = await d.batch([[`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns)], [`SELECT value AS n FROM json_each(?) WHERE value IN (SELECT n FROM errands WHERE passes = 0)`, JSON.stringify([...asked, ...all.open].map((t) => t.n))]]) as unknown as [Ended[], { n: number }[]];
+  const waits = new Set(own.map((x) => x.n)), split = (t: { n: number }) => !waits.has(t.n);
+  return deeds(mine.filter(split), all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)!, ...(split(t) ? {} : { links: [] }) })), { ended, rounds }, project);
 }
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */

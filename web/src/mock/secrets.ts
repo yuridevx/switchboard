@@ -65,7 +65,7 @@ export function secretsMock(c: MockCtx, o: { /** секреты и просьб�
         const r = of(f.project, f.name), ask = r?.ask;
         if (!r || !ask) throw new Refusal("not_found", `секрета ${f.name} не просят`);
         delete r.ask;
-        r.no = { by: MY_ADDR, at: now(), ...(f.why ? { why: f.why } : {}) };
+        r.no = { by: MY_ADDR, at: now() };
         if (c.sessions[ask.by]) c.emit(ask.by, [peer(".secrets", `Секрет ${r.name} человек не дал. Делай, как обещала: ${ask.without}.`, now(), "news")]);
         return {};
       },

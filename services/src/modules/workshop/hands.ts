@@ -2,17 +2,18 @@
 // сверка держателей с картиной флота и конец хода сессии. Кому что можно и куда тикет уходит, решают правила (errands.ts); правка тикета —
 // одна на всех, edit основы. Доставка — сразу за записью: машина отказала — тикет возвращается туда, где был. Пауза мастерской поручения не
 // держит: поручает сессия, а не мастерская.
-import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP, type WsTerm } from "@sb/protocol";
+import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
 import { ask } from "../../machine.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, waiting } from "./base.ts";
-import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, returned, turnEnd, turnWords, unfit } from "./errands.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
+import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";
 
 type Row = { n: number; asker: string; passes: number; told: number };
 const errandIn = (x: Omit<Row, "n">): Errand => ({ asker: x.asker, passes: x.passes, told: !!x.told });
 /** Поручения открытых тикетов: номер → запись. */
-export const errandsOf = async (d: Db): Promise<Map<number, Errand>> => new Map((await d.all<Row>("SELECT n, asker, passes, told FROM errands")).map((x) => [x.n, errandIn(x)]));
+export const errandsOf = async (d: Db): Promise<Map<number, Errand>> => new Map((await d.all<Row>(`SELECT n, asker, passes, told FROM errands WHERE n IN (SELECT n FROM tickets WHERE ${OPEN})`)).map((x) => [x.n, errandIn(x)]));
 export const handOf = (project: string, t: Pick<Stored, "n" | "holder">, errand?: Errand): Hand => ({ id: idOf(project, t.n), holder: t.holder, ...(errand ? { errand } : {}) });
 /** Может ли поручившая принять тикет назад: с ней вправе работать и человек. */
 export const accepts = (project: string, sessions: SessionRow[], e: Errand): boolean => !unfit(bySerial(sessions, e.asker), project, true);
@@ -37,10 +38,10 @@ export async function deliver(sh: Shop, t: Body, p: Handing, o: Parcel): Promise
 }
 
 /** Что было у тикета до передачи: сюда он вернётся, если новому держателю поручение не дошло. */
-export type Was = { t: Stored; errand?: Errand; term?: WsTerm };
+export type Was = { t: Stored; errand?: Errand; term?: Term };
 export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand): Promise<Was> {
-  const x = await d.first<{ at: number; text: string }>("SELECT at, text FROM terms WHERE n = ?", t.n);
-  return { t, ...(errand ? { errand } : {}), ...(x ? { term: { at: x.at, or: x.text } } : {}) };
+  const term = await termOf(d, t.n);
+  return { t, ...(errand ? { errand } : {}), ...(term ? { term } : {}) };
 }
 /** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
  *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
@@ -81,7 +82,7 @@ async function sendBack(sh: Shop, t: Stored, errand: Errand, o: { kind: "gone" |
 export type Gone = { serial: string; text: string };
 const TAKEN = "SELECT t.*, e.asker, e.passes, e.told FROM tickets t LEFT JOIN errands e ON e.n = t.n WHERE t.state = 'taken'";
 type Taken = Stored & { asker: string | null; passes: number; told: number };
-/** Сессии ушли: их тикеты свободны, поручения — у поручивших; данные ими поручения остаются у держателей обычными тикетами, держателю — строка. */
+/** Сессии ушли: их ожидания сняты, прочие тикеты свободны, поручения — у поручивших; данные ими поручения остаются у держателей обычными тикетами, держателю — строка. */
 async function depart(sh: Shop, taken: Taken[], gone: Map<string, string>): Promise<void> {
   const sessions = await sh.sessions();
   for (const { asker, passes, told, ...t } of taken) {
@@ -91,6 +92,8 @@ async function depart(sh: Shop, taken: Taken[], gone: Map<string, string>): Prom
       continue;
     }
     const errand = errandIn({ asker, passes, told });
+    // ждала сама ушедшая: другому это ожидание не нужно
+    if (own(errand)) { if (text !== undefined) await change(sh, t, { ...closing("dropped", "сессия ушла"), by: WORKSHOP, source: "ticket" }); continue; }
     if (text !== undefined) { await sendBack(sh, t, errand, { kind: "gone", line: text }); continue; }
     if (!gone.has(asker)) continue;
     const plain = left({ ...handOf(sh.project, t, errand), errand }, asker, false);
@@ -120,7 +123,7 @@ export async function crew(p: Place): Promise<SessionRow[]> {
  *  читаются. Ушла — её поручения возвращаются, данные ею становятся обычными. Кончается ход: поручения без решения названы словами, и машина
  *  возвращает ход; названы уже были — тикет возвращается поручившей сам. С сессией говорит человек — слов нет. */
 export async function turn(p: Place, i: { serial: string; gone?: string }, machine: string): Promise<{ words?: string }> {
-  const all = (await p.d.all<Taken>(`${TAKEN} AND e.asker IS NOT NULL AND (t.holder = ?1 OR e.asker = ?1) ORDER BY t.n`, i.serial)), held = all.filter((t) => t.holder === i.serial);
+  const all = (await p.d.all<Taken>(`${TAKEN} AND e.asker IS NOT NULL AND (t.holder = ?1 OR e.asker = ?1) ORDER BY t.n`, i.serial)), held = all.filter((t) => t.holder === i.serial && !own(t));
   if (!(i.gone === undefined ? held : all).length) return {};
   const { def } = await applied(p.env, p.fleet, p.project), sessions = await sessionsOf(p.w, p.fleet), sh = shopOf(p, def, sessions), me = bySerial(sessions, i.serial);
   if (me && machineOf(me.callsign) !== machine) throw new Refusal("forbidden", `о ходе ${me.callsign} говорит её машина`);
