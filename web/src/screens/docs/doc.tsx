@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Failed } from "../../common.tsx";
 import { day } from "../../lib/time.ts";
+import { useTickets } from "../shop/useMap.ts";
 import { fileOf, useLog, useText } from "./book.ts";
 import { MdText } from "./md.tsx";
 import { Journal, LogPage, SessionPage } from "./pages.tsx";
@@ -82,7 +83,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
     return () => bind(null);
   }, [url, bind]);
   // шапка — одна плоская строка: путь и имя; на телефоне путь — строка вверх, а имя стоит заголовком на самой странице
-  const bar = useContext(PhoneBar), name = bar && <h1 className="trname">{row.title}</h1>;
+  const soon = useTickets(t.project, row.id)?.feat?.soon, bar = useContext(PhoneBar), name = bar && <h1 className="trname">{row.title}</h1>;
   return (
     <>
       <header className="tphead">
@@ -94,7 +95,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
         {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
         <span className="tforms" role="tablist" aria-label="Вид">{VIEWS.map(([id, w, Icon]) => { const word = id === "page" && row.kind === FEATURE ? "Как сейчас" : w; return <button key={id} type="button" role="tab" aria-selected={view === id} title={word} onClick={() => setView(id)}><Icon size={16} stroke={1.6} /><span>{word}</span></button>; })}</span>
       </header>
-      {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
+      {(soon || isBehind(row)) && view === "page" && <div className="tuse" role="note"><span>{soon ? "Ещё не в проде" : `С ${day(row.news!.at)} иначе`}: {row.news!.text}</span>{isBehind(row) && <button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button>}</div>}
       {/* страница стоит в полный рост: прокрутка одна — у колонки. Высоту называет сама страница; пока не назвала — рамка во всю колонку */}
       <div ref={box} className="scroll trec" hidden={view !== "page"}>
         {name}
