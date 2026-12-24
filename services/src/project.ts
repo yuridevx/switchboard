@@ -1,6 +1,6 @@
 // Проект запроса: кто пришёл и в какой проект. Проекты живут в записях объекта флота — службы читают их в момент вопроса.
 // Правило одно для всех модулей служб: мастерской, документов, памяти.
-import { bySerial, CALL_MS, kindOf, machineOf, type Project, Refusal, within } from "@sb/protocol";
+import { bySerial, CALL_MS, machineOf, type Project, Refusal, within } from "@sb/protocol";
 import type { Ctx, Outside } from "./env.ts";
 import { standing } from "./machine.ts";
 
@@ -29,13 +29,13 @@ export async function machineFor(w: Pick<Outside, "platform">, fleet: string, pr
   return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
-/** Проект сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. */
+/** Проект другой сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. Проект самой пришедшей несёт who. */
 export const projectOf = async (w: Pick<Outside, "platform">, fleet: string, callsign: string): Promise<string | undefined> =>
   (await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === callsign)?.spec.project;
 
 /** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. */
 export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
-  const project = named || (kindOf(ctx.who.addr) === "session" ? await projectOf(ctx, ctx.fleet, ctx.who.addr) : undefined);
+  const project = named || ctx.who.project;
   if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   return member(ctx, project);
 }
