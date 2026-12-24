@@ -52,6 +52,8 @@ export class FakeAgy extends FakeHeld {
   /** на session/new процесс молчит, как настоящий в ожидании серверов инструментов: ответ — по releaseNew() */
   holdNew = false;
   private heldNew: Array<number | string> = [];
+  /** рычаг: ответ на просьбу открыть разговор отдаёт тест — настоящий agy открывает его секундами */
+  opening?: (answer: () => void) => void;
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
 
@@ -97,11 +99,11 @@ export class FakeAgy extends FakeHeld {
     else if (m.method === "session/close" && this.silentClose) return;
     else if (m.method === "session/new") {
       this.sid = randomUUID();
-      this.holdNew ? void this.heldNew.push(m.id) : this.reply(m.id, { sessionId: this.sid });
+      this.holdNew ? void this.heldNew.push(m.id) : this.opened(() => this.reply(m.id!, { sessionId: this.sid }));
     } else if (m.method === "session/resume") {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
-      this.reply(m.id, {});
+      this.opened(() => this.reply(m.id!, {}));
     } else if (m.method === "session/fork") {
       // копия: новый разговор с памятью исходного; исходный жив
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to fork session ${p.sessionId}: conversation not found`);
@@ -218,6 +220,10 @@ export class FakeAgy extends FakeHeld {
   /** Ответить на все session/set_model, на которые процесс молчал. */
   releaseModel(): void {
     for (const id of this.heldModel.splice(0)) this.reply(id, {});
+  }
+
+  private opened(answer: () => void): void {
+    this.opening ? this.opening(answer) : answer();
   }
 
   /** Ответить на session/new, на который процесс молчал. */
