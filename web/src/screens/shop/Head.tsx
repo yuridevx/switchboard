@@ -2,7 +2,7 @@
 import { peopleList, type Project, shopPath, workshopGet, workshopPause, type WsBoard } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { act } from "../../api.ts";
 import { NONE, useCall, useMyPrefs } from "../../common.tsx";
@@ -10,6 +10,7 @@ import { type BoardsRead, useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { byHand } from "../../lib/work.ts";
 import { count, plural } from "../../lib/time.ts";
+import { useFleet } from "../../store/fleet.ts";
 import { useBrief, useGoing } from "./useBrief.ts";
 import { type Verdict, verdict } from "./model.ts";
 import { wordTo } from "./Pulse.tsx";
@@ -18,6 +19,11 @@ import { useShop } from "./useShop.ts";
 import { inView } from "./words.ts";
 import "./shop.css";
 
+/** Проекты, которые человеку можно открыть: свои, у админа — все. Кто пришёл или что есть, ещё не прочитано — undefined. */
+export function useMine(all?: Project[]): Project[] | undefined {
+  const you = useFleet((f) => f.you);
+  return useMemo(() => (you ? all?.filter((p) => you.admin || p.members.includes(you.person)) : undefined), [all, you]);
+}
 /** Проект экрана: открытый по адресу — он и помнится, у «Документов» и мастерской один; адрес без проекта — прошлый, иначе первый с памятью. */
 export function useLastProject(project: string | undefined, all: Project[] = []): string | undefined {
   const [last, setLast] = useLocal("project.last", "");

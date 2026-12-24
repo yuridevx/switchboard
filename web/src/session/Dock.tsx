@@ -1,5 +1,5 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
-import { CLAUDE, sessionUpdate, takesMessages, type SessionRow } from "@sb/protocol";
+import { CallError, CLAUDE, sessionUpdate, takesMessages, type SessionRow } from "@sb/protocol";
 import { IconArrowsLeftRight, IconChevronDown, IconChevronRight, IconFolderSymlink, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import { act, actSession, sayError } from "../api.ts";
@@ -21,7 +21,7 @@ export function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
   return (
     <div className="bg-out">
       {got?.truncated && <div className="muted" style={{ padding: "4px 10px 0", fontSize: 12 }}>конец вывода, всего {Math.round(got.total / 1024)} КБ</div>}
-      <pre>{error ? sayError(error) : got ? got.text || "пока пусто" : "читаю…"}</pre>
+      <pre>{error ? (error instanceof CallError && /no shell or Monitor task/.test(error.why ?? "") ? "Работа кончилась: вывода её больше нет" : sayError(error)) : got ? got.text || "пока пусто" : "читаю…"}</pre>
     </div>
   );
 }

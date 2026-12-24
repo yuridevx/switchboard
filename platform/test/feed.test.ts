@@ -78,7 +78,6 @@ describe("кадр «изменилось» у страниц", () => {
     const anya = await pass(fleet, yuri, "pult" + ANYA);
     const laptop = await pass(fleet, yuri, "@laptop");
     const y = await entered(fleet, yuri);
-    const fromFleet = [{ type: "changed", from: ".fleet" }];
     const lamp = async (addr: string) => ((await ask(fleet, yuri, { type: "passes" })).result as { passes: PassRow[] }).passes.find((p) => p.addr === addr)!.online;
 
     const page = { type: "changed", from: ".fleet", what: "presence" };
@@ -93,14 +92,14 @@ describe("кадр «изменилось» у страниц", () => {
 
     const h = await host(fleet, "laptop", laptop);
     h.send({ type: "machine.hello", build: 1, sessions: [] });
-    expect(await y.next(isChanged)).toEqual(fromFleet[0]);
+    expect(await y.next(isChanged)).toEqual(page);
     expect(await lamp("@laptop")).toBe(true);
     // повторный снимок: строка машины новая, флаг связи прежний
     h.send({ type: "machine.hello", build: 2, sessions: [] });
     await y.next((f) => f.type === "roster.delta" && (f.machines as Array<{ build?: number }> | undefined)?.[0]?.build === 2);
     expect(await changes(y)).toEqual([]);
     h.ws.close(1000, "bye");
-    expect(await y.next(isChanged)).toEqual(fromFleet[0]);
+    expect(await y.next(isChanged)).toEqual(page);
     expect(await lamp("@laptop")).toBe(false);
   });
 });

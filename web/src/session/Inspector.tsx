@@ -84,9 +84,8 @@ function Context({ s }: { s: SessionRow }) {
           </Group>
         </div>
       )}
-      <div className="insp-sec">
-        <h4>Серверы MCP</h4>
-        {mcp.error ? <Text size="sm" c="red">{sayError(mcp.error)}</Text> : (mcp.data ?? []).map((m) => {
+      <Section title="Серверы MCP" q={mcp}>
+        {(list) => list.map((m) => {
           const run = (method: "mcpToggle" | "mcpReconnect", args: unknown[], said: string) => act(sessionCall, { to: s.callsign, method, args }, said).then((r) => void (r !== undefined && mcp.refetch()));
           return (
             <Group key={m.name} justify="space-between" wrap="nowrap" gap={6}>
@@ -100,7 +99,7 @@ function Context({ s }: { s: SessionRow }) {
             </Group>
           );
         })}
-      </div>
+      </Section>
       <Section title="Разрешения" q={rules}>
         {(list) => list.map((r, i) => <div key={i} className="rule"><b>{RULE[r.behavior]}</b><span><span className="mono">{r.rule}</span> <span className="muted">· {PLACE[r.source] ?? r.source}</span></span></div>)}
       </Section>

@@ -25,7 +25,7 @@ import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
 import { Place } from "./docs/place.tsx";
 import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
-import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
+import { DocsHead, Up, useLastProject, useMine } from "./shop/Head.tsx";
 import { Say } from "./shop/Say.tsx";
 
 export function Docs() {
@@ -33,10 +33,8 @@ export function Docs() {
   const go = useNavigate();
   // телефон — одна колонка: место или документ
   const wide = useWide();
-  // проекты экрана — записи проектов флота: свои, у админа — все
   const people = useCall(peopleList, {});
-  const you = useFleet((f) => f.you);
-  const have = useMemo(() => (people.data?.projects ?? []).filter((x) => you?.admin || (!!you && x.members.includes(you.person))), [people.data, you]);
+  const have = useMine(people.data?.projects);
   const pick = useLastProject(project, have);
   useEffect(() => { if (!project && pick) go(`/docs/${pick}`, { replace: true }); }, [project, pick, go]);
   // словарь проекта — виды, места, теги и готовые просьбы — отдаёт мастерская проекта; определения нет — словарь пуст
@@ -105,7 +103,7 @@ export function Docs() {
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
   // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит. Словарь и реестр ещё идут — шапка проекта и его места уже стоят, молчит
   // только то, что говорит о записях
-  if (!people.data || !pick) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  if (!people.data || !pick) return <div className="hole">{have && !pick ? "Проектов нет." : null}</div>;
   const wait = !words || (!!mem && !book.loaded) || (!pageId && !!splat && onDef.isPending);
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;

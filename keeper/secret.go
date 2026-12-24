@@ -337,6 +337,9 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	so, se := newMask(out, hide), newMask(errOut, hide)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, in, so, se
+	if onWindows { // сигнала о закрытом выводе здесь нет, а PowerShell отказа записи не замечает: шёл бы до своего конца, и файл с ним
+		so.cut = func() { cmd.Process.Kill() }
+	}
 	if err := cmd.Start(); err != nil {
 		return 127, err
 	}
@@ -366,6 +369,7 @@ type mask struct {
 	to   io.Writer
 	hide [256][]string // виды значения по первому байту
 	rest []byte
+	cut  func() // вывод закрыт
 }
 
 func newMask(to io.Writer, values []string) *mask {
@@ -399,7 +403,11 @@ func newMask(to io.Writer, values []string) *mask {
 
 func (m *mask) Write(p []byte) (int, error) {
 	m.rest = append(m.rest, p...)
-	return len(p), m.flush(false)
+	err := m.flush(false)
+	if err != nil && m.cut != nil {
+		m.cut()
+	}
+	return len(p), err
 }
 
 func (m *mask) end() { m.flush(true) }

@@ -20,4 +20,6 @@ it("ошибка запроса — словами; обрыв своей свя
   expect(say("offline", "fetch failed")).toBe("Нет связи с флотом");
   expect(say("offline", "laptop не на связи", [])).toBe("Машина не на связи: laptop не на связи");
   expect(say("bad_invite")).toBe("Приглашение не принято");
+  // чьё: отказы людям на рабочем флоте 17–24 дек. 2026 — причина для машин человеку ничего не говорила
+  for (const [word, why] of [["old_workshop", 'roles.crowd: Unrecognized key: "pieces"'], ["records_failed", "Internal error while starting up Durable Object storage"], ["module_failed", "Network connection lost."]] as const) expect(say(word, why, [])).not.toMatch(/[a-z]/i);
 });

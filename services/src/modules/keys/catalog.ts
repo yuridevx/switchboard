@@ -22,6 +22,8 @@ function lineOf(lines: Record<string, AgyLine>, id: string, ids: string[]): Mode
   }
   return undefined;
 }
+/** Отказ каталога словами. Страницей отвечает чужая защита по дороге, а не каталог: её разметка причины не называет. */
+const refusedBy = (who: string, status: number, body: string) => `${who} ответил ${status}${/^\s*</.test(body) ? " страницей, а не каталогом" : `: ${body.slice(0, 200)}`}`;
 /** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
 async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
   const login = await current(ctx, s);
@@ -34,7 +36,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
   const text = await res.text();
-  if (!res.ok) return { status: res.status, why: `${KIND_WORD[GEMINI]} ответил ${res.status}: ${text.slice(0, 200)}` };
+  if (!res.ok) return { status: res.status, why: refusedBy(KIND_WORD[GEMINI], res.status, text) };
   try {
     const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
@@ -122,7 +124,7 @@ export async function catalog(ctx: Out, base: string, headers: Record<string, st
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
   const text = await res.text();
-  if (!res.ok) return { status: res.status, why: `провайдер ответил ${res.status}: ${text.slice(0, 200)}` };
+  if (!res.ok) return { status: res.status, why: refusedBy("провайдер", res.status, text) };
   try {
     const list = (JSON.parse(text) as { data?: Listed[] }).data;
     if (!Array.isArray(list)) return { status: res.status, why: "в ответе провайдера нет списка моделей" };
