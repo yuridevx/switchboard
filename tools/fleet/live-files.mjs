@@ -115,7 +115,8 @@ await check(async (t) => {
   await t.step("сессия отправляет файл инструментом: в хранилище он целиком, в её разговоре содержимого нет", async () => {
     // файл в папке сессии кладёт сама проверка: предмет шага — отправка, а не запись файла моделью
     await t.node(s.machine, `import crypto from "node:crypto";fs.mkdirSync(${JSON.stringify(s.cwd + "/out")}, { recursive: true });fs.writeFileSync(${JSON.stringify(s.cwd + "/out/data.txt")}, crypto.randomBytes(150000).toString("hex"))`);
-    await s.turn(script(tool("mcp__fleet__file_send", { to: s.callsign, path: "out/data.txt", title: "Данные" }), say("отправлено")));
+    // адреса модель не называет: его ставит сервер инструментов из пропуска
+    await s.turn(script(tool("mcp__fleet__file_send", { path: "out/data.txt", title: "Данные" }), say("отправлено")));
     const records = await s.records();
     // путь сессия называет и от своей папки, и полным; вызов, потерянный на обрыве связи машины, она повторяет — число вызовов идёт в заметку шага
     const mine = (i) => String(i.path).replaceAll("\\", "/").endsWith("out/data.txt");

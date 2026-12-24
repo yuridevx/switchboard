@@ -829,8 +829,7 @@ export function make(o: { /** адрес репозитория для git; те
     requests: {
       /** Слово человека для записей этого хода: его сообщение взято в идущий ход — слова из него самого; сказано другой сессии
        *  проекта — ссылку сверяет служба по истории флота. Коммит, которому судья отказал без слова, идёт в ветку заново. */
-      async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }, ctx: Ctx): Promise<Said> {
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: слово человека для своей записи называет сама сессия — to должен быть твоим позывным (${ctx.from})`);
+      async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }): Promise<Said> {
         const s = host.session(to)!, g = s.store<Given>().get(), turn = s.info.turn;
         if (!g) throw new Refusal("no_memory", `${to}: памяти проекта у сессии нет — она без проекта или у проекта не названа папка`);
         let said: Said;
