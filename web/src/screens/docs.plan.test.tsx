@@ -18,7 +18,7 @@ import { NewForm } from "../shell/NewSession.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
-import { all, at, called, docs, one, redrawn } from "../test-docs.tsx";
+import { all, at, called, docs, go, one, redrawn } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -245,6 +245,28 @@ describe("эталоны «Скилы из документов» — экран
     fireEvent.click(await waitFor(() => { const el = one('[data-session="cto@server"]'); expect(el).toBeTruthy(); return el!; }));
     await waitFor(() => expect(one(".tunsent")).toBeNull());
     expect(to()).toEqual(["cto@server"]);
+  });
+  // чьё: приёмка code-front 24 дек. — экран переживает переход в другой проект, а имена записей и номера комментариев там повторяются
+  it("перешли в другой проект, к записи с тем же именем: ни «Ушло», ни отправки чужого комментария с тем же номером", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to), of = async (project: string) => (await waitFor(() => apiModule.api.call(memoryBook, { project }))).docs;
+    const there = (await of("sb")).map((d) => d.id), both = (await of("bot")).find((d) => there.includes(d.id))!;
+    docs(`/docs/bot/page/${both.id}`);
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());
+    await write(both.page!, "короче");
+    await waitFor(() => expect(one(".tsent")).toBeTruthy());
+    // номер, который в другом проекте достанется чужому комментарию
+    const next = Number(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params!.at(-1)) + 1;
+    await act(async () => void dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: next }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow })));
+    const n = to().length;
+    await go(`/docs/sb/page/${both.id}`);
+    await waitFor(() => expect(at().textContent).toBe(`/docs/sb/page/${both.id}`));
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    expect(one(".tsent")).toBeNull();
+    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "sb", page: (await of("sb")).find((d) => d.id === both.id)!.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", params: ["b1", "h2", "Путь работы", null, "чужое", 1] } } }));
+    await waitFor(() => expect(one(".tunsent")).toBeTruthy());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(to().length).toBe(n);
   });
   it("рабочей сессии нет — запись говорит, что комментарий не отправлен, и даёт выбрать кому; выбрали — ушёл, слова больше нет", async () => {
     const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { const r = await (real as any)(def, input); return def === siteGet ? { ...r, by: undefined } : r; }) as never);

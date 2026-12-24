@@ -46,7 +46,8 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
   const drafts = useCall(siteDb, site ? { name: site, sql: NOTES_SQL } : null);
   // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
   const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
-  const [own, setOwn] = useState<number[]>([]), mine = useMemo(() => notes.filter((n) => own.includes(n.id)), [notes, own]);
+  // экран переживает переход в другой проект, а номера комментариев и имена записей в проектах повторяются: помнится с именем сайта
+  const [own, setOwn] = useState<string[]>([]), mine = useMemo(() => notes.filter((n) => own.includes(`${site}/${n.id}`)), [notes, own, site]);
   const sending = useRef(false), [refused, setRefused] = useState(false), [went, setWent] = useState<Record<string, string>>({});
   // повод отправить — новый комментарий или выбранная сессия; остальное берётся нынешним: сменилось оно само — слать нечего
   const send = useEffectEvent(() => {
@@ -63,16 +64,16 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
       if (sent) await act(siteDb, { name: site, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
       sending.current = false;
       setRefused(!sent);
-      if (sent) setWent((was) => ({ ...was, ...Object.fromEntries(mine.map((n) => [n.page, chat])) }));
+      if (sent) setWent((was) => ({ ...was, ...Object.fromEntries(mine.map((n) => [`${site}/${n.page}`, chat])) }));
       tell({ sb: "fresh" });
     })();
   });
   useEffect(() => send(), [chat, mine]);
   return {
-    wrote: useCallback((note: number) => setOwn((was) => [...was, note]), []),
-    take: () => setOwn(notes.map((n) => n.id)),
-    went: (doc: string): string | undefined => went[doc],
-    unsent: (doc: string) => !!drafts.error || notes.some((n) => n.page === doc && (!chat || refused || !own.includes(n.id))),
+    wrote: useCallback((note: number) => setOwn((was) => [...was, `${site}/${note}`]), [site]),
+    take: () => setOwn(notes.map((n) => `${site}/${n.id}`)),
+    went: (doc: string): string | undefined => went[`${site}/${doc}`],
+    unsent: (doc: string) => !!drafts.error || notes.some((n) => n.page === doc && (!chat || refused || !own.includes(`${site}/${n.id}`))),
   };
 }
 

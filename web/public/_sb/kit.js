@@ -116,7 +116,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const hosted = framed && window.name === "sb-doc";
   if (hosted) document.documentElement.classList.add("sb-hosted");
   if (framed) document.documentElement.classList.add("sb-framed");
-  kit.append(pins, ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
+  // миниатюра показывает саму страницу: ни панели, ни меток комментариев
+  kit.append(...(SB.thumb ? [] : [pins]), ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
   // место для комментария выбирают — пульт показывает это у своей кнопки ({sb: "mode", on})
