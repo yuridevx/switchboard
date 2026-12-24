@@ -773,6 +773,17 @@ describe("ничего не теряется и не стоит молча", () 
     for (let n = 0; n < 3; n++) await w.tick();
     expect(r.ok && !told(w).length).toBe(false);
   });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию убрали и сразу открыли другую — она не стёрта вместе с компьютером", async () => {
+    const w = await world(), answer = w.s.state.answer;
+    await up(w, { keep: "sessions" });
+    w.s.state.sessions = [];
+    w.s.state.answer = (f) => { if (f.type === "machine.sleep") w.row("new@box"); return answer(f); };
+    await w.tick();
+    expect(w.s.state.sessions.map((s) => s.callsign)).toEqual(["new@box"]);
+    expect((await w.get()).orders).toMatchObject([{ name: "box" }]);
+  });
 });
 
 describe("драйвер container: место на своей машине", () => {

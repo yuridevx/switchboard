@@ -208,8 +208,8 @@ async function live(c: World, o: Order, def: HireDriver, born: number, rows: Ses
     return d.run("UPDATE orders SET why = ? WHERE name = ?", `не уснул: ${got.why}`, o.name);
   }
   if (!(await putAway(c, o, now))) return;
-  // пока он засыпал, могли написать — тогда он просто спит, и следующий такт его поднимет
-  if (empty && !(await d.first("SELECT 1 FROM waiting WHERE name = ?", o.name))) return forget(c, o, "сессий на нём не осталось");
+  // пока он засыпал, могли написать или открыть другую сессию — тогда он просто спит
+  if (empty && (await vacant(c, o))) return forget(c, o, "сессий на нём не осталось");
   await told(c, o, "hire.asleep", `компьютер ${o.name} уснул${broke ? `: ${broke}` : ""}`);
 }
 
@@ -229,11 +229,14 @@ async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true
   return got.saved ? { saved: true } : { busy: got.busy ?? "занят" };
 }
 
-/** Место без имени, на котором сессий нет, не было и никто не ждёт, — по записям и картине флота на этот миг, а не на начало такта. */
-async function vacant(c: World, { name }: Order): Promise<boolean> {
-  const free = await db(c.env, c.fleet).first("SELECT 1 FROM orders WHERE name = ?1 AND named = 0 AND used = 0 AND NOT EXISTS (SELECT 1 FROM waiting WHERE name = ?1)", name);
+/** На компьютере сессий нет и никто не ждёт — по записям и картине флота на этот миг, а не на начало такта; more — ещё условие к заказу. */
+async function vacant(c: World, { name }: Order, more = ""): Promise<boolean> {
+  const free = await db(c.env, c.fleet).first(`SELECT 1 FROM orders WHERE name = ?1 ${more} AND NOT EXISTS (SELECT 1 FROM waiting WHERE name = ?1)`, name);
   return !!free && !(await c.platform.sessions(c.fleet)).some((s) => machineOf(s.callsign) === name);
 }
+
+/** Место на одну работу, и она ещё не началась. */
+const UNUSED = "AND named = 0 AND used = 0";
 
 /** Отдать ждавшие кадры по порядку, каждый один раз: отмечен отданным раньше, чем ушёл, а снят с ответом — до него видно, какую сессию открывают. Пока
  *  на отданный ответа нет, следующий ждёт. Связи снова нет — кадр ждёт дальше на своём месте; исход неизвестен — не повторяется, отправитель узнаёт. */
@@ -253,10 +256,10 @@ async function deliver(c: World, o: Order, now: number): Promise<void> {
       // открытая сессия — место занято с этой минуты, а не с ближайшего такта
       if (r?.ok) await d.run("UPDATE orders SET used = max(used, 1) WHERE name = ?", o.name);
       // без ответа неизвестно, открыта ли она: место держится, а решит картина — сессии нет и через час, уйдёт само
-      else if (!unknown && (await vacant(c, o))) {
-        // место на одну работу, и она не началась: пустой компьютер держать незачем — тот же исход, что «не встал». Снять его — только с его слова
+      else if (!unknown && (await vacant(c, o, UNUSED))) {
+        // пустой компьютер держать незачем — тот же исход, что «не встал». Снять его — только с его слова
         const got = await settle(c, o, false);
-        if ("saved" in got && (await vacant(c, o)) && (await putAway(c, o, now))) {
+        if ("saved" in got && (await vacant(c, o, UNUSED)) && (await putAway(c, o, now))) {
           if (f.from !== o.by) await undelivered(c, f, why!);
           return broken(c, o, `машина отказала: ${why}`);
         }
