@@ -45,7 +45,7 @@ function Post({ text, boards, project }: { text: string; boards: WsBoard[]; proj
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string };
 export function Boards({ s, boards, def, hands, numbers, points, home, project }: Given) {
-  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
+  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
   // набранное живёт в поле, а в адрес уходит, когда рука остановилась: адрес догоняет не сразу, и поле, привязанное к нему, теряло буквы.
   // Адрес сменили мимо поля — «Назад», «Все доски», отбор — поле берёт его
   if (said !== seen) (see(said), said !== find && type(said));
@@ -54,6 +54,8 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
   useEffect(() => { if (find !== said) put("q", find); }, [find]); // eslint-disable-line react-hooks/exhaustive-deps -- пишет только остановившаяся рука
   // «Задача» из шапки ведёт сюда с любого раздела, и отсюда же — ещё раз
   useEffect(() => { if (q.has("new")) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // на телефоне отбор — лента: выбранный — на виду, откуда бы ни пришли
+  useEffect(() => { strip.current?.querySelector('[aria-checked="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [pick]);
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
   const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => !board || x.t.board === board), chosen = PICKS.find(([p]) => p === pick);
   // вопросы владельцу сами его не встречают: их открывают счёт в шапке, отбор и поиск
@@ -75,7 +77,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
       )}
       <div className="bd-bar">
         <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
-        <div className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
+        <div ref={strip} className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
           <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
