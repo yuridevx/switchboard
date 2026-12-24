@@ -1,5 +1,6 @@
 // Рисунок листа: svg страницы записи с меткой data-sheet — пустая у главного, имя раздела у вложенных; у области метки может не быть — это первый svg с предметами. Страницы пишут сессии, а в адресе приложения лежит пропуск человека: чужой svg
-// в документ не вставляют. Отсюда выходят картинка (адрес blob — в ней браузер скриптов не исполняет и наружу не ходит) и места предметов — числа и слова.
+// в документ не вставляют. Отсюда выходят картинка и места предметов — числа и слова. Картинка — адресом data:, а не blob: — в <img> браузер скриптов не исполняет и наружу не ходит, а открытая своей вкладкой
+// она страницей приложения не становится: пропуска ей не прочесть.
 import { useEffect, useState } from "react";
 import { getText } from "../../api.ts";
 
@@ -26,7 +27,7 @@ export function sceneOf(page: string, inks: string, section = ""): Scene | undef
       const one = svg.cloneNode(true) as SVGSVGElement, style = one.ownerDocument.createElementNS(one.namespaceURI, "style");
       one.style.colorScheme = dark ? "dark" : "light"; style.textContent = `${inks} ${css}`; one.prepend(style);
       if (crop) { one.setAttribute("viewBox", crop); one.removeAttribute("width"); one.removeAttribute("height"); }
-      made.set(key, URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(one)], { type: "image/svg+xml" })));
+      made.set(key, `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(one))}`);
     }
     return made.get(key)!;
   };
