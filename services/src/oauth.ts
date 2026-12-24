@@ -1,7 +1,7 @@
 // Вход OAuth внешних клиентов MCP (claude.ai, Claude Code): метаданные и /token. Пропуска выдаёт объект флота:
 // код — приглашение согласия (его даёт человек со страницы запросом consent), /token — приём приглашения с PKCE, access_token — пропуск устройства.
 // Своей регистрации клиентов нет: описание клиента — по его адресу (client_id — URL), его сверяет платформа при согласии.
-import { errFields, newId, type Reply } from "@sb/protocol";
+import { errFields, newId, type RefusalWord, type Reply } from "@sb/protocol";
 import type { Deps, Env } from "./env.ts";
 import { log } from "./env.ts";
 
@@ -9,7 +9,7 @@ const CORS = { "access-control-allow-origin": "*" };
 const MAX_FORM = 8 * 1024;
 
 const json = (body: object, status = 200) => Response.json(body, { status, headers: { ...CORS, "cache-control": "no-store" } });
-const refused = (error: string, why: string) => {
+const refused = (error: RefusalWord, why: string) => {
   log.warn("вход OAuth отказан", { module: "oauth", word: error, why });
   return json({ error, error_description: why }, 400);
 };

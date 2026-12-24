@@ -2,7 +2,7 @@
 import { accountLimits, channelRungs, CLAUDE, keysList, keysRemove, orderAccounts } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import { type Op } from "../../records.ts";
-import { seenAll } from "./ladder.ts";
+import { replan, seenAll } from "./ladder.ts";
 import { channelsOf, db, inPools, kindOf, optsOf, OWNED, type Stored, tailOf, told } from "./store.ts";
 
 /** Токен `claude setup-token` действует год. */
@@ -53,6 +53,7 @@ export const listHandlers: Bound[] = [
     // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
     if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
     await db(ctx.env, ctx.fleet).batch([...OWNED.map((t): Op => [`DELETE FROM ${t} WHERE name = ?`, i.name]), inPools(i.name)]);
+    await replan(ctx, i.name);
     await told(ctx);
     return {};
   }),

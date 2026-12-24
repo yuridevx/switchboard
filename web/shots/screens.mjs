@@ -15,13 +15,18 @@ const archiveAfter = (frames) => async (p) => {
 };
 
 /** Запись памяти в своей рамке показала секции. */
-const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-part]:visible").first().waitFor());
+const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-block]:visible").first().waitFor());
+
+/** У «Арены» есть корневая сессия: ей уходит слово о записи. */
+const led = (p) => p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "arena@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-33333333-3333-4333-8333-333333333333", title: "Арена", state: "idle", spec: { ...docs.spec, name: "arena", project: "arena" } }); void m.transport.call({ type: "project.set", id: "led", project: "arena", root: c }); });
 
 /** Процесс сессии умирает с вопросом человеку. */
 const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
 
 /** Строка сессии «Склада» в списке. */
 const row = (p, name) => p.locator(`[aria-label="Работа"] [data-call="stock-${name}@server"]`).first();
+/** Раскрыть ветку и дождаться, что она раскрыта: снимок сразу после нажатия ловил прежнюю строку. */
+const unfold = async (p, name) => { await row(p, name).locator(".chev").click(); await row(p, name).locator('.chev[aria-expanded="true"]').waitFor(); };
 /** «Склад» в обеих раскладках: на широком список стоит рядом с разговором, на телефоне он — весь экран. */
 const both = (name, act) => [[name, "path:/?still&stock#/work/stock-critic@server", act, "wide"], [name, "path:/?still&stock#/work", act, "narrow"]];
 /** Сменить состояние всем сессиям «Склада» сразу: каждой — своё, на каждом шаге — следующее. Идёт в странице, кадром картины, как от машины. */
@@ -43,7 +48,7 @@ const measure = () => [...document.querySelectorAll('[aria-label="Работа"]
 async function steady(p, quiet) {
   await p.evaluate(() => window.__mock.transport.call({ id: "root", type: "project.set", project: "stock", root: "stock-critic@server" }));
   await p.locator('.proj > .grp[data-call="stock-critic@server"]').waitFor();
-  await row(p, "lead").locator(".chev").click();
+  await unfold(p, "lead");
   const spots = (all) => JSON.stringify(all.map(({ marks: _, ...x }) => x)), was = await p.evaluate(measure);
   if (was.length < 10) throw new Error(`строк ${was.length}: мерить нечего`);
   for (let i = 1; i <= 60; i++) {
@@ -87,31 +92,6 @@ async function tight(p, quiet) {
 }
 const TERM = "path:/?still&persist#/work/docs@laptop";
 
-/** «Панель» с делами, как у живого проекта: у работника до девяти тикетов, и каждый ждёт своего срока с длинным «иначе». width — ширина окна. Фразу
- *  «сейчас» читают строкой: по букве в строке — ошибка. */
-const crowded = (width) => async (p, quiet) => {
-  if (width) await p.setViewportSize({ width, height: 800 });
-  await p.evaluate(() => {
-    const link = window.__mock.transport, call = link.call.bind(link), T = Date.now(), H = 3_600_000;
-    const ors = ["идёт без ответа: ворота закрывают на ночь, а срочные машины принимает южный двор до конца ремонта", "оставляем прежний круг и меряем ещё сутки", "считаем сделанным: число держится третью смену, судья смотрел сорок случаев", "снимаем как редкое"];
-    const ticket = (n, o) => ({ id: `arena1r0757-w${n}`, board: "work", title: "Смена не видит срочный заказ", state: "taken", since: T - 20 * H, moved: T - H, ...o });
-    const worker = (role, name, n, text, state = "idle") => ({ role, callsign: `${name}@server-hz-2`, state, now: { text, at: T - 40 * 60_000 }, tickets: Array.from({ length: n }, (_, i) => ticket(100 + n * 10 + i, i % 4 === 3 ? { waits: ["example/arena#612"] } : i % 5 === 4 ? {} : { term: { at: T + (9 + i * 20) * H, or: ors[i % 4] } })) });
-    const workers = [
-      worker("move", "arena-front-coder-3", 3, "переношу разбор двери в общий модуль; дальше — круг у костра и сверка с картой, жду проверок запроса #612", "busy"),
-      worker("crowd", "crowd-owner", 9, "мерю бой с толпой на сорока случаях, жду ночного прогона"),
-      worker("coder", "coder", 0, "свободна"), worker("coder", "coder-2", 1, "жду приговора по выстрелам в стену"), { role: "build", tickets: [] },
-    ];
-    link.call = async (f, ...a) => (f.type === "panel.get" ? { type: "reply", id: f.id, ok: true, result: { project: f.project, workers } } : call(f, ...a));
-    location.hash = "#/workshop/arena/panel";
-  });
-  await p.locator('[data-worker="crowd-owner@server-hz-2"]').waitFor();
-  await quiet();
-  const bad = await p.evaluate(() => [...document.querySelectorAll("[data-worker]")].flatMap((row) => {
-    const now = row.querySelector("[data-now]"), letters = now.textContent.length, w = now.getBoundingClientRect().width;
-    return [letters > 20 && w < 140 && `${row.dataset.worker}: «сейчас» шириной ${Math.round(w)}`, ...[...row.children].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline").map((x) => `${row.dataset.worker}: ${x.className} шире столбца`)].filter(Boolean);
-  }).join("; "));
-  if (bad) throw new Error(bad);
-};
 
 /** имя, путь, действия после загрузки, только широкий (wide) или только узкий (narrow). Действие получает страницу и quiet — дождаться, пока
  *  экран затихнет (take.mjs): времени здесь не ждут; ответ «hover» — указатель остаётся, где стоит. Не вышло — ошибка: она встанет в замечания снимка. */
@@ -123,13 +103,13 @@ export const SCREENS = [
   ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
   // большой проект: дерево как есть; раскрытая ветка с выключенными клетками; карточка строки; меню; свёрнутый проект
   ...both("work-stock"),
-  ...both("work-stock-open", async (p) => void (await row(p, "lead").locator(".chev").click())),
-  ...both("work-stock-less", async (p) => { await row(p, "lead").locator(".chev").click(); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
+  ...both("work-stock-open", async (p) => void (await unfold(p, "lead"))),
+  ...both("work-stock-less", async (p) => { await unfold(p, "lead"); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
   ["work-stock-peek", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await p.locator(".peek").waitFor(); return "hover"; }, "wide"],
   ["work-stock-menu", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await row(p, "duty").locator(".handle").click(); await p.getByRole("menuitem").first().waitFor(); }, "wide"],
   ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp button.chev').first().click())),
   // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
-  ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
+  ...both("work-states", async (p) => { await unfold(p, "lead"); await p.evaluate(turn, 0); }),
   ...both("work-steady", steady),
   ["session-term-today", TERM, term("8 часов")],
   ["session-term-tomorrow", TERM, term("сутки")],
@@ -231,13 +211,18 @@ export const SCREENS = [
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
-  ["workshop", "/workshop/arena"],
-  ["workshop-book", "/workshop/arena", async (p) => { await p.getByRole("tab", { name: "Книга", exact: true }).click(); await p.locator(".wlist [data-number]").first().waitFor(); }],
-  // три стопки доски: ждущий свободный тикет называет, чего ждёт
-  // «Стоит»: круг беды, чего она ждёт и кто ведёт
-  ["workshop-stands", "path:/?still&stock#/workshop/stock"],
-  ["workshop-piles", "/workshop/arena/boards"],
+  // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
+  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".aim-row .ab-say").waitFor(); }],
+  ["workshop-tile", "/workshop/arena", async (p) => { await p.locator(".ft.trip").hover(); await p.locator(".sh-peek").waitFor(); return "hover"; }, "wide"],
+  ["workshop-deeds", "/workshop/arena/deeds"],
+  ["workshop-stock", "path:/?still&stock#/workshop/stock"],
+  ["workshop-boards", "/workshop/arena/boards"],
+  ["workshop-board", "/workshop/arena/boards?b=problems"],
+  ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти или завести").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],
+  ["workshop-people", "/workshop/arena/people"],
+  ["workshop-numbers", "/workshop/arena/numbers"],
   ["workshop-setup", "/workshop/arena/setup"],
+  ["workshop-projects", "/workshop/arena", async (p) => { await p.locator(".sh-proj").click(); await p.locator(".sh-pick").first().waitFor(); }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
   ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
@@ -246,10 +231,6 @@ export const SCREENS = [
   ["workshop-chain", "/workshop/arena/t/arena-w64"],
   ["workshop-question", "/workshop/arena/t/arena-w41"],
   // поручение: кто кому, у кого оно сейчас
-  ["workshop-panel", "/workshop/arena/panel"],
-  ["workshop-panel-full", "/work", crowded()],
-  ["workshop-panel-full-1000", "/work", crowded(1000), "wide"],
-  ["workshop-panel-full-861", "/work", crowded(861), "wide"],
   ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
   // поручение вернулось поручившей — карточкой в ленте
@@ -265,6 +246,7 @@ export const SCREENS = [
   ["settings-proxy", "/settings/proxy"],
   ["settings-github", "/settings/github"],
   ["find", "/find", undefined, "narrow"],
+  ["find-ticket", "/find", async (p) => { await p.getByRole("textbox", { name: "Найти" }).fill("стен"); await p.getByRole("option").filter({ hasText: "Тикет w" }).first().waitFor(); }],
   ["more", "/work", click("Ещё"), "narrow"],
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
@@ -286,7 +268,19 @@ export const SCREENS = [
   // «Документы»: структура, запись памяти с ждущей секцией, разбор ждущих, отказ памяти словами
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
-  ["docs-wait", "/docs/sb/page/wait", inRecord("sb-card")],
+  ["docs-behind", "/docs/sb/page/move-plan", async (p) => { await inRecord("sb-doc")(p); await p.getByRole("note").waitFor(); }],
+  // комментарий к строке секции: режим включает клавиша C в пульте, место выбирают на странице записи
+  ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
+  ["docs-log", "/docs/sb/page/log", async (p) => void (await p.locator(".jrow").first().waitFor())],
+  ["docs-place", "/docs/sb/at/services"],
+  // проект под мастерской: шапка с «идёт», «Задачей» и паузой — над документами
+  ["docs-shop", "/docs/arena"],
+  // запись карты: справа «О ней»; разговор — второй вкладкой
+  ["docs-area", "/docs/arena/at/fight", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); await p.locator(".gal .fc-use").first().waitFor(); }],
+  ["docs-about", "/docs/arena/page/rewind", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); }],
+  ["docs-about-talk", "/docs/arena/page/rewind", async (p) => { await led(p); await p.getByRole("tab", { name: "Разговор" }).click(); }, "wide"],
+  // телефон: раздел открывается записями
+  ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
   ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],

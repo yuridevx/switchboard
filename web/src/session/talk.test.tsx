@@ -14,7 +14,7 @@ import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
-import { insert, placed, useTalk } from "./talk.ts";
+import { insert, placed, useTalk, useTalks } from "./talk.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -118,7 +118,7 @@ describe("лента страницы по местам записей", () => {
     };
     const { result } = renderHook(() => useTalk(C));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
-    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { to: C, after: 40, limit: 200 }]);
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 40, limit: 200 }]);
     expect(asked("session.watch")).toEqual([{ to: C, after: 40 }, { to: C, after: 47 }]);
     expect(result.current.error).toBeNull();
   });
@@ -475,6 +475,45 @@ describe("страница раньше", () => {
 
 // чьё: находка соседки 23 дек. (w997) — история отвечает раньше машины, и пустая она у разговора, который уже начался
 describe("разговор, которого в истории ещё нет", () => {
+  // чьё: приёмка code-think 24 дек. — страница прошлого чужого разговора уже шла, когда машина назвала свой: ответ ложился в новую ленту
+  it("прежняя сессия с тем же позывным была копией, и её прошлое ещё читается: в новую ленту оно не ложится", async () => {
+    await grow(20);
+    let named = () => {}, late = () => {};
+    const watch = new Promise<void>((r) => (named = r)), page = new Promise<void>((r) => (late = r));
+    const foreign = (what: string, talk: string) => seated([say(what, 1)], C).map((x) => ({ ...x, talk }));
+    stub = async (name, input, real) => {
+      if (name === "session.watch") await watch;
+      const r = await real();
+      if (name !== "session.history") return r;
+      if (input.talk === "t-src") return await page, { talk: "t-src", cut: true, records: foreign("прошлое чужого", "t-src") };
+      return input.talk ? r : { talk: "t-old", cut: false, records: [{ ...foreign("", "t-old")[0], kind: "mark", what: "open", way: "own", from: "t-src", upto: 1 }] };
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.history").some((i) => i.talk === "t-src")).toBe(true));
+    named();
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    late();
+    await waitFor(() => expect(calls.find((c) => c.input.talk === "t-src")!.done).toBe(true));
+    await act(async () => {});
+    expect(JSON.stringify(result.current.view)).not.toContain("прошлое чужого");
+    expect(result.current.more).toBe(false);
+  });
+
+  // источник: дев-флот 24 дек. — новая сессия под именем убранной: история по позывному отдала разговор прежней, и новый не появлялся вовсе
+  it.each([["длиннее", 60], ["короче", 1]])("прежняя сессия носила тот же позывной, её разговор %s: в ленте только свой, прошлое читается по его номеру", async (_w, n) => {
+    await grow(20);
+    const old = "t-old";
+    stub = async (name, input, real) => {
+      const r = await real();
+      return name === "session.history" && !input.talk ? { talk: old, cut: false, records: seated(Array.from({ length: n }, (_, i) => say(`чужое ${i}`, i + 1)), C).map((x) => ({ ...x, talk: old })) } : r;
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch").length).toBeGreaterThan(1));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    expect(JSON.stringify(result.current.events)).not.toContain("чужое");
+    expect([result.current.loading, result.current.error]).toEqual([false, null]);
+    expect(asked("session.history").at(-1)).toMatchObject({ talk: `talk-${C}` });
+  });
   const talkAt = (callsign: string) => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${callsign}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={callsign} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
@@ -546,6 +585,7 @@ describe("разговор, которого в истории ещё нет", (
   it("ответа не будет — машина не на связи, сессия остановлена, папка: слова сразу, как прочитана история", async () => {
     const name = C.split("@")[1];
     for (const o of [{ state: "stopped" }, { state: "stopped", fresh: true }, null]) {
+      useTalks.setState({}, true);
       silent();
       if (o) row(o);
       else (row({ state: "idle", fresh: undefined }), act(() => useFleet.setState((f) => ({ machines: { ...f.machines, [name]: { ...f.machines[name], online: false } } }))));
@@ -622,7 +662,7 @@ describe("история отказала", () => {
     // прошлое сошлось с живыми записями: подписка та же, и больше страница ничего не просит
     await news(23);
     expect(places(result.current.events)).toEqual(range(1, 23));
-    expect(asked("session.history")).toEqual(Array(3).fill({ to: C, limit: 80 }));
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, ...Array(2).fill({ talk: `talk-${C}`, limit: 80 })]);
     expect(asked("session.watch")).toEqual([{ to: C }]);
   });
 
@@ -768,6 +808,17 @@ describe("история отказала", () => {
     expect([result.current.loading, result.current.view.rows.length]).toEqual([false, 1]);
   });
 
+  // источник: w1211, коробка 24 дек. — закрыли разговор в одной вкладке, и вторая молча переставала получать записи: зритель у машины один на устройство
+  it("разговор открыт дважды: ушли в одном месте — второе слушает дальше; ушли и там — «не смотрю» сказано один раз", async () => {
+    const two = [renderHook(() => useTalk(C)), renderHook(() => useTalk(C))];
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(2));
+    two[0].unmount();
+    await act(async () => {});
+    expect(asked("session.unwatch")).toEqual([]);
+    two[1].unmount();
+    await waitFor(() => expect(asked("session.unwatch")).toHaveLength(1));
+  });
+
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
     const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
@@ -786,6 +837,7 @@ describe("история отказала", () => {
   // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно. История молчит сколько угодно — живой ленты это не держит (w1136)
   it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; слова стоят — новая запись видна сразу; всё починилось — лента целая, свои сообщения по разу", async () => {
     for (let seed = 1; seed <= 300; seed++) {
+      useTalks.setState({}, true);
       let x = seed;
       const pick = (n: number) => ((x = (x * 48271) % 2147483647), x % n);
       let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, mute = false, up = true, on = false;

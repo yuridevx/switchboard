@@ -1,15 +1,17 @@
 // Разговор с сессией на моке флота: вопрос, ввод, лента и шапка — как их видит человек.
-import { ACTION_WORD, type Ask, CallError, type SessionRow } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, CallError, type SessionRow } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
-import { stIn, wordOf } from "../lib/state.tsx";
+import { GROUP, stIn, waitsYou, wordOf } from "../lib/state.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { groupOf, useFleet, waitsYou } from "../store/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
+import type { Hearing } from "../speech/contract.ts";
+import * as speechModule from "../speech/index.ts";
 import { AskCard, typed } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
-import { Conversation } from "./Conversation.tsx";
+import { Chat, Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { draft, type Talk } from "./talk.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
@@ -185,6 +187,30 @@ describe("разговор на моке", () => {
     fireEvent.click(screen.getByRole("button", { name: "Почему" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Журнал" }).getAttribute("aria-selected")).toBe("true"));
   });
+  // источник: w1186 — у колонки чужого экрана журнала нет, и «Почему» нажималась впустую
+  it("та же сессия колонкой другого экрана: причина в карточке, кнопки «Почему» нет", async () => {
+    page(<Chat callsign="hotfix@laptop" slot={{}} />);
+    await waitFor(() => expect(screen.getByText("Сессия не запустилась")).toBeTruthy());
+    expect(screen.getByText(useFleet.getState().sessions["hotfix@laptop"].error!)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Почему" })).toBeNull();
+  });
+  // источник: w1183 — сказанное и набранное пропадало: на вопрос из нескольких частей машина строку не принимает
+  it("ответ голосом не принят — сказанное и набранное снова в поле; принят — поле пусто", async () => {
+    let hearing!: Hearing, refuse = true;
+    vi.spyOn(speechModule, "speech").mockReturnValue({ name: "fake", able: () => true, listen: (on) => ((hearing = on), { stop() {} }), speak: () => ({ add() {}, end() {}, hush() {}, stop() {} }) });
+    const c = Object.values(useFleet.getState().sessions).find((s) => s.ask?.kind === "question" && !s.ask.gone)!.callsign, real = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, i: never) => (def === answer ? (refuse ? Promise.reject(new CallError("bad_input", "ответьте на каждую часть")) : Promise.resolve({})) : real(def as never, i))) as never);
+    page(<Conversation callsign={c} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии"), said = () => spy.mock.calls.filter(([d]) => (d as unknown) === answer).length;
+    fireEvent.change(box, { target: { value: "ветка" } });
+    fireEvent.click(screen.getByRole("button", { name: "Разговор голосом" }));
+    act(() => hearing.turn("main"));
+    await waitFor(() => expect(box.value).toBe("ветка main"));
+    refuse = false;
+    act(() => hearing.turn("точно"));
+    await waitFor(() => expect(said()).toBe(2));
+    expect(box.value).toBe("");
+  });
 });
 
 // чьё: слово code-chief и code-front 23 дек. — «по первому уведомлению он должен найти то, ради чего пришёл»: вопрос остаётся в ленте без кнопок, ответ — сообщением
@@ -194,7 +220,7 @@ describe("процесс умер, пока ждал ответа человек
   const row = (c: string) => useFleet.getState().sessions[c];
 
   it("вопрос стоит в ленте с вариантами и без единой кнопки, сессия — в «Ждёт вас»; ответ уходит сообщением, а с новым ходом зова уже нет", async () => {
-    const C = "site-tests@laptop", spy = vi.spyOn(apiModule.api, "call"), me = useFleet.getState().you!.person;
+    const C = "site-tests@laptop", spy = vi.spyOn(apiModule.api, "call");
     page(<Conversation callsign={C} />, `/work/${C}`);
     await screen.findByRole("button", { name: "main" });
     act(() => mock.die(C));
@@ -206,7 +232,7 @@ describe("процесс умер, пока ждал ответа человек
     // лента, открытая заново, встаёт на него так же, как на живой вопрос
     expect(gone().dataset.open).toBe("");
     const st = stIn(useFleet.getState(), row(C));
-    expect([row(C).state, st, wordOf(row(C), st), groupOf(row(C), me), waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "ask", "ждёт вас", "wait", true]);
+    expect([row(C).state, st, wordOf(row(C), st), GROUP[st], waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "ask", "ждёт вас", "wait", true]);
     const box = screen.getByLabelText("Сообщение сессии");
     fireEvent.change(box, { target: { value: "main" } });
     fireEvent.keyDown(box, { key: "Enter" });

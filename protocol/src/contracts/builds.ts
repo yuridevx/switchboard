@@ -23,12 +23,12 @@ export const buildParts = (files: BuildFile[]): Record<string, Pick<BuildFile, "
 /** Имена частей назначения: всё, что оно называет, кроме ревизии. */
 export const assignedParts = (want: Assigned): string[] => Object.keys(want).filter((name) => name !== "rev");
 /** Часть машины в ответе её службы keeper.state. */
-export const partIn = (state: KeeperState | null | undefined, name: string) => state?.parts.find((p) => p.name === name);
+export const partIn = (state: Pick<KeeperState, "parts"> | null | undefined, name: string) => state?.parts.find((p) => p.name === name);
 /** Чего машине не хватает до назначенной сборки, словами: пусто — встала. Правило одно: его зовут выкладка и страница.
  *  Встала — служба машины (Keeper) исполнила эту или более позднюю ревизию, отпечатки её частей — те, что в сборке, каждая часть, которую
  *  она ведёт процессом, готова, а Host вышел на связь со сборкой своей части. Номера сборок не сверяются: часть, чей код не менялся,
  *  сборка называет прежним файлом с прежним номером. state — ответ keeper.state, null — служба не ответила; row — строка машины в картине. */
-export function behind(state: KeeperState | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
+export function behind(state: Omit<KeeperState, "host"> | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
   if (!state) return "служба машины не отвечает";
   const part = (name: string) => partIn(state, name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
@@ -83,11 +83,12 @@ export const buildsDeploy = request("builds.deploy", {
   // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
   output: z.object({ told: z.array(Name), rev: z.number() }),
 });
-/** План машины: спрашивает Keeper своим пропуском; форма — в договоре машины (wire.ts). parts — Keeper читает план по частям: службы сборки 133
- *  и раньше на вопрос без поля отвечают планом без частей. Поле уходит, когда откат на них больше не нужен. */
+/** План машины: спрашивает Keeper своим пропуском; форма — в договоре машины (wire.ts). parts не читает
+ *  никто; Keeper шлёт его, пока рабочий флот может вернуться на службы, где поле обязательно, — уйдёт следующей выкладкой после этой
+ *  (pmx6r0757-w1205). */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.literal(true) }),
+  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.literal(true).optional() }),
   output: Plan.nullable(),
 });
 /** Ссылка на файл плана — части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */

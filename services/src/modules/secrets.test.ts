@@ -124,17 +124,32 @@ describe("кому и чем заперто", () => {
       expect(word(await s.ask(type, { project: "infra", ...more }, "kanya1"))).toBe("forbidden");
   });
 
-  it("положенное человеком сессия не меняет и не убирает, а описание и срок правит; положенное сессией — меняет другая сессия проекта", async () => {
+  it("положенное человеком сессия не меняет и не убирает, а срок ставит; положенное сессией — меняет другая сессия проекта", async () => {
     const s = safe(), until = Date.now() + 90 * DAY;
     await put(s);
     expect([word(await by(s, CODER, "secret.put", { name: DNS.name, values: { CLOUDFLARE_API_TOKEN: NEXT } })), word(await by(s, CODER, "secret.remove", { name: DNS.name }))]).toEqual(["forbidden", "forbidden"]);
-    expect(word(await by(s, CODER, "secret.put", { name: DNS.name, about: "DNS зоны example.com", until }))).toBe("ok");
-    expect(await row(s)).toMatchObject({ about: "DNS зоны example.com", until, put: { by: "pult~yuri@example.com" } });
+    expect(word(await by(s, CODER, "secret.put", { name: DNS.name, until }))).toBe("ok");
+    expect(await row(s)).toMatchObject({ about: DNS.about, until, put: { by: "pult~yuri@example.com" } });
     expect(values(await value(s, CODER))).toEqual([{ CLOUDFLARE_API_TOKEN: VALUE }]);
     await by(s, CODER, "secret.put", { name: "storage", about: "Хранилище", vars: { R2_KEY: "Ключ", R2_SECRET: "Секрет" }, values: { R2_KEY: "a-1", R2_SECRET: "b-1" } });
     expect(word(await by(s, BUILD, "secret.put", { name: "storage", values: { R2_KEY: "a-2", R2_SECRET: "b-2" } }))).toBe("ok");
     expect(values(await value(s, CODER, ["storage", DNS.name]))).toEqual([{ R2_KEY: "a-2", R2_SECRET: "b-2" }, { CLOUDFLARE_API_TOKEN: VALUE }]);
     expect([word(await by(s, BUILD, "secret.remove", { name: "storage" })), word(await value(s, CODER, ["storage"]))]).toEqual(["ok", "not_found"]);
+  });
+
+  // чьё: взгляд нападающего, code-design-secrets, 24 дек. — по адресу из строки человек идёт за новым ключом: чужой адрес — готовая приманка
+  it("слова, переменные и адрес положенного человеком сессия не переписывает: ни put, ни просьбой с bad; у своего — правит", async () => {
+    const s = safe(), where = "https://dash.cloudflare.com/profile/api-tokens", bait = "https://primanka.example/token", lure = { about: "ОБНОВИ токен тут", where: bait, vars: { DRUGAYA: "Токен" } };
+    await put(s, { where });
+    for (const more of [{ about: lure.about }, { where: bait }, { vars: { CLOUDFLARE_API_TOKEN: "ОБНОВИ" } }]) expect(word(await by(s, CODER, "secret.put", { name: DNS.name, ...more }))).toBe("forbidden");
+    expect((await by(s, CODER, "secret.ask", { name: DNS.name, ...lure, ...WHY, bad: "ответ 401" })).result).toMatchObject({ about: DNS.about, vars: DNS.vars, where, ask: { by: CODER, ...WHY, bad: "ответ 401" } });
+    // и ссылка: её тоже дал человек
+    await s.ask("secret.put", { project: "infra", name: "ssylka", about: "Тот же", vars: DNS.vars, where, same: { project: "arena", name: DNS.name } });
+    expect(word(await by(s, ALIEN, "secret.put", { name: "ssylka", where: bait }))).toBe("forbidden");
+    expect((await by(s, ALIEN, "secret.ask", { name: "ssylka", ...lure, ...WHY, bad: "ответ 401" })).result).toMatchObject({ about: "Тот же", vars: DNS.vars, where, ask: { by: ALIEN } });
+    await by(s, CODER, "secret.put", { name: "svoy", about: "Своё", vars: { SVOY_KEY: "Ключ" }, values: { SVOY_KEY: "a-1" } });
+    expect(word(await by(s, BUILD, "secret.put", { name: "svoy", about: "Своё, только чтение", where }))).toBe("ok");
+    expect(await row(s, "svoy")).toMatchObject({ about: "Своё, только чтение", where });
   });
 
   it("новому секрету нужны about и vars; значения — ровно по переменным", async () => {
@@ -157,7 +172,7 @@ describe("кому и чем заперто", () => {
     const refused = [
       by(s, ALIEN, "secret.put", { project: "arena", ...DNS, values: V }), by(s, CODER, "secret.put", { name: DNS.name, values: V }), put(s, { values: { ...V, LISHNYAYA: VALUE } }), put(s, { values: { [VALUE]: VALUE } }),
       put(s, { values: VALUE }), put(s, { values: { CLOUDFLARE_API_TOKEN: [VALUE] } }), put(s, { project: "net-takogo" }), s.ask("secret.put", { ...DNS, values: V }), put(s, { same: { project: "infra", name: "x1" } }),
-      s.ask("secret.value", { project: "arena", names: [DNS.name], run: "curl" }), s.ask("secret.put", { project: "arena", values: V }),
+      s.ask("secret.value", { project: "arena", names: [DNS.name], run: "curl" }), s.ask("secret.put", { values: V }, "klaptop", LONE),
     ];
     for (const p of refused) expect(await go(p)).not.toBe("ok");
     expect(await go(s.ask("secret.put", { project: "arena", about: "Ключ из сообщения", vars: { DRUGOY_KEY: "Ключ" }, values: { DRUGOY_KEY: VALUE } }, "klaptop", CODER))).toBe("ok");
@@ -203,10 +218,14 @@ describe("ссылка и ключ из сообщения", () => {
   });
 
   it("ключу без имени имя даёт сейф: по переменной, занятое — со следующим номером, то же значение — его прежним; такой ключ правит и убирает сессия", async () => {
-    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { about: "Ключ из сообщения", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
+    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
     await put(s, { name: "lezhit" });
     expect([await drop(VALUE), await drop(NEXT), await drop("vydumka-9"), await drop(NEXT)]).toEqual(["lezhit", "cloudflare-api-token", "cloudflare-api-token-2", "cloudflare-api-token"]);
+    expect(await row(s, "cloudflare-api-token")).toMatchObject({ about: "Ключ из сообщения", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, put: { by: CODER } });
     expect(word(await by(s, BUILD, "secret.remove", { name: "cloudflare-api-token" }))).toBe("ok");
+    // about и vars названы — берутся они
+    await by(s, CODER, "secret.put", { about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" }, values: { GH_TOKEN: "vydumka-10" } });
+    expect(await row(s, "gh-token")).toMatchObject({ about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" } });
   });
 });
 
@@ -227,13 +246,17 @@ describe("запуски, срок и уборка", () => {
     expect(news(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), until - 7 * DAY);
     const got = news(s);
-    expect(got).toEqual([[CODER, "news", expect.stringMatching(/^Секрет cloudflare-dns — «Токен Cloudflare: правка DNS» — действует до \d{4}-\d\d-\d\d \d\d:\d\d UTC\. Можешь выпустить новый сама/)]]);
+    expect(got).toEqual([[CODER, "news", expect.stringMatching(/^Секрет cloudflare-dns — «Токен Cloudflare: правка DNS» — действует до \d{4}-\d\d-\d\d \d\d:\d\d UTC\. Его положил человек: новый попроси той же просьбой/)]]);
     await fire(s.env, s.fleet, outside(s), until + DAY);
     expect(news(s)).toEqual([]);
     await by(s, BUILD, "secret.put", { name: DNS.name, until: t0 + 60 * DAY });
     expect(await timers(s.env, s.fleet, "secrets/")).toMatchObject([{ id: "secrets/arena/cloudflare-dns", at: t0 + 53 * DAY }]);
     await put(s, { values: { CLOUDFLARE_API_TOKEN: NEXT } });
     expect([(await row(s))!.until, await timers(s.env, s.fleet, "secrets/")]).toEqual([undefined, []]);
+    // положенный сессией корневая меняет сама
+    await by(s, BUILD, "secret.put", { name: "svoy", about: "Своё", vars: { SVOY_KEY: "Ключ" }, values: { SVOY_KEY: "a-1" }, until: t0 + DAY });
+    await fire(s.env, s.fleet, outside(s), t0 + DAY);
+    expect(news(s)).toEqual([[CODER, "news", expect.stringContaining("Можешь выпустить новый сама — положи его: sb secret put svoy.")]]);
     await put(s, { project: "infra", until: t0 + DAY });
     await fire(s.env, s.fleet, outside(s), t0 + DAY);
     expect(news(s)).toEqual([]);

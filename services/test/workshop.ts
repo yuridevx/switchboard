@@ -83,7 +83,7 @@ export const wakes = (s: Stand) => {
   return got;
 };
 // То, чего запросом не сделать или что запросами долго, — прямо в записях мастерской. Её таблицы и столбцы из тестов знает только этот файл.
-const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
+export const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
 const numberOf = (id: string) => Number(id.split("-w")[1]);
 /** Рядом с тикетом — такие же, по одному на заголовок: та же доска, тот же держатель, те же ссылки и хронология. Одной записью, а не
  *  парой запросов на тикет. Номера — по порядку заголовков. */

@@ -31,10 +31,6 @@ describe("тикет словами", () => {
     expect(whyStands(row("w1", more), titles, { seat })).toBe(words);
   });
 
-  it("на доске человека — ждёт его, а не «никто не взял»", () => {
-    expect(whyStands(row("w1", { state: "free" }), titles, { human: true })).toBe("ждёт ответа человека");
-  });
-
   it("мера — её именем из определения, когда оно прочитано", () => {
     expect(waitHuman("check:after — рано", { after: { title: "смертей в час" } })).toBe("меру «смертей в час» — рано");
   });

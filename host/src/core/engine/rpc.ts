@@ -12,6 +12,8 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>;
   /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (prompt — номер его запроса): путь один. late — ответ на запрос, который уже сменил другой. */
   prompt?: string; done(result: any): void; fail(why: string): void; late?(result: any): void;
+  /** Отвечен ввод в идущий ход (give) — этому Host или прежнему: путь один. took — харнес сообщение взял, иначе отверг. */
+  gave?(input: string, took: boolean): void;
   /** Память движка на границе — полями шага; в ней есть части ответа, не ставшие записью, — undefined: это не граница. */
   edge(): Partial<Step> | undefined;
   /** идёт ли ход */
@@ -87,6 +89,8 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     unit = seq;
     // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
     if (m && !(asks && o.answered(seq))) {
+      const given = m.method ? undefined : /^[^:]+:\d+:(.+)$/.exec(String(m.id))?.[1];
+      if (given) on.gave?.(given, !m.error);
       if (asks) open.add(seq), void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
       else if (m.method) on.note(m.method, m.params);
       else if (waits.has(m.id)) {
@@ -107,19 +111,24 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   // процесса больше нет — ждать ответа некому. Запрос хода отказа не получает: умер процесс — оборванный ход ведёт ядро, жив, а потеряна связь —
   // ответ придёт следующему подключению
   void hold.exited.then((x) => { for (const w of waits.values()) if (!w.now) w.fail(new Error(x.lost ? `связь с процессом ${who} оборвалась` : `процесс ${who} вышел`)); waits.clear(); });
-  const ask = (method: string, params: unknown, w?: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; if (w) waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
+  const ask = (method: string, params: unknown, w?: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string, sign = "") => { const id = `${mark}:${++n}${sign}`; if (w) waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
+  /** Ядро разобрало все шаги, отданные до этого. */
+  const heard = async (): Promise<void> => { if (!over) await new Promise<void>((done) => (caught.push(done), wake())); };
   return {
+    heard,
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
-     *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
+     *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. Процесс уже вышел или его ввод закрыт — отказ сразу. */
     call: (method: string, params: unknown, limit?: { ms: number; timer: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void } }) =>
       new Promise<any>((done, fail) => {
+        if (over || closing) return fail(new Error(`процесс ${who} вышел`));
         if (!limit) return ask(method, params, { done, fail });
         const id = `${mark}:${n + 1}`;
         const late = limit.timer.setTimeout(() => (waits.delete(id), fail(new Error(`${who} не ответил на ${method} за ${limit.ms / 1000} с`))), limit.ms);
         ask(method, params, { done: (v) => (limit.timer.clearTimeout(late), done(v)), fail: (e) => (limit.timer.clearTimeout(late), fail(e)) });
       }),
-    /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт. Отдаёт номер запроса */
-    now: (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => ask(method, params, { ...w, now: true }, input),
+    /** Сообщение input — вводом в идущий ход; ждущему — взято ли. Номер запроса называет и сообщение: ответ, который застал уже другой Host,
+     *  судит тот же разбор (on.gave). Процесс вышел — ответа нет. */
+    give: (method: string, params: unknown, input: string) => new Promise<boolean>((done) => ask(method, params, { done: () => done(true), fail: () => done(false), now: true }, input, `:${input}`)),
     /** запрос хода: input — его сообщение */
     turn: (method: string, params: unknown, input: string) => void (prompt = ask(method, params, undefined, input)),
     prompt: () => prompt,
@@ -162,7 +171,7 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     /** Готов — когда ядро разобрало шаги, отданные до этого: среди них номер разговора, и модули узнают о готовности уже с ним. Отказ
      *  открытия — строкой журнала: иначе от него виден только выход процесса. */
     ready: (opened: Promise<boolean>): Promise<boolean> => opened.then(async (ok) => {
-      if (!over) await new Promise<void>((done) => (caught.push(done), wake()));
+      await heard();
       return ok;
     }, (e) => {
       emit({ lines: [{ level: "warn", msg: `${who}.open_failed`, why: (e as Error)?.message ?? String(e) }] });

@@ -53,7 +53,7 @@ export function testWire() {
     picture(session: Partial<SessionRow> = {}, machine: Partial<MachineRow> = {}, sessions?: object[]) {
       to("page", {
         type: "roster", rev: 1, you: { addr: MY, person: ME, admin: true }, machines: [{ name: "box", owner: ME, online: true, since: 1, ...machine }],
-        sessions: sessions ?? [{ callsign: C, state: "idle", by: MY, since: 1, spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
+        sessions: sessions ?? [{ callsign: C, state: "idle", by: MY, since: 1, title: "Сайт", spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
       });
     },
   };

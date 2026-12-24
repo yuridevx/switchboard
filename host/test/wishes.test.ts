@@ -107,6 +107,30 @@ describe("просьбы «после хода» друг друга не сти
     await until(() => JSON.stringify(st.agy(CS)?.prompts ?? "").includes("ты тут?"), "сообщение у новой модели");
   });
 
+  // чьё: совет о сборке prod77 (24 дек. 2026, pmx6r0757-w1267) — после несостоявшейся смены ввод сессии стоял до обновления Host
+  it("смена модели и папки ждала сжатия, а процесс умер и не поднялся — после запуска сессия берёт сообщения", async () => {
+    await working(1);
+    st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: GEMINI.model, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 200_000 }] });
+    const big = answer("big") as any;
+    big.message.usage = { input_tokens: 2, cache_read_input_tokens: 299_998, cache_creation_input_tokens: 0, output_tokens: 1 };
+    await st.turn(CS, [big]);
+    const to = join(st.dir, "other");
+    mkdirSync(to);
+    const asked = change({ model: OPUS, cwd: to });
+    await until(() => JSON.stringify(st.proc(CS).inputs).includes("/compact"), "сжатие во вводе");
+    await running();
+    await asked;
+    expect([session().rec.spec.model, !!session().rec.after]).toEqual([FABLE, true]);
+    const old = st.proc(CS);
+    st.holders.failInitNext = 1;
+    old.exit(1, "упал");
+    (await until(() => { const next = st.holders.procs.get(CS); return next !== old && next?.failInit ? next : undefined; }, "новый процесс до готовности")).exit(1, "не поднялся");
+    await until(() => st.journal().some((l) => l.msg === "harness_move" && l.word === "too_long"), "отказ в журнале");
+    await ask("session.start", {});
+    await tell("ты тут?");
+    expect(session().rec.spec.model).toBe(FABLE);
+  });
+
   it("Host сменился, пока пишется суть: пришедшее сообщение ждёт новую модель", async () => {
     await brief();
     const was = st;

@@ -48,24 +48,24 @@ beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны левого меню", () => {
-  it("эталон 54 · в панели ровно пять разделов: Работа, Документы, Флот, Мастерская, Настройки", async () => {
-    // чьё: слово пользователя 1 дек.
+  it("эталон 54 · в панели ровно четыре раздела: Работа, Проект, Флот, Настройки", async () => {
+    // чьё: слово пользователя 1 дек. — порядок; «Документы» и мастерская с 24 дек. — один «Проект» на месте «Документов» (page/d-project-map)
     shell("/work");
-    await waitFor(() => expect(rail()).toHaveLength(5));
-    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Документы", "Флот", "Мастерская", "Настройки"]);
-    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/docs", "/fleet", "/workshop", "/settings"]);
+    await waitFor(() => expect(rail()).toHaveLength(4));
+    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Проект", "Флот", "Настройки"]);
+    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/workshop", "/fleet", "/settings"]);
     expect(lit()).toEqual(["Работа"]);
   });
 
-  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Документы, Флот, Ещё; «Флот» ведёт в /fleet, в «Ещё» строки «Флот» нет", async () => {
-    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»)
+  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Проект, Флот, Ещё; в «Ещё» их строк нет", async () => {
+    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»); «Проект» — page/d-project-map, 24 дек.
     shell("/more");
     const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
-    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
-    expect([3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/fleet", "/more"]);
+    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Проект", "Флот", "Ещё"]);
+    expect([2, 3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/workshop", "/fleet", "/more"]);
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
-    expect(more).toContain("Мастерская");
-    expect(more).not.toContain("Флот");
+    expect(more).toContain("Настройки");
+    expect(more.filter((x) => x === "Флот" || x === "Проект")).toEqual([]);
     fireEvent.click(bar[3]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
     expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
@@ -84,9 +84,9 @@ describe("эталоны левого меню", () => {
 
   it("эталон 56 · открыт раздел из «Настроек» — подсвечены «Настройки»; открыта машина — «Флот»", async () => {
     // чьё: слово пользователя 1 дек.
-    for (const [to, word] of [["/archive", "Настройки"], ["/spend", "Настройки"], ["/observe/health", "Настройки"], ["/machine/laptop", "Флот"], ["/fleet", "Флот"], ["/docs", "Документы"]] as const) {
+    for (const [to, word] of [["/archive", "Настройки"], ["/spend", "Настройки"], ["/observe/health", "Настройки"], ["/machine/laptop", "Флот"], ["/fleet", "Флот"], ["/docs", "Проект"], ["/workshop/arena/boards", "Проект"]] as const) {
       shell(to);
-      await waitFor(() => expect(rail()).toHaveLength(5));
+      await waitFor(() => expect(rail()).toHaveLength(4));
       expect([to, lit()]).toEqual([to, [word]]);
       cleanup();
     }
@@ -100,7 +100,7 @@ describe("клавиши оболочки", () => {
 
   it("Ctrl+K открывает поиск, слово находит сессию, ввод открывает её разговор", async () => {
     shell("/settings");
-    await waitFor(() => expect(rail()).toHaveLength(5));
+    await waitFor(() => expect(rail()).toHaveLength(4));
     ctrlK(document.body);
     const field = await screen.findByRole("textbox", { name: "Найти" });
     expect(at()).toBe("/find");
@@ -159,7 +159,7 @@ describe("клавиши оболочки", () => {
     shell("/keys");
     const said = [...document.querySelectorAll("tr")].find((r) => r.textContent.startsWith("G затем"))!.querySelectorAll("td");
     const keys = said[0].textContent.replace("G затем ", "").split(" "), words = said[1].textContent.replace("Разделы: ", "").split(", ");
-    const names = Object.fromEntries([...NAV, ...REST].map(([to, word]) => [word, to]));
+    const names = Object.fromEntries([...NAV, ...REST, ["/docs", "Документы проекта"]].map(([to, word]) => [word, to]));
     expect(words.toSorted()).toEqual(Object.keys(names).toSorted());
     keys.forEach((k, i) => {
       fireEvent.keyDown(document.body, { key: "п", code: "KeyG" });

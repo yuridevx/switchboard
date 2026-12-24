@@ -113,7 +113,21 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, { remove, move }: After): void => {
-    if (remove) return void quiet(s.remove(remove.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: say(e) })));
+    /** Просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает. */
+    const tell = (to: string, why: string): void => {
+      if (kindOf(to) === "session") quiet(k.call(notice, { to, kind: "news", text: `${s.callsign}: ${why}` }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to, why: say(no) })));
+    };
+    if (remove) {
+      const by = remove.by ?? `@${k.machine}`;
+      // с просьбы прошёл ход, и корневой за него могли назначить эту сессию: спрашиваем в миг ухода. Ввод до ответа придержан, просьба стоит
+      return void quiet(k.roots.keep(s, "убрать").then(() => (s.leaves ? s.remove(by) : s.changed())).catch((e: unknown) => {
+        const why = `убрать после хода не вышло — ${say(e)}`;
+        k.log.warn("remove_after", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why });
+        tell(by, why);
+        s.stay(true);
+        s.changed();
+      }));
+    }
     // перевод на другой харнес, переход в папку и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const op = move!, ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
     quiet(Promise.resolve().then(() => {
@@ -126,8 +140,7 @@ export function coreModule(k: Kernel): CoreModule {
         const why = `${moveWords(op.patch)} не состоялось — ${say(e)}`;
         // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
         if ((e as Refusal).word !== "open_failed") k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
-        // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
-        if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
+        tell(ctx.from, why);
       }));
   };
 

@@ -45,10 +45,10 @@ await check(async (t) => {
     const line = await t.wait("строка снимка в истории флота", async () => {
       const { lines } = await t.must("log.query", { msg: "number", since });
       seen = lines.length;
-      return lines.find((l) => l.kind === "snapshot" && l.data?.project === PROJECT && l.data?.number === BY_QUERY);
+      return lines.find((l) => l.kind === "snapshot" && l.project === PROJECT && l.number === BY_QUERY);
     }, () => `строк о числах: ${seen}`);
-    if (line.data.value !== ANSWER || line.data.out) throw new Failed(`строка снимка не та: ${JSON.stringify(line.data)}`);
-    return `${BY_QUERY}: ${line.text}`;
+    if (line.value !== ANSWER || line.out) throw new Failed(`строка снимка не та: ${JSON.stringify(line)}`);
+    return `${BY_QUERY}: ${line.why}`;
   });
 
   if (!t.lacks("clickhouse")) await t.step("готовые меры мастерской о ней самой отвечают базе: значение или «рано», отказа запроса нет", async () => {
@@ -78,10 +78,10 @@ await check(async (t) => {
     const woke = await t.wait("строка побудки роли числом в истории флота", async () => {
       const { lines } = await t.must("log.query", { msg: "wake", since: posted });
       wakes = lines.length;
-      return lines.find((l) => l.kind === "number" && l.data?.project === PROJECT && l.data?.role === ROLE);
+      return lines.find((l) => l.kind === "number" && l.project === PROJECT && l.role === ROLE);
     }, () => `строк о побудках: ${wakes}`);
-    if (!woke.text.includes(URGENT_TITLE) || !woke.text.includes(id)) throw new Failed(`сводка побудки не называет число и тикет ${id}: ${woke.text.slice(0, 300)}`);
-    return `${BY_URGENT}: ${calm.value} → ${out.value} при цели ${out.goal} · разбужен ${woke.data.worker}`;
+    if (!woke.why.includes(URGENT_TITLE) || !woke.why.includes(id)) throw new Failed(`сводка побудки не называет число и тикет ${id}: ${woke.why.slice(0, 300)}`);
+    return `${BY_URGENT}: ${calm.value} → ${out.value} при цели ${out.goal} · разбужен ${woke.worker}`;
   });
 
   // свои строки проверка кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя.

@@ -266,15 +266,16 @@ export function useTalk(callsign: string): Talk {
 
   const older = useCallback(() => void (up && climb(up)), [climb, up]);
 
-  const send = useCallback<Talk["send"]>(async (text, o = {}) => {
-    const key = crypto.randomUUID(), put = (p: Partial<Local>) => setLocals((l) => l.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  // номер сообщению даёт страница, и повтор идёт с ним же: ответ потерялся, а сессия сообщение взяла — второго она не заведёт
+  const send = useCallback(async (text: string, o: { files?: File[]; priority?: Priority } = {}, key: string = crypto.randomUUID()) => {
+    const put = (p: Partial<Local>) => setLocals((l) => l.map((x) => (x.key === key ? { ...x, ...p } : x)));
     setLocals((l) => [...l, { key, text, ...o }]);
     try {
       // слова уходят по порядку: следующее не обгонит то, чьи файлы ещё грузятся
       const before = ready.current, sent = (async () => {
         const files = await Promise.all((o.files ?? []).map(upload));
         await before;
-        return api.call(message, { to: callsign, text, ...(o.priority ? { priority: o.priority } : {}), ...(files.length ? { files } : {}) });
+        return api.call(message, { to: callsign, text, uuid: key, ...(o.priority ? { priority: o.priority } : {}), ...(files.length ? { files } : {}) });
       })();
       ready.current = sent.catch(() => {});
       const r = await sent;
@@ -288,14 +289,14 @@ export function useTalk(callsign: string): Talk {
   const again = (key: string) => {
     const was = locals.find((x) => x.key === key)!;
     setLocals((l) => l.filter((x) => x !== was));
-    void send(was.text, { files: was.files, priority: was.priority });
+    void send(was.text, { files: was.files, priority: was.priority }, key);
   };
 
   const items = useMemo(() => {
     // о сообщении уже сказала машина — своя строка лишняя
     const told = new Set(events.map((e) => (isRecord(e) ? e.kind === "in" && e.id : (e).t === "queue" && (e as { id: string }).id)).filter(Boolean));
     const was = past.flatMap((p) => fold(p.records, false).map((x) => ({ ...x, key: p.talk + x.key, past: true })));
-    return [...was, ...fold(events, busy), ...locals.filter((l) => !l.id || !told.has(l.id)).map((l): Item => ({ t: "in", key: l.key, from: "", text: l.text, files: l.files?.map((x) => ({ name: x.name })), wait: l.bad ?? "sending" }))];
+    return [...was, ...fold(events, busy), ...locals.filter((l) => !told.has(l.id ?? l.key)).map((l): Item => ({ t: "in", key: l.key, from: "", text: l.text, files: l.files?.map((x) => ({ name: x.name })), wait: l.bad ?? "sending" }))];
   }, [events, past, locals, busy]);
   return { items, ...meta, more: !!up, older, send, again };
 }

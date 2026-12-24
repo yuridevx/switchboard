@@ -7,6 +7,8 @@ import * as apiModule from "../api.ts";
 import { reply, say } from "../mock/convo.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
+// разметка страницы грузится отдельным куском; здесь — сразу: ожидание теста крутит его часы, а загрузка идёт по настоящим
+import "./Markdown.tsx";
 
 const parsed = vi.hoisted(() => [] as string[]);
 vi.mock("react-markdown", async (orig) => {

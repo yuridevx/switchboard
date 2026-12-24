@@ -32,7 +32,8 @@ await check(async (t) => {
     const asked = [], held = [];
     await page.route("**/call", async (route) => {
       const f = route.request().postDataJSON();
-      if (f?.type !== "session.history" || f.to !== cs || f.before === undefined) return route.continue();
+      // чья страница, запрос называет номером разговора; другого разговора на экране нет
+      if (f?.type !== "session.history" || f.before === undefined) return route.continue();
       asked.push(f.before);
       await new Promise((go) => held.push(go));
       await route.continue();

@@ -3,7 +3,7 @@
 // отрезок. Цикл «платёж и кенсел» — только у Claude: недели 10x до конца 10x, окна 5x до часа следующего 10x и прогноз 10x на месяц; шаги —
 // «5x» в конец 10x и «10x» за 36 часов до сброса недели после той, где 10x кончился. У ChatGPT и Antigravity «оплачено до» — день продления
 // из записи подписки, окна идут без разрыва.
-import { barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type LogRow, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, type Tier } from "@sb/protocol";
+import { utcWord, barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type FleetLine, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, type Tier } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
@@ -85,7 +85,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const paid = end > now() && (k.paid === undefined || k.paid < end) ? end : undefined;
     if (paid) k.paid = paid;
     c.changed("keys");
-    moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: name, kind: "plan", text: `${who(name)}: ${rec.invoice ? `счёт ${rec.invoice}` : "границы подписки"} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${c.ME}` } as LogRow);
+    moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: name, kind: "plan", why: `${who(name)}: ${rec.invoice ? `счёт ${rec.invoice}` : "границы подписки"} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${c.ME}` } as FleetLine);
     return { bill, ...(k.paid ? { paid: k.paid } : {}) };
   };
 
@@ -104,7 +104,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       k.tier = f.tier;
       pays.set(`${k.name} ${day(f.since)}`, { at: f.since, tier: f.tier });
       c.changed("keys");
-      moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", text: `${who(k.name)}: оплачено до ${new Date(until).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.ME}` } as LogRow);
+      moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", why: `${who(k.name)}: ${f.tier} · оплачено до ${utcWord(until)} · ${c.ME}` } as FleetLine);
       return {};
     },
     // счёт: продавец в тексте называет вид ресурса, почта — ресурс этого вида; мок берёт номер и тариф, период начинается сегодня — человек только что заплатил

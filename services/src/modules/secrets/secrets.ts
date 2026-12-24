@@ -34,7 +34,8 @@ const rowOf = (s: Stored, used: SecretRow["used"] = []): SecretRow => ({
   ...(s.put_by ? { put: { by: s.put_by, at: s.put_at! } } : {}), ...(s.ask ? { ask: JSON.parse(s.ask) as Ask } : {}), ...(s.no ? { no: JSON.parse(s.no) as SecretRow["no"] } : {}),
   ...(s.same_project ? { same: { project: s.same_project, name: s.same_name! } } : {}), ...(s.until === null ? {} : { until: s.until }), ...(used.length ? { used } : {}),
 });
-/** Положен человеком — его меняет и убирает только человек; ссылку ставит только он. */
+/** Положен человеком — значение, слова и адрес меняет и убирает только человек: по этому адресу он пойдёт за новым ключом, и чужой адрес стал бы приманкой.
+ *  Ссылку ставит только он. */
 const byHuman = (s: Stored): boolean => !!s.same_project || (!!s.put_by && kindOf(s.put_by) === "device");
 const keysOf = (vars: object): string => Object.keys(vars).sort().join(", ");
 /** Один ответ на чужое и на то, чего нет. */
@@ -73,22 +74,23 @@ const watch = (env: Env, fleet: string, project: string, name: string, until: nu
 on(UNTIL, async (env, fleet, input, w) => {
   const { project, name } = input as { project: string; name: string }, s = await find(db(env, fleet), project, name);
   const root = s?.until ? await rootOf(w, fleet, project) : undefined;
-  if (root) await tell(w, fleet, newId("t"), root, `Секрет ${name} — «${s!.about}» — действует до ${utcWord(s!.until!)}. Можешь выпустить новый сама — положи его: sb secret put ${name}. Не можешь — попроси у человека: secret_ask с bad.`);
+  if (root) await tell(w, fleet, newId("t"), root, `Секрет ${name} — «${s!.about}» — действует до ${utcWord(s!.until!)}. ${byHuman(s!) ? "Его положил человек: новый попроси той же просьбой, secret_ask с bad; можешь выпустить сама — положи под другим именем" : `Можешь выпустить новый сама — положи его: sb secret put ${name}. Не можешь — попроси у человека: secret_ask с bad`}.`);
 });
 
 /* ===== Положить ===== */
 /** Имя ключу, пришедшему без имени: то же значение уже лежит — его имя; иначе по переменной, занятое — со следующим номером. */
 async function unnamed(d: Db, project: string, i: InputOf<typeof secretPut>, by: string): Promise<{ name: string; born: boolean }> {
-  if (!i.values || !i.about || !i.vars) throw new Refusal("bad_input", "ключу без имени нужны values, about и vars");
+  if (!i.values) throw new Refusal("bad_input", "ключу без имени нужно значение: values");
+  const vars = i.vars ?? Object.fromEntries(Object.keys(i.values).map((v) => [v, "Ключ"]));
   const print = (vals: Record<string, string>) => JSON.stringify(Object.values(vals).sort());
   const kept = await d.all<{ name: string; vals: string }>(`SELECT s.name, coalesce(o.vals, s.vals) AS vals ${FROM_SECRETS} WHERE s.project = ? AND coalesce(o.vals, s.vals) IS NOT NULL ORDER BY s.name`, project);
   const same = kept.find((k) => print(JSON.parse(k.vals) as Record<string, string>) === print(i.values!));
   if (same) return { name: same.name, born: false };
-  const base = Object.keys(i.vars)[0]!.toLowerCase().replaceAll("_", "-").slice(0, 36).replace(/-+$/, "");
+  const base = Object.keys(vars)[0]!.toLowerCase().replaceAll("_", "-").slice(0, 36).replace(/-+$/, "");
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base}-${n}`;
     const [put] = await d.all("INSERT INTO secrets (project, name, about, vars, page, vals, put_by, put_at, until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING name",
-      project, name, i.about, JSON.stringify(i.vars), i.where ?? null, JSON.stringify(i.values), by, Date.now(), i.until ?? null);
+      project, name, i.about ?? "Ключ из сообщения", JSON.stringify(vars), i.where ?? null, JSON.stringify(i.values), by, Date.now(), i.until ?? null);
     if (put) return { name, born: true };
   }
 }
@@ -114,7 +116,7 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   const { name } = i, was = await find(d, project, name);
   if (i.same && !human) throw new Refusal("forbidden", "секрет другого проекта даёт человек со страницы");
   if (i.same && (i.values || i.until !== undefined)) throw new Refusal("bad_input", `${name}: значение и срок ссылки — у секрета, на который она ведёт`);
-  if (was && i.values && !human && byHuman(was)) throw new Refusal("forbidden", `секрет ${name} положил человек: меняет его только он. Не подошёл — попроси новый: secret_ask с bad`);
+  if (was && !human && byHuman(was) && (i.values || i.about || i.vars || i.where)) throw new Refusal("forbidden", `секрет ${name} положил человек: сессия ставит ему только срок. Не подошёл — попроси новый: secret_ask с bad; нужны другие права или переменные — это другой секрет, под своим именем`);
   if (!was && !i.values && !i.same) throw none(name);
   const vars = i.vars ?? (was ? (JSON.parse(was.vars) as SecretRow["vars"]) : undefined), about = i.about ?? was?.about;
   if (!vars || !about) throw new Refusal("bad_input", `${name}: новому секрету нужны about и vars`);
@@ -175,8 +177,10 @@ export const secrets: Module = {
       const alive = own?.ask && (await projectOf(ctx, ctx.fleet, own.ask.by)) === project;
       if (own && (own.no || (own.put && !i.bad) || alive)) return own;
       const now = Date.now(), asked: Ask = { by, at: now, why: i.why, without: i.without, ...(i.bad && own?.put ? { bad: i.bad } : {}) };
-      await d.run("INSERT INTO secrets (project, name, about, vars, page, ask) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (project, name) DO UPDATE SET about = ?3, vars = ?4, page = coalesce(?5, page), ask = ?6 WHERE ask IS ?7",
-        project, i.name, i.about, JSON.stringify(i.vars), i.where ?? null, JSON.stringify(asked), was?.ask ?? null);
+      // у положенного человеком просьба несёт только своё: слова, переменные и адрес прежние
+      const words = was && byHuman(was) ? [was.about, was.vars, was.page] : [i.about, JSON.stringify(i.vars), i.where ?? was?.page ?? null];
+      await d.run("INSERT INTO secrets (project, name, about, vars, page, ask) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (project, name) DO UPDATE SET about = ?3, vars = ?4, page = ?5, ask = ?6 WHERE ask IS ?7 AND put_at IS ?8",
+        project, i.name, ...words, JSON.stringify(asked), was?.ask ?? null, was?.same_project ? null : was?.put_at ?? null);
       await changed(ctx, NAME);
       return rowOf((await find(d, project, i.name))!);
     }),

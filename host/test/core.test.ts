@@ -22,6 +22,8 @@ describe("ядро Host", () => {
     // чьё: дизайн «посредник — часть машины», блок «инструменты»: адрес — дверь посредника, вместо пропуска машины — секрет сессии, позывной сессия не называет
     expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st.proxy.door}/mcp`, headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
     expect(opts.systemPrompt.append).toContain("site@laptop");
+    // правила флота Claude Code показывает сам — инструкциями сервера: второй раз в добавке их нет
+    expect(opts.systemPrompt.append).not.toContain("Необратимое");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн часов флота, развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
     expect(opts.env.CLAUDE_CODE_DISABLE_CRON).toBe("1");
@@ -50,14 +52,14 @@ describe("ядро Host", () => {
       name: "host-accounts",
       spec: {
         key(v) {
-          if (v !== "main" && v !== "work") throw new Refusal("unknown_account", `очереди ${String(v)} нет`);
+          if (v !== "main" && v !== "work") throw new Refusal("no_account", `очереди ${String(v)} нет`);
         },
       },
     };
     st = await stand({ modules: [owner] });
     const { s } = await st.open("site", { key: "main" });
     const bad = await st.request("session.update", { to: "site@laptop", patch: { key: "nope", effort: "high" } });
-    expect(bad).toMatchObject({ ok: false, error: "unknown_account" });
+    expect(bad).toMatchObject({ ok: false, error: "no_account" });
     expect(s.rec.spec).toMatchObject({ key: "main" });
     expect(s.rec.spec.effort).toBeUndefined();
     const good = await st.request("session.update", { to: "site@laptop", patch: { key: "work", effort: "high" } });

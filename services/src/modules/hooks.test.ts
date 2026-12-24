@@ -100,7 +100,7 @@ async function github(s: Stand, event: string, payload: object, secret = WEBHOOK
   const res = await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": await signed(raw, secret) }, body: raw });
   return [res.status, await res.json()] as const;
 }
-const closed = (number: number, merged: boolean) => ({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
+const closed = (number: number, merged: boolean) => ({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged, merged_at: merged ? "2026-12-10T10:00:00Z" : null, closed_at: "2026-12-10T10:00:00Z" } });
 
 describe("входы: события GitHub", () => {
   // чьё: код — вход /github/<флот> сверяет подпись и пишет строку истории; тикет со ссылкой на запрос двигает мастерская (workshop-wake.test.ts)
