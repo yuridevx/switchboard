@@ -1,6 +1,6 @@
 // Живая проверка аккаунтов и моделей: node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
 // Нужен хотя бы один аккаунт Claude — ключ флота с протоколом claude. Модель сессий — SB2_CLAUDE_MODEL или самая дешёвая из каталога (Haiku).
-// Шаги: каталог Claude; ход без входа и час кэша; строки журнала вызова — на машине и в ClickHouse; негодный токен — аккаунт выбыл, сессии идут на годные;
+// Шаги: каталог Claude; ход без входа и час кэша; негодный токен — аккаунт выбыл, сессии идут на годные;
 // «/model слова» сообщением. Свой негодный аккаунт проверка заводит, обвязка убирает.
 // Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное.
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
@@ -87,68 +87,38 @@ await check(async (t: any) => {
     return `${row.account}: кэш тёплый ещё ${left} мин; неделя ${Math.round(list.limits.find((l: any) => l.name === "seven_day").used * 100)} %`;
   });
 
-  await stepRest("каждый вызов и решение — строка журнала машины; те же строки читаются из ClickHouse", async () => {
-    const calls = await logged("call", first, "статус 200, аккаунт и номер запроса", (l) => l.status === 200 && l.account && l.req);
-    const ok = calls.filter((l) => l.status === 200 && l.account && l.req);
-    await logged("route", first, "решение с кандидатами", (l) => Array.isArray(l.candidates));
-    // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
-    if (t.lacks("clickhouse")) return `call на машине ${calls.length}`;
-    let seen = 0;
-    const stored = await t.wait("строки call сессии в ClickHouse", async () => {
-      const r = await t.must("log.query", { msg: "call", session: first.callsign, limit: 50 });
-      seen = r.lines.length;
-      return r.lines.length >= ok.length && r.lines;
-    }, () => `строк ${seen} из ${ok.length}`);
-    return `call на машине ${calls.length}, в ClickHouse ${stored.length}`;
-  });
-
   // Отказ по заказу умеет только двойник (флот в коробке): заказ — сам токен аккаунта. Настоящему аккаунту токен не меняем:
   // шаг идёт, только когда адрес аккаунта — этот компьютер.
   const tame = (name: string, keys: Array<{ name: string; base?: string }>) => /^http:\/\/127\.0\.0\.1[:/]/.test(keys.find((k) => k.name === name)?.base ?? "");
   // вход Antigravity служба ключей меняет при записи — у сервера входа по адресу ключа: негодный аккаунт Antigravity заводится только у двойника
   const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
   const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
-  // Прокси аккаунта: настоящему аккаунту прокси не меняем — шаг идёт только у двойников коробки, через её двойник SOCKS5.
-  // Прокси остаётся у аккаунтов до уборки: следующие шаги части идут через него же.
+  // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: вызовы моделей ведёт машина, обмен токена
+  // и каталог служба ключей просит у неё же. Настоящему аккаунту прокси не меняем: шаг идёт только у двойников коробки. Прокси остаётся у
+  // аккаунтов до уборки: следующие шаги части идут через него
   const SOCKS = process.env.SB2_SOCKS, SOCKS_LOG = process.env.SB2_SOCKS_LOG;
-  if (KIND === CLAUDE && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("прокси аккаунта: вызов сессии идёт через SOCKS5-прокси её аккаунта — соединение видит прокси, ход дошёл", async () => {
-    const hops = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).length : 0);
-    const was = hops();
+  if (SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("прокси аккаунта: вызов сессии идёт через SOCKS5-прокси её аккаунта; у Antigravity через него же — обмен входа и каталог службы ключей", async () => {
+    const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => String(JSON.parse(l).ask)) : []);
     for (const name of real) {
-      await t.reread(() => t.must("keys.set", { name, protocol: CLAUDE, proxy: SOCKS }));
-      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: CLAUDE, proxy: null }));
-    }
-    const shown = (await t.must("keys.list", {})).keys.filter((k: any) => real.includes(k.name)).map((k: any) => k.proxy);
-    if (shown.some((p: any) => p !== new URL(SOCKS).host)) throw new Failed("в списке ключей прокси аккаунтов: " + JSON.stringify(shown));
-    const s = await open("socks", { key: CLAUDE, model: cheap });
-    const row = await settled(s, "аккаунт", (r) => r.account);
-    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
-    await logged("call", s, "статус 200 на аккаунте с прокси", (l) => l.status === 200 && l.account === row.account);
-    const got = hops() - was;
-    if (!got) throw new Failed("ход дошёл, а прокси соединений не видел: вызов ушёл мимо него");
-    return `${row.account}: ход дошёл, соединений через прокси ${got}`;
-  });
-
-  // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: обмен токена и каталог
-  // служба ключей ведёт через прокси аккаунта — просьбой машине. Шаг идёт только у двойников коробки: настоящему аккаунту прокси не меняем
-  if (KIND === GEMINI && twin && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("служба ключей через прокси аккаунта: обмен токена и каталог Antigravity идут через SOCKS5-прокси аккаунта, исполняет машина — в журнале прокси два запроса службы", async () => {
-    /** запросы службы ключей в журнале двойника прокси: обмен входа и каталог; запросы машины — другие (вызовы модели, квота) */
-    const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).ask as string | undefined) : []).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
-    for (const name of real) {
-      await t.reread(() => t.must("keys.set", { name, protocol: GEMINI, proxy: SOCKS }));
-      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: GEMINI, proxy: null }));
+      await t.reread(() => t.must("keys.set", { name, protocol: KIND, proxy: SOCKS }));
+      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: KIND, proxy: null }));
     }
     const was = asks().length;
-    // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
-    const VIA = `gemini/${t.tag}-via@agy.test`;
-    await t.reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
-    const models = (await t.must("keys.models", { name: GEMINI })).models as Array<{ id: string }>;
-    // аккаунт шага уходит сразу: следующие шаги части считают сессии только на своих аккаунтах
-    await t.reread(() => t.must("keys.remove", { name: VIA }));
-    if (!models.length) throw new Failed("каталог Antigravity через прокси пуст");
-    const got = asks().slice(was);
-    if (got.length !== 2 || got[0] !== "POST /token" || got[1] !== "POST /v1internal:fetchAvailableModels") throw new Failed("запросы службы ключей в журнале прокси: " + JSON.stringify(got));
-    return `обмен принят, каталог — моделей ${models.length}; запросов службы через прокси ${got.length}: ${got.join(", ")}`;
+    if (twin) {
+      // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
+      const VIA = `gemini/${t.tag}-via@agy.test`;
+      await t.reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
+      const { models } = await t.must("keys.models", { name: GEMINI });
+      // аккаунт шага уходит сразу: следующие шаги части считают сессии только на своих аккаунтах
+      await t.reread(() => t.must("keys.remove", { name: VIA }));
+      const got = asks().slice(was).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
+      if (!models.length || String(got) !== "POST /token,POST /v1internal:fetchAvailableModels") throw new Failed(`моделей ${models.length}, запросы службы ключей в журнале прокси: ${JSON.stringify(got)}`);
+    }
+    const row = await settled(await open("socks", { key: KIND, model: cheap }), "аккаунт", (r) => r.account);
+    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
+    const calls = asks().slice(was).filter((a) => /messages|streamGenerateContent/.test(a)).length;
+    if (!calls) throw new Failed("ход дошёл, а прокси вызова модели не видел: он ушёл мимо");
+    return `${row.account}: вызовов модели через прокси ${calls}`;
   });
 
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {

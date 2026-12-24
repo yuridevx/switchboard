@@ -21,7 +21,7 @@ export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; 
   return <>{by.map(({ f, l }) => (l.length === 1 ? <Mark key={f} x={l[0]} /> : <Link key={f} to={typeof to === "string" ? to : to(folded(l) ? undefined : f)} className={`tmk pack ${f}`} title={(folded(l) ? tail : [{ f, l }]).map((x) => `${FATE_WORD[x.f]} ${x.l.length}`).join(", ")}>{l.length}</Link>))}</>;
 }
 /** Дни справа от «сейчас»: каждый тикет — в своём. */
-export const Days = ({ list, now, near, to }: { list: Item[]; now: number; near: number; to: Go }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={near === WIDE && (i < 2 || i > near) ? 3 : 2} to={typeof to === "string" ? to : (f) => to(f, colKey(i, near))} /></span>)}</>;
+export const Days = ({ list, now, near, to, packs }: { list: Item[]; now: number; near: number; to: Go; /** сколько пачек в клетке; не названо — по ширине столбцов */ packs?: number }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={packs ?? (near === WIDE && (i < 2 || i > near) ? 3 : 2)} to={typeof to === "string" ? to : (f) => to(f, colKey(i, near))} /></span>)}</>;
 
 /** Сколько дней столбцами на этом экране. */
 export const useNear = () => (useMediaQuery("(max-width: 860px)", undefined, { getInitialValueInEffect: false }) ? NARROW : WIDE);

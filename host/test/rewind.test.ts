@@ -289,7 +289,7 @@ describe("родитель и дочь", () => {
     return st;
   };
 
-  it("session.call инструментом: метод из закрытого списка исполнен у дочери; метод вне списка — отказ словом; странице доступен весь список", async () => {
+  it("session.call и session.rewind инструментом: метод из закрытого списка исполнен у дочери, очистка — тоже; метод вне списка — отказ словом; странице доступен весь список", async () => {
     const s = await family();
     const q = s.sdk.last(KID)!;
     expect((await s.request("session.call", { to: KID, method: "mcpReconnect", args: ["github"] }, LEAD)).ok).toBe(true);
@@ -299,6 +299,8 @@ describe("родитель и дочь", () => {
     await until(() => s.proc(KID).inputs.some((i) => i.message.content === "/compact"), "ввод /compact");
     expect(await s.request("session.call", { to: KID, method: "permissionRules" }, LEAD)).toMatchObject({ ok: false, error: "forbidden" });
     expect((await s.request("session.call", { to: KID, method: "permissionRules" }, PULT)).ok).toBe(true);
+    expect((await s.request("session.rewind", { to: KID }, LEAD)).ok).toBe(true);
+    await until(() => s.proc(KID).inputs.some((i) => i.message.content === "/clear"), "ввод /clear");
   });
 });
 
