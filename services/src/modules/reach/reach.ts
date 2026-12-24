@@ -6,6 +6,7 @@ import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
 import { send } from "../../machine.ts";
+import { sessionsOf } from "../../project.ts";
 import { type Db, records } from "../../records.ts";
 import { encrypt, MAX_PLAIN, publicKey, unb64u, vapid } from "./webpush.ts";
 
@@ -383,7 +384,7 @@ export const reach: Module = {
     handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
       const from = ctx.who.addr, own = kindOf(from) === "session";
-      const title = i.title ?? ((own && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === from)?.title) || from);
+      const title = i.title ?? ((own && (await sessionsOf(ctx, ctx.fleet)).find((s) => s.callsign === from)?.title) || from);
       // открытую страницу проверяет только зов машины: сессия и человек назвали адресата нарочно
       return sendTo(ctx, { ...i, title, force: kindOf(from) !== "machine", ...(i.callsign === undefined && own ? { callsign: from } : {}) });
     }),
