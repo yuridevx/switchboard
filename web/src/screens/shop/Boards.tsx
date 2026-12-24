@@ -9,7 +9,7 @@ import { act } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { daysTo, lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
-import { FATE_WORD, type Fate, type Item, type Shop } from "./model.ts";
+import { FATE_WORD, type Fate, isOut, type Item, type Shop, workOf } from "./model.ts";
 import { Goals } from "./Numbers.tsx";
 import { boardOf, type Hand } from "./hands.ts";
 import { Crew, Holds, Speed } from "./Pulse.tsx";
@@ -26,6 +26,8 @@ const PICKS: Array<[string, string, Fate, (x: Item, now: number) => boolean]> = 
   ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["done", "сделано за сутки", "done", (x, now) => x.fate === "done" && x.at! > now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 
+/** Клетка, с которой пришли: у сделанного — в проде оно или ещё нет, у остального — день. */
+const isMade = (col: string) => col === "live" || col === "made", inCell = (col: string, x: Item, s: Shop) => (isMade(col) ? x.fate === "done" && isOut(x, s.prod) === (col === "live") : inCol(col, x.at, s.now));
 /** Тихие тикеты доски — те, кому сейчас ничего не нужно: одной строкой, сколько и когда; нажал — списком. */
 function Quiet({ list, fate, now, to }: { list: Item[]; fate: Fate; now: number; to: string }) {
   const days = ["сегодня", "завтра", "дальше", "без срока"].flatMap((w, i) => { const n = list.filter((x) => (x.at === undefined ? 3 : Math.min(2, Math.max(0, daysTo(x.at, now)))) === i).length; return n ? [`${w} ${n}`] : []; });
@@ -58,7 +60,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
   // на телефоне отбор — лента: выбранный — на виду, откуда бы ни пришли
   useEffect(() => { inView(strip.current, '[aria-checked="true"]'); }, [pick]);
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
-  const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => (!board || x.t.board === board) && (!area || (map?.at(x).area ?? REST) === area) && (!col || inCol(col, x.at, s.now))), chosen = PICKS.find(([p]) => p === pick);
+  const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = (board ? [...s.items.values()].filter((x) => x.t.board === board) : [...s.open, ...workOf(s).filter((x) => x.t.state === "closed")]).filter((x) => (!area || (map?.at(x).area ?? REST) === area) && (!col || inCell(col, x, s))), chosen = PICKS.find(([p]) => p === pick);
   // вопросы владельцу сами его не встречают: их открывают счёт в шапке, отбор и поиск
   const open = mine.filter((x) => x.t.state !== "closed" && (x.fate !== "you" || !!board));
   const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : chosen ? mine.filter((x) => chosen[3](x, s.now)) : open;
@@ -81,7 +83,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
         <div ref={strip} className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
           {/* с клетки карты приходят к её тикетам: область и день снимаются нажатием */}
           {([["a", area && (area === REST ? "Вне областей" : map?.areas.find((x) => x.path === area)?.title ?? area)], ["d", col && colWord(col, s.now)]] as const).map(([k, w]) => w && <button key={k} type="button" className="bd-cut" aria-label={`Убрать отбор: ${w}`} onClick={() => put(k, "")}>{w}<IconX size={13} stroke={2.2} /></button>)}
-          <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>
+          {!isMade(col) && <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>}
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
       </div>

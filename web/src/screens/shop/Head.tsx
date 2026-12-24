@@ -15,7 +15,7 @@ import { count, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useHands } from "./hands.ts";
 import { seatsIn, shopOf } from "./model.ts";
-import { type Verdict, verdict } from "./Pulse.tsx";
+import { type Verdict, verdict, wordTo } from "./Pulse.tsx";
 import { useShop } from "./useShop.ts";
 import { inView } from "./words.ts";
 import "./shop.css";
@@ -68,7 +68,7 @@ export function ProjectHead({ project, tab, shop, working }: { project: string; 
   return (
     <header className={`sh-head${paused ? " paused" : ""}`}>
       <Projects project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
-      {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
+      {word && <Link to={wordTo(s, word, shop.home)} className={`sh-word ${word.tone}`}>{word.word}</Link>}
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
       {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask" aria-label={`${count(s.you.length, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{s.you.length}<span>{plural(s.you.length, "вопрос", "вопроса", "вопросов")} вам</span></Link>}

@@ -27,6 +27,11 @@ export type Shop = {
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
 
+/** Работа — всё, кроме доски человека: его ответ на вопрос — не сделанная работа. */
+export const workOf = (s: Shop): Item[] => { const ours = new Set(s.boards.map((b) => b.id)); return [...s.items.values()].filter((x) => ours.has(x.t.board)); };
+/** Сделанное уже в проде: слитое — после выкладки, сделанное без кода — сразу. */
+export const isOut = (x: Item, prod = 0) => x.t.merged === undefined || x.t.merged <= prod;
+
 type Fleet = Pick<Picture, "sessions" | "machines" | "you">;
 /** Чьё состояние меняет картину: держатели открытых тикетов и работники ролей. */
 export const seatsOf = (boards: WsBoard[], def: WorkshopDef): string[] => [...new Set([...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? [])), ...Object.entries(def.roles).flatMap(([name, r]) => roleSessions(name, r))])];
