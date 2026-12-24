@@ -1,5 +1,5 @@
 // Провод страницы: настоящий адрес флота или мок. Экраны разницы не знают.
-import { type Api, CallError, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, sayWord, type Transport } from "@sb/protocol";
+import { type Api, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, sayError, type Transport } from "@sb/protocol";
 import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "./toast.ts";
 
@@ -25,7 +25,7 @@ export async function enter(text: string): Promise<void> {
   await connect();
 }
 
-export const sayError = (e: unknown): string => (e instanceof CallError ? [sayWord(e.word), e.why].filter(Boolean).join(": ") : e instanceof Error ? e.message : String(e));
+export { sayError };
 
 /** Действие человека: отказ — словами на экране, ответа тогда нет. */
 export async function act<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, done?: string): Promise<OutputOf<D> | undefined> {
