@@ -1,12 +1,9 @@
 // «Документы» — общее для экрана и его страниц: контекст экрана, обзоры и разговор со страницей в рамке.
-import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
+import type { KindDef, MemoryAim, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-
-/** Адрес записи местом: так на неё ведёт схема (aim). */
-export const atOf = (r: Pick<MemoryDoc, "place" | "id">) => `at/${r.place ? `${r.place}/` : ""}${r.id}`;
 
 /** Обзор — страница, которую пульт собирает сам: журнал, счёт действий, память сессии. В реестре документов её нет. */
 export type Overview = { id: "log" | "use" | "session"; title: string; about: string };
@@ -30,6 +27,8 @@ export type DocsCtx = {
   tagDefs: TagDef[];
   /** связи: на что ссылаются записи */
   refs: Ref[];
+  /** куда идут места и записи: схемы, которые одобрил человек */
+  aims: MemoryAim[];
   toPlace: (place: string) => void;
   /** открыть адрес документа («page/имя») или места («at/путь») */
   toAddr: (addr: string) => void;
@@ -48,7 +47,7 @@ export type DocsCtx = {
 const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
-export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком, у схемы — и её ширина */ h?: number; w?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили; место для него выбирают — или нет */ on?: boolean; /** номер написанного */ id?: number } | null;
+export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком */ h?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили; место для него выбирают — или нет */ on?: boolean; /** номер написанного */ id?: number } | null;
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —

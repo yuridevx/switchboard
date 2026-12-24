@@ -25,7 +25,7 @@ type Open = { frame?: string; thumb?: boolean; /** от страницы — т�
 /** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
  *  В рамке родитель — поддельный пульт: он копит сообщения страницы (msgs) и шлёт свои (host). */
 async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}, open: Open = {}) {
-  const win = new Window({ url: `https://inbox-secret-t.sites.test/${open.scheme ? "?thumb=1&scheme=1" : open.thumb ? "?thumb=1" : ""}` });
+  const win = new Window({ url: `https://inbox-secret-t.sites.test/${open.scheme ? "?thumb=scheme" : open.thumb ? "?thumb=1" : ""}` });
   const doc = win.document;
   doc.body.innerHTML = html;
   const msgs: Row[] = [];
@@ -146,9 +146,9 @@ describe("панель сайта: комментарии", () => {
   // чьё: слова владельца 24 дек. — «только схему не эталоны не пояснение»: на карте от дизайна стоит один его главный рисунок (page/d-aim)
   it("схема — от страницы остаётся первый рисунок: svg или рисунок из блоков; рисунка нет — пусто", async () => {
     const left = async (html: string) => (await site({ comments: true }, html, {}, { frame: "x", scheme: true })).all("body > *").map((x) => x.id || x.tagName.toLowerCase());
-    expect(await left(`<header><h1>Дизайн</h1></header><section data-block id="a"><p>Слова</p><svg id="main" viewBox="0 0 360 200"></svg></section><svg id="more"></svg>`)).toEqual(["main", "sb-kit"]);
-    expect(await left(`<section data-block><div id="way" data-pic><svg id="in"></svg></div></section>`)).toEqual(["way", "sb-kit"]);
-    expect(await left("<p>Рисунка нет</p>")).toEqual(["sb-kit"]);
+    expect(await left(`<header><h1>Дизайн</h1></header><section data-block id="a"><p>Слова</p><svg id="main" viewBox="0 0 360 200"></svg></section><svg id="more"></svg>`)).toEqual(["main"]);
+    expect(await left(`<section data-block><div id="way" data-pic><svg id="in"></svg></div></section>`)).toEqual(["way"]);
+    expect(await left("<p>Рисунка нет</p>")).toEqual([]);
   });
 
   it("место для комментария выбирают — пульт знает: сказал он {sb: c} или нажали клавишу; выбрали или передумали — больше нет; в чужой рамке — ни слова", async () => {

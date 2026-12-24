@@ -116,13 +116,11 @@ it("область карты: записи картинками, под име�
 const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say b")!.textContent, x.querySelector(".scheme-say small")!.textContent.split(" · ")[0]]);
 it("куда идём: у области — её схема сверху, у записи — своя первой справа, нет своей — фраза области, чья она; в «О ней» вид записи зовётся «Как сейчас»", async () => {
   docs("/docs/arena/at/fight");
-  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", "Бой без смертей", "владелец: «ок»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", "бой без смертей на любой карте", "владелец: «ок»"]]));
   // показан только рисунок дизайна: миниатюра страницы, от которой остался он один
-  expect(new URL(one<HTMLIFrameElement>(".scheme iframe")!.src).searchParams.get("scheme")).toBe("1");
-  // у карточки записи со своей схемой — знак
-  await waitFor(() => expect(all(".gal .fc").filter((x) => x.querySelector("b svg")).map((x) => x.dataset.page)).toEqual(["fork"]));
+  expect(new URL(one<HTMLIFrameElement>(".scheme iframe")!.src).searchParams.get("thumb")).toBe("scheme");
   await go("/docs/arena/page/fork");
-  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "Выбор цели", "владелец: «да, делай»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "сперва тот, кто бьёт издалека", "владелец: «да, делай»"]]));
   expect([parts()[0], all('.tforms [role="tab"]').map((x) => x.textContent)]).toEqual(["Куда идём", ["Как сейчас", "Текст", "Сведения"]]);
   await go("/docs/arena/page/rewind");
   await waitFor(() => expect([scheme(), one(".aim-up")?.textContent, one(".aim-up")?.getAttribute("href")]).toEqual([[], "бой без смертей на любой картевся область «Бой»", "/docs/arena/at/fight"]));
@@ -137,15 +135,15 @@ it("схему одобрили раньше, чем построили, — о�
   await go("/docs/arena/at/");
   await waitFor(() => expect(one(".aim-say")?.textContent).toMatch(/^Герой проходит игру сам/));
   // место без схем стоит строкой, как и было
-  expect(all(".tkids > *").map((x) => x.dataset.group ?? [...x.querySelectorAll<HTMLElement>(".scheme")].map((y) => [y.dataset.aim, y.querySelector(".scheme-of")?.textContent]))).toEqual(["fight", [["d-fight", undefined], ["d-target", "Выбор цели"]], "move", "farm", [["d-loot", "Будет"]]]);
+  expect(all(".tkids > *").map((x) => x.dataset.group ?? [...x.querySelectorAll<HTMLElement>(".scheme")].map((y) => [y.dataset.aim, y.querySelector(".scheme-of")?.textContent]))).toEqual(["fight", [["d-fight", "Вся область"], ["d-target", "Выбор цели"]], "move", "farm", [["d-loot", "Будет"]]]);
 });
 it("рисунок стоит в свой рост: размер называет его страница, чужое сообщение его не меняет", async () => {
   docs("/docs/arena/at/fight");
-  const frame = await waitFor(() => { const x = one<HTMLIFrameElement>(".scheme iframe"); expect(x).toBeTruthy(); return x!; }), told = (source: unknown) => fireEvent(window, Object.defineProperty(new MessageEvent("message", { data: { sb: "size", h: 181, w: 360 } }), "source", { value: source }));
+  const frame = await waitFor(() => { const x = one<HTMLIFrameElement>(".scheme iframe"); expect(x).toBeTruthy(); return x!; }), told = (source: unknown) => fireEvent(window, Object.defineProperty(new MessageEvent("message", { data: { sb: "size", h: 181 } }), "source", { value: source }));
   told(window);
   expect(frame.style.height).toBe("220px");
   told(frame.contentWindow);
-  await waitFor(() => expect([frame.style.height, frame.parentElement!.style.maxWidth]).toEqual(["181px", "425px"]));
+  await waitFor(() => expect(frame.style.height).toBe("181px"));
 });
 it("рядом с областью — её работа: каждый тикет один раз, под своим словом; слово о ней уходит корневой с адресом места", async () => {
   docs("/docs/arena/at/fight");

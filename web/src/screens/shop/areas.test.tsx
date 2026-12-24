@@ -74,7 +74,7 @@ describe("карта", () => {
     expect(links()).toEqual([["что есть", "/docs/arena/page/move"]]);
   });
   it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
-    const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [] }, spot = spotOf(def, book);
+    const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [], aims: [] }, spot = spotOf(def, book);
     expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
     expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
   });
@@ -216,7 +216,7 @@ describe("карта", () => {
     await row("fight");
   });
   it("«Направления» нет и схем никто не одобрил — нет ни фразы, ни слов у областей", async () => {
-    served((def, r) => (def === "memory.book" ? { ...r, vision: undefined, docs: r.docs.map(({ aim: _, ...d }: any) => d) } : r));
+    served((def, r) => (def === "memory.book" ? { ...r, vision: undefined, aims: [] } : r));
     open("/workshop/arena");
     await row("fight");
     expect([all(".aim").length, all(".rr-aim").length]).toEqual([0, 0]);

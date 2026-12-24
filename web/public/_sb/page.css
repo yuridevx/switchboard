@@ -59,5 +59,3 @@ a.box, .box { display: block; text-decoration: none; border: 1.5px solid var(--l
 .plain svg :is(rect, circle, ellipse, polygon):not([fill]) { fill: var(--soft); } .plain svg :is(rect, circle, ellipse, polygon):not([stroke]) { stroke: var(--line); }
 .plain svg :is(path, line, polyline):not([stroke]) { stroke: var(--muted); stroke-width: 1.5; } .plain svg :is(path, line, polyline):not([fill]) { fill: none; } .plain svg marker :is(path, polygon):not([fill]) { fill: var(--muted); stroke: none; }
 .plain pre { overflow-x: auto; padding: 10px; background: var(--soft); border-radius: 8px; font-size: 13.5px; } .plain code { font-family: ui-monospace, monospace; font-size: .92em; } .plain table { display: block; overflow-x: auto; border-collapse: collapse; } .plain :is(td, th) { min-width: 7em; border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
-/* от страницы показан один её главный рисунок (kit.js, ?scheme=1): поля и фон даёт тот, кто его показал */
-.sb-scheme body { margin: 0; padding: 0; max-width: none; background: var(--card); } .sb-scheme.plain svg { max-width: none; margin: 0; }

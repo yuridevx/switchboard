@@ -6,6 +6,7 @@
 import { hasWords, type LogEntry, type MemoryDoc, Refusal, signsOf } from "@sb/protocol";
 import { done, reply, say as told, text } from "./convo.ts";
 import type { Shelf } from "./docs.ts";
+import { arenaAims } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -136,7 +137,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          ...(f.project === "arena" ? { vision: ARENA_VISION } : {}), docs: [...g.records.map(docOf), ...more.docs],
+          ...(f.project === "arena" ? { vision: ARENA_VISION } : {}), aims: f.project === "arena" ? arenaAims(c.T) : [], docs: [...g.records.map(docOf), ...more.docs],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },

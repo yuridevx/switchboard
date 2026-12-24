@@ -1,6 +1,6 @@
 // Карта проекта: на какую область и какие фичи ложится тикет. Сам он об этом не говорит: в тексте названы файлы кода и записи (refs), файл держит
 // фича (code в шапке её записи, правило — holds договора), фича стоит в области. Правило одно, и считает его только страница: службе карта не нужна.
-import { holds, type MemoryDoc, type Ref } from "@sb/protocol";
+import { holds, type MemoryAim, type Ref } from "@sb/protocol";
 
 /** Фича для карты: запись под корнем карты и пути кода, которые она держит: файл, папка или шаблон со звёздочкой. */
 export type Held = { id: string; place: string; code: string[] };
@@ -47,5 +47,5 @@ export function spotter(feats: Held[], links: Pick<Ref, "from" | "to">[], root: 
   };
 }
 
-/** Чья схема ведёт место или запись at (адрес at/…): своя, а нет её — ближайшего места сверху. */
-export const aimAt = <T extends Pick<MemoryDoc, "aim">>(docs: readonly T[], at: string): T | undefined => docs.find((d) => d.aim?.of === at) ?? (at.lastIndexOf("/") > 2 ? aimAt(docs, at.slice(0, at.lastIndexOf("/"))) : undefined);
+/** Чья схема ведёт место, а названа page — запись в нём: своя, а нет её — ближайшего места сверху. */
+export const aimAt = (aims: readonly MemoryAim[], place: string, page?: string): MemoryAim | undefined => aims.find((a) => (page ? a.page === page : !a.page && a.place === place)) ?? (page || place.includes("/") ? aimAt(aims, page ? place : place.slice(0, place.lastIndexOf("/"))) : undefined);

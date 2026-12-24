@@ -130,7 +130,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .aims { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 22px 20px; align-items: start; } .tkids > .aims { padding: 4px 16px 22px; } .tkids .scheme-pic { background: none; }
 /* «О ней»: колонка у области и записи — сказать, кто пользуется, что делается, на чём решено */
 .ab-tabs { display: flex; gap: 16px; flex: none; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); } .ab-tabs button { font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; } .ab-tabs button:hover, .ab-tabs button:focus-visible { color: var(--mantine-color-text); outline: none; } .ab-tabs button[aria-selected="true"] { color: var(--mantine-color-text); font-weight: 600; border-bottom-color: var(--mantine-color-text); }
-.ab-side { padding: 14px 16px 28px; container-type: inline-size; } .ab { display: flex; flex-direction: column; gap: 18px; } .ab-side > .ab { margin-top: 18px; }
+.ab-side { padding: 14px 16px 28px; container-type: inline-size; } .ab { display: flex; flex-direction: column; gap: 18px; } .ab-side > :is(.ab, .ab-part) { margin-top: 18px; }
 .ab-part h3 { margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); } .ab-part p { margin: 0; font-size: 14px; line-height: 19px; } .ab-part ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 14px; } .ab-part ul b { font-weight: 600; } .ab-part .bad { color: var(--st-failed); }
 /* какая сессия работает: имя в шапке колонки — кнопка выбора */
 .tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 6px; font-weight: 600; padding: 1px 4px 1px 6px; margin-left: -6px; }

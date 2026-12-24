@@ -100,12 +100,12 @@ describe("машина читает память проекта из клона"
   });
 
   // чьё: слова владельца 24 дек. и приёмка code-triage: какая схема ведёт место, решает машина, странице выбирать не из чего (page/d-aim)
-  it("aim стоит только у схемы, которая ведёт: новая на то же место снимает прежнюю; схема общей папки ведёт своё место", async () => {
-    const st = await machine(), design = (day: string, say: string) => `---\nname: Дизайн\ndescription: Как\ntype: design\ntags: []\naim: at/ui 2026-12-${day} владелец «ок» ${say}\n---\nТекст.\n`, aims = async () => (await ask(st, "memory.book")).docs.flatMap((d: any) => (d.aim ? [[d.id, d.aim.say, !!d.shared]] : []));
+  it("куда идут места — схемы папки проекта, на одно место одна: новая снимает прежнюю; общая папка флота мест проекта не ведёт", async () => {
+    const st = await machine(), design = (day: string, say: string) => `---\nname: Дизайн\ndescription: Как\ntype: design\ntags: []\naim: at/ui 2026-12-${day} владелец «ок» ${say}\n---\nТекст.\n`, aims = async () => (await ask(st, "memory.book")).aims.map((a: any) => [a.doc, a.place, a.say]);
     commit(["a@laptop", "a@laptop: d-one", { "site/memory/d-one.md": design("10", "Одна"), "fleet/memory/d-common.md": design("20", "Общая") }]);
-    expect((await aims()).sort()).toEqual([["d-common", "Общая", true], ["d-one", "Одна", false]]);
+    expect(await aims()).toEqual([["d-one", "ui", "Одна"]]);
     commit(["a@laptop", "a@laptop: d-two", { "site/memory/d-two.md": design("12", "Вторая") }]);
-    expect((await aims()).sort()).toEqual([["d-common", "Общая", true], ["d-two", "Вторая", false]]);
+    expect(await aims()).toEqual([["d-two", "ui", "Вторая"]]);
   });
 
   it("журнал записи — история git её файла: кто, когда и какими словами её положил", async () => {

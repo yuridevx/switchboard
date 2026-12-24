@@ -14,8 +14,7 @@
 // скрипта пояснений страница не несёт.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель расставляет метки заново.
 // У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
-// Схема — миниатюра с ?scheme=1: от страницы остаётся первый рисунок; на <html> — класс sb-scheme.
-// Миниатюра — та же страница с ?thumb=1 в адресе: кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
+// Миниатюра — та же страница с ?thumb=1 в адресе (?thumb=scheme — от неё остаётся один главный рисунок, первый): кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
 // у страницы в рамке — sb-framed: по ним страница прячет второстепенное и свой заголовок.
 (() => {
   const SB = window.sbSite ?? { name: "", comments: false, marks: false };
@@ -32,13 +31,15 @@
   const DOC = window.name === "sb-doc" || SB.name.startsWith("docs-");
   /** Эта страница на сайте: путь файла. */
   const PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
-  const asked = new URLSearchParams(location.search);
-  if (asked.get("thumb") === "1") SB.thumb = true;
+  const thumb = new URLSearchParams(location.search).get("thumb"), SCHEME = thumb === "scheme";
+  if (thumb) SB.thumb = true;
   if (SB.thumb) document.documentElement.classList.add("sb-thumb");
   // один главный рисунок страницы — её общая схема: остальное со страницы уходит, высоту узнаёт тот, кто её показал
-  const SCHEME = asked.get("scheme") === "1";
-  const main = SCHEME ? document.querySelector("svg, [data-pic]") : null, wide = main?.viewBox?.baseVal.width || 0;
-  if (SCHEME) { document.documentElement.classList.add("sb-scheme"); document.body.replaceChildren(...(main ? [main] : [])); }
+  if (SCHEME) {
+    const main = document.querySelector("svg, [data-pic]"), wide = main?.viewBox?.baseVal.width;
+    document.body.replaceChildren(...(main ? [main] : []));
+    if (wide) Object.assign(main.style, { maxWidth: `${Math.round(wide * 1.12)}px`, margin: "0 auto" }); // в широкой колонке растягивать его незачем: стоит посередине
+  }
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
@@ -250,7 +251,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   if ((hosted || SCHEME) && typeof ResizeObserver !== "undefined") {
     // высота «во всё окно» в такой рамке растёт за самой рамкой без конца: здесь окна нет
     document.body.style.minHeight = "0";
-    const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)), ...(wide ? { w: wide } : {}) }); };
+    const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)) }); };
     new ResizeObserver(size).observe(document.body);
   }
   const mark = async (b) => {
@@ -368,5 +369,5 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   });
   addEventListener("load", draw);
   window.sb.fresh = () => load();
-  void load();
+  if (!SB.thumb) void load(); // миниатюра меток не показывает: спрашивать о них незачем
 })();

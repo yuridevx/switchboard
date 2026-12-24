@@ -1,9 +1,9 @@
 // Запись памяти — файл .md: шапка, секции второго уровня, рисунки секций. Разбор один на всё: проверку записи, сообщение памяти, страницу.
 import { plain } from "./figure.ts";
 
-/** Куда идём: главный рисунок записи одобрил человек. of — место или запись, куда он ведёт, адресом at/…; by — кто сказал, at — день, text — его слова,
- *  say — куда идём, одной фразой. */
-export type Aim = { of: string; by: string; at: number; text: string; say: string };
+/** Куда идём: главный рисунок записи одобрил человек. place — место или page — запись, которую он ведёт; записи ещё нет — оба: place — где она встанет.
+ *  by — кто сказал, at — день, text — его слова, say — куда идём, одной фразой. */
+export type Aim = { place?: string; page?: string; by: string; at: number; text: string; say: string };
 /** Шапка файла. code — пути кода, которые держит запись; news — последнее, что в ней стало иначе: день (полночь UTC, мс) и слова, fresh — запись о совсем новом;
  *  aim — её рисунок одобрен. null — строка есть, а чего-то из этого в ней нет. */
 export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string; fresh?: true } | null; aim?: Aim | null };
@@ -39,10 +39,10 @@ function newsOf(s: string): Head["news"] {
   return Number.isNaN(at) ? null : { at, text: m![3]!, ...(m![2] ? { fresh: true } : {}) };
 }
 
-/** Строка «at/system/sessions/fork 2026-12-23 владелец «ок» Одно нажатие — и копия»: место или запись, день, кто, его слова и фраза. */
+/** Строка «page/fork 2026-12-23 владелец «ок» Одно нажатие — и копия»: место (at/…) или запись (page/…), день, кто, его слова и фраза. */
 function aimOf(s: string): Aim | null {
-  const m = /^(at\/\S+)\s+(\d{4}-\d\d-\d\d)\s+([^«]*[^«\s])\s*«(.+?)»\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[2]!) : NaN;
-  return Number.isNaN(at) ? null : { of: m![1]!, by: m![3]!, at, text: m![4]!, say: m![5]! };
+  const m = /^(?=at\/|page\/)(?:at\/(\S*)\s+)?(?:page\/(\S+)\s+)?(\d{4}-\d\d-\d\d)\s+([^«]*[^«\s])\s*«(.+?)»\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[3]!) : NaN;
+  return Number.isNaN(at) ? null : { place: m![1], page: m![2], by: m![4]!, at, text: m![5]!, say: m![6]! };
 }
 
 /** Шапка: строки «ключ: значение». */
@@ -74,11 +74,4 @@ export function parse(text: string): MemoryRecord {
 export function wordsOf(text: string): string {
   const { lines, head } = outline(text);
   return plain(lines.slice(head + 1).join("\n"));
-}
-
-/** Какие схемы ведут: на одно место — последняя по дню, прежнюю снимать не нужно. Ключ — адрес места или записи, path — файл записи, чья схема. */
-export function aimsOf(records: { path: string; text: string }[]): Map<string, Aim & { path: string }> {
-  const out = new Map<string, Aim & { path: string }>();
-  for (const { path, text } of records) { const aim = parse(text).head?.aim; if (aim && !(out.get(aim.of)?.at! > aim.at)) out.set(aim.of, { ...aim, path }); }
-  return out;
 }

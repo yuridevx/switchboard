@@ -1,7 +1,7 @@
 // «Документы» — чтения экрана: реестр, журнал, поиск и текст записей памяти проекта — папки в git. Их читает и пишет машина проекта,
 // спрашивает служба памяти. Реестр есть у проекта, чья запись называет папку. Запись общей папки флота с именем записи проекта не
 // видна по той же причине, что и на сайте записей: по адресу отвечает запись проекта.
-import { hasWords, memoryBook, memoryGrep, memoryLog, memoryText, type LogEntry, type MemoryDoc, type OutputOf, type Ref } from "@sb/protocol";
+import { hasWords, memoryBook, memoryGrep, memoryLog, memoryText, type LogEntry, type MemoryAim, type MemoryDoc, type OutputOf, type Ref } from "@sb/protocol";
 import { useDebouncedValue } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -19,11 +19,12 @@ export function shownOf(book: OutputOf<typeof memoryBook> | undefined): { rows: 
   return { rows, refs: (book?.refs ?? []).filter((r) => mine(r.from, r)) };
 }
 
+const NONE: MemoryAim[] = [];
 /** Реестр проекта. Перечитывается по кадру «изменилось» службы памяти: опросов нет. loaded — служба ответила или отказала. */
 export function useBook(project: string | null) {
   const q = useCall(memoryBook, project ? { project } : null);
   const book = useMemo(() => shownOf(q.data), [q.data]);
-  return { ...book, vision: q.data?.vision, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
+  return { ...book, vision: q.data?.vision, aims: q.data?.aims ?? NONE, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
 }
 
 /** Журнал записи, а не названа — всего проекта; новое сверху. */
