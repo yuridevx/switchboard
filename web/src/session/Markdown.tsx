@@ -1,9 +1,9 @@
 // Markdown ответа модели: отдельный кусок сборки, грузится при первом тексте.
 // Таблицы и сноски; сырой HTML — через очистку; блок кода — с копированием; HTML — с просмотром в песочнице, SVG — картинкой; ссылки открываются в новой вкладке.
-import { isValidElement, memo, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
-import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
+import { isValidElement, memo, Suspense, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { ADDR, isAddr, isCall, isCode, urlOf } from "./addr.ts";
 import { Copy } from "./Here.tsx";
-import { useFleet } from "../store/fleet.ts";
+import { Addr, Call } from "./Linked.tsx";
 import { Page } from "../lib/Page.tsx";
 import { Mermaid } from "./Md.tsx";
 import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
@@ -35,25 +35,19 @@ export function safeHref(href: string | undefined): string | undefined {
   return URL.canParse(href, location.href) && new URL(href, location.href).origin === location.origin ? undefined : href;
 }
 
-/** Адрес документа («page/имя») или места («at/путь») в тексте. Правило одно на ленту разговора и на текст документов. */
-const ADDR = new RegExp(`(?<![\\w/#.])(?:page\\/[a-z0-9][\\w-]*|at\\/[\\w-]+(?:\\/[\\w-]+)*)|(?<![\\w/#.~@-])${CALLSIGN}(?!\\.?[\\w@-])`, "g");
-const isAddr = (s: string) => /^(?:page|at)\//.test(s);
-/** Позывной сессии («имя@машина»): ссылкой он становится, только пока такая сессия есть в картине флота. */
-const isCall = (s: string) => new RegExp(`^${CALLSIGN}$`).test(s);
-
 type Node = { type: string; value?: string; url?: string; children?: Node[] };
 /** Адреса документов и мест становятся ссылками: в тексте и в строчном коде, если он — адрес целиком. Готовые ссылки и блоки кода не трогаются. */
 function addresses() {
   const walk = (n: Node) => {
     if (!n.children || n.type === "link") return;
     n.children = n.children.flatMap((c): Node[] => {
-      if (c.type === "inlineCode" && c.value && new RegExp(`^(?:${ADDR.source})$`).test(c.value)) return [{ type: "link", url: c.value, children: [c] }];
+      if (c.type === "inlineCode" && c.value && isCode(c.value)) return [{ type: "link", url: urlOf(c.value), children: [c] }];
       if (c.type !== "text" || !c.value) return (walk(c), [c]);
       const out: Node[] = [];
       let at = 0;
       for (const m of c.value.matchAll(ADDR)) {
         if (m.index > at) out.push({ type: "text", value: c.value.slice(at, m.index) });
-        out.push({ type: "link", url: m[0], children: [{ type: "text", value: m[0] }] });
+        out.push({ type: "link", url: urlOf(m[0]), children: [{ type: "text", value: m[0] }] });
         at = m.index + m[0].length;
       }
       if (at < c.value.length) out.push({ type: "text", value: c.value.slice(at) });
@@ -61,20 +55,6 @@ function addresses() {
     });
   };
   return walk;
-}
-
-/** Ссылка на документ или место: открывает его экран, а не новую вкладку. */
-function Addr({ addr, children }: { addr: string; children: ReactNode }) {
-  const open = useContext(AddrOpen);
-  if (!open) return <>{children}</>;
-  return <a className="addr" href={addr} data-addr={addr} onClick={(e) => { e.preventDefault(); open(addr, e.currentTarget); }}>{children}</a>;
-}
-
-/** Позывной живой сессии: открывает её разговор. Сессии нет — остаётся текстом. */
-function Call({ call, children }: { call: string; children: ReactNode }) {
-  const live = useFleet((f) => !!f.sessions[call]);
-  if (!live) return <>{children}</>;
-  return <a className="addr" href={talkHref(call)} data-addr={call}>{children}</a>;
 }
 
 function toFootnote(e: MouseEvent<HTMLAnchorElement>, id: string) {

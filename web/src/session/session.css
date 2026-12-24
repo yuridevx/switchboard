@@ -49,7 +49,7 @@
 .attach .att, .ask-opt, .runs, .opened { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 /* сжимается текст служебной строки, а не её значок */
 .sysline > svg { flex: none; }
-.sysline.think { font-size: 12.5px; color: var(--muted); text-align: left; max-width: 100%; min-width: 0; }
+.sysline.think { width: fit-content; font-size: 12.5px; color: var(--muted); text-align: left; max-width: 100%; min-width: 0; }
 .sysline.think:hover, .pcard-act:hover, .pcard-act:focus-visible, .runs-head:hover { color: var(--mantine-color-text); }
 .think-body { margin: 4px 0 4px 20px; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
 .steps-body { margin: 6px 0 6px 20px; padding-left: 12px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -342,7 +342,9 @@ textarea[data-heard] { color: var(--muted); font-style: italic; }
 .composer-box + .composer-opts { margin: 6px 0 0; }
 
 /* адрес документа в тексте — ссылка внутри страницы */
-.md a.addr { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; }
+a.addr { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; } .md a.addr { color: revert; }
+/* раскрываемая строка со ссылками: нажимается вся, кнопка внутри — рамка фокуса */
+.opener { position: relative; cursor: pointer; user-select: none; -webkit-user-select: none; } .opener > button { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; outline-offset: -2px; }
 .md a.addr code { color: inherit; }
 
 /* сессия, открытая этим ходом: карточка с живым состоянием и переходом */

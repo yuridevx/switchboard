@@ -132,7 +132,7 @@ export const SCREENS = [
   ["session-gone-focus", "/work/site-tests@laptop", async (p) => { await dies("site-tests@laptop")(p); await p.getByRole("button", { name: "Фокус" }).click(); }, "wide"],
   ["work-gone", "/work", async (p) => { await p.evaluate(() => window.__mock.die("site-tests@laptop")); await p.locator('[data-call="site-tests@laptop"]').first().scrollIntoViewIfNeeded(); }],
   ["session-failed", "/work/hotfix@laptop"],
-  ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator("button.tool").first().click())],
+  ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator(".toolrow .tool").first().click())],
   ["session-name", "/work/site@laptop", async (p) => void (await p.getByTitle("Назвать сессию").first().click()), "wide"],
   ["session-inspector-context", "/work/site@laptop", tab("Контекст"), "wide"],
   ["session-inspector-doc", "/work/ingest@server", async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByLabel("Предел памяти, ГБ").waitFor(); }],
@@ -144,7 +144,7 @@ export const SCREENS = [
   ["session-unable", "/work/coders-3@server", tab("Контекст"), "wide"],
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
-  ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
+  ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator(".toolrow .tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
   ["session-aside", "/work/docs@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("/btw а ссылки проверены?"); await box.press("Enter"); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
   // модель и усилие субагентов: в ленте и в блоке «идут»; раскрыт идущий субагент — его шаги под строкой
