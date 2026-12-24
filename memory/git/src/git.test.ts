@@ -157,6 +157,20 @@ it("копия с неотправленной правкой не сносит�
   expect(readFileSync(join(aside!.dir, "memory/code/stand.md"), "utf8")).toContain("адрес стенда");
 });
 
+// чьё: проба 24 дек. 2026 — в копии без файлов запись видела их удаление, и ветка теряла папки всех проектов
+it("копия оборвана на полпути: её папки нет, пока она не целая; следующая попытка её заводит, правок в ней нет", async () => {
+  const c = { ...a, dir: join(root, "a", "next"), roots: ["sbdev", "shared"] }, stop = new AbortController(), had = remoteTip();
+  sh(c.clone, "worktree", "add", "--no-checkout", "--detach", `${c.dir}.new`, "origin/main");
+  sh(c.clone, "worktree", "lock", `${c.dir}.new`);
+  await expect(addCopy({ ...c, ran: (op) => { if (op === "git sparse-checkout") throw new Error("обрыв"); } })).rejects.toThrow("обрыв");
+  expect(existsSync(c.dir)).toBe(false);
+  // остановка, пришедшая посреди сборки, её не обрывает
+  await addCopy({ ...c, ran: (op) => void (op === "git worktree" && stop.abort()) }, stop.signal);
+  expect(existsSync(`${c.dir}.new`)).toBe(false);
+  expect(await write(c, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
+  expect(remoteTip()).toBe(had);
+});
+
 // видимое · чьё: слово code-chief 23 дек. о потерянной правке; компьютер уничтожают вместе с копией, сессия продолжает на новом
 it("правка, которой в ветке нет, встаёт в копии другого клона: новый, поправленный и убранный файл, картинка сайта; ветка за это время ушла вперёд", async () => {
   const c = await machine("c", ["sbdev", "shared"]), pic = Buffer.from([0x89, 0x50, 0, 0xff, 0x0a, 0x0d, 0]);

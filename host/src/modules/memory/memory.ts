@@ -201,7 +201,7 @@ export function make(o: { /** адрес репозитория для git; те
   const discard = (s: Pick<SessionApi, "serial" | "callsign">, c: Pick<Given, "repo" | "project">, fresh = false) => inLine(dirOf(s), () => inLine(cloneOf(c.repo), async () => {
     const dir = dirOf(s), by = s.callsign;
     if (!existsSync(dir)) return;
-    const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir }, host.signal, { fresh }) : await rm(dir, { recursive: true, force: true });
+    const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir }, { fresh }) : await rm(dir, { recursive: true, force: true });
     if (aside) {
       host.log.error("memory", { callsign: by, word: "unsent", why: `копия памяти не убрана: в ней правка, которая в ветку не ушла, — ${aside.files.join(", ")}`, dir: aside.dir });
       tellUnsent({ project: c.project, by, ...aside });
@@ -230,8 +230,8 @@ export function make(o: { /** адрес репозитория для git; те
    *  в тот же срок не пришла — очередь клона держит чужая отправка: копия встаёт на том, что клон уже несёт, разницу принесёт раздача сразу за запуском. */
   async function prepare(s: SessionApi, p: Place, signal: AbortSignal, outer: Outer, cost: Cost, took: Record<string, number>): Promise<Given> {
     const kept = s.store<Given>().get(), dir = dirOf(s);
-    // адрес папки проекта сменился — копия прежнего адреса убирается
-    if (kept && !same(kept, p)) await discard(s, kept);
+    // адрес папки проекта сменился либо копию завёл оборванный Host и записи о ней нет — такая копия убирается
+    if (existsSync(dir) && !(kept && same(kept, p))) await discard(s, kept ?? { repo: p.repo, project: s.spec.project! });
     /** Ветка получена — шаг копии. */
     const step = async <T>(name: "copy" | "receive", fn: (c: Copy) => Promise<T>): Promise<T> => {
       const add = name === "copy", b = await (add ? intime(s, p.repo) : fetched(p.repo)), c = add ? ownOf(s, p, cost) : await copyOf(s, p, cost);

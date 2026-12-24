@@ -173,15 +173,18 @@ export const alike = async (r: Repo, roots: string[], from: string, to: string, 
 /** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
  *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
 export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Promise<string> {
-  const g = git(c, c.dir, signal), at = left?.at ?? tip(c);
-  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, at]);
-  else {
-    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, at]);
+  // собирается рядом и встаёт на место последней командой: папка копии есть — копия целая. В недособранной нет файлов, и запись приняла бы их
+  // отсутствие за удаление. Начатую остановка не обрывает; оборванная падением уступает место новой
+  const near = `${c.dir}.new`, g = git(c, near), at = left?.at ?? tip(c), part = !whole(c.roots);
+  await rm(near, { recursive: true, force: true });
+  await git(c, c.clone, signal).ok(["worktree", "add", "--force", "--force", "--detach", ...(part ? ["--no-checkout"] : []), END, near, at]);
+  if (part) {
     await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
     await g.ok(["checkout", "--detach"]);
   }
   if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
-  return rev(g, "HEAD");
+  await git(c, c.clone).ok(["worktree", "move", END, near, c.dir]);
+  return rev(git(c, c.dir), "HEAD");
 }
 
 /** Файлы копии с правкой, которой в ветке нет. Файл, которому вернули прежний текст, git status ещё называет: в индексе лежит снимок неушедшей записи. */
@@ -209,11 +212,11 @@ const ASIDE = "-unsent-";
 export const isAside = (dir: string) => dir.includes(ASIDE);
 
 /** Убрать рабочую копию. Правку, которой в ветке ещё нет, git не сносит — такая копия отложена рядом, ответ — её папка и файлы
- *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. */
-export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal, o: { fresh?: boolean } = {}): Promise<{ dir: string; files: string[] } | undefined> {
-  const g = git(c, c.clone, signal), gone = await g(["worktree", "remove", ...(o.fresh ? ["--force"] : []), END, c.dir]);
+ *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. Остановка уборки не обрывает: копию без хозяина убрать некому. */
+export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, o: { fresh?: boolean } = {}): Promise<{ dir: string; files: string[] } | undefined> {
+  const g = git(c, c.clone), gone = await g(["worktree", "remove", ...(o.fresh ? ["--force"] : []), END, c.dir]);
   if (gone.code === 0) return undefined;
-  const files = (await dirty(git(c, c.dir, signal), [""])).map((l) => l.slice(3));
+  const files = (await dirty(git(c, c.dir), [""])).map((l) => l.slice(3));
   if (!files.length) throw new GitError("git worktree remove", gone.out.trim());
   const dir = `${c.dir}${ASIDE}${Date.now()}`;
   await g.ok(["worktree", "move", END, c.dir, dir]);
