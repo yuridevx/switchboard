@@ -113,7 +113,7 @@ export function Docs() {
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
   // область — место прямо под корнем карты: её страница — на карте
-  if (!pageId && map !== undefined && at && areaOf(at, map) === at) return <Navigate to={areaPath(pick, at)} replace />;
+  if (!pageId && map !== undefined && at && areaOf(at, map) === at && words?.places.some((p) => p.path === at)) return <Navigate to={areaPath(pick, at)} replace />;
   // колонка «О ней» — у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = !!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map))), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = known && <>{wide && aim}<About row={row} /></>;
   const say = known && <Say key={addr} project={onDef.data && pick} to={root} at={`${pick}/${addr}`} ask={`Сказать о «${row.title}»`} head={head} about={addr} />;

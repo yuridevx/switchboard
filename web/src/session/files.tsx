@@ -5,7 +5,7 @@ import { CallError, type FileNote, sayWord } from "@sb/protocol";
 import { IconArrowsMaximize, IconDownload, IconFile } from "@tabler/icons-react";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Answered, answer } from "../chat/tools.ts";
-import { download, type FileRef, useBytes } from "../lib/files.ts";
+import { download, type FileRef, svgUrl, useBytes } from "../lib/files.ts";
 import { bytesWord } from "../lib/time.ts";
 import { Page } from "../lib/Page.tsx";
 import { extOf, HtmlFrame, IMAGE_TYPES, showKind } from "./html.tsx";
@@ -16,7 +16,7 @@ const kindOf = (name: string) => showKind(extOf(name));
 
 /** Картинка из байтов: свой адрес страницы на время показа. svg — документ, а не точки: у него адрес data:. */
 function Picture({ name, bytes, full }: { name: string; bytes: ArrayBuffer; full: boolean }) {
-  const type = IMAGE_TYPES[extOf(name).toLowerCase()], url = useMemo(() => (type === "image/svg+xml" ? `data:${type},${encodeURIComponent(new TextDecoder().decode(bytes))}` : URL.createObjectURL(new Blob([bytes], { type }))), [bytes, type]);
+  const type = IMAGE_TYPES[extOf(name).toLowerCase()], url = useMemo(() => (type === "image/svg+xml" ? svgUrl(new TextDecoder().decode(bytes)) : URL.createObjectURL(new Blob([bytes], { type }))), [bytes, type]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
   return <img className={full ? "filepic" : "pic"} src={url} alt="" />;
 }

@@ -3,6 +3,9 @@ import { CallError, filesGet, filesPut, sha256hex } from "@sb/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { api, putBytes } from "../api.ts";
 
+/** SVG — картинкой из данных: как картинка он не исполняет скриптов и не ходит в сеть. Адрес — data:, у чужого содержимого адреса приложения не бывает. */
+export const svgUrl = (code: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(code);
+
 /** Файл в разговоре: имя, хэш содержимого и размер. Самих байтов в разговоре нет. */
 export type FileRef = { name: string; hash: string; size: number };
 
