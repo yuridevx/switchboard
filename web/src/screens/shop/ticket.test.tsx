@@ -46,6 +46,15 @@ function served(change: (def: string, r: any, input: any) => any = (_d, r) => r,
 /** Тикет w41 таким, каким его прислала бы служба: и на доске, и сам. */
 const asked = (more: object) => (def: string, r: any) => def !== "board.get" ? r : r.ticket ? { ticket: { ...r.ticket, ...(r.ticket.id === "arena-w41" ? more : {}) } } : { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w41" ? { ...t, ...more } : t)) })) };
 
+// чьё: проход кандидата по дев-флоту 24 дек. (pmx6r0757-w1382) — три полосы и ещё раз то же на месте тикета, в каждой все проекты флота
+it("тикет проекта, которого во флоте нет: одно слово на экране, полос нет, перечня проектов нет", async () => {
+  page(<><FailedBar /><Routes><Route path="/workshop/:project/t/:id" element={<WorkshopTicket />} /></Routes></>, "/workshop/utf8/t/utf8-w3");
+  await waitFor(() => expect(document.body.textContent).toContain("Проекта utf8 нет"));
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect([text(".pane-head h1"), document.querySelectorAll(".banner").length, document.body.textContent.match(/проекта utf8 нет/gi)?.length]).toEqual(["utf8-w3", 0, 1]);
+  expect(document.body.textContent).not.toContain("Switchboard");
+});
+
 describe("что видно", () => {
   it("заголовок стоит целиком; строки идут новыми сверху по дням, строки системы выделены, часть для машин свёрнута", async () => {
     open(52);

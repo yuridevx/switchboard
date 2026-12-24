@@ -100,6 +100,16 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(document.querySelector('[aria-label^="Действия:"]')).toBeNull();
   });
 
+  // чьё: тикет w1438 — экран открыт, а проценты стояли: о смене числа служба странице не говорит
+  it("открытый экран раз в минуту читает числа заново, без кадра «изменилось»", async () => {
+    page();
+    await drawn();
+    const width = () => bar(res(E("work")), WEEK).outerHTML, was = width();
+    remap(keysList.name, (r) => ({ ...r, keys: r.keys.map((k: KeyRow) => (k.name === E("work") ? { ...k, limits: k.limits!.map((l: Limit) => (l.name === WEEK ? { ...l, used: l.used > 0.5 ? 0.11 : 0.93 } : l)) } : k)) }));
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await waitFor(() => expect(width()).not.toBe(was));
+  });
+
   // чьё: решение code-front 23 дек. (w862) — вид помнит устройство; исходный — «По пулам»
   it("выбранный вид экран помнит: ушли и вернулись — «Все ресурсы»", async () => {
     const shown = async () => (page(<Fleet />, "/fleet/accounts", "/fleet/:tab"), await drawn());

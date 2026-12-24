@@ -1,7 +1,7 @@
 // Сессия: документ, строка картины, жизненный цикл (ядро Host) и разговор (модуль chat).
 import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteName, z } from "../define.ts";
 import { kindOf, personOf } from "../frame.ts";
-import { FeedEvent, Halt, Live, Voice } from "./talk.ts";
+import { FeedEvent, Halt, Live, Voice, WordAt } from "./talk.ts";
 import { Note } from "./note.ts";
 import { Serial } from "../wire.ts";
 import type { Api } from "../client.ts";
@@ -222,6 +222,8 @@ export const asks = (s: Pick<SessionRow, "ask">, person: string): boolean => !!s
 
 const toSession = z.object({ to: Callsign });
 
+/** Начало причины failed у открытия, когда сессия есть, а первая задача до неё не дошла. */
+export const UNDELIVERED = "задача не доставлена: ";
 /** Откуда взять прошлое разговора при открытии (поле source запроса; from в кадре — адрес отправителя): session — сессия (живая, остановленная или из архива), talk — сам разговор флота.
  *  Без move — копия: новая сессия со своим разговором, который начинается отметкой «из разговора T до записи N». move — перенос: прежняя машина
  *  снимает точку и отпускает сессию, разговор продолжается здесь с того же места. upto — место записи, до которого берётся разговор (следующая за ним
@@ -234,7 +236,7 @@ export const OpenSource = z.object({
 export type OpenSource = z.infer<typeof OpenSource>;
 export const sessionOpen = request("session.open", {
   owner: "host", target: "machine", wakes: true,
-  tool: "Открыть новую сессию на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: она твоя дочь, задача уходит ей поручением, ответ называет ticket — с ним она и вернёт тебе ответ. Открытой на верхнем уровне, под другой сессией, без проекта или в чужом проекте задача идёт сообщением: ticket нет, ответ придёт через message. to — машина вида @laptop; заказанная (hire_order) ещё встаёт или спит — ответ queued, сессия откроется и получит задачу, когда та встанет. spec: name, cwd, key и model обязательны (key — claude или имя ключа флота, model — точное имя из keys_models; свои видны в fleet_list, в строке с твоим позывным); title — имя для людей: роль и предмет, до 24 знаков, без проекта, команды, модели и нынешнего дела; effort — уровень из efforts модели, не назван — высокий, если провайдер не называет своего; project — номер из people_list, только если проект не твой. place — место в дереве, одно из двух: {under: позывной} — последней под ней, {under: null} — на верхний уровень проекта; {before: позывной} — перед ней. Не названо: новая и копия — под тобой, перенесённая — на прежнем месте. prompt — первая задача. stopped: true — без процесса, до session_start: так заводят папку, под которую ставят другие; prompt и source у неё не бывает. mkdir — создать папку, если её нет; number — имя занято: добавить первый свободный номер. source — открыть с прошлым другого разговора: session — позывной или talk — номер из talk_find; без move — копия, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива; в spec тогда называют только то, что меняется. Файлов папки точка не держит: код возьми из git. Убранная сессия поднимается с новым постоянным номером: стоявшие под ней остаются на верхнем уровне. Ответ: callsign; failed — сессия открыта, а запуск процесса или доставка задачи не вышли, причина — словами: она поднимется сама, заново не открывай. Отказы: key_required, model_required, no_model; no_project — в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","title":"кодер: сборка","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
+  tool: "Открыть новую сессию на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: она твоя дочь, задача уходит ей поручением, ответ называет ticket — с ним она и вернёт тебе ответ. Открытой на верхнем уровне, под другой сессией, без проекта или в чужом проекте задача идёт сообщением: ticket нет, ответ придёт через message. to — машина вида @laptop; заказанная (hire_order) ещё встаёт или спит — ответ queued, сессия откроется и получит задачу, когда та встанет. spec: name, cwd, key и model обязательны (key — claude или имя ключа флота, model — точное имя из keys_models; свои видны в fleet_list, в строке с твоим позывным); title — имя для людей: роль и предмет, до 24 знаков, без проекта, команды, модели и нынешнего дела; effort — уровень из efforts модели, не назван — высокий, если провайдер не называет своего; project — номер из people_list, только если проект не твой. place — место в дереве, одно из двух: {under: позывной} — последней под ней, {under: null} — на верхний уровень проекта; {before: позывной} — перед ней. Не названо: новая и копия — под тобой, перенесённая — на прежнем месте. prompt — первая задача; word — слово человека о ней, как в board_do. stopped: true — без процесса, до session_start: так заводят папку, под которую ставят другие; prompt и source у неё не бывает. mkdir — создать папку, если её нет; number — имя занято: добавить первый свободный номер. source — открыть с прошлым другого разговора: session — позывной или talk — номер из talk_find; без move — копия, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива; в spec тогда называют только то, что меняется. Файлов папки точка не держит: код возьми из git. Убранная сессия поднимается с новым постоянным номером: стоявшие под ней остаются на верхнем уровне. Ответ: callsign; failed — сессия открыта, а запуск процесса или доставка задачи не вышли, причина — словами: она поднимется сама, заново не открывай. Отказы: key_required, model_required, no_model; no_project — в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","title":"кодер: сборка","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
   input: z.object({
     /** spec — документ новой сессии; с source — только то, чем она отличается от документа источника */
     to: MachineAddr, spec: Spec.partial().omit({ under: true, at: true }).extend({ parent: NoParent }), prompt: z.string().optional(),
@@ -243,13 +245,15 @@ export const sessionOpen = request("session.open", {
     /** открыть остановленной: запись есть, процесса не было. Папка — такая сессия; prompt и source вместе с ней не называют */
     stopped: z.boolean().optional(),
     source: OpenSource.optional(),
+    /** слово человека, по которому открывают: ложится в поручение дочери */
+    word: WordAt.optional(),
     /** создать папку, если её нет */
     mkdir: z.boolean().optional(),
     /** имя занято на машине — к нему первый свободный номер: site-1, site-2; без этого поля занятое имя — отказ name_taken */
     number: z.boolean().optional(),
   }),
   /** callsign — открытая сессия; ticket — поручение, которым дочери ушла задача: с ним вернётся ответ; failed — сессия открыта, а что-то после этого не вышло (запуск процесса,
-   *  доставка задачи): причина словами; сессия есть и поднимается сама */
+   *  доставка задачи): причина словами; сессия есть и поднимается сама. Задача не дошла — причина начинается с UNDELIVERED, с другой она доставлена */
   /** queued — заказанный компьютер встаёт: сессия откроется на нём под этим позывным; не открылась — придёт сообщение */
   output: z.object({ callsign: Callsign, ticket: z.string().optional(), failed: z.string().optional(), queued: z.boolean().optional() }),
 });
@@ -392,12 +396,6 @@ export const messageCancel = request("message.cancel", {
   output: z.object({ cancelled: z.boolean() }),
 });
 
-export const sessionFiles = request("session.files", {
-  owner: "host-chat", target: "session",
-  input: z.object({ to: Callsign, q: z.string() }),
-  output: z.object({ files: z.array(z.string()) }),
-});
-
 /** Отправить человеку файл из папки сессии: Host считает хэш, кладёт содержимое в хранилище флота (если его там ещё нет) и отвечает именем, хэшем и размером.
  *  В разговоре остаются вызов и ответ; содержимое в контекст сессии не попадает. Файла нет — no_file. */
 export const fileSend = request("file.send", {
@@ -435,14 +433,13 @@ export const siteCheck = request("site.check", {
 
 /** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
  *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
- *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. talk — номер разговора: тот же позывной
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты, напечатанное начало ответа. pack — номер последней пачки ленты: она и всё до неё в ответ уже вошли. talk — номер разговора: тот же позывной
  *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
-  output: z.object({ seq: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
+  output: z.object({ seq: z.number(), pack: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
-export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
 /** Откат разговора в той же сессии. upto — uuid сообщения человека или задачи от сессии: оно и всё после него уходит; без upto — разговор начинается заново.
  *  files — вернуть и файлы к тому же моменту; dry — только посчитать. text — текст ушедшего сообщения: страница кладёт его в поле ввода. */
@@ -458,13 +455,12 @@ export const sessionRead = request("session.read", { owner: "host-chat", target:
 
 export const answer = request("answer", {
   owner: "host-chat", target: "session", wakes: true,
-  /** via: "push" — ответ дан кнопкой уведомления, а не на странице */
-  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown(), via: z.literal("push").optional() }),
+  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown() }),
   output: Done,
 });
 
-/** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
-export const sessionEvents = frame<{ callsign: string; seq: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
+/** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора, pack — номер пачки. */
+export const sessionEvents = frame<{ callsign: string; seq: number; pack: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
 
 /** Изменение строки сессии: Host → объект машины → картина флота. С id платформа отвечает обычным ответом (reply), когда строка легла в картину:
  *  так Host зовёт следом службу, которая эту сессию там ищет. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */

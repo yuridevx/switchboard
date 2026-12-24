@@ -1,5 +1,5 @@
 // Мастерская проекта для человека: что держит остальных, что стоит, кто чего ждёт. Чем держится цепочка и с какого часа тикет стоит, считают службы.
-import { bookGet, boardGet, type BookNumber, forHuman, numberLink, type OutputOf, pileOf, prOf, standsNow, workshopGet, type WsBoard, type WsPile, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, type BookNumber, forHuman, numberLink, type OutputOf, pileOf, prOf, standsNow, workshopGet, type WorkshopDef, type WsBoard, type WsPile, type WsRow } from "@sb/protocol";
 import { useMemo } from "react";
 import { useRead } from "./api.ts";
 import type { Room } from "./fleet.ts";
@@ -17,7 +17,7 @@ export const ticketsOf = (boards: WsBoard[]): Map<string, Ticket> => new Map(boa
 export const jamsOf = (tickets: Map<string, Ticket>): Jam[] =>
   [...tickets.values()].filter((t) => !t.root && (t.behind ?? 0) > 1).sort((a, b) => b.behind! - a.behind!).map((on) => ({ on, behind: [...tickets.values()].filter((t) => t.root === on.id) }));
 
-type Def = OutputOf<typeof workshopGet>;
+type Def = OutputOf<typeof workshopGet> & { def: WorkshopDef };
 export type Shop = {
   boards: WsBoard[]; tickets: Map<string, Ticket>; numbers: BookNumber[]; def?: Def["def"]; paused: boolean; error?: string;
   word(key: string): string; /** чего ждёт тикет: корень цепочки, иначе первая ссылка, а без неё — срок */ wait(t: WsRow): string; pace(t: WsRow): Pace;
@@ -25,7 +25,7 @@ export type Shop = {
 
 export function useShop(room: Room): Shop {
   const ask = room.workshop ? { project: room.id } : null;
-  const got = useRead(boardGet, ask), book = useRead(bookGet, ask).data, def = useRead(workshopGet, ask).data;
+  const got = useRead(boardGet, ask), book = useRead(bookGet, ask).data, def = useRead(workshopGet, ask && { ...ask, full: true }).data as Def | undefined;
   return useMemo(() => {
     const boards = got.data?.boards ?? [], tickets = ticketsOf(boards), numbers = book?.numbers ?? [];
     const rows = new Map(room.sessions.map((x) => [x.s.callsign, x.s]));

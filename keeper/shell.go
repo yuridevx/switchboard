@@ -1,21 +1,18 @@
 package main
 
-// Скрипты на машине: запуск, ожидание, снятие и сведения — запросы shell.run, shell.wait, shell.kill, shell.info по соединению с флотом.
+// Скрипты на машине: запуск, ожидание и снятие — запросы shell.run, shell.wait и shell.kill по соединению с флотом.
 // Формы запроса и ответа — договор (пакет wire). Скрипт — файл в своей новой папке запуска; вывод — файл out по мере прихода, оба
 // потока одной трубой: порядок строк — тот, в котором скрипт их писал. Конец запуска — выход оболочки, а не закрытие потоков у её фоновых детей. Файлы, которые скрипт кладёт в папку $SB_OUT,
 // возвращаются в ответе. Запуск живёт не дольше runLife, итог хранится runTTL. Сессия пустила запуск и не дождалась — о конце ей уходит
 // сообщение запросом notice. Остановка Keeper и подмена его файла гасят идущие запуски: под держателей они не кладутся.
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -23,17 +20,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
 const (
-	runTTL      = 24 * time.Hour                        // сутки от конца запуска итог хранится
-	runLife     = wire.WireRunLifeMs * time.Millisecond // предел жизни запуска: число договора
-	outMax      = 200_000                               // сколько знаков вывода уходит в ответ: хвост
-	fileMax     = 256 << 10                             // файл из $SB_OUT идёт в ответ целиком, если он не больше; больший — только имя и размер
-	filesMax    = 2 << 20                               // всего файлов в ответе
-	versionWait = 5 * time.Second                       // оболочка молчит на вопрос о версии: она всё равно есть
+	runTTL   = 24 * time.Hour                        // сутки от конца запуска итог хранится
+	runLife  = wire.WireRunLifeMs * time.Millisecond // предел жизни запуска: число договора
+	outMax   = 200_000                               // сколько знаков вывода уходит в ответ: хвост
+	fileMax  = 256 << 10                             // файл из $SB_OUT идёт в ответ целиком, если он не больше; больший — только имя и размер
+	filesMax = 2 << 20                               // всего файлов в ответе
 )
 
 // outDrain — сколько после выхода оболочки ждём остаток вывода, когда его потоки держит кто-то ещё — фоновые дети скрипта. Никто не держит —
@@ -100,9 +95,6 @@ func (sh *scripts) running() (n int64) {
 
 // shellCall — запрос скриптов: ответ либо слово отказа с причиной.
 func (k *Keeper) shellCall(typ, from string, b []byte) (result any, word, why string) {
-	if typ == "shell.info" {
-		return shellInfo(), "", ""
-	}
 	if typ == "shell.run" {
 		var in wire.WireShellRunIn
 		if err := json.Unmarshal(b, &in); err != nil {
@@ -170,7 +162,8 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		path = shellPath(name)
 	}
 	if path == "" {
-		return nil, "no_shell", asked + ": на машине " + k.machine + " нет"
+		have := slices.DeleteFunc(slices.Clone(shellNames), func(name string) bool { return shellPath(name) == "" })
+		return nil, "no_shell", asked + ": на машине " + k.machine + " нет; есть: " + strings.Join(have, ", ")
 	}
 	home, _ := os.UserHomeDir()
 	where := home
@@ -512,41 +505,4 @@ func (k *Keeper) shellStop() {
 		<-s.over
 		k.shellForget(s)
 	}
-}
-
-var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
-
-// shellInfo — что это за машина: ОС, оболочки с путём и версией, папка пользователя.
-func shellInfo() wire.WireShellInfo {
-	home, _ := os.UserHomeDir()
-	info := wire.WireShellInfo{Os: osName(), Shells: []string{}, Home: home, Found: make([]wire.WireShellInfoFoundItem, 0, len(shellNames))}
-	var wg sync.WaitGroup
-	for _, name := range shellNames {
-		path := shellPath(name)
-		if path == "" {
-			continue
-		}
-		info.Shells = append(info.Shells, name)
-		info.Found = append(info.Found, wire.WireShellInfoFoundItem{Shell: name, Path: path})
-		item := &info.Found[len(info.Found)-1]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			args := []string{"--version"}
-			if name == "powershell" {
-				args = append(slices.Clone(psArgs), "-Command", "$PSVersionTable.PSVersion.ToString()")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), versionWait)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, path, args...)
-			cmd.WaitDelay = waitDelay
-			hold.Detached(cmd) // без окна: у службы консоли нет
-			out, _ := cmd.Output()
-			if v := versionRe.FindString(string(out)); v != "" {
-				item.Version = &v
-			}
-		}()
-	}
-	wg.Wait()
-	return info
 }

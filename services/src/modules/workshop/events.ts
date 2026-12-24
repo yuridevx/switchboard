@@ -2,9 +2,9 @@
 import { errFields, HUMAN, kindOf, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { projects } from "../../project.ts";
+import { projects, sessionsOf } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";

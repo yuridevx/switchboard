@@ -38,7 +38,7 @@ export interface PlatformApi {
   admins(fleet: string): Promise<string[]>;
 }
 
-/** Адреса соединений: /f/<флот> — страница к объекту флота; /m/<флот>/<машина> — Host, Keeper и зрители к объекту машины.
+/** Адреса соединений: /f/<флот> — страница к объекту флота; /m/<флот>/<машина> — Host, Keeper и зрители к объекту машины; ?to=<позывной> — чью ленту слушает зритель.
  *  Тот же адрес без подъёма до WebSocket — отпечаток кода, которым отвечает сам объект (ответ как у /health).
  *  POST /boot — завести флот: тело { fleet, person }, заголовок Authorization: Bearer <секрет BOOT>; ответ — приглашение первого устройства админа. */
 export const ROUTES = { fleet: "/f/", machine: "/m/", boot: "/boot", health: "/health" } as const;

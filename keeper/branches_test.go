@@ -140,6 +140,47 @@ func TestCatalogRefusalIsAnAnswer(t *testing.T) {
 	}
 }
 
+// Сеть не отдала файл сборки (чьё: факт — прод, 21–23 дек. 2026: rog-wsl, DNS не ответил при скачивании сборок 126, 128, 129 и 134 — машина на связи
+// стояла на прежней сборке до 17 часов, пять выкладок красные): это не сбой части, а прежний Host работает; пока связь жива, Keeper берёт план
+// снова сам, без вести о нём, и сборка встаёт.
+func TestLostDownloadIsTriedAgainWhileLinkLives(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	tn := fast
+	tn.ping = 2 * time.Second
+	k := s.startWith(tn)
+	s.until("Host сборки 1 работает", running(k, 1))
+	s.f.locked(func() { s.f.fileCode["host-2.tgz"] = lostFile })
+	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("за файлом пришли снова или назван сбой", func() bool { return s.f.got("host-2.tgz") > 3 || s.f.ledgerHas("host.failed", "") })
+	if v := stateOf(k); s.f.ledgerHas("host.failed", "") || v.Host.State != "running" || v.Host.Build != 1 || v.Host.Why == "" {
+		t.Fatalf("обрыв сети назван сбоем части или причины не видно: %+v: %s", v.Host, journalText(s.home))
+	}
+	s.f.locked(func() { delete(s.f.fileCode, "host-2.tgz") })
+	s.until("Host сборки 2 работает", running(k, 2))
+	if s.f.hellosN() != 1 {
+		t.Fatalf("подключений %d, ждали 1: план взят снова не по новой связи", s.f.hellosN())
+	}
+}
+
+// Сеть не отдала файл Keeper плана (чьё: факт — прод, 21–23 дек. 2026, сборки 128, 129, 134): то же — без сбоя, с повтором, пока связь жива.
+func TestLostKeeperFileIsTriedAgainWhileLinkLives(t *testing.T) {
+	s := newStand(t)
+	_, tn := keeperFile(t, []byte("прежний файл"))
+	tn.ping = 2 * time.Second
+	next, _ := os.ReadFile(self())
+	part := s.f.keeperPart("k2", 2, next)
+	name := part["sha256"].(string)
+	s.f.locked(func() { s.f.fileCode[name] = lostFile })
+	s.f.setPlan(s.f.partsPlan(1, part, s.f.hostPart("h1", 1, "ok")))
+	k := s.startWith(tn)
+	s.until("за файлом пришли снова или назван сбой", func() bool { return s.f.got(name) > 3 || s.f.ledgerHas("keeper.failed", "") })
+	if s.f.ledgerHas("keeper.failed", "") || partOf(k, "keeper").Why == "" {
+		t.Fatalf("обрыв сети назван сбоем Keeper или причины не видно: %s", journalText(s.home))
+	}
+}
+
 // Ссылка плана отвечает 403 — истекла (случай из журнала прода; чьё: код): сбой со словом download_failed и кодом ответа, ссылки нет ни в
 // причине, ни в журнале флота, ни в журнале машины; Host прежней сборки — тот же процесс — работает дальше.
 func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {

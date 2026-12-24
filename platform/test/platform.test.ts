@@ -193,9 +193,9 @@ describe("кто пришёл и что может", () => {
 
   it("подключение зрителя к чужой машине — forbidden; к своей — принято", async () => {
     const t = await trio();
-    const no = await watcher(t.fleet, "oleg-mac", t.anya);
+    const no = await watcher(t.fleet, "site@oleg-mac", t.anya);
     expect((await no.closed).reason).toBe("forbidden");
-    const yes = await watcher(t.fleet, "laptop", t.anya);
+    const yes = await watcher(t.fleet, "site@laptop", t.anya);
     expect(await yes.sync()).toBe("pong");
   });
 
@@ -208,6 +208,15 @@ describe("кто пришёл и что может", () => {
     expect(await api.who(t.anya, "site@laptop")).toMatchObject({ error: "forbidden" });
     expect(await api.who("нет")).toMatchObject({ error: "bad_key" });
     expect(await api.who(t.fleet + ":abcdef1234:0123456789abcdef0123")).toMatchObject({ error: "bad_key" });
+  });
+
+  // чьё: код — службы спрашивали проект пришедшей сессии вторым запросом, строками всех сессий флота
+  it("кто пришёл: у сессии — её проект из картины; вне проекта, у машины и у сессии без строки поля нет", async () => {
+    const t = await trio(), h = await host(t.fleet, "laptop", t.laptop), site = row("site@laptop");
+    h.send({ type: "machine.hello", build: 1, sessions: [{ ...site, spec: { ...site.spec, project: "site" } }, row("free@laptop")] });
+    expect(await h.sync()).toBe("pong");
+    await vi.waitFor(async () => expect(await api.who(t.laptop, "site@laptop")).toMatchObject({ addr: "site@laptop", project: "site" }));
+    for (const as of ["free@laptop", "new@laptop", undefined]) expect(await api.who(t.laptop, as)).not.toHaveProperty("project");
   });
 
   it("Host и Keeper входят только пропуском своей машины", async () => {
@@ -276,11 +285,21 @@ describe("кто пришёл и что может", () => {
     expect(all[ANYA]!.length).toBeLessThan(all[YURI]!.length);
   });
 
+  // чьё: приёмка 24 дек. — человеку видны его проекты и люди в них
+  it("список людей и проектов: админу и его машине — весь; участнику и его машине — его проекты и люди в них; вне проектов — он сам", async () => {
+    const t = await trio(), IVAN = "~ivan@example.com", ivan = await pass(t.fleet, t.yuri, "pult" + IVAN);
+    const list = async (key: string) => { const r = (await ask(t.fleet, key, { type: "people.list" })).result as { people: Array<{ person: string; projects: string[] }>; projects: Array<{ id: string }> }; return [r.projects.map((p) => p.id), Object.fromEntries(r.people.map((p) => [p.person, p.projects]))]; };
+    const all = [["infra", "site"], { [YURI]: ["infra", "site"], [ANYA]: ["site"], [OLEG]: ["infra"], [IVAN]: [] }], anya = [["site"], { [YURI]: ["site"], [ANYA]: ["site"] }];
+    expect([await list(t.yuri), await list(t.laptop)]).toEqual([all, all]);
+    expect([await list(t.anya), await list(t.apc)]).toEqual([anya, anya]);
+    expect(await list(ivan)).toEqual([[], { [IVAN]: [] }]);
+  });
+
   it("отзыв пропуска закрывает его соединения", async () => {
     const t = await trio();
     const h = await host(t.fleet, "laptop", t.laptop);
     h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
-    const p = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
+    const p = await page(t.fleet, t.anya), w = await watcher(t.fleet, "site@laptop", t.anya);
     await p.next((f) => f.type === "roster");
     await w.sync();
     const kid = t.anya.split(":")[1]!;
@@ -301,13 +320,13 @@ describe("кто пришёл и что может", () => {
 
   it("смена проектов переподключает затронутых: новая картина — по новому доступу", async () => {
     const t = await trio();
-    const a = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
+    const a = await page(t.fleet, t.anya), w = await watcher(t.fleet, "site@laptop", t.anya);
     await a.next((f) => f.type === "roster");
     expect((await ask(t.fleet, t.yuri, { type: "people.set", person: ANYA, projects: [] })).ok).toBe(true);
     expect((await a.closed).reason).toBe("access");
     expect((await w.closed).reason).toBe("access");
     expect(names(await (await page(t.fleet, t.anya)).next((f) => f.type === "roster"))).toEqual(["anya-pc"]);
-    expect((await (await watcher(t.fleet, "laptop", t.anya)).closed).reason).toBe("forbidden");
+    expect((await (await watcher(t.fleet, "site@laptop", t.anya)).closed).reason).toBe("forbidden");
   });
 
   // источник: замечание совета о выкладке журнала платформы (5 дек.): журнал не роняет того, кто в него пишет
@@ -385,14 +404,14 @@ describe("доставка", () => {
     expect(await api.deliver(fleet, { type: "message", id: "m-2", to: "~a@b.c" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  it("Host ушёл посреди запроса — ждущий получает offline", async () => {
+  it("Host ушёл посреди запроса — ждущий получает offline, и слова говорят, что исход неизвестен", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     // эта подделка Host на запросы не отвечает
     const silent = await connect("/m/" + fleet + "/laptop", laptop, "host");
     const waiting = api.deliver(fleet, { type: "message", id: "m-9", to: "site@laptop", text: "x" });
     await silent.next((f) => f.type === "message");
     silent.ws.close(1000, "bye");
-    expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true });
+    expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true, why: "Host машины laptop ушёл со связи: дошла ли просьба, неизвестно" });
   });
 
   // чьё: факт 24 дек. 2026 — две меры книги спросили одну машину под одним номером, и одна получила ответ другой
@@ -440,7 +459,7 @@ describe("доставка", () => {
     const t = await trio();
     const asked: Frame[] = [];
     const h = await host(t.fleet, "laptop", t.laptop, (f) => (asked.push(f), { result: { seq: 118 } }));
-    const wa = await watcher(t.fleet, "laptop", t.anya), wy = await watcher(t.fleet, "laptop", t.yuri);
+    const wa = await watcher(t.fleet, "site@laptop", t.anya), wy = await watcher(t.fleet, "site@laptop", t.yuri);
     // подписка идёт входом служб; своим соединением зритель только слушает — запрос с него до Host не доходит
     wa.send({ type: "session.watch", id: "w1", to: "site@laptop" });
     expect([await wa.sync(), await wy.sync(), await h.sync()]).toEqual(["pong", "pong", "pong"]);
@@ -452,6 +471,38 @@ describe("доставка", () => {
     expect(wa.frames.some((f) => f.seq === 120)).toBe(false);
     wa.ws.close(1000, "bye");
     expect(await h.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA });
+  });
+
+  // чьё: рабочий флот, 10–24 дек. 2026 — человек ушёл с разговора, пока Host был без связи: 22 раза его устройство осталось у машины зрителем, 14 ходов
+  // кончились без «есть новое» у него
+  it("зритель ушёл, пока Host был без связи: Host узнаёт на первом же кадре ленты", async () => {
+    const t = await trio();
+    const h = await host(t.fleet, "laptop", t.laptop), w = await watcher(t.fleet, "site@laptop", t.anya);
+    h.ws.close(1000, "bye");
+    await h.closed;
+    w.ws.close(1000, "bye");
+    await w.closed;
+    const back = await host(t.fleet, "laptop", t.laptop);
+    // то же устройство смотрит другую сессию этой машины — зрителем прежней оно от этого не считается
+    const other = await watcher(t.fleet, "docs@laptop", t.anya);
+    back.send({ type: "session.events", to: ["pult" + ANYA], callsign: "site@laptop", seq: 1, events: [] });
+    expect(await back.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA, to: "site@laptop" });
+    expect(await other.sync()).toBe("pong");
+    expect(other.frames).toEqual([]);
+  });
+
+  // чьё: w1211, 24 дек. 2026 — зритель у машины один на устройство, а вкладок у него несколько
+  it("две вкладки устройства: ушёл с одного разговора — Host узнаёт о нём; тот же разговор открыт ещё раз — смотрит дальше", async () => {
+    const t = await trio(), h = await host(t.fleet, "laptop", t.laptop);
+    const [a, twin, b] = [await watcher(t.fleet, "site@laptop", t.anya), await watcher(t.fleet, "site@laptop", t.anya), await watcher(t.fleet, "docs@laptop", t.anya)];
+    a.ws.close(1000, "bye");
+    await a.closed;
+    b.ws.close(1000, "bye");
+    expect(await h.next((f) => f.type === "watcher.gone")).toMatchObject({ from: "pult" + ANYA, to: "docs@laptop" });
+    h.send({ type: "session.events", to: ["pult" + ANYA], callsign: "site@laptop", seq: 1, events: [] });
+    await twin.next((f) => f.type === "session.events");
+    expect(await h.sync()).toBe("pong");
+    expect(h.frames.filter((f) => f.type === "watcher.gone")).toEqual([]);
   });
 
   it("рассылка доходит каждой машине на связи: Host или Keeper", async () => {

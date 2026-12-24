@@ -190,7 +190,7 @@ async function dropKey(name: string, w: { title: string; on: string; none: strin
 /** Ресурсы флота: записи ключей и числа аккаунтов — у «Ресурсов» и «Плана» одни. Ресурсы всех видов — одним списком: вид задаёт только каналы
  *  и полосы строки; порядок строк — от службы. Числа аккаунта общие для флота: их отдаёт служба ключей. */
 function useShelf() {
-  const qc = useQueryClient(), keys = useCall(keysList, {});
+  const qc = useQueryClient(), keys = useCall(keysList, {}, { refetch: 60_000 });
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
   const refresh = () => qc.invalidateQueries({ queryKey: [keysList.name] });
   return { keys, cols: columns(keys.data?.keys ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: [logQuery.name] })) };
@@ -220,9 +220,9 @@ function ResourcesPage() {
       <FailedAny reads={[keys]} />
       <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin}
         onSave={async (c, patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && reread()}
-        actions={<>
+        actions={admin && <>
           <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
-          {admin && <Tooltip label="Добавить аккаунт"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
+          <Tooltip label="Добавить аккаунт"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>
         </>}
         onRoute={async (route) => (await act(keysRoute, route)) && refresh()} onPool={(p) => void pool(p)} onToken={(c) => setForm({ account: c })}
         onRemove={(c) => void dropKey(c.name, { title: `Удалить ресурс ${c.name}?`, on: "Они перейдут на другой ресурс со следующего вызова модели:", none: "На этом ресурсе сейчас нет сессий.", done: "Ресурс удалён" }, refresh)} />

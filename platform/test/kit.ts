@@ -2,7 +2,7 @@
 // идёт внутри объекта (tick); соединения тестов закрывает hangUp после каждого теста.
 import { createExecutionContext, env, runInDurableObject, SELF } from "cloudflare:test";
 import { vi } from "vitest";
-import { type Frame, PROTO, type Reply, type SessionRow } from "@sb/protocol";
+import { type Frame, machineOf, PROTO, type Reply, type SessionRow } from "@sb/protocol";
 import type { Env } from "../src/env.ts";
 import { Platform } from "../src/index.ts";
 
@@ -141,7 +141,7 @@ export const page = (fleet: string, key: string) => connect("/f/" + fleet, key, 
 /** Host-подделка: на запрос отвечает `answer` (по умолчанию ok с эхом типа). */
 export const host = (fleet: string, machine: string, key: string, answer?: (f: Frame) => Partial<Reply>) =>
   connect("/m/" + fleet + "/" + machine, key, "host", (f, c) => c.send({ type: "reply", id: f.id!, ok: true, result: { got: f.type, from: f.from }, spans: [{ part: "host", ms: 1 }], ...(answer ? answer(f) : {}) }));
-export const watcher = (fleet: string, machine: string, key: string) => connect("/m/" + fleet + "/" + machine, key, "watch");
+export const watcher = (fleet: string, callsign: string, key: string) => connect(`/m/${fleet}/${machineOf(callsign)}?to=${callsign}`, key, "watch");
 
 export const row = (callsign: string, extra: Partial<SessionRow> = {}): SessionRow => ({
   callsign, state: "idle", spec: { name: callsign.slice(0, callsign.indexOf("@")), cwd: "~/p" }, by: YURI, since: 1, ...extra,

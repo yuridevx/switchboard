@@ -102,8 +102,9 @@ export function answersTo(questions: Array<{ question: string }>, r: PermissionR
   return "message" in r ? Object.fromEntries(questions.map((q) => [q.question, r.message])) : undefined;
 }
 
+export type Filled = { used: number; size: number };
 /** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
-export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
+export function filledOf(who: string, filled: Filled | undefined): unknown {
   if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
   return formed("contextUsage", { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
 }

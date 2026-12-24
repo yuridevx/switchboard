@@ -9,11 +9,8 @@ import { Note } from "./note.ts";
 import { atWork, Effort, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./models.ts";
 import { SecretName } from "./secrets.ts";
+import { WordAt } from "./talk.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
-
-/** Где человек сказал своё слово: сессия и номер его сообщения (id входящей записи её разговора). */
-export const WordAt = z.object({ session: Callsign, id: z.string().min(1) });
-export type WordAt = z.infer<typeof WordAt>;
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */
 export const WORKSHOP = ".workshop";
@@ -141,6 +138,12 @@ export const WorkshopDef = z.strictObject({
   compact: z.number().int().min(200_000).max(1_000_000).optional(),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
+/** Короткое определение в ответе workshop.get: роли с досками и работниками, доски с хозяевами, имена чисел и подключений. Целое — с full: true. */
+export const WorkshopBrief = z.object({
+  roles: z.record(Name, RoleDef.pick({ title: true, boards: true, at: true, size: true }).strip()), boards: z.record(Name, BoardDef.pick({ title: true, owner: true }).strip()),
+  numbers: z.array(Name), connections: z.array(Name), map: WorkshopDef.shape.map,
+});
+export const briefDef = (def: WorkshopDef) => WorkshopBrief.parse({ ...def, numbers: Object.keys(def.numbers), connections: Object.keys(def.connections) });
 /** Действующее определение проекта — одно правило службам и странице: своё; ни одной доски в нём нет или нет его самого — со встроенной, хозяин
  *  которой человек. Без доски поручение лечь не может, и дочь осталась бы без задачи. Зовётся она, как доска человека в определениях: вопрос
  *  человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
@@ -154,7 +157,7 @@ export const roleWorkers = (role: string, size = 1): string[] => [role, ...Array
 /** Позывные работников роли: её имена на её машине. */
 export const roleSessions = (role: string, r: Pick<RoleDef, "at" | "size">): string[] => roleWorkers(role, r.size).map((name) => `${name}@${r.at.slice(1)}`);
 /** Роль сессии по её позывному: сессия — работник роли, если зовётся одним из её имён на её машине. Не работник — undefined. */
-export const roleOf = (roles: Record<string, RoleDef>, callsign: string): string | undefined => Object.entries(roles).find(([role, r]) => roleSessions(role, r).includes(callsign))?.[0];
+export const roleOf = (roles: Record<string, Pick<RoleDef, "at" | "size">>, callsign: string): string | undefined => Object.entries(roles).find(([role, r]) => roleSessions(role, r).includes(callsign))?.[0];
 
 /** Кто работает в мастерской проекта — одно правило службам и странице: работники ролей по порядку определения, за ними сессии вне ролей, которые
  *  держат тикет или говорят с человеком. У роли без единой сессии — строка без сессии. */
@@ -220,6 +223,8 @@ export const WsRow = z.object({
   /** последнее, что о тикете сказали сессия или человек: у ждущего человека — после постановки, вопрос мог уже решиться; у закрытого дела и у
    *  закрытого с доски человека — чем кончилось и чьими словами. Слова закрытия с путём, номером или хэшем не отдаются: text пуст — слов для человека нет */
   said: WsLine.optional(),
+  /** в полном ответе: слово человека, с которого тикет начался, — он это просил. У кусков дела поля нет: просил он дело */
+  asked: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
   /** в полном ответе: что названо в его части для машин — файлы кода, путём или одним именем, и записи (page/имя). Куда это ложится на карте,
@@ -269,10 +274,10 @@ export type WsPause = z.infer<typeof WsPause>;
 
 export const workshopGet = request("workshop.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Определение мастерской проекта: роли, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза.",
+  tool: "Определение мастерской проекта: роли, доски с хозяевами, имена чисел и подключений; когда применено, paused — пауза. full: true — целиком.",
   example: {},
-  input: z.object({ project: z.string().optional() }),
-  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: WsPause.optional(), def: WorkshopDef }),
+  input: z.object({ project: z.string().optional(), full: z.literal(true).optional() }),
+  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: WsPause.optional(), def: z.union([WorkshopDef, WorkshopBrief]) }),
 });
 
 export const workshopPause = request("workshop.pause", {
@@ -298,17 +303,18 @@ export const boardGet = request("board.get", {
 
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service", hidden: ["asker"], atHand: true,
-  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые: тот же случай — допиши строку туда и слей свой (merge). key — событие службы: повтор — строкой в открытый тикет ключа. add — дописать: line — строка хронологии: держателю придёт сама, письмо — если ответ нужен сразу; machine — в часть для машин; links — ссылки: запрос на слияние (владелец/репозиторий#номер или адрес), тикет, число, сообщение; открытый запрос или тикет держит; unlink — снять их; in (2h) и or — срок: в час or придёт держателю; свободному ставит роль-хозяин доски. when: {run, for, every} к ним, держателю — команда на твоей машине в твоей папке раз в every, for — предел одного запуска: код 0 — or придёт раньше часа, 75 — «рано», другой — придёт с её выводом. На доску человека свободным — только с in и or (что делаешь без ответа) либо с word (просил показать). edit — переписать title, gist, ready. take — взять. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into. close — закрыть: outcome done — только с фактом: запрос из links слит и тикет не ждёт, тикеты из links закрыты, хоть один done, число — лишь книга, check:имя — «да» проверки проекта, или человек; сессии — только держателю; иначе no_fact; line — чем кончилось, фразой до 150 знаков, без номеров и путей: что стало иначе для человека, число и чего ещё нет, — утром он читает её на карте проекта; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый меняет и закрывает человек и хозяин доски; прочие дописывают. Поручение — post с to (позывной или роль) и ready: тикет сразу у той сессии, а ты его примешь. Она отдаёт give — вернётся тебе; give с to — передать дальше; закрывает и переписывает только поручившая: close done, line. Ждёшь чего-то сама — post с to: свой позывной, title, in и or: тикет сразу у тебя, board и ready не нужны; дождалась — close done, line. word: {session, id} — слово человека: права его, вопрос ему закрывает. notes — замечания к словам для людей, запись прошла.",
+  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, просто), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые: тот же случай — допиши строку туда и слей свой (merge). key — событие службы: повтор — строкой в открытый тикет ключа. add — дописать: line — строка хронологии: держателю придёт сама, письмо — если ответ нужен сразу; machine — в часть для машин; links — ссылки: запрос на слияние (владелец/репозиторий#номер или адрес), тикет, число, сообщение; открытый запрос или тикет держит; unlink — снять их; in (2h) и or — срок: в час or придёт держателю; свободному ставит роль-хозяин доски. when: {run, for, every} к ним, держателю — команда на твоей машине в твоей папке раз в every, for — предел одного запуска: код 0 — or придёт раньше часа, 75 — «рано», другой — придёт с её выводом. На доску человека свободным — только с in и or (что делаешь без ответа) либо с word (просил показать). edit — переписать title, gist, ready. take — взять. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into. close — закрыть: outcome done — держателю и с фактом: запрос из links слит и тикет не ждёт, тикеты из links закрыты, хоть один done, число — лишь книга, check:имя — «да», или человек; без факта чужое принимает хозяин доски; иначе no_fact; line — чем кончилось, фразой до 150 знаков, без номеров и путей: что стало иначе для человека, число и чего ещё нет, — он читает её на карте проекта; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный, false — снять. Чужой взятый меняет и закрывает человек и хозяин доски; прочие дописывают. Поручение — post с to (позывной или роль) и ready: тикет сразу у той сессии, а ты его примешь. Она отдаёт give — вернётся тебе; give с to — передать дальше; закрывает и переписывает только поручившая: close done, line. Ждёшь чего-то сама — post с to: свой позывной, title, in и or: тикет сразу у тебя, board и ready не нужны; дождалась — close done, line. word: {text} — начало слов человека, session — если не тебе: права его, вопрос закроет; line — смысл и контекст. notes — замечания, запись прошла.",
   example: { do: "take", ticket: "w12" },
   input: z.object({
-    do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
+    do: WsDo, project: z.string().optional(), ticket: z.string().optional(), /** человек новому тикету доску может не назвать: ляжет на доску событий, а нет её — на первую; хозяйку доски зовут сразу */ board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
     line: z.string().min(1).optional(), machine: z.string().optional(), links: z.array(z.string().min(1)).optional(), unlink: z.array(z.string().min(1)).optional(), into: z.string().optional(), outcome: WsOutcome.optional(), urgent: z.boolean().optional(),
     in: Term.optional(), or: z.string().min(1).optional(), when: WsWhen.optional(),
     /** кому; человек на странице называет роль — тикет ложится свободным на первую её доску, а роли нет — на доску событий */
     to: z.string().min(1).optional(), asker: Callsign.optional(),
     key: z.string().min(1).optional(), word: WordAt.optional(),
   }),
-  output: z.object({ id: z.string(), state: WsState, board: z.string(), count: z.number().optional(), similar: z.array(WsRow).optional(), notes: z.array(Note).optional() }),
+  /** said — чьё слово легло в тикет и чем начинается: видно, то ли сообщение нашлось */
+  output: z.object({ id: z.string(), state: WsState, board: z.string(), count: z.number().optional(), said: z.object({ by: z.string(), text: z.string() }).optional(), similar: z.array(WsRow).optional(), notes: z.array(Note).optional() }),
 });
 
 /** Ход сессии кончается, или она ушла (gone — почему): что с поручениями в её руках. Спрашивает машина сессии; serial — её постоянный номер:
@@ -369,7 +375,7 @@ export const roleWake = request("role.wake", {
  *  Секрет — 32 случайных байта в самом адресе; у служб хранится его хэш. Новый адрес отзывает прежний: на отозванный — 410, на чужой — 404. */
 export const hookUrl = request("hook.url", {
   owner: "hooks", target: "service",
-  tool: "Выдать адрес с секретом для событий снаружи: внешняя система шлёт на него POST — событие будит роль проекта сводкой. name — имя адреса роли (wake.hook в workshop_get); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, links}: с key — ещё и тикет по ключу на первой доске роли, повтор ключа — строка в нём; links — запросы на слияние и тикеты: событие ложится строкой в открытые тикеты с такой ссылкой и будит их держателей. Адрес показывается один раз: у служб остаётся только хэш секрета. Новый адрес того же имени отзывает прежний. Отказ: no_rule — роли с таким адресом у проекта нет.",
+  tool: "Выдать адрес с секретом для событий снаружи: внешняя система шлёт на него POST — событие будит роль проекта сводкой. name — имя адреса роли (wake.hook в workshop_get с full: true); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, links}: с key — ещё и тикет по ключу на первой доске роли, повтор ключа — строка в нём; links — запросы на слияние и тикеты: событие ложится строкой в открытые тикеты с такой ссылкой и будит их держателей. Адрес показывается один раз. Новый адрес того же имени отзывает прежний. Отказ: no_rule — роли с таким адресом у проекта нет.",
   example: { name: "losses" },
   input: z.object({ project: z.string().optional(), name: z.string() }),
   output: z.object({ url: z.string() }),
