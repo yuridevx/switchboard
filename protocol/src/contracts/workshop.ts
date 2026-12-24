@@ -286,7 +286,7 @@ export const workshopPause = request("workshop.pause", {
 
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", atHand: true, reads: true,
-  tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. find — слова: и закрытые тоже. project — номер проекта (сессии не нужен).",
+  tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. Ожидания других сессий — только по номеру. find — слова: и закрытые тоже. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   /** full — ответ для страницы: ещё ended у досок, gist и by у ждущих человека. find — слова: на тех же досках только подошедшее, открытое и закрытое за всё время */
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), full: z.literal(true).optional(), find: z.string().min(1).optional() }),

@@ -4,7 +4,7 @@ import { boardGet, crewOf, forHuman, hasWords, panelGet, type PanelRow, prOf, Re
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
 import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
-import type { Errand } from "./errands.ts";
+import { type Errand, own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
 
@@ -93,7 +93,9 @@ export const readHandlers: Bound[] = [
     if (i.board !== undefined) boardIn({ def }, i.board);
     const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>("SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome");
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
-    const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, here = (s: Row) => i.board === undefined || s.board === i.board;
+    const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, me = sessions.find((x) => x.callsign === ctx.who.addr)?.serial;
+    // чужое ожидание — не дело спросившей: по номеру оно читается, а в списке его видит страница
+    const here = (s: Row) => (i.board === undefined || s.board === i.board) && (!!i.full || !own(errands.get(s.n)) || s.holder === me);
     const rounds = await roundsOf(d, open.map((s) => s.n)), live = open.filter(here);
     // поиск: слова сверяет правило договора, а не база — кириллицу без регистра она не сравнит; номер — и коротким, и полным
     const q = i.find?.replaceAll(`${project}-`, ""), found = q === undefined ? undefined : (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets ORDER BY moved DESC`)).filter((s) => here(s) && hasWords(`${s.title} ${s.gist} w${s.n}`, q)).slice(0, FOUND_MAX);

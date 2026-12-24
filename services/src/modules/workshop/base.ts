@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -38,7 +38,9 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS facts_link ON facts (link)",
   // срок тикета: до часа at он ждёт, в час случится text (or). Новый срок заменяет прежний; сменились держатель, состояние или доска — срока нет
   "CREATE TABLE IF NOT EXISTS terms (n INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL)",
-  // поручение: asker — номер поручившей сессии; passes — сколько было передач; told — держателю сказано, что ход кончается без решения. Тикет ушёл
+  // команда срока (WsWhen): живёт и уходит вместе с ним
+  "CREATE TABLE IF NOT EXISTS conds (n INTEGER PRIMARY KEY, json TEXT NOT NULL)",
+  // поручение: asker — номер поручившей сессии; passes — сколько было передач, 0 — тикет себе; told — держателю сказано, что ход кончается без решения. Тикет ушёл
   // на доску или закрыт — строки нет, он обычный
   "CREATE TABLE IF NOT EXISTS errands (n INTEGER PRIMARY KEY, asker TEXT NOT NULL, passes INTEGER NOT NULL, told INTEGER NOT NULL)",
   // кто спросил человека: asker — номер сессии, которая положила тикет на его доску. Унесли с доски или закрыли — строки нет; взяли и вернули —
@@ -88,6 +90,8 @@ export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since
 /** Условия запроса к тикетам. Открытые — перечнем: «не закрыт» база ищет не по индексу, а просмотром всех, и закрытых тоже. Закрытые из
  *  названных номеров — с плюсом у состояния: он уводит базу от индекса состояния к номерам, иначе она читает всех закрытых. */
 export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed' AND n IN (SELECT value FROM json_each(?))";
+/** Тикет себе — ожидание своей сессии (own правил поручения): остальным он не дело. */
+export const AWAITS = "n IN (SELECT n FROM errands WHERE passes = 0)";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
 
@@ -166,14 +170,23 @@ export type Line = { text: string; sys: number; by?: string };
  *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так.
  *  asker — кто этой правкой спросил человека; тикет унесён с доски или закрыт — спросившей нет.
  *  errand — запись поручения, null — тикет стал обычным; ушёл из рук на доску или закрыт — записи нет и так. kind, text, data — её строка в истории флота; text не назван — слова её строк. */
-export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; errand?: Errand | null; asker?: string; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
+/** Срок с командой, которая приводит его час раньше. */
+export type Term = WsTerm & { when?: WsWhen };
+export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: Term | null; errand?: Errand | null; asker?: string; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
 /** Записи о тикете, которого называет условие which: строка хронологии; срок — новый заменяет прежний, null — снять; поручение — так же. Одни у
  *  нового тикета и у правки прочитанного. */
 export const lineOp = (l: Line, by: string, now: number, [which, ...params]: Op): Op =>
   [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, ? FROM tickets WHERE ${which}`, now, l.by ?? by, l.text, l.sys, ...params];
-export const termOp = (term: WsTerm | null, [which, ...params]: Op): Op => (term
-  ? [`INSERT INTO terms (n, at, text) SELECT n, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET at = excluded.at, text = excluded.text`, term.at, term.or, ...params]
-  : [`DELETE FROM terms WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
+export const termOps = (term: Term | null, [which, ...params]: Op): Op[] => [
+  ...["terms", "conds"].map((x): Op => [`DELETE FROM ${x} WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]),
+  ...(term ? [[`INSERT INTO terms (n, at, text) SELECT n, ?, ? FROM tickets WHERE ${which}`, term.at, term.or, ...params] as Op] : []),
+  ...(term?.when ? [[`INSERT INTO conds (n, json) SELECT n, ? FROM tickets WHERE ${which}`, JSON.stringify(term.when), ...params] as Op] : []),
+];
+/** Срок тикета, как его поставили. */
+export async function termOf(d: Db, n: number): Promise<Term | undefined> {
+  const x = await d.first<{ at: number; text: string; json: string | null }>("SELECT x.at, x.text, c.json FROM terms x LEFT JOIN conds c ON c.n = x.n WHERE x.n = ?", n);
+  return x ? { at: x.at, or: x.text, ...(x.json ? { when: JSON.parse(x.json) as WsWhen } : {}) } : undefined;
+}
 export const askerOp = (asker: string | null, [which, ...params]: Op): Op => (asker
   ? [`INSERT INTO questions (n, asker) SELECT n, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker`, asker, ...params]
   : [`DELETE FROM questions WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
@@ -188,7 +201,7 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
   const [done] = await p.d.batch([
     [`UPDATE tickets SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...Object.values(set), t.n, t.rev, ...guard.slice(1)],
     ...(e.also?.(passed) ?? []),
-    ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? [termOp(e.term ?? null, it)] : []),
+    ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? termOps(e.term ?? null, it) : []),
     ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(e.errand ?? null, it)] : []),
     ...(e.asker !== undefined || e.set?.board || e.set?.state === "closed" ? [askerOp(e.asker ?? null, it)] : []),
     ...lines.map((l) => lineOp(l, e.by, now, it)),
@@ -214,11 +227,11 @@ export async function peopleOf({ w, fleet, project, def }: Shop): Promise<string
 /** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
 export const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});
 /** Стопка тикета в событии истории: waits — сколько у открытого тикета открытых ожиданий и срок после события, тем же правилом, что доска
- *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт или закрыт — поля нет. */
+ *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт, закрыт или тикет себе — он и есть ожидание — поля нет. */
 async function pile({ env, fleet, project, d }: Place, data: Record<string, unknown>): Promise<{ waits?: number }> {
   if (data.state === "closed") return {};
   const n = parse(String(data.ticket)).n;
-  const t = await d.first<{ n: number; links: string }>("SELECT n, links FROM tickets WHERE n = ? AND state <> 'closed'", n);
+  const t = await d.first<{ n: number; links: string }>(`SELECT n, links FROM tickets WHERE n = ? AND state <> 'closed' AND NOT ${AWAITS}`, n);
   const is = t && (await waiting(d, project, (await applied(env, fleet, project)).def, [t])).get(n)!, waits = is ? is.waits.length + (is.term ? 1 : 0) : 0;
   return waits ? { waits } : {};
 }
@@ -298,5 +311,10 @@ export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await 
 export const shopOfTicket = (ctx: Ctx, named?: string, ticket?: string): Promise<string> => shop(ctx, named ?? (ticket === undefined || SHORT.test(ticket) ? undefined : parse(ticket).project));
 /** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
 export const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
-/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. */
-export const onTime = (p: Place, n: number, at: number) => set(p.env, p.fleet, { id: standTimer(p.project, n), kind: STAND, at, input: { project: p.project } });
+/** Команда срока тикета: спрашивается своим правилом часов, пока срок стоит. */
+export const WHEN = "workshop.when";
+/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. Есть команда — её спрашивают каждые every. */
+export async function onTime(p: Place, n: number, { at, when }: Term): Promise<void> {
+  await set(p.env, p.fleet, { id: standTimer(p.project, n), kind: STAND, at, input: { project: p.project } });
+  if (when) await set(p.env, p.fleet, { id: `${NAME}/${p.project}/when/${n}`, kind: WHEN, every: termMs(when.every), input: { project: p.project, n } });
+}
