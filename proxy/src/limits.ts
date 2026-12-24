@@ -1,6 +1,6 @@
 // Окна лимитов в ответах провайдера: что аккаунт назвал заголовками — таблицей по виду — и какое окно Claude закрыл отказом 429.
 // Имена окон — как в таблице окон договора.
-import { PROBED, WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
+import { clock, LIMIT_WORD, PROBED, WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
 
 export const FIVE = "five_hour", WEEK = "seven_day", FABLE = "seven_day_overage_included";
 /** Имя окна в заголовках Claude → имя окна. */
@@ -35,7 +35,7 @@ export const read = (kind: AccountKind, h: Headers, at: number): Record<string, 
  *  с пометкой over: число настоящее, аккаунт открыт. Из отказа не-429 оно не идёт вовсе: такой отказ о лимите не говорит — им аккаунт
  *  ни закрыть, ни открыть после отказа 429 нельзя (стоп совета 7 дек.: 429 → 500 открывал исчерпанный аккаунт). */
 export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, status: number): Record<string, LimitWindow> =>
-  PROBED[kind] || status === 429 ? windows
+  PROBED[kind] ? windows
     : Object.fromEntries(Object.entries(windows).flatMap(([n, w]) => (w.used < 1 ? [[n, w]] : status < 400 ? [[n, { ...w, over: true as const }]] : [])));
 
 /** Остаток кредитов сверх подписки из заголовков ответа — число ресурса: его называет только ChatGPT. Заголовка нет — числа нет. */
@@ -54,6 +54,9 @@ function claude(h: Headers, at: number): Record<string, LimitWindow> {
   }
   return out;
 }
+
+/** Окно закрылось — словами журнала. */
+export const shutWord = (account: string, name: string, resets: number): string => `${account}: ${LIMIT_WORD[name] ?? name} — всё потрачено${resets ? `, закрыто до ${clock(resets)}` : ""}`;
 
 /** Отказ 429: какое окно Claude закрыл и до какого часа. Окно не названо — отказ не по окну (много вызовов разом или короткая пауза). */
 export function closed(h: Headers): { name: string; resets: number } | undefined {

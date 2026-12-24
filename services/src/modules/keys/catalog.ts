@@ -156,12 +156,12 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   for (const a of alive.length ? alive : accounts) {
     const r = name !== GEMINI
       ? await catalog(ctx, a.base ?? BASE_OF[name], { authorization: `Bearer ${a.value}`, ...(name === CLAUDE ? { "anthropic-beta": "oauth-2025-04-20" } : {}) }, name, { name: a.name, ...egress(a) })
-      // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
-      : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
+      // входа у аккаунта сейчас нет — умер либо сервер входа молчит: спросить следующим
+      : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal) return { status: 401, why: e.why ?? e.message }; throw e; });
     if (!("status" in r)) return r;
     why = `${a.name}: ${r.why}`;
-    // токен не принят — спросить следующим аккаунтом; остальное — отказ самого провайдера
-    if (r.status !== 401 && r.status !== 403) break;
+    // токен не принят либо прокси аккаунта не довёл — спросить следующим аккаунтом; остальное — отказ самого провайдера
+    if (r.status !== 401 && r.status !== 403 && !(r.status === 0 && egress(a).proxy)) break;
   }
   throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
 }

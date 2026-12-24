@@ -142,6 +142,7 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect((await reply(s, 1)).req.headers["chatgpt-account-id"]).toBe(`acc-${G2}`);
     expect((await res).status).toBe(200);
     await until(() => frames(host, "proxy.called").length === 1, "итог вызова");
+    expect(s.journal.filter((l) => l.msg === "account.closed")).toMatchObject([{ level: "info", account: G, kind: "codex-weekly" }]);
     expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets, at: T0 }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
   });
@@ -149,6 +150,21 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
   // чьё: факт прода 7 дек. 03:07 UTC — ответ 401 с заголовком недели 100 % записал «неделя выбрана» и закрыл единственный аккаунт ChatGPT до 10 дек.;
   // слово тикета: «окно, названное выбранным, идёт службе только из отказа 429»; обычный 401 — «вход умер», как раньше
   // стоп совета 7 дек.: отказ не-429 о лимите не говорит — выбранное окно из него службе не идёт ни закрытием, ни пометкой over (429 → 401 открывал аккаунт)
+  // чьё: факт дев-флота 17 дек. («Codex is at capacity», retry-after 5–6 с) и факт прода 7 дек. (аккаунт на кредитах отвечает при неделе 100 %)
+  it("аккаунт отвечает на кредитах, и провайдер просит подождать: пауза и тот же аккаунт; неделя закрытой не сообщается", async () => {
+    const { s, talk } = await codex([gpt(G)]);
+    const one = talk();
+    await reply(s, 0, 200, WEEK_FULL);
+    await one;
+    const two = talk();
+    await reply(s, 1, 429, { ...WEEK_FULL, "retry-after": "5" }, '{"error":{"message":"Codex is at capacity"}}');
+    await until(() => s.clock.pending().includes(5000), "пауза поставлена");
+    s.clock.advance(5000);
+    await reply(s, 2);
+    expect((await two).status).toBe(200);
+    expect(asked(s, "keys.limits").flatMap((a) => a.input.limits as Array<{ name: string; over?: true }>).filter((l) => l.name === "codex-weekly" && !l.over)).toEqual([]);
+  });
+
   it("отказ 401 с неделей 100 %: службе уходит «вход умер», неделя не сообщается — ни закрытием, ни с пометкой over", async () => {
     const { s, host, talk } = await resource();
     const res = talk();
