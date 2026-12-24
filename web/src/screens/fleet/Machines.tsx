@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, partIn, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, nameOfRow, partIn, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../lib/Page.tsx";
 import { type ReactNode, useState } from "react";
@@ -129,7 +129,7 @@ function OrderRow({ o, price }: { o: HireOrder; price: number }) {
     <div className="card mline" data-order={o.name} data-state={o.state}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
         <span className={`lamp ${power ? POWER_LAMP[power.state] : "idle"}`} style={{ marginTop: 0 }} />
-        <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? here[0].title ?? here[0].spec.name : o.name}</NameLink>
+        <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? nameOfRow(here[0]) : o.name}</NameLink>
       </Group>
       {power?.why && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>{power.word}: {power.why}</Text>}
       {power && !power.why && <Text size="sm" c={gone ? "red" : undefined} style={{ whiteSpace: "nowrap" }}>{power.word}{gone ? ` ${ago(m?.since ?? o.since)}` : ""}</Text>}

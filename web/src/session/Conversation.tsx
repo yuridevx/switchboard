@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { aboveOf, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -14,7 +14,7 @@ import { CTX_FULL, AfterTurn, Failed, MODES, useAble, useCall, useNow, usePower,
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";
-import { isFolder, nameOfRow } from "../lib/work.ts";
+import { isFolder } from "../lib/work.ts";
 import { isPlace, machineOfCall, type Power, powerOf, useFleet, useLink } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -254,7 +254,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
       <StateMark st={st} />
       <div className="h-title">
-        {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
+        {title ?? <NameButton s={s} shown={nameOfRow(s)} />}
         <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} {...start}>Запустить</Button>}
@@ -346,7 +346,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   };
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
   // форка: страница называет только заголовок; место — рядом с исходной — ставит машина. Текст сообщения встаёт новой сессии черновиком поля ввода
-  const title = s.spec.title ?? s.title;
+  const { title } = s;
   const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element } = {}) => {
     const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: title ? { title } : {}, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;

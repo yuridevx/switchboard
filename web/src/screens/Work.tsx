@@ -1,6 +1,6 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
-import { aboveOf, asks, bySerial, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
+import { aboveOf, asks, bySerial, type Branch, found, isUp, nameOfRow, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Loader, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../lib/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -19,7 +19,7 @@ import { useLocal } from "../lib/local.ts";
 import { bySeat, rootOf, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ticketLines, ticketsSay } from "../lib/tickets.ts";
-import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, nameOfRow, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
 import { branchId, folded, type Hands, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
