@@ -2,6 +2,7 @@
 // чьё: слово code-chief 23 дек. — «сообщение о смерти процесса идёт тем же путём, каким сессия уже узнаёт о подъёме, одним вводом; называем его, а не
 // шлём второй раз»; закреплённая секция «Новый процесс — по просьбе или после смерти» — «второй сбой подряд — стоп, сессия зовёт человека».
 import { randomUUID } from "node:crypto";
+import { renameSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { KILLED } from "../src/core/broken.ts";
 import type { HostApi } from "../src/core/contract.ts";
@@ -684,13 +685,37 @@ describe("принятое не пропадает без следа", () => {
     expect(dropped(next)).toEqual([]);
   });
 
-  it("сессию остановили, а сообщение ждало: его текст остаётся отметкой в разговоре", async () => {
-    const st = await working();
+  // чьё: факт — рабочий флот, 22 дек. 2026: ход завис на пять часов, сессию остановили и запустили, и с ней пропали 17 писем и слова владельца,
+  // которым было отвечено «принято»
+  it.each([["остановили", "session.stop"], ["убрали", "session.remove"]])("сессию %s, а сообщения ждали: отданное процессу и не взятое, и ждавшее конца хода", async (_how, type) => {
+    const st = await working(), was = st.proc(CS);
+    await tell(st, "посреди хода");
+    await until(() => was.inputs.length === 2, "второе у процесса");
     st.kernel.sessions.get(CS)!.input("после хода", { priority: "later", uuid: "22222222-2222-4222-8222-222222222222", from: PULT });
-    const stopping = st.request("session.stop", { to: CS }, PULT);
-    await until(() => st.holders.ops.some((o) => o.op === "close" || o.op === "kill") || !st.proc(CS).alive || st.proc(CS).interrupts > 0, "остановка у процесса");
-    st.proc(CS).exit(0);
-    await stopping;
-    expect(dropped(st)).toEqual([[PULT, "после хода"]]);
+    // просьба сжать — о прежнем процессе: новому она не достанется
+    expect((await st.request("session.call", { to: CS, method: "compact", args: ["later"] }, PULT)).ok).toBe(true);
+    const asked = st.request(type, { to: CS }, PULT);
+    await until(() => was.interrupts > 0, "остановка у процесса");
+    was.exit(0);
+    await asked;
+    if (type === "session.remove") return void expect(dropped(st)).toEqual([[PULT, "посреди хода"], [PULT, "после хода"]]);
+    expect([dropped(st), st.kernel.disk.inputs(st.kernel.sessions.get(CS)!.rec.serial).map(([, w]) => w.content)]).toEqual([[], ["посреди хода", "после хода"]]);
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => st.proc(CS) !== was && st.proc(CS).inputs.length === 2, "оба у нового процесса");
+    expect(texts(st.proc(CS))).toEqual(["посреди хода", "после хода"]);
+  });
+
+  it("сессия встала со сбоем: отданное умершему — отметкой, второй раз его не шлют; ждавшее у ядра уйдёт новому процессу", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!, { cwd } = s.rec, was = st.proc(CS);
+    await tell(st, "у процесса");
+    await until(() => was.inputs.length === 2, "второе у процесса");
+    s.input("у ядра", { priority: "later", uuid: "22222222-2222-4222-8222-222222222222", from: PULT });
+    renameSync(cwd, `${cwd}.нет`);
+    was.exit(1, "ENOENT: no such file or directory");
+    await until(() => s.state === "failed", "сессия стоит");
+    renameSync(`${cwd}.нет`, cwd);
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => st.proc(CS) !== was && st.proc(CS).inputs.length === 1, "ждавшее у нового процесса");
+    expect([texts(st.proc(CS)), dropped(st)]).toEqual([["у ядра"], [[PULT, "у процесса"]]]);
   });
 });

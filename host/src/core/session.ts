@@ -1003,11 +1003,12 @@ export class Session {
     // подключение к живому процессу его состояния не меняет: идёт ли ход, подключение узнаёт из записи
     if (state !== "starting" || this.launched !== "attach") this.rec.state = state;
     this.rec.error = state === "failed" ? error : undefined;
-    // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним. Сессию отпускают на другую машину — очередь её и
-    // уходит в снимок, а не вышел перенос, ждёт здесь следующего процесса. Остановка ОС — не уход: сессия поднимется, и очередь ждёт её
+    // принятое и не взятое ждёт следующего процесса: отправителю сказано «принято», а остановленную запускают снова. Уходит оно только с убранной
+    // сессией. Команды Host харнесу — сжать, очистить — были о прежнем процессе. Что стало с отданным процессу, который не вышел по просьбе, судит следующий запуск
     const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.rec.stopped && this.rec.remove === undefined;
-    if (down && this.moving) this.regain();
-    else if (down && !waits) this.lose(this.messages(), state === "failed" ? "сессия остановилась со сбоем" : "сессию остановили");
+    if (down && (this.moving || this.rec.stopped)) this.regain();
+    if (down && this.rec.remove !== undefined) this.lose(this.messages(), "сессию убрали");
+    else if (down && !waits && !this.moving) this.drop([...this.waiting].flatMap(([id, w]) => (w.cmd ? [id] : [])));
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     if (state === "failed") this.k.roots.fell(this);
@@ -1134,7 +1135,7 @@ export class Session {
     }
   }
 
-  /** Сообщения очереди ввода — всё, кроме вложений: их снимает уход процесса и откат. Вложение — контекст следующего сообщения, а не
+  /** Сообщения очереди ввода — всё, кроме вложений: их снимает откат и удаление сессии. Вложение — контекст следующего сообщения, а не
    *  просьба к процессу: его снимает ход или тот, кто положил. */
   messages(): string[] {
     return [...this.waiting].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
