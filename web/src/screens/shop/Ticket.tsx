@@ -17,7 +17,7 @@ import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { Say } from "./Say.tsx";
 import { useShop } from "./useShop.ts";
-import { nameOf } from "./words.ts";
+import { checkWord, nameOf } from "./words.ts";
 import { URL_AT, Words } from "./Words.tsx";
 import "./shop.css";
 
@@ -68,7 +68,7 @@ export function WorkshopTicket() {
             {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
             {live && <span>{live}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
-            {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
+            {!closed && !human && me.at !== undefined && <span>{checkWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
             {!t.holder && crew.slice(0, 3).map((c) => <Link key={c} to={`/work/${c}`}><Who holder={c} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
