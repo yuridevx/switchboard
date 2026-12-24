@@ -5,13 +5,11 @@ const click = (text) => async (p) => void (await p.getByText(text, { exact: true
 const tab = (text) => async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByText(text, { exact: true }).first().click(); };
 const key = (k) => async (p) => void (await p.keyboard.press(k));
 
-/** Разговор site@laptop в архиве после запросов флоту: на широком экране раскрыта его последняя точка. */
+/** Разговор site@laptop в архиве после запросов флоту. */
 const archiveAfter = (frames) => async (p) => {
   await p.evaluate(async (fs) => { for (const [i, f] of fs.entries()) await window.__mock.transport.call({ id: "shot" + i, ...f }); }, frames);
   await p.evaluate(() => void (location.hash = "#/archive/talk-site@laptop"));
   await p.locator(".pane-head").getByText("site@laptop").first().waitFor();
-  // на телефоне точки — на своей вкладке, ряда их у разговора нет
-  if (p.viewportSize().width > 390) await p.locator(".insp .timeline .pt").first().click();
 };
 
 /** Запись памяти в своей рамке показала секции. */
@@ -136,9 +134,8 @@ export const SCREENS = [
   ["session-name", "/work/site@laptop", async (p) => void (await p.getByTitle("Назвать сессию").first().click()), "wide"],
   ["session-inspector-context", "/work/site@laptop", tab("Контекст"), "wide"],
   ["session-inspector-doc", "/work/ingest@server", async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByLabel("Предел памяти, ГБ").waitFor(); }],
-  ["session-inspector-points", "/work/site@laptop", tab("Точки"), "wide"],
   ["session-model-menu", "/work/site@laptop", async (p) => void (await p.getByRole("button", { name: "Модель", exact: true }).click()), "wide"],
-  ["session-sheet", "/work/site@laptop", async (p) => void (await p.getByLabel("Инспектор").first().click()), "narrow"],
+  ["session-sheet", "/work/site@laptop", async (p) => void (await p.getByLabel("Инспектор").first().click())],
   ["session-offline", "/work/crawler@base2"],
   ["session-queued", "/work/site@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("И подвал тоже проверь на 390"); await box.press("Enter"); }],
   ["session-unable", "/work/coders-3@server", tab("Контекст"), "wide"],
@@ -169,7 +166,6 @@ export const SCREENS = [
   ["machine-offline", "/machine/base2"],
   ["machine-online", "/machine/server"],
   ["fleet-releases-builds", "/fleet/releases", async (p) => void (await p.getByText("Сборки", { exact: true }).click())],
-  ["archive-branch", "/archive/talk-site@laptop", async (p, quiet) => { await quiet(); }],
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
@@ -266,13 +262,12 @@ export const SCREENS = [
   ["machine-again-invite", "/machine/base2", async (p) => { await p.getByText("Поставить заново").click(); await p.getByText("Выдать приглашение").click(); await p.getByText("Скопировать команду").waitFor(); }],
   // работника роли мастерская откроет снова: окно говорит это и предлагает остановить
   ["remove-worker", "/work", async (p) => { await p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "coder-2@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-44444444-4444-4444-8444-444444444444", title: "Кодер", spec: { ...docs.spec, name: "coder-2", project: "arena" } }); location.hash = "#/work/" + c; }); await p.getByLabel("Ещё", { exact: true }).last().click(); await p.getByText("Убрать сессию").click(); await p.getByRole("button", { name: "Остановить", exact: true }).waitFor(); }],
-  ["archive-point", "/archive/talk-site@laptop", async (p) => void (await p.locator(".insp .timeline .pt").nth(2).click()), "wide"],
   ["archive-raise-refused", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); await p.evaluate(() => { const t = window.__mock.transport, was = t.call.bind(t); t.call = (f, ...a) => (f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "name_taken", why: "имя billing занято: сессия billing@server открыта — назовите другое" }) : was(f, ...a)); }); await p.getByRole("button", { name: "Поднять", exact: true }).click(); await p.getByText("имя billing занято").waitFor(); }],
   ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); }],
   ["archive-move", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Перенести на машину…").click(); }, "wide"],
+  ["archive-gone", "/archive/talk-billing@laptop"],
+  ["archive-menu", "/archive/talk-billing@laptop", async (p) => void (await p.getByLabel("Действия с разговором").click())],
   ["archive-calls", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Вызовы модели").click(); }],
-  ["archive-delete", "/archive/talk-billing@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Удалить из архива…").click(); }, "wide"],
-  ["archive-points-phone", "/archive/talk-site@laptop", click("Точки"), "narrow"],
   ["settings-people-menu", "/settings/people", async (p) => void (await p.getByLabel("Действия: Аня").click()), "wide"],
   ["settings-invite-qr", "/settings/passes", click("Выдать приглашение")],
   ["settings-telegram", "/settings/alerts", click("Привязать свой чат"), "wide"],

@@ -1,38 +1,25 @@
-// «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии, с точками архива на их местах в ленте
-// и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
-import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
-import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, TextInput } from "@mantine/core";
+// «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии; поднять, копия, перенос, вызовы модели.
+// Разговор, памяти которого в архиве нет, только читается.
+import { isRecord, peopleList, pointsList, pointsStats, sessionHistory, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+import { ActionIcon, Badge, Button, Loader, Menu, Select, Table, TextInput } from "@mantine/core";
 import { Page } from "../lib/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { create } from "zustand";
-import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
 import { Failed, useCall, useWide } from "../common.tsx";
 import { Hit } from "../lib/Hit.tsx";
 import { useModelWord } from "../lib/ModelPicker.tsx";
-import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
+import { ago, bytesWord, day, hhmm, kilo, nSessions } from "../lib/time.ts";
 import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { Unsent } from "../lib/Unsent.tsx";
 import { right, StackTable } from "../lib/StackTable.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
-
-/** Ветки линии точек: точка с base, которая не стоит сразу за своей основой, — начало ветки; ответ — глубина отступа и основа. */
-export function branches(points: Array<{ point: string; base?: string }>): Record<string, { depth: number; from?: string }> {
-  const out: Record<string, { depth: number; from?: string }> = {};
-  points.forEach((p, i) => {
-    const prev = points[i - 1]?.point;
-    if (!p.base || p.base === prev) return void (out[p.point] = { depth: prev && out[prev] ? out[prev].depth : 0 });
-    out[p.point] = { depth: (out[p.base]?.depth ?? 0) + 1, from: p.base };
-  });
-  return out;
-}
 
 /** Запрос и фильтр архива живут, пока открыта страница: уход в другой раздел их не стирает. */
 type Ui = { q: string; project: string | null };
@@ -52,7 +39,7 @@ export function runsOfRecord<R extends { key: string }>(rows: R[], places: reado
 
 /** Сводка архива от службы: всего и по машинам; машины с пустым архивом не показываются. */
 export function statsLines(st: OutputOf<typeof pointsStats>): { total: string; machines: Array<{ machine: string; line: string }> } {
-  const line = (x: { sessions: number; points: number; bytes: number }) => `${nSessions(x.sessions)} · ${nPoints(x.points)}${x.bytes ? ` · ${bytesWord(x.bytes)}` : ""}`;
+  const line = (x: { sessions: number; bytes: number }) => `${nSessions(x.sessions)}${x.bytes ? ` · ${bytesWord(x.bytes)}` : ""}`;
   return { total: line(st), machines: st.machines.filter((m) => m.sessions > 0).sort((a, b) => b.bytes - a.bytes).map((m) => ({ machine: m.machine, line: `${m.machine}: ${line(m)}` })) };
 }
 
@@ -86,43 +73,16 @@ function useHits(box: RefObject<HTMLElement | null>, q: string, ready: unknown) 
   }, [box, q, ready]);
 }
 
-/** Лента с точками: точка стоит на своём месте в разговоре — за последней строкой записи с местом не дальше места точки.
- *  Ключ строки начинается с места её записи; строка без места идёт с предыдущей. Точка раньше прочитанного отрезка в ленту не встаёт;
- *  у двух точек на одном месте в ленте стоит последняя. Ответ — куски ленты и точка в конце куска; куски после выбранной точки приглушаются. */
-export function cutByPoints<R extends { key: string }>(rows: R[], points: Array<{ point: string; seq?: number }>): Array<{ rows: R[]; point?: string }> {
-  const at = new Map<number, string>();
-  for (const p of points) if (p.seq !== undefined) at.set(p.seq, p.point);
-  const places = [...at.keys()].sort((a, b) => a - b);
-  const out: Array<{ rows: R[]; point?: string }> = [];
-  let cur: R[] = [], k = 0, first: number | undefined;
-  /** точки с местом раньше before встают за уже набранными строками */
-  const put = (before: number) => {
-    for (; k < places.length && places[k] < before; k++) {
-      if (first === undefined || places[k] < first) continue;
-      out.push({ rows: cur, point: at.get(places[k]) });
-      cur = [];
-    }
-  };
-  for (const r of rows) {
-    const seq = parseInt(r.key, 10);
-    if (!Number.isNaN(seq)) (put(seq), (first ??= seq));
-    cur.push(r);
-  }
-  put(Infinity);
-  if (cur.length) out.push({ rows: cur });
-  return out;
-}
+/** Вызовы модели в прочитанных записях разговора: записи ответа со счётом токенов. */
+export const modelCalls = (records: readonly TalkRecord[]): Array<OutRecord & { usage: Usage }> =>
+  records.filter((r): r is OutRecord & { usage: Usage } => r.kind === "out" && !!r.usage);
 
-/** Вызовы модели в прочитанных записях разговора: записи ответа со счётом токенов; upto — до этого места (место точки). */
-export const modelCalls = (records: readonly TalkRecord[], upto?: number): Array<OutRecord & { usage: Usage }> =>
-  records.filter((r): r is OutRecord & { usage: Usage } => r.kind === "out" && !!r.usage && (upto === undefined || r.seq <= upto));
-
-function Calls({ records, upto }: { records: readonly TalkRecord[]; upto?: number }) {
+function Calls({ records }: { records: readonly TalkRecord[] }) {
   const modelWord = useModelWord();
   const go = useNavigate();
   return (
     <StackTable verticalSpacing={4} horizontalSpacing="sm" wrap={{ maxHeight: "60vh", overflowY: "auto" }} head={["Когда", "Модель", ...["Ввод", "Вывод", "Из кэша", "В кэш"].map(right), ""]}>
-      {modelCalls(records, upto).map((x) => (
+      {modelCalls(records).map((x) => (
         <Table.Tr key={x.seq}>
           <Table.Td className="muted" style={{ whiteSpace: "nowrap" }}>{day(x.at)}, {hhmm(x.at)}</Table.Td>
           <Table.Td data-l="Модель" className="mono">{modelWord(x.model)}</Table.Td>
@@ -157,127 +117,64 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const go = useNavigate();
   const wide = useWide();
   const you = useFleet((f) => f.you), modelWord = useModelWord();
-  // точки разговора — у архива; у разговора сессии без архива ответ пуст
-  const points = useCall(pointsList, { talk });
-  const s = points.data?.sessions[0];
+  // память разговора — у архива; у разговора сессии без архива ответ пуст
+  const s = useCall(pointsList, { talk }).data?.sessions[0];
   const history = useHistory(talk, found?.hit?.seq);
   const { events, records } = history;
   const callsign = found?.session ?? s?.callsign ?? records.at(-1)?.session;
   // «идёт» — поле live строки архива; строка самой сессии в картине — по её постоянному номеру: к ней идут переход в разговор, откат и перенос
   const live = !!s?.live;
   const row = useRow(s);
-  // выбранная точка живёт в адресе: ссылкой можно поделиться
-  const [sp, setSp] = useSearchParams();
-  const point = sp.get("point") ?? undefined;
-  const setPoint = (p?: string) => setSp((x) => { const n = new URLSearchParams(x); if (p) n.set("point", p); else n.delete("point"); return n; }, { replace: true });
-  const [tab, setTab] = useState("talk");
-  const [open, setOpen] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ kind: RaiseKind; point?: string } | { kind: "calls"; point?: string } | { kind: "delete" } | null>(null);
+  const [dialog, setDialog] = useState<RaiseKind | "calls" | null>(null);
   // записи разговора → строки: свёртка у страницы одна, та же, что у живой сессии; хода здесь не бывает
   const view = useMemo(() => fold(events, false), [events]);
   // лента только читается: кто смотрит и имена людям — как у живой сессии, действий с сессией нет
   const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, history.reached ? events.length : 0);
-  // точки — новые первыми, как их отдаёт архив; line — по времени: её читают ветки и лента
-  const list = points.data?.points ?? [], last = list[0]?.point;
-  const line = useMemo(() => [...(points.data?.points ?? [])].reverse(), [points.data]);
-  const selected = point ?? last;
-  const pointOf = (id?: string) => list.find((p) => p.point === id);
-  // в ленте стоят точки этого разговора; у сессии архива могут быть точки и прежнего её разговора — они только в линии
-  const parts = useMemo(() => cutByPoints(view.rows, line.filter((p) => p.talk === talk)), [view.rows, line, talk]);
-  const selSeq = pointOf(selected)?.talk === talk ? pointOf(selected)?.seq : undefined;
-  const selAt = selSeq === undefined ? -1 : parts.findIndex((p) => p.point !== undefined && pointOf(p.point)?.seq === selSeq);
-  // удаляет владелец машины и админ — правило архива; владелец не назван — только админ
-  const canDelete = !!s && !live && !row && !!you && (you.admin || s.owner === you.person);
-  const days = byDay(list, (p) => p.at);
-  const tree = branches(line);
-  const pointRow = (p: ArchPoint) => {
-    const isOpen = open === p.point;
-    const br = tree[p.point];
-    return (
-      <div key={p.point} style={br?.depth ? { marginLeft: Math.min(br.depth, 3) * 14 } : undefined}>
-        {br?.from && <div className="muted" style={{ fontSize: 11.5, padding: "2px 8px 0 32px" }}>ветка от {pointOf(br.from)?.label ?? `точки ${hhmm(pointOf(br.from)?.at ?? 0)}`}</div>}
-        <div className={`pt${selected === p.point ? " sel" : ""}`} role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => (setPoint(p.point === last ? undefined : p.point), setOpen(isOpen ? null : p.point))} onKeyDown={(e) => e.key === "Enter" && (setPoint(p.point === last ? undefined : p.point), setOpen(isOpen ? null : p.point))}>
-          <i />
-          <span style={{ minWidth: 0 }}><span className="trunc" style={{ display: "block" }}>{p.label ?? "точка"}</span><span className="muted" style={{ fontSize: 12 }}>{hhmm(p.at)}</span></span>
-        </div>
-        {isOpen && (
-          <div style={{ padding: "2px 8px 10px 32px", fontSize: 12.5 }}>
-            <div className="muted">{[p.bytes && bytesWord(p.bytes), p.until ? `хранится до ${day(p.until)}` : p.point === last && "последняя, хранится без срока"].filter(Boolean).join(" · ")}</div>
-            <Group gap={4} mt={6}>
-              {row && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "rollback", point: p.point })}>Откатить сюда…</Button>}
-              {!row && !live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "raise", point: p.point })}>Поднять отсюда…</Button>}
-              <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "copy", point: p.point })}>Копия…</Button>
-              <Button size="compact-xs" variant="subtle" onClick={() => setDialog({ kind: "calls", point: p.point })}>Вызовы модели</Button>
-            </Group>
-          </div>
-        )}
-      </div>
-    );
-  };
-  const timeline = (
-    <div className="timeline scroll" style={{ padding: "0 8px 12px" }}>
-      {days.map(([word, ps]) => <div key={word}><div className="daygrp">{word}</div>{ps.map(pointRow)}</div>)}
-    </div>
-  );
   return (
     <>
       <div className="pane-head">
         <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>
-        <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="trunc" style={{ fontWeight: 600 }}>{found?.title ?? callsign}</div>
           <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{callsign}</span>{s?.model ? ` · ${modelWord(s.model)}` : ""}</div>
         </div>
         {live && <Badge color="blue">идёт</Badge>}
         {row ? (
-          // сессия стоит на машине: её место — «Работа»; здесь путь к ней, перенос и работа с точками
+          // сессия стоит на машине: её место — «Работа»; здесь путь к ней и перенос
           <Button size="xs" onClick={() => go(`/work/${row.callsign}`)}>Открыть разговор</Button>
-        ) : s && !live && <Button size="xs" onClick={() => setDialog({ kind: "raise", point })}>Поднять…</Button>}
+        ) : s && !live && <Button size="xs" onClick={() => setDialog("raise")}>Поднять…</Button>}
         <Menu withinPortal position="bottom-end">
           <Menu.Target><ActionIcon variant="default" size="lg" aria-label="Действия с разговором"><IconDots size={16} /></ActionIcon></Menu.Target>
           <Menu.Dropdown>
-            {s && row && <Menu.Item onClick={() => setDialog({ kind: "move" })}>Перенести на машину…</Menu.Item>}
-            {s && <Menu.Item onClick={() => setDialog({ kind: "copy", point })}>Копия…</Menu.Item>}
-            <Menu.Item onClick={() => setDialog({ kind: "calls", point })}>Вызовы модели</Menu.Item>
-            {canDelete && <Menu.Item color="red" onClick={() => setDialog({ kind: "delete" })}>Удалить из архива…</Menu.Item>}
+            {s && row && <Menu.Item onClick={() => setDialog("move")}>Перенести на машину…</Menu.Item>}
+            {s && <Menu.Item onClick={() => setDialog("copy")}>Копия…</Menu.Item>}
+            <Menu.Item onClick={() => setDialog("calls")}>Вызовы модели</Menu.Item>
           </Menu.Dropdown>
         </Menu>
-        {s && !wide && <SegmentedControl size="xs" w="100%" value={tab} onChange={setTab} data={[{ value: "talk", label: "Разговор" }, { value: "points", label: "Точки" }]} aria-label="Что показать" />}
       </div>
-      {s && !wide && tab === "points" ? timeline : (
-        <div className={`talk${s ? " with-insp" : ""}`} style={{ flex: 1 }}>
-          <div className="feed" ref={feed}>
-            <div className="feed-in">
-              {/* на большом экране эти слова стоят рядом, над каталогом */}
-              {!wide && callsign && <Unsent machine={machineOfCall(callsign)} />}
-              {history.more && <Button size="compact-xs" variant="default" loading={history.busy} style={{ alignSelf: "center" }} onClick={history.earlier}>Раньше</Button>}
-              <FeedEnvProvider value={env}>
-              {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div> : parts.map((part, i) => (
-                // всё, что после выбранной точки, приглушено: так выглядит разговор «на точке»
-                <div key={i} className={selAt >= 0 && i > selAt ? "after-point" : undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {runsOfRecord(part.rows, found?.hit ? [found.hit.seq] : undefined).map((run, j) => (run.hit
-                    ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} /></div>
-                    : <Rows key={j} rows={run.rows as never} />))}
-                  {part.point && <div className="pointmark"><button type="button" aria-pressed={i === selAt} onClick={() => setPoint(part.point === last ? undefined : part.point)}>{pointOf(part.point)?.label ?? "точка"} · {hhmm(pointOf(part.point)?.at ?? 0)}</button></div>}
-                </div>
-              ))}
-              </FeedEnvProvider>
-            </div>
+      <div className="talk" style={{ flex: 1 }}>
+        <div className="feed" ref={feed}>
+          <div className="feed-in">
+            {/* на большом экране эти слова стоят рядом, над каталогом */}
+            {!wide && callsign && <Unsent machine={machineOfCall(callsign)} />}
+            {history.more && <Button size="compact-xs" variant="default" loading={history.busy} style={{ alignSelf: "center" }} onClick={history.earlier}>Раньше</Button>}
+            <FeedEnvProvider value={env}>
+            {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div>
+              : runsOfRecord(view.rows, found?.hit ? [found.hit.seq] : undefined).map((run, j) => (run.hit
+                ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} /></div>
+                : <Rows key={j} rows={run.rows as never} />))}
+            </FeedEnvProvider>
           </div>
-          {s && <aside className="insp" aria-label="Точки"><div className="grp">Точки</div>{timeline}</aside>}
         </div>
-      )}
-      <Page opened={!!dialog} onClose={() => setDialog(null)} name={dialog?.kind} wide={dialog?.kind === "calls"}
-        title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
-        {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
-        {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={sessionName(s.callsign)} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя. Содержимое пока остаётся в хранилище.`}
-            onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
-        )}
-        {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (
+      </div>
+      <Page opened={!!dialog} onClose={() => setDialog(null)} name={dialog ?? undefined} wide={dialog === "calls"}
+        title={!dialog ? "" : dialog === "calls" ? "Вызовы модели" : RAISE_TITLE[dialog]}>
+        {dialog === "calls" && <Calls records={records} />}
+        {s && dialog && dialog !== "calls" && (
           // источник открытия — этот разговор флота
-          <Raise kind={dialog.kind} s={{ ...s, talk }} point={dialog.point} onClose={() => setDialog(null)} onDone={(c) => { setDialog(null); go(`/work/${c}`); }} />
+          <Raise kind={dialog} s={{ ...s, talk }} onClose={() => setDialog(null)} onDone={(c) => { setDialog(null); go(`/work/${c}`); }} />
         )}
       </Page>
     </>

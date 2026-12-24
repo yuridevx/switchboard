@@ -2,7 +2,7 @@
 // в ответе на свою запись. чьё: код — меры записи документа службы на день переноса, на формате файла .md.
 import { pieces } from "./figure.ts";
 import { ABOUT_MAX } from "./message.ts";
-import type { Head, MemoryRecord, Section } from "./record.ts";
+import { linksOf, type Head, type MemoryRecord, type Section } from "./record.ts";
 
 /** Замечание: sign — признак, path — файл, section — блок страницы сайта, если замечание о нём. */
 export type Note = { sign: string; text: string; path: string; section?: string };
@@ -70,7 +70,7 @@ export function recordNotes(path: string, rec: MemoryRecord & { head: Head }, o:
   const notes: Note[] = [], note = (sign: string, text: string) => notes.push({ sign, text, path });
   const all = [rec.lead, ...rec.sections], names = rec.sections.map((s) => s.name).filter(Boolean);
   for (const name of new Set(names.filter((x, i) => names.indexOf(x) !== i))) note("имя", `имя {#${name}} стоит у двух секций записи: по имени секцию находят ссылки и комментарии — дай второй своё`);
-  for (const dest of new Set(all.flatMap((s) => [...prose(s.body).replace(/`[^`\n]*`/g, "").matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!)))) {
+  for (const { to: dest } of linksOf(all.map((s) => prose(s.body).replace(/`[^`\n]*`/g, "")).join("\n"))) {
     if (!o.known(dest)) note("ссылка", `${dest} — ${dest.startsWith("page/") ? "такой записи" : "такого места"} нет`);
   }
   for (const f of all.flatMap((s) => pieces(s.body))) if (typeof f !== "string" && f.wide > WIDTH) note("ширина", `рисунок с viewBox шириной ${f.wide}: колонка страницы записи — ${WIDTH}, шире рисунок ужмётся в ${shrink(f.wide, WIDTH)} раза и подписи помельчают. Поставь viewBox шириной не больше ${WIDTH}: блоки, которые не входят рядом, — столбцом`);

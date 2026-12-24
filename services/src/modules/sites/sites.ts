@@ -142,7 +142,7 @@ export const KIT_LINE = `\n<script src="/_sb/kit.js"></script>\n`;
 const KIT_PATH = "/_sb/kit.js";
 /** Общий вид страниц записей: стиль и его шрифт — файлы страницы флота, один на все сайты. Правка вида — один файл, страницы о ней не знают. */
 const PAGE_CSS = "/_sb/page.css";
-const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
+const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/art.css": "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
 
 const text = (body: string, status: number) => new Response(body + "\n", { status, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -264,13 +264,16 @@ export async function dropGitSite(env: Env, fleet: string, i: { name: string; pr
   return true;
 }
 
+/** Сайт записей проекта — не сайт его папки. */
+const ofRecords = (s: Site) => s.name === docsSite(s.project ?? "");
+
 /** Файл сайта из git по пути запроса: байты и, если это текст записи проекта, её имя. Сайт записей: <место>/<имя>.md — файл записи
  *  memory/<место>/<имя>.md, .html — страница рядом с ним, нарисованная сессией, а нет её — тот же файл записи; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
 async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
-  const records = s.name === docsSite(s.project ?? "");
+  const records = ofRecords(s);
   const sub = `${records ? "memory" : `sites/${s.name}`}/${path}`, at = layout(sub);
   if (records && at.kind !== "record" && at.kind !== "page") return null;
   // страницу и текст записи спрашивают разом: у большинства записей страницы нет, и её отсутствие ответа не задерживает. Папка решает раньше
@@ -356,8 +359,8 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
     }
     if (!got) return text("такого файла нет", 404);
     // отпечаток — версия рисовки и отпечаток содержимого от GitHub: меняется и с файлом в git, и с рисовкой страницы; своего хранилища отпечатков нет
-    // файл записи текстом читает экран «Документы» со своего адреса — «текст для агента»: чтение с другого источника разрешено
-    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(got.record && !page ? { "access-control-allow-origin": "*" } : {}) };
+    // записи читает и страница флота со своего адреса — текст показывает «Документами», нарисованную сцену ставит на карту: чтение с другого источника им разрешено
+    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(ofRecords(s) ? { "access-control-allow-origin": "*" } : {}) };
     if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
     const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record, PAGE_CSS).html : null;

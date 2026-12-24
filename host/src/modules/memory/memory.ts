@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { aimsOf, check, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, visionOf, wordsOf } from "@memory/core";
+import { aimsOf, check, FLEET, home, inRoot, isDirection, layout, linksOf, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, visionOf, wordsOf } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
 import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryAim, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, replyLevel, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
@@ -593,7 +593,7 @@ export function make(o: { /** адрес репозитория для git; те
         id: at.name, place: at.place, kind: head?.type ?? "", title: head?.name || at.name, about: head?.description ?? null, tags: head?.tags ?? [],
         page: `${at.place ? `${at.place}/` : ""}${at.name}.html`, ...(made ? { hash: made.last.commit, at: made.last.at } : {}), rev: made?.n ?? 0, ...(draw ? { drawn: draw.last.at } : {}), ...(head?.code.length ? { code: head.code } : {}), ...(head?.news ? { news: head.news } : {}), ...mark,
       });
-      for (const to of new Set([...e.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: at.name, to, ...mark });
+      for (const link of linksOf(e.text)) refs.push({ from: at.name, ...link, ...mark });
     }
     // куда идём — слово о своём проекте: общая папка флота его мест не ведёт
     const own = folders.find((f) => f.root === rootOf(p))!.entries.filter((e) => layout(e.path).kind === "record"), way = own.find((e) => isDirection(e.path));

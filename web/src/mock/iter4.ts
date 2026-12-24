@@ -48,13 +48,12 @@ export function iter4Handlers(c: MockCtx, base: H): H {
       return { ...r, hosts: Object.values(machines).filter((m) => m.online).map((m) => ({ ...hostWindow(c, m.name, minute(), true), machine: m.name })) };
     },
     // сводка архива: всего и по машинам
-    "points.stats": (f) => {
+    "points.stats": () => {
       const of = (list: typeof c.archive) => ({
-        sessions: list.length, points: list.reduce((n, a) => n + a.points, 0), bytes: list.reduce((n, a) => n + (a.bytes ?? 0), 0),
+        sessions: list.length, bytes: list.reduce((n, a) => n + a.bytes, 0),
       });
-      const mine = c.archive.filter((a) => !f.machine || a.machine === f.machine);
-      const names = [...new Set(mine.map((a) => a.machine))].sort();
-      return { ...of(mine), machines: names.map((m) => ({ machine: m, ...of(mine.filter((a) => a.machine === m)) })) };
+      const names = [...new Set(c.archive.map((a) => a.machine))].sort();
+      return { ...of(c.archive), machines: names.map((m) => ({ machine: m, ...of(c.archive.filter((a) => a.machine === m)) })) };
     },
     // время замера — и у аккаунта целиком: Host называет его одним числом на опрос
   };

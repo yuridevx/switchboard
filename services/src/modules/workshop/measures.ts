@@ -4,15 +4,6 @@
 // Параметры: fleet, project, workers (позывные работников ролей из определения) и root (позывной корневой сессии проекта, нет её — пусто) даёт
 // книга в момент прохода, остальные — params числа. Первая колонка первой строки — значение.
 
-/** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события; у тикета себе его нет. */
-const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
-  FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = 'ticket' AND JSONExtractString(data, 'project') = {project:String}`;
-/** Сколько у тикета открытых ожиданий сейчас — по его последнему событию. Признак «ждёт» один на все меры: больше нуля — тикет ждёт
- *  запроса, меры, срока или другого тикета; такой не «можно брать» и не «стоит». */
-const LAST_WAITS = "argMax(waits, at)";
-/** Тикеты сейчас: что сказало последнее событие каждого. */
-const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) AS last_board, argMax(urgent, at) AS last_urgent, ${LAST_WAITS} AS last_waits, max(at) AS moved FROM (${EVENTS}) GROUP BY ticket`;
-
 /** Строки истории флота о проекте с именем msg: время, вид и данные строки целиком. */
 const LINES = (msg: string) => `SELECT at, kind, data FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = '${msg}' AND JSONExtractString(data, 'project') = {project:String}`;
 /** У кого взятые тикеты сейчас, позывными: взял — сам держатель (by), поручение дали, передали или вернули — тот, у кого тикет после события (to). */
@@ -48,28 +39,15 @@ export const MEASURES: Record<string, string> = {
     AND NOT has({workers:Array(String)}, session) AND session <> {root:String}
     AND session NOT IN (${HOLDERS})
     AND (stands AND marked > gone) = ({human:String} = 'yes')`,
-  // свободные срочные на доске board: сколько их и какие
-  "urgent-free": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'free' AND last_urgent AND last_board = {board:String}`,
-  // медиана минут от «свободен» (заведён, отдан, держатель ушёл) до «взят» у тикетов доски board, взятых за последние hours часов;
-  // никого не брали — значения нет: «рано»
-  "take-time": `SELECT round(quantileExact(0.5)(dateDiff('second', freed, took) / 60), 1) AS value, count() AS takes FROM (
-    SELECT took, arrayMax(arrayFilter(f -> f <= took, frees)) AS freed, arrayExists(f -> f <= took, frees) AS known
-    FROM (SELECT groupArrayIf(at, kind = 'take') AS takes, groupArrayIf(at, kind IN ('post', 'give', 'gone')) AS frees, argMax(board, at) AS last_board FROM (${EVENTS}) GROUP BY ticket)
-    ARRAY JOIN takes AS took WHERE last_board = {board:String}
-  ) WHERE known AND took > now() - INTERVAL {hours:UInt32} HOUR`,
-  // открытые тикеты доски board, которые чего-то ждут — запроса, меры, срока или другого тикета, взяты они или нет: стопка «ждёт»: сколько их
-  // и какие. Никто не ждёт — 0
-  waiting: `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state <> 'closed' AND last_waits > 0 AND last_board = {board:String}`,
+  // свободные срочные на доске board — по последнему событию каждого тикета: сколько их и какие
+  "urgent-free": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (SELECT JSONExtractString(data, 'ticket') AS ticket, argMax(data, at) AS now FROM (${LINES("ticket")}) GROUP BY ticket)
+    WHERE JSONExtractString(now, 'state') = 'free' AND JSONExtractBool(now, 'urgent') AND JSONExtractString(now, 'board') = {board:String}`,
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
   // проекта), а не словом человека или поручившей, в процентах; рядом — счёт по путям. Тикет себе (self) — ожидание, а не дело: в счёт не идёт.
   // Закрытий «сделано» нет — «рано»
   "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'asker', 'owner', 'none')) / count(), 1)) AS value, count() AS done,
     countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'asker') AS by_asker, countIf(way = 'owner') AS by_owner, countIf(way = 'none') AS no_fact
     FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR)) WHERE way <> 'self'`,
-  // доля дублей за последние hours часов, пойманных при постинге (пост по ключу лёг в открытый тикет), среди всех дублей — пойманных
-  // и слитых позже руками, в процентах. Ни тех, ни других — «рано»
-  "dup-caught": `SELECT if(caught + merged = 0, NULL, round(100 * caught / (caught + merged), 1)) AS value, caught, merged
-    FROM (SELECT countIf(kind = 'repeat') AS caught, countIf(kind = 'merge') AS merged FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR)`,
   // доля побудок работников за последние hours часов, после которых работник до своей следующей побудки (или до этой минуты) не сделал
   // с тикетами ничего, в процентах; рядом — пустые по источникам побудки. Не дошедшие побудки не в счёт; побудок нет — «рано»
   "empty-wakes": `SELECT if(count() = 0, NULL, round(100 * countIf(empty) / count(), 1)) AS value, count() AS wakes, countIf(empty) AS empty_wakes, sumMap(map(kind, toUInt64(empty))) AS empty_by_source

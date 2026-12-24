@@ -80,11 +80,11 @@ export const USES = {
   // сейф: запись фичи — «Сейф секретов»
   "secret.put": "safe", "secret.deny": "safe", "secret.remove": "safe", "secret.list": null,
   // сессия
-  "session.open:stopped": "work-list", "session.open:point": "archive", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
+  "session.open:stopped": "work-list", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
   "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },
   "session.update:mode": { page: "session-values", again: true }, "session.update:place": "work-list", "session.update": "session-values",
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
-  "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
+  "talk.find": "history-search",
   // проект и записи
   "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "board.do": "boards",
   // ресурсы

@@ -14,6 +14,13 @@ it("цвета со смыслом есть в обеих темах и разл
   }
 });
 
+// чьё: page/d-atlas, «Краски» — сцены рисуют только этими именами, и каждое видно в обеих схемах
+it("краски сцен: у каждого имени два цвета, дневной и ночной, и они разные", () => {
+  const art = [...fs.readFileSync(`${DIR}/art.css`, "utf8").matchAll(/(--art-[a-z]+): light-dark\((#[0-9a-f]{6}|rgba\([^)]*\)), (#[0-9a-f]{6}|rgba\([^)]*\))\);/g)];
+  expect(art.map((m) => m[1].slice(6)).sort()).toEqual(["bone", "ice", "ink", "land", "lite", "mute", "near", "sand", "shade", "steel", "teal", "wire"]);
+  expect(art.filter((m) => m[2] === m[3])).toEqual([]);
+});
+
 it("шрифты, которые стиль называет, лежат рядом с ним", () => {
   const files = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
   expect(files.length).toBeGreaterThan(0);

@@ -52,6 +52,7 @@ export function check(text: string, project: string, open: Record<string, number
   const place = (path: string, at?: string) => { if (at !== undefined && !def.places.some((x) => x.path === at)) errors.push(`${path}: места ${at} нет в словаре places`); };
   place("map", def.map || undefined);
   for (const [name, board] of Object.entries(def.boards)) place(`boards.${name}.place`, board.place);
+  for (const x of def.places) if (x.owner !== undefined && !def.roles[x.owner]) errors.push(`places.${x.path}.owner: роли ${x.owner} нет в roles`);
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
   if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);
@@ -81,6 +82,16 @@ export function check(text: string, project: string, open: Record<string, number
   for (const [board, n] of Object.entries(open)) if (!stays[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
   if (errors.length) throw bad(errors);
   return def;
+}
+
+/** О чём сказать про карту, не отказывая: у самой карты нет хозяина, а слово человека о месте до ответственной роли не дойдёт. */
+function mapNotes({ map, places, roles }: WorkshopDef): string[] {
+  const deaf = [...new Set(places.flatMap((x) => x.owner ?? []))].filter((x) => !roles[x]!.boards.length || !roles[x]!.wake?.every);
+  return [
+    ...(map === "" ? ["map — пустая строка: хозяина карте не назначить. Заведи в places место самой карты и назови его в map"] : []),
+    ...(map && !places.find((x) => x.path === map)!.owner ? [`у карты нет хозяина: назови роль в owner места ${map}`] : []),
+    ...(deaf.length ? [`отвечают за места, но слово о них не услышат: ${deaf.join(", ")}. Нужны доска в boards и часы в wake.every`] : []),
+  ];
 }
 
 /** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. from — репозиторий, папка определения в нём
@@ -203,6 +214,7 @@ export const defineHandlers: Bound[] = [
       ...(same ? [{ sign: "повтор" as const, text: `определение то же, что уже применено (коммит ${got.commit.slice(0, 7)}). Правила файл только что — машина его ещё не отправила: повтори workshop_apply следующим шагом` }] : []),
       ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
       ...(stands.length ? [{ sign: "стоит" as const, text: `стоит остановленным: ${stands.join(", ")}. Побудки его обходят; нужен — session_start {to}` }] : []),
+      ...mapNotes(def).map((text) => ({ sign: "карта" as const, text })),
       ...(renamed.length ? [{ sign: "имя" as const, text: `заменила отдельные имена: ${renamed.join(", ")}. Нужно прежнее — session_update {to, patch: {title}}` }] : []),
     ];
     return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed, ...(notes.length ? { notes } : {}) };
