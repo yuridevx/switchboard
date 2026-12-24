@@ -27,7 +27,7 @@ export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
 export type Link = "off" | "asleep" | undefined;
 export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
 export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => linkOf(p.machines, c) === "off";
-export const useOut = (c: string): boolean => useFleet((f) => outOf(f, c));
+export const useLink = (c: string): Link => useFleet((f) => linkOf(f.machines, c));
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
