@@ -556,7 +556,6 @@ export function kit(o) {
      *  Отметки отката и очистки применены правилом договора. Хвоста у машины уже нет (разговор старше суток) — записи из истории флота. */
     const records = async () => {
       const r = await must("session.watch", { to: cs, after: 0 });
-      await must("session.unwatch", { to: cs });
       return visible(r.gap ? (await must("session.history", { to: cs, limit: 200 })).records : (r.events ?? []).filter(isRecord));
     };
     /** Итог хода за своим сообщением: записи хода, запись конца хода и ответ. find — где среди записей это сообщение; нет find — первый итог в разговоре.
@@ -787,7 +786,6 @@ export function kit(o) {
     const read = Promise.all([
       Promise.all(mine.map(async (cs) => {
         const h = await raw("session.watch", { to: cs, after: 0 });
-        if (h.ok) await raw("session.unwatch", { to: cs });
         const no = h.ok && refusal(cs, (h.result.events ?? []).filter(isRecord));
         return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []), ...(no ? { refusal: no } : {}) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
       })),

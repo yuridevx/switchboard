@@ -68,3 +68,38 @@ it("запись прежней сборки держит одни номера 
   st.proc(CS).send(task("task_notification", "bg-1", { status: "completed" }));
   await until(() => !S(st).rec.tasks, "работ нет");
 });
+
+// чьё: факт — pmx6r0757-w1417, 24 дек. 2026: открывший разговор посреди ответа видел его с середины.
+it("ответ ещё печатается: новый зритель получает его с начала; записанное и начатое заново — не печать", async () => {
+  const st = await working(), proc = st.proc(CS);
+  const print = (text: string, under: string | null = null) => proc.send({ type: "stream_event", parent_tool_use_id: under, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  const typed = async () => (await proc.settle(), ((await st.request("session.watch", { to: CS }, PULT)).result as { live?: Array<{ t: string; text?: string; under?: string }> }).live?.filter((l) => l.t === "delta").map((l) => `${l.under ?? ""}:${l.text}`));
+  print("Раз, ");
+  print("шаг", "c2");
+  expect(await typed()).toEqual([":Раз, ", "c2:шаг"]);
+  print("два");
+  expect(await typed()).toEqual([":Раз, два", "c2:шаг"]);
+  proc.send({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "Раз, два" }] } });
+  expect(await typed()).toEqual(["c2:шаг"]);
+  // провайдер отказал посреди ответа, запрос идёт снова
+  print("обор");
+  proc.send({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529 });
+  expect(await typed()).toEqual(["c2:шаг"]);
+  // ход кончился: молчит он и его агент, а агент в фоне печатает дальше
+  print("недописано");
+  print("и его агент", "c9");
+  proc.send({ type: "result", subtype: "success", is_error: false, result: "", session_id: "s" });
+  expect(await typed()).toEqual(["c2:шаг"]);
+});
+
+// чьё: факт — у двух вкладок одного браузера один адрес: просьба одной не отнимает пачку у другой.
+it("вкладка просит ленту посреди пачки: пачка уходит всем, а ответ называет её номер", async () => {
+  const st = await up(), { proc } = await st.open("site");
+  const watch = async () => (await st.request("session.watch", { to: CS }, PULT)).result as { pack: number; live?: Array<{ text?: string }> };
+  await watch();
+  proc.send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: "Раз" } } });
+  await proc.settle();
+  const again = await watch(), sent = st.link.of("session.events").at(-1)!;
+  expect(sent).toMatchObject({ to: [PULT], events: [{ t: "delta", text: "Раз" }] });
+  expect(again).toMatchObject({ pack: sent.pack, live: [{ text: "Раз" }] });
+});

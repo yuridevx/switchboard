@@ -133,14 +133,13 @@ const row = (s: Stored): ObsRow => ({
   ...(s.dst ? { to: s.dst } : {}), ...(s.word ? { word: s.word } : {}), ...(s.why ? { why: s.why } : {}), ...(s.spans ? { spans: JSON.parse(s.spans) } : {}),
 });
 
-/** Ошибку, пойманную на месте, видит её автор, админ и тот, кто достаёт до машины автора: одно правило для сводки и списка отказов. */
-const seesReport = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || canReach(who, machineOf(author) ?? "");
+/** Сделанное автором видит он сам, админ и тот, кто достаёт до машины автора: одно правило для сводки и списка отказов. */
+const seesOf = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || canReach(who, machineOf(author) ?? "");
 
-/** Строку о чужой машине видит только тот, кто до неё достаёт, и админ; строку ошибки с места — по правилу отчёта. */
-const visible = (who: Who) => (s: Pick<Stored, "dst"> & Partial<Pick<Stored, "type" | "src">>) => {
-  if (s.type === REPORT) return seesReport(who, s.src!);
+/** Строку о машине видит тот, кто до неё достаёт; строку без машины — отказ службы, ошибку с места — по автору. */
+const visible = (who: Who) => (s: Pick<Stored, "dst" | "src">) => {
   const m = s.dst && machineOf(s.dst);
-  return !m || canReach(who, m);
+  return m ? canReach(who, m) : seesOf(who, s.src);
 };
 
 export const obs: Module = {
@@ -171,7 +170,7 @@ export const obs: Module = {
 
     /** Отказы за период по времени; ошибок с места здесь нет — это не запросы. */
     handle(obsStats, async (i, ctx) => {
-      const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "dst" | "at">>("SELECT dst, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
+      const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "dst" | "src" | "at">>("SELECT dst, src, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
       const step = Math.max(1, Math.ceil((i.until - i.since) / 60));
       const buckets = new Map<number, number>();
       for (const r of all.filter(visible(ctx.who))) {
@@ -192,7 +191,7 @@ export const obs: Module = {
         ctx.platform.sessions(ctx.fleet),
         falls(ctx.env, ctx.fleet, now - 24 * 3600_000, 20),
         db(ctx.env, ctx.fleet).batch([
-          ["SELECT dst FROM refused WHERE at >= ? AND type != ? LIMIT 50000", now - 3600_000, REPORT],
+          ["SELECT dst, src FROM refused WHERE at >= ? AND type != ? LIMIT 50000", now - 3600_000, REPORT],
           [`SELECT at, src AS who, word AS level, why FROM refused WHERE type = '${REPORT}' AND at >= ? ORDER BY at DESC LIMIT 20`, now - 24 * 3600_000],
           // последняя строка чисел каждой своей машины — поиском по ключу: в ряду машины 10 тысяч строк за неделю, а экран спрашивает раз в 15 секунд
           ["SELECT m.value AS machine, (SELECT data FROM hosts WHERE machine = m.value ORDER BY at DESC LIMIT 1) AS data FROM json_each(?) m ORDER BY machine", JSON.stringify(ctx.who.machines)],
@@ -205,9 +204,9 @@ export const obs: Module = {
       return {
         machines: { total: mine.length, online: mine.filter((m) => m.online).length, offline: mine.filter(lost).map((m) => ({ name: m.name, since: m.since })) },
         sessions: { total: seen.length, failed: seen.filter((s) => s.state === "failed").map((s) => s.callsign), waiting: seen.filter((s) => s.state === "waiting").length },
-        refused: (got[0] as unknown as Pick<Stored, "dst">[]).filter(visible(ctx.who)).length,
+        refused: (got[0] as unknown as Pick<Stored, "dst" | "src">[]).filter(visible(ctx.who)).length,
         failures: failures.filter((f) => canReach(ctx.who, f.machine!)),
-        reports: (got[1] as unknown as { at: number; who: string; level: string; why: string }[]).filter((r) => seesReport(ctx.who, r.who)).map(({ why, ...r }) => {
+        reports: (got[1] as unknown as { at: number; who: string; level: string; why: string }[]).filter((r) => seesOf(ctx.who, r.who)).map(({ why, ...r }) => {
           const cut = why.indexOf(": ");
           return { ...r, part: why.slice(0, cut), msg: why.slice(cut + 2) };
         }),

@@ -223,7 +223,7 @@ export class Session {
   /** разговор открыт с прошлым: откуда — до первого запуска процесса */
   past: { talk: string; upto?: number } | undefined;
   /** сессию переносят: здесь её отпустили либо она открыта и ещё не поднялась. Её сбой и остановка — не уход: она продолжит на одной из двух машин */
-  moving = false;
+  moving: boolean;
   /** посредник применяет снимок без этой сессии: её процесса больше нет. Остановка и удаление не закончены, пока он не ответил */
   private gone: Promise<void> = Promise.resolve();
   private views = new Map<Module, SessionApi>();
@@ -238,6 +238,8 @@ export class Session {
     this.rec = rec = current(rec, k.machine);
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
+    // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать
+    this.moving = !!rec.stopped && rec.halt?.why === "move";
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     this.boundary = new Boundary(k.disk, rec.serial);
     this.waiting = new Inputs(k.disk, rec.serial);

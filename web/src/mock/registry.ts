@@ -36,13 +36,13 @@ export const arenaFeats = (T: number): Entity[] => ([
   id, place, kind: "feature", title, about, rev: 1, at: T - (i + 2) * DAY, code, ...(i < 4 ? { drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` } : {}), ...(news ? { news: { at: T - 2 * DAY, text: news } } : {}),
 }));
 /** Дизайны «Арены», чью схему одобрил человек: область, запись и то, чего ещё нет. */
-const AIMED: Array<[id: string, title: string, place: string, page: string | undefined, text: string, say: string]> = [
-  ["d-fight", "Дизайн: бой без смертей", "fight", undefined, "ок", "бой без смертей на любой карте"],
-  ["d-target", "Дизайн: выбор цели", "fight", "fork", "да, делай", "сперва тот, кто бьёт издалека"],
-  ["d-loot", "Дизайн: добыча сама", "farm", "loot", "мне нравится", "добыча сама ложится в сундук"],
+const AIMED: Array<[id: string, title: string, place: string, page: string | undefined, say: string]> = [
+  ["d-fight", "Дизайн: бой без смертей", "fight", undefined, "бой без смертей на любой карте"],
+  ["d-target", "Дизайн: выбор цели", "fight", "fork", "сперва тот, кто бьёт издалека"],
+  ["d-loot", "Дизайн: добыча сама", "farm", "loot", "добыча сама ложится в сундук"],
 ];
-export const arenaDesigns = (T: number): Entity[] => AIMED.map(([id, title, , , , say], i) => ({ id, place: "", kind: "design", title, about: say, at: T - (i + 3) * DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` }));
-export const arenaAims = (T: number): MemoryAim[] => AIMED.map(([doc, , place, page, text, say], i) => ({ doc, place, ...(page ? { page } : {}), by: "владелец", at: T - (i + 3) * DAY, text, say }));
+export const arenaDesigns = (T: number): Entity[] => AIMED.map(([id, title, , , say], i) => ({ id, place: "", kind: "design", title, about: say, at: T - (i + 3) * DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` }));
+export const arenaAims = (T: number): MemoryAim[] => AIMED.map(([doc, , place, page, say], i) => ({ doc, place, ...(page ? { page } : {}), at: T - (i + 3) * DAY, say }));
 /** Что это за документ — одной строкой: из имён и описаний складывается оглавление для агента. У сотен документов строка складывается по виду. */
 const aboutOf = (e: Entity): string =>
   e.kind === "etalon" ? `Запись игры и «должно» знатока: ${shouldOf(e.place)}`

@@ -1,5 +1,5 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, GIST, gistOf, type Halt, harnessOf, type InRecord, inTurn, isRecord, KIND_WORD, KINDS, machineOf, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, GIST, gistOf, type Halt, harnessOf, type InRecord, inTurn, isRecord, KIND_WORD, KINDS, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { answerWords } from "./ask.ts";
@@ -206,10 +206,12 @@ export function useTalk(callsign: string): Talk {
   }, []);
 
   useEffect(() => {
-    let alive = true, last = 0, early: Frame[] | null = [];
+    let alive = true, last = 0, pack = 0, early: Frame[] | null = [];
     setEvents([]), setLocals([]), setPast([]), setUp(undefined), setMeta({ loading: true });
 
     const take = (f: Frame) => {
+      // пачка уже вошла в ответ на подписку
+      if ((f.pack as number) <= pack) return;
       const fresh = (f.events as FeedEvent[]).filter((e) => !isRecord(e) || e.seq > last);
       let next = last;
       for (const e of fresh) if (isRecord(e) && e.seq !== ++next) return void start();
@@ -235,6 +237,7 @@ export function useTalk(callsign: string): Talk {
           const more = (w.events ?? []).filter((e) => !isRecord(e) || e.seq > last);
           list = [...list, ...more, ...(w.live ?? [])];
           last = Math.max(last, w.seq);
+          pack = w.pack;
         }
         setEvents(list), setPast([]);
         const top = upOf(list.find(isRecord), h.cut, { talk: h.talk, own: true });
@@ -252,7 +255,7 @@ export function useTalk(callsign: string): Talk {
     ready.current = new Promise<void>((r) => (up = r));
     // подписка — когда соединение зрителя стоит: пришедшую раньше машина сняла бы вместе с прежним соединением
     const link = api.transport.open("watch", {
-      machine: machineOf(callsign)!,
+      to: callsign,
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early ? early.push(f) : take(f))),
       onState: (s) => void (s === "open" && start().then(up)),
     });
@@ -260,7 +263,6 @@ export function useTalk(callsign: string): Talk {
       alive = false;
       up();
       link.close();
-      api.call(sessionUnwatch, { to: callsign }).catch(() => {});
     };
   }, [callsign, online, climb]);
 

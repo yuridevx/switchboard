@@ -99,7 +99,7 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   const { label, site: s } = at;
   const { addr, admin } = ctx.who;
   if (admin && kindOf(addr) === "device") return label;
-  if (sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, ctx.fleet, addr))) return label;
+  if (sessions && kindOf(addr) === "session" && owns(s, addr, ctx.who.project)) return label;
   if (s.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
     await member(ctx, s.project);
     return label;
@@ -444,6 +444,7 @@ export const sites: Module = {
       const got = await published(ctx.env, ctx.fleet, i.name);
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
+      if (s.project && !p) await member(ctx, s.project);
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
     }),
 

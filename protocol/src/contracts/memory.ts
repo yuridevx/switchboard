@@ -72,8 +72,8 @@ export const MemoryDoc = z.object({
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
 /** Схема, которую одобрил человек: главный рисунок записи doc ведёт место place, а названа page — запись в нём; такой записи нет — её ещё не построили.
- *  by — кто сказал, at — день, text — его слова, say — куда идём, одной фразой. На одно место и на одну запись — одна: из двух выбрала машина. */
-export const MemoryAim = z.object({ doc: z.string(), place: z.string(), page: z.string().optional(), by: z.string(), at: z.number(), text: z.string(), say: z.string() });
+ *  at — день, say — куда идём, одной фразой. На одно место и на одну запись — одна: из двух выбрала машина. Кто и что сказал, остаётся в записи: это для сессий. */
+export const MemoryAim = z.object({ doc: z.string(), place: z.string(), page: z.string().optional(), at: z.number(), say: z.string() });
 export type MemoryAim = z.infer<typeof MemoryAim>;
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —
  *  прочитанное устарело. */

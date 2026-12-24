@@ -7,26 +7,25 @@ import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconCornerDownRight, IconFilter, IconFolderPlus, IconHome, IconMessagePlus, IconPencil, IconSearch, IconTicket, IconTrash, IconX } from "@tabler/icons-react";
 import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
-import { KEY, alienOf, NONE, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
+import { KEY, alienOf, NONE, undoable, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { type St, stateOf } from "../lib/state.tsx";
+import { useProjectBoards } from "../lib/boards.ts";
 import { useLocal } from "../lib/local.ts";
 import { bySeat, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
-import { ticketLines, ticketsSay } from "../lib/tickets.ts";
+import { ticketLines, titlesOf } from "../lib/tickets.ts";
 import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
-import { branchId, folded, type Hands, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
+import { branchId, folded, type Hands, handsOf, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
 import { Peek, useRowPeek } from "./WorkPeek.tsx";
 import { type ProjectActs, ProjectHead } from "./WorkProject.tsx";
-import { alike, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
-import { useBoards, useView } from "./WorkTop.tsx";
+import { alike, Row, type RowActs, saysOf, type Shows, ticketsPath, timeOf } from "./WorkRow.tsx";
 
 /** Проект списка со своим деревом: root — его корневая, она в заголовке; rows — остальные. */
 type Block = { id: string; name: string; root?: SessionRow; rows: SessionRow[]; shut: boolean; nodes: Array<Branch<SessionRow>> };
@@ -108,6 +107,12 @@ const setQ = (q: string) => useList.setState({ q, ...(q.trim() ? {} : /* сле�
 /** Открытый разговор на картину подписан сам: список вокруг рисуется — он стоит. */
 const Talk = memo(Conversation);
 
+/** Что стоит в строке. Помнит устройство; о новой части записи нет — она встаёт по умолчанию. */
+const VIEW: Shows = { doing: true, ticket: true, model: true, when: true, call: false };
+function useView(): [Shows, (v: Shows) => void] {
+  const [kept, save] = useLocal<Partial<Shows>>("work.shows", VIEW);
+  return [useMemo(() => ({ ...VIEW, ...kept }), [kept]), save];
+}
 /** Выключатели вида: одна вещь — один выключатель. */
 const SHOWS = [["doing", "Чем занята"], ["ticket", "Тикет"], ["model", "Модель"], ["when", "Время"], ["call", "Позывной"]] as const;
 /** Шапка списка: поиск, фильтр и «Вид списка». Вид помнит устройство — шапка читает его сама. */
@@ -137,9 +142,6 @@ const Head = memo(function Head({ q, setQ, field, found, filters, filter, pickFi
 
 /** Поле имени страницей: имя сессии, название папки или проекта. Пустое имя сессии снимает его — заголовок снова даёт разговор. */
 type Naming = { title: string; label: string; button: string; name: string; empty?: boolean; save: (name: string) => Promise<unknown> };
-function NamePage({ of, onClose }: { of: Naming | null; onClose: () => void }) {
-  return <Page name="naming" opened={!!of} onClose={onClose} title={of?.title ?? ""}>{of && <NameForm of={of} onClose={onClose} />}</Page>;
-}
 function NameForm({ of, onClose }: { of: Naming; onClose: () => void }) {
   const [name, setName] = useState(of.name), [busy, setBusy] = useState(false), can = !busy && (of.empty || !!name.trim());
   const save = async () => { if (!can) return; setBusy(true); if (await of.save(name.trim())) onClose(); else setBusy(false); };
@@ -172,7 +174,8 @@ export function Work() {
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? NONE;
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
-  const { boards, hands, titles } = useBoards(people.data?.projects, sessions);
+  const { boards } = useProjectBoards(people.data?.projects), tickets = useMemo(() => [...boards.values()].flatMap((r) => r.boards), [boards]);
+  const hands = useMemo(() => handsOf(tickets, sessions), [tickets, sessions]), titles = useMemo(() => titlesOf(tickets), [tickets]);
   const all = useMemo(() => rowsOf({ sessions, machines, you }, BUILTIN[1]), [sessions, machines, you]);
   const kept = useMemo(() => all.filter((s) => matches({ sessions, machines, you }, s, filter)), [all, sessions, machines, you, filter]);
   // сессию, которую смотрят, перенесли на другую машину: позывной другой, номер тот же
@@ -266,11 +269,9 @@ export function Work() {
   } });
   /** Корневая проекта — другая сессия: она встаёт в заголовок, прежняя — обычной строкой на своё место. Снять нельзя, поэтому отмена есть там, где прежняя была. */
   const crown = async (c: string) => {
-    const s = sessions[c], project = s?.spec.project, was = project ? bySerial(all, people.data?.projects.find((p) => p.id === project)?.root) : undefined, id = "crown";
+    const s = sessions[c], project = s?.spec.project, was = project ? bySerial(all, people.data?.projects.find((p) => p.id === project)?.root) : undefined;
     if (!project || !(await act(projectSet, { project, root: c }))) return;
-    notifications.hide(id);
-    const label = `Корневая проекта ${names?.[project] ?? project} — «${nameOfRow(s)}»`;
-    notifications.show({ id, autoClose: 6000, message: was ? <Undo label={label} onUndo={() => (notifications.hide(id), void act(projectSet, { project, root: was.callsign }))} /> : label });
+    undoable("crown", `Корневая проекта ${names?.[project] ?? project} — «${nameOfRow(s)}»`, was && (() => act(projectSet, { project, root: was.callsign })));
   };
   // с новыми действиями на каждый кадр рисовалась бы заново каждая строка: наружу идёт один объект, нынешнее он берёт из latest
   const acts = {
@@ -284,13 +285,13 @@ export function Work() {
 
   const line = (group: string, s: SessionRow, depth: number, under: SessionRow[] = NONE, shut = false) => {
     const c = s.callsign, mine = hands.get(c), st = stOf(s), name = labels.get(c);
-    return <Row s={s} st={st} group={group} depth={depth} on={on} shows={view} label={name?.label ?? nameOfRow(s)} tag={name?.tag} says={saysOf(s, st)} time={timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)}
+    return <Row s={s} st={st} group={group} depth={depth} on={on} shows={view} label={name?.label ?? nameOfRow(s)} tag={name?.tag} says={saysOf(s, st)} time={timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds}
       under={under.length ? under.map(stOf) : undefined} jam={shut && stands([s, ...under])} shut={shut} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked}
       acts={wide && !asked} menu={menu === c ? <RowItems s={s} flush={!depth} hands={mine} on={on} admin={admin} /> : undefined} />;
   };
   const head = (b: Block) => {
     const s = b.root, st = s && stOf(s), mine = s && hands.get(s.callsign), shut = b.shut || !!lift.lifted;
-    return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
+    return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
       read={boards.get(b.id)} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутой — только открытая сейчас сессия. */
@@ -329,7 +330,7 @@ export function Work() {
       {callsign && <section className="pane detail"><Talk callsign={callsign} onBack={on.back} /></section>}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
       <Place c={placing} onClose={() => setPlacing(undefined)} />
-      <NamePage of={naming} onClose={() => setNaming(null)} />
+      <Page name="naming" opened={!!naming} onClose={() => setNaming(null)} title={naming?.title ?? ""}>{naming && <NameForm of={naming} onClose={() => setNaming(null)} />}</Page>
       <Page name="across" opened={!!goes} onClose={() => setAcross(null)} title="Перенести в другой проект">
         {across && goes && (
           <Stack gap="sm">

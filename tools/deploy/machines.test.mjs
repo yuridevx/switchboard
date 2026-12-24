@@ -81,7 +81,9 @@ test("машина встала: ревизия исполнена, отпеча
 
 test("машина не встала — причина словами: служба молчит, ревизия прежняя, часть не та, Host не готов, Host не на связи", () => {
   assert.match(behind(null, online, want), /не отвечает/);
-  assert.match(behind(state({ rev: 6 }), online, want), /ревизия 7 не исполнена \(названа 6\)/);
+  assert.match(behind(state({ rev: 6 }), online, want), /ревизия 7 не исполнена \(названа 6\)$/);
+  // сеть не отдала файл — служба это сбоем не зовёт: причину называет её состояние
+  assert.match(behind({ rev: 6, parts: [{ ...state().parts[0], why: "файл плана не пришёл: Keeper 128: DNS не ответил" }] }, online, want), /ревизия 7 не исполнена.*: файл плана не пришёл: Keeper 128: DNS не ответил$/);
   // ревизия одна на флот: пока ждали, закрепили другую машину — эта назвала более позднюю, и она встала
   assert.equal(behind(state({ rev: 8 }), online, want), "");
   assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }, state().parts[1]] }), online, want), /Keeper не тот/);

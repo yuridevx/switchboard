@@ -59,6 +59,22 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect((await screen.findAllByText("Анна Сергеевна")).length).toBeGreaterThan(0);
   });
 
+  // чьё: код — счёт 24 дек.: три открытые страницы шли за досками 75 тысяч раз в сутки, и модели ждали их в очереди к базе
+  it("вкладка скрыта — кадры её чтения только помечают; открыли снова — помеченное перечитано один раз, непомеченное — нет", async () => {
+    show(<Reads />);
+    await waitFor(() => expect(screen.getByTestId("got").textContent).toBe("все"));
+    await settled();
+    const calls = spyCalls(), view = vi.spyOn(document, "visibilityState", "get"), turn = (to: "hidden" | "visible") => { view.mockReturnValue(to); document.dispatchEvent(new Event("visibilitychange")); };
+    turn("hidden");
+    for (let i = 0; i < 3; i++) staleBy({ type: "changed", from: ".memory" }, false);
+    await waitFor(() => expect(reads.getQueryState([memoryBook.name, { project: "bot" }])?.isInvalidated).toBe(true));
+    await settled();
+    expect(calls.names()).toEqual([]);
+    turn("visible");
+    await waitFor(() => expect(calls.names()).toEqual([memoryBook.name]));
+    await settled();
+  });
+
   // чьё: дизайн «Единый API», вторая пачка — на каждый вход чужой страницы все открытые перечитывали людей и проекты
   it("вошла чужая страница или сменила связь машина — перечитаны только пропуска: список людей и проектов прежний", async () => {
     show(<People />);
@@ -143,7 +159,7 @@ describe("кэш чтений слушает кадр «изменилось»",
   });
 
   // чьё: факт 23 дек. 2026, рабочий флот — открытый список сессий читал доски 65 раз в минуту: любая перемена перечитывала все 14 проектов
-  it("мастерская изменилась у одного проекта — перечитаны чтения этого проекта и те, что проекта не называют; у других проектов ничего", async () => {
+  it("мастерская изменилась у одного проекта — перечитаны его доски и тикеты без имени проекта; определение, словарь и доски других — нет", async () => {
     const READS: Array<[AskName, { project?: string; ticket?: string } | undefined]> = [["board.get", { project: "bot" }], ["board.get", { project: "site" }], ["book.get", { project: "site" }], ["work.dictionary", { project: "bot" }], ["board.get", { ticket: "site-w1" }], ["workshop.get", undefined], ["people.list", {}]];
     const word = ([name, input]: (typeof READS)[number]) => `${name} ${input?.project ?? input?.ticket ?? "—"}`, asked: string[] = [];
     const Open = () => (READS.forEach((r) => useQuery({ queryKey: r[1] ? r : [r[0]] as const, queryFn: async () => (asked.push(word(r)), 1), staleTime: Infinity, retry: false })), null);
@@ -154,7 +170,13 @@ describe("кэш чтений слушает кадр «изменилось»",
     staleBy({ type: "changed", from: ".workshop", what: "workshop/bot" }, false);
     await settled();
     await vi.advanceTimersByTimeAsync(100);
-    expect([...asked].sort()).toEqual(["board.get bot", "board.get site-w1", "work.dictionary bot", "workshop.get —"]);
+    expect([...asked].sort()).toEqual(["board.get bot", "board.get site-w1"]);
+    // применили определение или сменили паузу: кадр без проекта — устарело всё, что читали у мастерской
+    asked.length = 0;
+    staleBy({ type: "changed", from: ".workshop" }, false);
+    await settled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect([...asked].sort()).toEqual(["board.get bot", "board.get site", "board.get site-w1", "work.dictionary bot", "workshop.get —"]);
   });
 
   it.each([

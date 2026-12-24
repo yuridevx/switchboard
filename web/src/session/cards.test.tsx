@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Row, Task, Tool, View } from "../chat/fold.ts";
+import type { Row, Task, Tool } from "../chat/fold.ts";
 import { FeedEnvProvider, Md, Rows } from "./Feed.tsx";
 import { safeHref } from "./Markdown.tsx";
 
@@ -20,24 +20,21 @@ vi.hoisted(() => {
 afterEach(cleanup);
 
 const tool = (t: Partial<Tool>): Tool => ({ id: "t1", steps: [], ...t });
-const view = (tools: Tool[], tasks: Task[] = []): View => ({
-  rows: [], tools: Object.fromEntries(tools.map((t) => [t.id, t])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), hint: "", compacting: false, thinking: null, open: false,
-});
 // чьё: приёмка удаления фабрики 22 дек. — прежние входящие вида ticket остались в истории
 it("прежнее входящее вида ticket: карточка обычного сообщения от службы с его текстом", () => {
   const v = fold(seated([{ kind: "in", id: "old-1", from: ".factory", text: "Место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } } as never], "site@laptop"));
-  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true }}><Rows rows={v.rows} view={v} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
+  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true }}><Rows rows={v.rows} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
   const card = screen.getByRole("group", { name: "Сообщение от .factory" });
   expect(card.textContent).toContain("Место кончается");
   expect(card.querySelector("a")).toBeNull();
 });
 
 /** Лента из одного ответа с вызовами инструментов. */
-function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Record<string, string> } = {}) {
-  const rows: Row[] = [{ k: "reply", key: "r", parts: tools.map((t) => ({ k: "tool" as const, id: t.id })) }];
-  return render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
+function feed(tools: Tool[], o: { waiting?: string; unable?: Record<string, string> } = {}) {
+  const rows: Row[] = [{ k: "reply", key: "r", parts: tools.map((t) => ({ k: "tool" as const, tool: t })) }];
+  return render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
 }
-const rows = (list: Row[]) => render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={list} view={view([])} /></QueryClientProvider></MantineProvider>);
+const rows = (list: Row[]) => render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={list} /></QueryClientProvider></MantineProvider>);
 const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0];
 
 // чьё: слово владельца 24 дек. — «всякие сообщения и задания с кнопкой копировать акуратной икиконкой»
@@ -117,7 +114,7 @@ describe("раскрытие", () => {
   });
   it("субагент в ленте свёрнут и пока идёт, и с итогом — его шаги в блоке «Идут сейчас»; у идущего — чип типа и «сейчас: …»", () => {
     const task: Task = { id: "k", desc: "поиск", bg: false, started: Date.now(), last: "Grep", steps: 2 };
-    const { unmount } = feed([tool({ name: "Agent", kind: "agent", task: "k", input: { subagent_type: "Explore", prompt: "найди вход" } })], { tasks: [task] });
+    const { unmount } = feed([tool({ name: "Agent", kind: "agent", task, input: { subagent_type: "Explore", prompt: "найди вход" } })]);
     expect(screen.queryByText("найди вход")).toBeNull();
     expect(screen.getByText("Explore").className).toBe("toolchip");
     expect(screen.getByText("сейчас: Grep")).toBeTruthy();
@@ -176,7 +173,7 @@ describe("значки и тон", () => {
 it("смена аккаунта и харнеса: значок свой у каждой строки, которую строит свёртка", () => {
   const out = (account: string) => ({ kind: "out", harness: "claude", model: "claude-opus-5-5", account, parts: [{ t: "text", text: "Готово" }] });
   const v = fold(seated([out("claude/anya"), out("claude/yuri"), { kind: "mark", what: "open", harness: "codex", way: "history", was: "claude" }] as never[], "site@laptop"));
-  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
+  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={v.rows} /></QueryClientProvider></MantineProvider>);
   const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
   expect(icons).toEqual(["arrow-left-right", "arrow-left-right"]);
 });

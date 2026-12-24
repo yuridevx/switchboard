@@ -9,7 +9,7 @@ export const AlertPrefs = z.object({ off: z.boolean().optional(), min: z.number(
 export type AlertPrefs = z.infer<typeof AlertPrefs>;
 /** set — что задано во флоте; defaults — значения службы для незаданного: их знает только она. */
 export const alertsGet = request("alerts.get", {
-  owner: "obs", target: "service", reads: true,
+  owner: "obs", target: "service", admin: true, reads: true,
   tool: "Когда флот зовёт людей о сбоях: set — что задано, defaults — чем служба заменяет незаданное. Бери на вопрос об этом и перед alerts_set.",
   example: {},
   input: Empty, output: z.object({ set: AlertPrefs, defaults: z.object({ min: z.number(), offline: z.number() }) }),

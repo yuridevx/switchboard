@@ -32,6 +32,8 @@ export type Refusal = {
 
 export type Verdict = { ok: false; refusal: Refusal } | { ok: true; notes: Note[] };
 
+/** Метки несведённой правки, какими их ставит git. */
+export const MARKS = /^(<{7}|>{7})( |$)/m;
 /** Файл текста записи, чью страницу держит путь: тот же путь с .md. */
 const textOf = (page: string) => page.replace(/\.html$/, ".md");
 const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
@@ -42,7 +44,7 @@ export function check(w: Write): Verdict {
   if (!w.paths.length) return { ok: true, notes: [] };
   // сайт — страницы для людей, в память сессий он не идёт: его собирает любой автор, замечания к страницам идут как у всех
   if (!w.writes && w.paths.some((p) => layout(p).kind !== "site")) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
-  const torn = touched.filter((e) => /^(<{7}|>{7})( |$)/m.test(e.text));
+  const torn = touched.filter((e) => MARKS.test(e.text));
   if (torn.length) return refuse("conflict", `правки не свелись — в файле остались метки несведённой правки (<<<<<<< и >>>>>>>): ${torn.map((e) => e.path).join(", ")}. Открой файл, оставь один текст из двух и убери метки`);
 
   const isRecord = (e: Entry) => layout(e.path).kind === "record";
