@@ -3,7 +3,7 @@ import { SERVICE } from "@memory/core";
 import { boardGet, crewOf, forHuman, hasWords, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
@@ -108,7 +108,8 @@ export const readHandlers: Bound[] = [
       closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       ...(i.full && !found ? { ended: ended.filter((s) => s.board === name).map(line) } : {}),
     }));
-    return { boards };
+    const rest = await paused(d);
+    return { boards, ...(rest ? { paused: rest } : {}) };
   }),
 
   handle(panelGet, async (i, ctx) => {

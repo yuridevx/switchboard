@@ -114,6 +114,23 @@ describe("кому и чем заперто", () => {
     expect([word(await s.ask("secret.ask", { ...DNS, ...WHY })), word(await s.ask("secret.list", {}, "klaptop", "lone@laptop"))]).toEqual(["forbidden", "no_project"]);
   });
 
+  // чьё: правило флота «в проект — его участник» и находка pmx6r0757-w1298: строку сессии пишет сама машина, и её слово о проекте прав не даёт
+  it("машина человека не из проекта, и на ней сессия с этим проектом — отказ на каждый запрос; стал участником — получает", async () => {
+    const s = safe(), GUEST = "guest@oleg-mac";
+    s.state.sessions.push(session(GUEST, 5, "arena"));
+    await put(s);
+    const asked = (as?: string) => Promise.all([
+      s.ask("secret.list", { project: "arena" }, "kolegm", as), s.ask("secret.value", { project: "arena", names: [DNS.name], run: "node" }, "kolegm", as),
+      s.ask("secret.put", { project: "arena", ...DNS, name: "own", values: { CLOUDFLARE_API_TOKEN: NEXT } }, "kolegm", as), s.ask("secret.remove", { project: "arena", name: DNS.name }, "kolegm", as),
+    ]);
+    const got = [...await asked(), ...await asked(GUEST), await s.ask("secret.ask", { ...DNS, ...WHY }, "kolegm", GUEST)];
+    expect(got.map(word)).toEqual(got.map(() => "forbidden"));
+    expect(JSON.stringify(got)).not.toMatch(new RegExp(`${VALUE}|${DNS.name}`));
+    expect(rows(await s.ask("secret.list", { project: "arena" })).map((x) => [x.name, x.ask, x.used])).toEqual([[DNS.name, undefined, undefined]]);
+    s.state.projects[0]!.members.push("~oleg@example.com");
+    expect([values(await s.ask("secret.value", { names: [DNS.name], run: "node" }, "kolegm", GUEST)), values(await s.ask("secret.value", { project: "arena", names: [DNS.name], run: "node" }, "kolegm"))]).toEqual(Array(2).fill([{ CLOUDFLARE_API_TOKEN: VALUE }]));
+  });
+
   it("человек видит сейфы своих проектов, без имени проекта — все разом; чужого проекта — отказ", async () => {
     const s = safe();
     await put(s);

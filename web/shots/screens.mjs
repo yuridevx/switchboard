@@ -261,6 +261,7 @@ export const SCREENS = [
   ["machine-again", "/machine/base2", click("Поставить заново")],
   ["machine-again-invite", "/machine/base2", async (p) => { await p.getByText("Поставить заново").click(); await p.getByText("Выдать приглашение").click(); await p.getByText("Скопировать команду").waitFor(); }],
   ["archive-point", "/archive/talk-site@laptop", async (p) => void (await p.locator(".insp .timeline .pt").nth(2).click()), "wide"],
+  ["archive-raise-refused", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); await p.evaluate(() => { const t = window.__mock.transport, was = t.call.bind(t); t.call = (f, ...a) => (f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "name_taken", why: "имя billing занято: сессия billing@server открыта — назовите другое" }) : was(f, ...a)); }); await p.getByRole("button", { name: "Поднять", exact: true }).click(); await p.getByText("имя billing занято").waitFor(); }],
   ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); }],
   ["archive-move", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Перенести на машину…").click(); }, "wide"],
   ["archive-calls", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Вызовы модели").click(); }],

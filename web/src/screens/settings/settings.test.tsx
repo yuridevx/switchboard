@@ -116,7 +116,7 @@ describe("настройки — экраны", () => {
     const real = apiModule.api.call.bind(apiModule.api);
     const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === alertsGet ? Promise.resolve({ set: { to: ["~yuri@example.com"] }, defaults: { min: 70, offline: 25 } }) : real(def, input))) as never);
     page(<Fleetwide />, "/settings/fleet");
-    const min = await screen.findByLabelText<HTMLInputElement>("Отказов за 5 минут");
+    const min = await screen.findByLabelText<HTMLInputElement>("Сбоев за 5 минут");
     const long = () => screen.getByLabelText<HTMLInputElement>("Дольше, минут");
     expect([min.value, long().value]).toEqual(["70", "25"]);
     const offline = screen.getByLabelText<HTMLInputElement>("Машина без связи");

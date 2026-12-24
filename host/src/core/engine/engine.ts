@@ -170,9 +170,6 @@ export type StartOpts = Launching & {
   kept?: unknown;
   /** Её части (Step.parts), какими их сохранил прежний Host. */
   parts?: Array<[string, unknown]>;
-  /** Вложения записи — картинки и длинный текст результата — файлами, в записи — их имена и хэши. Запись, которую движок держит у себя, проходит здесь сразу:
-   *  содержимого вложений память движка не несёт. */
-  filed(r: EngineRecord): EngineRecord;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
   hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
   /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */
@@ -202,8 +199,8 @@ export interface Engine {
   /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); kids — и память его субагентов,
    *  отдельных разговоров, которых drop уносит вместе с ним; place — куда и что из файлов снимка
    *  лечь, чтобы разговор встал в рабочей папке, и под каким номером он встанет: кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его
-   *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
-  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
+   *  номером, и разговоры его субагентов; памяти нет — ничего не делает. На разговоре стоит чужой — отказ. */
+  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<void> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

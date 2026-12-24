@@ -120,7 +120,7 @@ await check(async (t) => {
   // начало разговора осталось на прежней машине: новая отдаёт его из истории флота, без базы истории читать его нечем
   if (t.second && !t.lacks("clickhouse")) await t.step("переезд на другую машину в другую папку: разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
     const c = await folder("far", t.second), r = await t.must("session.open", { to: "@" + t.second, spec: { cwd: c.at }, source: { session: s.callsign, move: true } });
-    s = t.handle(r.callsign, c.at);
+    s = t.own(r.callsign, c.at);
     if (!inDoc(await s.row(), c)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
     const odd = await lives(s, c, a);
     await stands(s, c);

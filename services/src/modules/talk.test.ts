@@ -78,8 +78,10 @@ function clickhouse(s: Stand) {
       return Response.json({ data: rows.sort((a, b) => Number(a.at) - Number(b.at)).map((r) => ({ ms: String(Math.round(Number(r.at) * 1000)), level: r.level, msg: r.msg, text: r.text })) });
     }
     const own = mine.filter((r) => r.talk === p.get("param_talk"));
+    // без записей, где кроме счёта ничего нет, — только когда об этом сказал запрос
+    const said = (r: Row) => !q.includes("NOT (kind = 'out' AND JSONLength(data, 'parts') = 0)") || r.kind !== "out" || (JSON.parse(String(r.data)) as { parts: unknown[] }).parts.length > 0;
     if (q.includes("min(at)")) {
-      const later = own.filter((r) => Number(r.seq) > Number(p.get("param_seq")));
+      const later = own.filter((r) => Number(r.seq) > Number(p.get("param_seq")) && said(r));
       return Response.json({ data: [{ ms: String(Math.round(Math.min(...later.map((r) => Number(r.at))) * 1000)), n: String(later.length) }] });
     }
     if (q.includes("kind = 'mark' AND (JSONHas")) return Response.json({ data: own.filter((r) => r.kind === "mark" && ("upto" in JSON.parse(String(r.data)) || JSON.parse(String(r.data)).what === "clear")).sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => ({ data: r.data })) });
@@ -89,7 +91,7 @@ function clickhouse(s: Stand) {
       const d = JSON.parse(String(r.data)) as { from?: string; what?: string };
       return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes('"to":"~'))) || (r.kind === "mark" && d.what === "answer");
     };
-    const fits = (r: Row) => !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after"))) && (!q.includes("position(JSONExtractString(data, 'from'), '~')") || human(r));
+    const fits = (r: Row) => said(r) && !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after"))) && (!q.includes("position(JSONExtractString(data, 'from'), '~')") || human(r));
     const up = q.includes("ORDER BY seq ASC");
     return Response.json({ data: own.filter(fits).sort((a, b) => (up ? 1 : -1) * (Number(a.seq) - Number(b.seq))).slice(0, Number(p.get("param_limit"))).map((r) => ({ data: r.data })) });
   };
@@ -390,6 +392,29 @@ describe("session.history: разговор записями из истории
       { ...base("t-1", 7), kind: "end", stop: "done", text: "готово" },
     ]);
     expect(seqs(await history(s, { to: "site@laptop", people: true }))).toEqual([1, 5, 6]);
+  });
+
+  // чьё: приёмка pmx6r0757-w1106 — у занятой сессии последняя запись бывает счётом: каждый восемнадцатый вопрос с limit 1 вернул бы пустой ответ
+  it("сессия спрашивает инструментом: записей счёта нет, и места среди limit они не занимают; странице они приходят", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const count = (seq: number) => ({ ...base("t-1", seq), kind: "out", harness: "claude", model: "claude-opus-5-6", parts: [], usage: { in: 100, out: 20 } });
+    const said = (seq: number, id: string) => ({ ...base("t-1", seq), kind: "out", harness: "claude", model: "claude-opus-5-6", parts: [{ t: "call", id, tool: "Bash", kind: "command", input: { command: "ls" } }] });
+    await write(s, [{ ...base("t-1", 1), kind: "in", from: "~yuri@example.com", text: "дело" }, said(2, "c1"), count(3), { ...base("t-1", 4), kind: "tool", id: "c1", text: "a.ts" }, said(5, "c2"), count(6)]);
+    // беда между счётом и следующей записью — у отрезка, за чьей записью она стоит
+    await write(s, [logLine(T + 3500, "warn", "sdk.hook", "хук не сработал")], 0, "klaptop", "host-2026-12-02.jsonl");
+    // дорога инструмента: посредник идёт пропуском машины и называет сессию
+    const tool = async (args: Record<string, unknown>) => {
+      const headers = { "content-type": "application/json", authorization: `Bearer ${s.key("klaptop")}`, "x-sb-as": "coder@laptop" };
+      const res = await s.http("/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "session_history", arguments: { to: "site@laptop", ...args } } }) });
+      return JSON.parse((await res.json<{ result: { content: Array<{ text: string }> } }>()).result.content[0]!.text) as History;
+    };
+    const last = await tool({ limit: 1 });
+    expect([seqs(last), last.cut]).toEqual([[5], true]);
+    const before = await tool({ limit: 2, before: 4 });
+    expect([seqs(before), before.cut, before.troubles?.map((x) => x.after)]).toEqual([[1, 2], false, [2]]);
+    expect(seqs(await history(s, { to: "site@laptop", limit: 1 }))).toEqual([6]);
+    expect(seqs(await history(s, { to: "site@laptop" }))).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   // ветки отказа — чьё: устав — отказ словом; права по машинам

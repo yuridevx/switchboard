@@ -55,7 +55,7 @@ describe("связь с живым держателем оборвалась", (
     proc.play("tool", (m) => m.type === "result", {});
     proc.send({ ...running, state: "idle" });
     await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
-    expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "mark", "out", "end"]);
+    expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "out", "mark", "out", "end"]);
     await st.request("message", { to: CS, text: "ещё" }, PULT);
     await until(() => proc.inputs.length === 2, "следующее сообщение у того же процесса");
   });

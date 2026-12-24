@@ -528,7 +528,7 @@ export class Session {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, ...(rec.ran ? { ran: rec.ran } : {}), start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(run.joined ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), filed: (r) => this.filed(r), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу

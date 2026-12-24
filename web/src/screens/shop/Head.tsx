@@ -1,5 +1,5 @@
 // Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы, «Задача» и «Пауза». «Документы» стоят под ней же.
-import { peopleList, type Project, shopPath, workshopGet, workshopPause, type WsBoard } from "@sb/protocol";
+import { peopleList, type Project, shopPath, workshopGet, workshopPause, type WsBoard, type WsPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -38,27 +38,27 @@ const tickets = (boards: WsBoard[] = []) => boards.some((b) => b.tickets.length 
 /** Меню проектов — они же одним взглядом: идёт, стоит и за чем. С тикетами на досках — первыми, внутри обеих половин порядок тот, что
  *  человек поставил на «Работе». Доски — та же общая копия, что у её списка; читаются до нажатия, и в открытом меню строки не переставляются. */
 function Projects({ project, tab, word, children }: { project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict; children?: ReactNode }) {
-  const projects = useCall(peopleList, {}).data?.projects ?? NONE, { boards, ready } = useProjectBoards(projects), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => tickets(boards.get(p.id));
+  const projects = useCall(peopleList, {}).data?.projects ?? NONE, { boards, paused, ready } = useProjectBoards(projects), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => tickets(boards.get(p.id));
   const lay = () => { const all = [...projects].sort(byHand(hand ?? NONE)); setList(ready ? [...all.filter(full), ...all.filter((p) => !full(p))] : all); };
   return (
     <Menu position="bottom-start" offset={4} width={300} onOpen={lay}>
       <Menu.Target><button type="button" className="sh-proj" aria-label="Проект"><span className="trunc">{projects.find((p) => p.id === project)?.name ?? project}</span><IconChevronDown size={16} stroke={2} style={{ flex: "none" }} /></button></Menu.Target>
       <Menu.Dropdown className="sh-menu">
-        {list.map((p) => { const at = { p, tab, boards: boards.get(p.id), bare: ready && !full(p) }; return p.id === project ? <Pick key={p.id} {...at} on word={word} /> : <Other key={p.id} {...at} />; })}
+        {list.map((p) => { const at = { p, tab, boards: boards.get(p.id), paused: paused.get(p.id), bare: ready && !full(p) }; return p.id === project ? <Pick key={p.id} {...at} on word={word} /> : <Other key={p.id} {...at} />; })}
         {children}
       </Menu.Dropdown>
     </Menu>
   );
 }
-type At = { p: Project; tab: string; boards?: WsBoard[]; /** тикетов на досках нет */ bare: boolean };
+type At = { p: Project; tab: string; boards?: WsBoard[]; paused?: WsPause; /** тикетов на досках нет */ bare: boolean };
 function Pick({ p, tab, on, bare, word }: At & { on?: boolean; word?: Verdict }) {
   const go = useNavigate();
   return <Menu.Item onClick={() => go(pathOf(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}</Menu.Item>;
 }
-/** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
-function Other({ boards = NONE, ...at }: At) {
+/** Слово о соседнем проекте — по его доскам, паузе и сессиям: определение его не прочитано. */
+function Other({ boards = NONE, paused, ...at }: At) {
   const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === at.p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
-  const word = useMemo(() => { const s = shopOf(boards, f, Date.now()); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c])))) : undefined; }, [boards, f, own]);
+  const word = useMemo(() => { const s = shopOf(boards, f, Date.now(), { paused }); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c]))), paused) : undefined; }, [boards, f, own, paused]);
   return <Pick {...at} word={word} />;
 }
 

@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -44,11 +44,12 @@ const TITLE = 120;
 const TALK = "sb2_talk";
 /** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
  *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
+ *  Колонка usage — счёт вызова модели из той же записи ответа, пусто — счёта нет: расход за неделю складывает её, а не читает записи целиком.
  *  Готовой таблице колонку даёт агент (ALTER TABLE … ADD COLUMN, MATERIALIZE COLUMN) до выкладки служб. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
-  think String MATERIALIZED ${THINK}) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+  think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)')) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
@@ -71,14 +72,16 @@ function talkRow(fleet: string, machine: string, line: string): string | null {
 
 /** Только переписка с людьми: входящие от людей, ответы с вопросом человеку или сообщением ему, итоги вопросов. Человека называет адрес с «~». */
 const PEOPLE = `((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'out' AND (position(data, '"kind":"ask"') > 0 OR position(data, '"to":"~') > 0)) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer'))`;
+/** Без записей, где кроме счёта вызова модели ничего нет: читать в них нечего, а место среди limit они бы заняли. */
+const WORDS = "NOT (kind = 'out' AND JSONLength(data, 'parts') = 0)";
 /** Сколько бед сессии отдаёт один отрезок истории. */
 const TROUBLES = 200;
 
 type Segment = { talk: string; machine: string; session: string; records: TalkRecord[]; cut: boolean };
 /** Отрезок разговора по местам записей, по порядку. Разговор называют сам или сессией — тогда берётся её последний разговор.
- *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка. Записи, скрытые отметкой отката или очистки, не отдаются.
+ *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка; words — без записей счёта. Записи, скрытые отметкой отката или очистки, не отдаются.
  *  machine и session — чей разговор: по ним вход проверяет доступ и находит беды сессии. */
-export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { talk?: string; session?: string; before?: number; after?: number; limit?: number; people?: boolean }): Promise<Segment> {
+export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { talk?: string; session?: string; before?: number; after?: number; limit?: number; people?: boolean; words?: boolean }): Promise<Segment> {
   const data = (query: string, params: Record<string, string>) => rowsOf<Record<string, string>>(env, f, TALK, query, params);
   const own = i.talk
     ? await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND talk = {talk:String} ORDER BY seq DESC LIMIT 1`, { fleet, talk: i.talk })
@@ -87,7 +90,7 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
   if (!talk) return { talk: "", machine: "", session: "", records: [], cut: false };
   // отметки отката и очистки разговора: что они скрывают, считает правило договора
   const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND (JSONHas(data, 'upto') OR JSONExtractString(data, 'what') = 'clear') ORDER BY seq`, { fleet, talk })).map((r) => JSON.parse(r.data!) as TalkRecord);
-  const { where, params, add } = filter(["fleet = {fleet:String}", "talk = {talk:String}", ...hiddenBy(marks).map(([from, to]) => `NOT (seq > ${from} AND seq < ${to})`), ...(i.people ? [PEOPLE] : [])], { fleet, talk });
+  const { where, params, add } = filter(["fleet = {fleet:String}", "talk = {talk:String}", ...hiddenBy(marks).map(([from, to]) => `NOT (seq > ${from} AND seq < ${to})`), ...(i.people ? [PEOPLE] : []), ...(i.words ? [WORDS] : [])], { fleet, talk });
   add("seq < {before:UInt32}", "before", i.before);
   add("seq > {after:UInt32}", "after", i.after);
   const limit = Math.min(i.limit ?? 80, 200);
@@ -121,13 +124,13 @@ export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string },
 /** Беды сессии за время отрезка: строки её Host уровня warn и error — те же, что он шлёт в живую ленту. Посредник и службы пишут о том же отказе
  *  своими строками: их место — журнал. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
  *  Отрезок с конца разговора берёт беды до нынешнего часа; отрезок из середины — до первой записи после него. */
-async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean): Promise<TroubleAt[]> {
+async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean, words: boolean): Promise<TroubleAt[]> {
   const first = seg.records[0], last = seg.records.at(-1);
   if (!first || !last) return [];
   const params: Record<string, string> = { fleet, machine: seg.machine, session: seg.session, from: String(first.at), limit: String(TROUBLES) };
   let upto = "";
   if (!tail) {
-    const next = await rowsOf(env, f, TALK, `SELECT toUnixTimestamp64Milli(min(at)) AS ms, count() AS n FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND seq > {seq:UInt32}`, { fleet, talk: seg.talk, seq: String(last.seq) });
+    const next = await rowsOf(env, f, TALK, `SELECT toUnixTimestamp64Milli(min(at)) AS ms, count() AS n FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND seq > {seq:UInt32}${words ? ` AND ${WORDS}` : ""}`, { fleet, talk: seg.talk, seq: String(last.seq) });
     if (Number(next[0]?.n ?? 0) > 0) (upto = " AND at < fromUnixTimestamp64Milli({to:Int64})"), (params.to = String(next[0]!.ms));
   }
   const rows = await rowsOf(env, f, LOG, `SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
@@ -220,8 +223,8 @@ export function toolLine(env: Env, f: typeof fetch, fleet: string, machine: stri
 
 /** Разрез расхода — колонка записи ответа. Человек — хозяин машины: его называет платформа, расход складывается по машинам. */
 const KEY: Record<string, string> = { day: "toString(toDate(at))", model: "model", machine: "machine", session: "session", person: "machine", project: "project", account: "account" };
-/** Токены вызова лежат в записи ответа модели — и только у той записи, что несёт счёт вызова: вызовов столько, сколько таких записей. */
-const tokens = (field: string) => `sum(JSONExtractUInt(data, 'usage', '${field}'))`;
+/** Токены вызова несёт запись ответа модели со счётом: вызовов столько, сколько таких записей. */
+const tokens = (field: string) => `sum(usage['${field}'])`;
 
 export const analytics: Module = {
   name: NAME,
@@ -244,7 +247,7 @@ export const analytics: Module = {
       // Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
       const query = `SELECT ${KEY[i.by]} AS k, model AS m, count() AS calls, ${tokens("in")} AS input, ${tokens("out")} AS output, ${tokens("cached")} AS cacheRead, ${tokens("written")} AS cacheWrite
         FROM ${TALK} FINAL
-        WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND JSONHas(data, 'usage') AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
+        WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND notEmpty(usage) AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
         GROUP BY k, m ORDER BY k`;
       const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(machines), from: i.since, to: i.until });
       const table = await prices(ctx.env, ctx.fleet);
@@ -320,9 +323,11 @@ export const analytics: Module = {
       };
       // по позывному машина известна до чтения: чужой разговор не читается вовсе
       if (i.to && !i.talk) reach(machineOf(i.to));
-      const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people });
+      // счёт вызовов нужен странице и Host, а сессия читает слова
+      const words = kindOf(ctx.who.addr) === "session";
+      const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people, words });
       if (seg.talk) reach(seg.machine);
-      const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined);
+      const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined, words);
       return { talk: seg.talk, records: seg.records, cut: seg.cut, ...(troubles.length ? { troubles } : {}) };
     }),
 

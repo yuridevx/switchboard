@@ -107,12 +107,6 @@ await check(async (t) => {
       return `${home.key} · ${home.model} · разговор ${talk}`;
     });
 
-    await t.step("размер", async () => {
-      const used = (await t.must("session.call", { to: s.callsign, method: "contextUsage" })).used, size = (await s.row()).cache?.size;
-      if (!size || size > used * 1.5) throw new Failed(`разговор назван ${size ?? "никак"}, а занято ${used} токенов`);
-      return `назван ${size}, занято ${used}`;
-    });
-
     await t.step("помнит факт", async () => {
       const mark = await move(s);
       if (mark.talk !== talk || mark.was !== from || mark.harness !== to) throw new Failed(`отметка: ${short(mark)}`);

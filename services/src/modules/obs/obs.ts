@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
-// оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, canReach, errFields, failWord, type HostMetrics, lost, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
+// оповещение админам о сбоях частей и о множестве отказов из-за сбоя. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
+import { type AlertPrefs, alertsGet, alertsSet, canReach, errFields, failWord, FAULTS, type HostMetrics, lost, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -32,7 +32,7 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 type Stored = { trace: string; at: number; type: string; src: string; dst: string | null; word: string | null; why: string | null; ms: number; spans: string | null };
 
 /* ===== Оповещения =====
-   Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
+   Настройка оповещений флота: off — не оповещать; min — с какого числа сбоев за окно звать; to — кого звать (по умолчанию админы). */
 
 /** Машина без связи дольше этого — оповещение, если настройка не говорит иначе. */
 const OFFLINE_MIN = 10;
@@ -40,7 +40,7 @@ const OFFLINE_MIN = 10;
 const WATCH_MS = 60_000;
 /** Имя правила часов и его вид. */
 const WATCH = "obs.watch";
-/** Столько отказов за окно — оповещение. Замер прода 24 нояб. — 1 дек.: в обычный день отказов 30–300, цикл одной сессии давал 9,8 тыс. в сутки. */
+/** Столько сбоев за окно — оповещение. Замер прода 24 нояб. — 1 дек.: в обычный день отказов 30–300, цикл одной сессии давал 9,8 тыс. в сутки. */
 export const MIN = 50;
 const WINDOW_MS = 5 * 60_000;
 /** Одна причина — одно оповещение за этот промежуток. */
@@ -113,17 +113,17 @@ on(WATCH, async (env, fleet, _input, w) => {
   ]);
 });
 
-/** Строка отказа: пишет вход после ответа, которым отказал. Отказов за окно набралось — оповещение. */
+/** Строка отказа: пишет вход после ответа, которым отказал. Сбоев за окно набралось — оповещение; отказ на просьбу («такого нет», «нельзя») не в счёт. */
 export async function note(env: Env, fleet: string, r: ObsRow, w?: Outside): Promise<void> {
   const got = await db(env, fleet).batch([
     ["INSERT INTO refused (trace, at, type, src, dst, word, why, ms, spans) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", r.trace, r.at, r.type, r.from, r.to ?? null, r.word ?? null, r.why ?? null, r.ms, r.spans ? JSON.stringify(r.spans) : null],
-    ["SELECT count(*) AS n FROM refused WHERE at >= ? AND type != ?", r.at - WINDOW_MS, REPORT],
+    ["SELECT count(*) AS n FROM refused WHERE at >= ? AND word IN (SELECT value FROM json_each(?))", r.at - WINDOW_MS, JSON.stringify([...FAULTS])],
   ]);
-  if (!w) return;
+  if (!w || !FAULTS.has(r.word ?? "")) return;
   const { n } = got[1]![0] as { n: number };
   const p = await alertPrefs(env, fleet);
   if (n >= (p.min ?? MIN))
-    await alert(env, fleet, w, { kind: "rate", title: "Флот: много отказов", text: `${n} отказов за 5 минут; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}` }, p).catch((e) =>
+    await alert(env, fleet, w, { kind: "rate", title: "Флот: много сбоев", text: `сбоев за 5 минут: ${n}; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}` }, p).catch((e) =>
       w.log.error("оповещение не ушло", { module: NAME, fleet, ...errFields(e) }),
     );
 }

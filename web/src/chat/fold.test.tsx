@@ -199,6 +199,9 @@ describe("отметки разговора", () => {
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор копии начинается отметкой «из разговора T до записи N»:
     // она — строка ленты, а место в исходном разговоре записей копии не скрывает
     expect(feed({ kind: "mark", what: "open", harness: "claude", way: "memory", from: "t-1", upto: 40, at: T }, say("Дальше", T)).rows).toMatchObject([{ k: "sys", text: "Копия разговора" }, { k: "me", text: "Дальше" }]);
+    // чьё: pmx6r0757-w1191 — поднятая и перенесённая — та же сессия, а не копия: говорит её машина, страница повторяет
+    const own = (more: object) => feed({ kind: "mark", what: "open", harness: "claude", way: "memory", at: T, ...more }).rows.map((x) => (x as { text: string }).text);
+    expect([own({ from: "t-1", upto: 40, text: "Сессия поднята из архива" }), own({ text: "Сессия перенесена с server" })]).toEqual([["Сессия поднята из архива"], ["Сессия перенесена с server"]]);
   });
 });
 
@@ -383,10 +386,9 @@ describe("кто написал и чем кончился ход", () => {
     const v = fold([...base, local("sending")]);
     expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "me"]);
     expect(v.rows[2]).toMatchObject({ k: "me", text: "И подвал", state: "sending", uuid: "local-1" });
-    // сессия приняла сообщение: строка несёт его номер — по нему отмена
-    expect(fold([...base, local("queued", { id: "m7" })]).rows[2]).toMatchObject({ state: "queued", uuid: "m7" });
+    expect(fold([...base, local("queued")]).rows[2]).toMatchObject({ state: "queued", uuid: "local-1" });
     expect(fold([...base, local("lost", { why: "Машина не на связи" })]).rows[2]).toMatchObject({ state: "lost", why: "Машина не на связи" });
     // ход кончился — сообщение ушло сессии
-    expect(fold([...base, local("queued", { id: "m7" }), ...seated([done(T, 1000)], "site@laptop", 2)]).rows.at(-1)).toMatchObject({ state: "sent" });
+    expect(fold([...base, local("queued"), ...seated([done(T, 1000)], "site@laptop", 2)]).rows.at(-1)).toMatchObject({ state: "sent" });
   });
 });

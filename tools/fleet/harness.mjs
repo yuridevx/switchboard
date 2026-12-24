@@ -146,17 +146,12 @@ const SHAKES = {
 export class Refused extends Error {
   constructor(type, word, why) {
     super(`${type}: ${word}${why ? " " + why : ""}`);
-    this.type = type;
-    this.word = word;
-    this.why = why;
   }
 }
 /** Ожидание упёрлось в бюджет: чего ждали и что видели последним. */
 export class Waited extends Error {
   constructor(what, seen) {
     super(`ждал: ${what} · видел: ${seen ?? "ничего"}`);
-    this.what = what;
-    this.seen = seen;
   }
 }
 /** Ход кончился не ответом: модель отказалась (refused) или ход оборвала ошибка (error) — причина словами записи конца хода. */

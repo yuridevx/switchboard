@@ -7,9 +7,9 @@ import { haltSays } from "../lib/names.tsx";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
 
-/** Своя строка страницы: сообщение, которое ещё уходит или не ушло. id — номер сообщения у сессии, когда она его приняла:
- *  дальше о нём говорит машина — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
-export type Local = { local: string; id?: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice; priority?: Priority };
+/** Своя строка страницы: сообщение, которое ещё уходит или не ушло. local — его номер: принятое сессией, оно под ним же придёт от
+ *  машины — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
+export type Local = { local: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice; priority?: Priority };
 /** Событие ленты страницы: запись разговора, живой кусок или своя строка. */
 export type Event = FeedEvent | Local;
 export const isLocal = (e: Event): e is Local => "local" in e;
@@ -257,10 +257,12 @@ function mark(w: Work, r: Rec<"mark">) {
     // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
   } else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
   else if (r.what === "open") {
-    // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
-    if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
+    // новый разговор с прошлым другого начинается отметкой: поднятую или перенесённую сессию называет машина (text), без слов — это копия. Место в исходном
+    // разговоре записей этого не скрывает
+    if (r.from) push(w, r.text ? { k: "sys", icon: "archive", text: r.text } : { k: "sys", icon: "git-branch", text: "Копия разговора" });
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
     else if (r.harness && r.was) moved(w, r.was, r.harness, r.carried);
+    else if (r.text) push(w, { k: "sys", icon: "archive", text: r.text });
     w.gist = undefined;
   } else if (r.asked.answer === "gone") {
     const asked = v.tools[r.id];
@@ -403,7 +405,7 @@ const LIVE: { [T in Live["t"]]: (w: Work, e: Chunk<T>) => void } = {
 
 /** Своя строка страницы: сообщение уходит, принято или не ушло. */
 function local(w: Work, e: Local) {
-  const row = push(w, { key: `m${e.id ?? e.local}`, k: "me", uuid: e.id ?? e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
+  const row = push(w, { key: `m${e.local}`, k: "me", uuid: e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
   w.mine.push(row as Extract<Row, { k: "me" }>);
 }
 

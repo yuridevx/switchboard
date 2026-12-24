@@ -43,18 +43,26 @@ describe("мастерская: работники ролей", () => {
     expect(await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
   });
 
-  // чьё: находка code-keeper 24 дек. — роль вернули, а «применено» молчало о том, что её работник стоит
-  it("роль вернули в определение — её работник, остановленный прежним применением, запущен и назван в opened; не запустился — в failed с причиной", async () => {
-    const { s } = await shop(DEF, []);
+  // чьё: находка code-keeper 24 дек. — роль вернули, а «применено» молчало о том, что её работник стоит; факт 23 дек. — владелец трижды убирал
+  // работника, и мастерская трижды открывала его снова: остановленного человеком применение не поднимает
+  it("остановленный: роль вернули — запущен, не запустился — в failed; роль и прежде была — стоит и назван в ответе", async () => {
+    const { s, repo } = await shop(DEF, []);
+    const full = repo.files[FILE]!;
+    repo.files[FILE] = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
     await apply(s);
     s.state.sessions = WORKERS.map((r) => (r.callsign === "coder@laptop" ? r : { ...r, state: "stopped" }));
     const answer = s.state.answer;
     s.state.answer = (f) => (f.type === "session.start" && (f as { to?: string }).to === "move-owner@laptop" ? fail(f.id!, "failed", "программа не поднялась") : answer(f));
+    repo.files[FILE] = full;
     s.seen.delivered.length = 0;
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder-2@laptop"], failed: [{ worker: "move-owner@laptop", why: expect.stringContaining("программа не поднялась") }] } });
     // работающего не трогают, новых сессий под занятыми именами не открывают
     expect(sent(s, "session.start").map((f) => [f.to, f.from])).toEqual([["coder-2@laptop", ".workshop"], ["move-owner@laptop", ".workshop"]]);
-    expect(sent(s, "session.open")).toEqual([]);
+    s.seen.delivered.length = 0;
+    const again = await apply(s);
+    expect(again).toMatchObject({ ok: true, result: { opened: [], failed: [] } });
+    expect((again as { result: { notes: unknown[] } }).result.notes).toContainEqual({ sign: "стоит", text: expect.stringContaining("coder-2@laptop, move-owner@laptop") });
+    expect([sent(s, "session.start"), sent(s, "session.open")]).toEqual([[], []]);
   });
 
   // чьё: совет prod77 (Opus, 24 дек.) — корневую сессию проекта остановить нельзя, а применивший видел лишь, что её нет в closed

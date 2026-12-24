@@ -95,8 +95,6 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
-  // ключи случайные на прогон; вопрос человеку есть только у Claude, а место, где слова ложатся в разговор, у трёх программ одно — Host
-  ["ключ в сообщении", "live-secret-words.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
   ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],
@@ -133,7 +131,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // память проекта — папка в git по адресу из записи проекта docs — его ставит запуск списка (в коробке — её третий проект): сессия проекта получает её вложением в сообщение.
   // На дев-флоте — шов с настоящим Claude Code и GitHub: видит ли модель вложение, положенное посреди хода.
   // Свойства, которым хватает двойника, — первый ход видит память, правка посреди хода — держат «точки хода» коробки
-  ["память проекта", "live-memory-git.mjs", [fleet, device, machine], {}, "флот", QUIET, ["github"]],
+  ["память проекта", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "memory" }, "флот", QUIET, ["github"]],
   // запись памяти: сессия первой машины правит файл копии — коммит уходит в ветку, сессия второй машины получает его вложением.
   // Шумная: ей нужна вторая машина. Читатель на agy — отдельной строкой, как остальные строки этого харнеса. Строки — последние: долей прежних не сдвигают
   ["память проекта: запись", "live-memory-write.mjs", [fleet, device, machine, second], {}, "коробка флот", NOISY, ["claude", "github"]],

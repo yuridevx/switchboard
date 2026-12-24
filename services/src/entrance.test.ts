@@ -161,6 +161,25 @@ describe("вход: только владелец машины", () => {
     expect(s.seen.delivered).toHaveLength(3);
   });
 
+  // источник: тикет w1299, проба в коробке 24 дек. — с проектом сессия получает его память, а машина сверяла только то, что проект есть
+  it("сессия в проекте: открыть её в нём и перевести в него может участник и админ; остальным — forbidden, кадр не доставлен", async () => {
+    const s = stand(), spec = { name: "site", cwd: "~/p" }, no = { ok: false, error: "forbidden", why: "проект docs — не ваш" };
+    s.state.projects = [{ id: "site", name: "Сайт", members: ["~oleg@example.com", "~anya@example.com"] }, { id: "docs", name: "Документы", members: ["~yuri@example.com"] }];
+    for (const [key, as] of [["koleg1"], ["kolegm", "site@oleg-mac"]] as const) {
+      expect(await s.ask("session.open", { to: "@oleg-mac", spec: { ...spec, project: "docs" } }, key, as)).toMatchObject(no);
+      expect(await s.ask("session.update", { to: "site@oleg-mac", patch: { project: "docs" } }, key, as)).toMatchObject(no);
+    }
+    // общий проект открывает машину, но не остальные проекты её хозяина
+    expect(await s.ask("session.open", { to: "@laptop", spec: { ...spec, project: "docs" } }, "kanya1")).toMatchObject(no);
+    expect(s.seen.delivered).toHaveLength(0);
+    for (const [key, to, project] of [["koleg1", "oleg-mac", "site"], ["kanya1", "laptop", "site"], ["kyura1", "laptop", "site"]] as const) {
+      expect((await s.ask("session.open", { to: `@${to}`, spec: { ...spec, project } }, key)).ok).toBe(true);
+      expect((await s.ask("session.update", { to: `site@${to}`, patch: { project } }, key)).ok).toBe(true);
+    }
+    expect((await s.ask("session.update", { to: "site@oleg-mac", patch: { project: null } }, "koleg1")).ok).toBe(true);
+    expect(s.seen.delivered).toHaveLength(7);
+  });
+
   it("машина для скриптов: запрос сессии и запрос Host — scripts_only, кадр не доставлен; на обычной машине те же запросы доставлены", async () => {
     const s = stand();
     s.machines.find((m) => m.name === "server")!.kind = "scripts";

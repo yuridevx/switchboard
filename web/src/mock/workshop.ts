@@ -293,7 +293,7 @@ export function workshopHandlers(c: MockCtx): H {
         if (f.find !== undefined) return { name, ...b, tickets: [...asked, ...mine.filter((x) => x.state === "closed")].filter((x) => hasWords(`${x.title} ${x.gist} ${x.id.split("-").at(-1)}`, f.find!.replaceAll(`${WORKSHOP_PROJECT}-`, ""))).map(wide), closed };
         return f.full ? { name, ...b, tickets: asked.map(wide), closed, ended: mine.filter((x) => x.state === "closed").sort((a, z) => z.moved - a.moved).map(wide) } : { name, ...b, tickets: asked.map(row), closed };
       });
-      return { boards };
+      return { boards, ...(paused ? { paused } : {}) };
     },
   };
 }

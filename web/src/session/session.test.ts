@@ -11,7 +11,7 @@ import { actionAnswer, questionAnswer, questionSaid, questionsOf } from "../chat
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { textOf } from "./html.tsx";
-import { append, bindLocal, draft } from "./talk.ts";
+import { append, draft } from "./talk.ts";
 
 const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
@@ -79,19 +79,14 @@ describe("лента: свои сообщения и отправители", ()
     expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".workshop", text: "Диск /var занят на 91%" });
     expect(v.rows[1]).toMatchObject({ k: "me", text: "Смотри", files: [{ name: "отчёт.pdf", size: 2048 }], voice: { heard: "первая фраза" } });
   });
-  it("своё сообщение получает номер сессии; событие машины с этим номером не даёт повтора", () => {
+  it("своё сообщение стоит со своим номером; событие машины с этим номером не даёт повтора", () => {
     const mine: Local = { local: "local-1", text: "И подвал", state: "sending" };
     const hello = say("Начни", T);
     const [first] = seated([hello], "site@laptop");
-    const bound = bindLocal([first, mine], "local-1", "m7", "queued");
-    expect(bound[1]).toEqual({ local: "local-1", id: "m7", text: "И подвал", state: "queued" });
     // машина сказала о сообщении куском очереди — своя строка страницы ушла, строка одна
-    const told = append(bound, [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1);
+    const told = append([first, mine], [waits("local-1", "queued", { from: MY_ADDR, text: "И подвал" })], 1);
     expect(told.list.filter(isLocal)).toEqual([]);
-    expect(fold(told.list).rows.filter((r) => r.k === "me").map((r) => r.uuid)).toEqual([hello.id, "m7"]);
-    // лента успела раньше ответа на запрос — показанное заранее убирается
-    const early = append([first, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
-    expect(bindLocal(early, "local-1", "m7", "queued").filter(isLocal)).toEqual([]);
+    expect(fold(told.list).rows.filter((r) => r.k === "me").map((r) => r.uuid)).toEqual([hello.id, "local-1"]);
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: место записи одно на флот, по нему лента не повторяется и видит дыру
   it("лента дописывается по местам: место, которое уже есть, не повторяется; место дальше следующего — дыра, с неё события не берутся", () => {
