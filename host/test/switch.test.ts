@@ -168,6 +168,29 @@ describe("смена на лету", () => {
   });
 
   // эталоны 8 и 23 — чьё: факт опыта 17 нояб. — точный предел окна задаётся только при запуске; правка слепого архитектора — правило в обе стороны
+  // чьё: решение code-chief 24 дек. (pmx6r0757-w1104) — порог сжатия называет определение мастерской; живая сессия берёт его с новым процессом
+  it("проект назвал окно сжатия: новый процесс встаёт с меньшим из окон, живой смены числа не замечает; словарь молчит — число прежнее; сняли — окно модели", async () => {
+    let compact: number | undefined = 400_000, mute = false;
+    await fleet();
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Сайт", members: [] }] });
+    st!.services.handlers["work.dictionary"] = () => { if (mute) throw { word: "offline", message: "службы молчат" }; return { kinds: [], places: [], tags: [], asks: [], writers: [], ...(compact ? { compact } : {}) }; };
+    const { s } = await st!.open("site", { key: "claude", model: FABLE, project: "p1" });
+    const launched = () => (st!.sdk.queries.at(-1)!.options as any).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, again = async () => (await s.restart("pult~yuri@example.com"), launched());
+    expect(launched()).toBe("400000");
+    // модель сменена на лету: окна одинаковы — процессу ждать нечего; у модели уже проектного окна — своё
+    expect(await update({ key: "claude", model: OPUS })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(await update({ key: "claude", model: HAIKU })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect(await again()).toBe("200000");
+    expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true });
+    compact = 300_000;
+    mute = true;
+    expect([await again(), journal("compact_window")]).toMatchObject(["400000", [{ callsign: CS }]]);
+    mute = false;
+    expect(await again()).toBe("300000");
+    compact = undefined;
+    expect(await again()).toBe("1000000");
+  });
+
   it("8 · модели нужен точный предел окна или у ключа своё окружение: модель сменена сразу, окружение ждёт нового процесса — перезапуска нет; 23 · новый процесс берёт окружение пары документа", async () => {
     await fleet();
     const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
