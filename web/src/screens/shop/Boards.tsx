@@ -15,6 +15,7 @@ import { boardOf, type Hand } from "./hands.ts";
 import { Crew, Holds, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { TicketRow } from "./Row.tsx";
+import { SafeAsks } from "./Safe.tsx";
 import type { Points } from "./Spark.tsx";
 import { type Atlas, REST } from "./useMap.ts";
 import { colWord, DAY, inCol, inView } from "./words.ts";
@@ -87,6 +88,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
       </div>
+      {board === boards.find((b) => b.owner === HUMAN)?.name && !find && <SafeAsks project={project} />}
       {groups.map(({ b, list: l }) => {
         const quiet = whole || l.length < 9 ? [] : (["free", "wait"] as const).map((f) => ({ f, list: l.filter((x) => x.fate === f && !x.t.urgent) })).filter((x) => x.list.length > 2), hidden = new Set(quiet.flatMap((x) => x.list));
         return (
