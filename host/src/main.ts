@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { parsePass, PROTO, PROXY_DOOR, type Ready } from "@sb/protocol";
+import { stopOn, trapped } from "@sb/protocol/process";
 import { claudeCli, sdkVersion } from "./core/claude.ts";
 import { realClock } from "./core/clock.ts";
 import { realHolders } from "./core/holders.ts";
@@ -17,14 +18,7 @@ import { checkModules, Kernel, StartError } from "./core/kernel.ts";
 import { modules } from "./modules/index.ts";
 
 let kernel: Kernel | undefined;
-const trap = (e: unknown) => {
-  // ошибка вне запроса: строка журнала, Host работает дальше — чинит агент по журналу
-  if (kernel) return void kernel.log.error("uncaught", { word: "module_failed", why: e instanceof Error ? e.message : String(e), stack: e instanceof Error ? e.stack : undefined });
-  console.error(e);
-  process.exit(1);
-};
-process.on("uncaughtException", trap);
-process.on("unhandledRejection", trap);
+trapped(() => kernel?.log);
 // раньше обработчика SDK: на выходе он закрывает ввод своим процессам, а процессы сессий живут дальше
 process.on("exit", () => kernel?.holders.close());
 
@@ -63,12 +57,7 @@ async function main(): Promise<void> {
   // предупреждения Node и SDK — строками журнала машины, а не в stderr: вывод процесса держит держатель
   process.removeAllListeners("warning");
   process.on("warning", (w) => kernel!.log.info("warning", { why: `${w.name}: ${w.message}` }));
-  const stop = (why: string) => void kernel!.shutdown(why);
-  process.on("SIGTERM", () => stop("SIGTERM"));
-  process.on("SIGINT", () => stop("SIGINT"));
-  process.stdin.on("end", () => stop("ввод закрыт"));
-  process.stdin.on("error", () => stop("ввод закрыт"));
-  process.stdin.resume();
+  stopOn((why) => void kernel!.shutdown(why));
   await kernel.start();
 }
 
