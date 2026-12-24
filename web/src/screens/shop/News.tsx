@@ -35,7 +35,7 @@ export const News = memo(function News({ map, project }: { map: Atlas; project: 
   return (
     <section className="nw" aria-label="Новое за неделю">
       <h2>Новое за неделю <b>{list.length}</b></h2>
-      {byDay(list, (f) => f.doc.news!.at).map(([day, l]) => <Fragment key={day}><h3>{day} <b>{l.length}</b></h3><Cards list={l}>{(f) => <Card key={f.id} f={f} url={url(f.doc.page)} project={project}><span className="fc-new">{f.news}</span></Card>}</Cards></Fragment>)}
+      {byDay(list, (f) => f.doc.news!.at).map(([day, l]) => <Fragment key={day}><h3>{day} <b>{l.length}</b>{l.every((f) => f.soon) && <small>ещё не в проде</small>}</h3><Cards list={l}>{(f) => <Card key={f.id} f={f} url={url(f.doc.page)} project={project}><span className="fc-new">{f.news}</span></Card>}</Cards></Fragment>)}
     </section>
   );
 });

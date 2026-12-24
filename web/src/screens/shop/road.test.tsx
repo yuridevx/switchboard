@@ -81,6 +81,14 @@ describe("сетка", () => {
     await waitFor(() => expect(says().textContent).toBe("Ничего не стоит"));
     expect([text(".sh-word"), word()]).toEqual([["идёт"], "/workshop/arena/people"]);
   });
+  // чьё: взгляд на дев-флот 24 дек. — в шапке «стоит», а под ней «Ничего не стоит»
+  it("открыт один вопрос человеку, работы нет — «всё сделано», и под ним ничего не стоит", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.owner === "human" ? b.tickets.filter((t: any) => t.id === "arena-w41") : [] })) } : r));
+    open("/workshop/arena/deeds");
+    await screen.findByRole("link", { name: "1 вопрос вам" });
+    await still();
+    expect([text(".sh-word"), text('.ps[aria-label="Стоит"] h2')]).toEqual([["всё сделано"], ["Ничего не стоит"]]);
+  });
   it("слово о проекте ведёт к ответу на «почему»: стоит — к тому, что держит, сделано всё — к сделанному", async () => {
     const { unmount } = open("/workshop/arena/deeds");
     await row("all");
@@ -161,7 +169,7 @@ describe("пульс", () => {
     const crew = await tile("Сессии");
     await waitFor(() => expect(crew.querySelector("h2")!.textContent).toBe("2 сессии работают из 3"));
     expect([...crew.querySelectorAll(".ps-lines > a")].map((x) => [x.textContent, x.querySelectorAll(".ps-marks > *").length])).toEqual([["Бот стоит у двери арены", 1], ["Снять запись боя с псом для разбора", 1]]);
-    expect([crew.querySelector("p")!.textContent, text(".sh-word")]).toEqual(["свободны 1", ["идёт"]]);
+    expect([crew.querySelector("p")!.textContent, text(".sh-word")]).toEqual(["ждут 1", ["идёт"]]);
     for (const x of ["coder-2", "crowd-owner"]) seat(x);
     expect(text(".sh-word")).toEqual(["стоит 2 ч"]);
   });

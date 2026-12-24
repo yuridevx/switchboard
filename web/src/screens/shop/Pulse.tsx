@@ -44,7 +44,8 @@ export function verdict(s: Shop, busy: boolean, paused?: WsPause): Verdict {
   const all = workOf(s), done = all.filter((x) => x.fate === "done"), last = Math.max(0, ...(done.length ? done : all).map((x) => x.t.moved)), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
   if (paused) return { word: s.now - paused.at < 60_000 ? "на паузе" : `на паузе ${lasts(paused.at, s.now)}`, tone: "stop" };
   if (busy) return { word: "идёт", tone: "go" };
-  if (!s.open.length) return { word: "всё сделано", tone: "ok" };
+  // вопрос человеку — не работа: осталось только он — делать нечего
+  if (s.open.length === s.you.length) return { word: "всё сделано", tone: "ok" };
   if (why) return { word: `стоит — ${why}`, tone: "stop" };
   return s.now - last < HOUR ? { word: "передышка", tone: "ok" } : { word: last ? `стоит ${lasts(last, s.now)}` : "стоит", tone: "stop" };
 }

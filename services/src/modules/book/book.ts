@@ -141,7 +141,8 @@ on(PASS, async (env, fleet, input, w) => {
     let ticket: string | undefined;
     if (out && !was?.out && x.board)
       ticket = (await post(env, w, fleet, project, link, {
-        by: BOOK, board: x.board, links: [link], title: `${x.title}: ${words}`, gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
+        by: BOOK, board: x.board, links: [link], title: `${x.title}: вне цели ${x.goal}`, // без значения: заголовок живёт дольше снимка, нынешнее скажет книга
+        gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
         ready: `число в цели: ${x.goal}`, line: `ушло от цели: ${words}`, machine: got.raw,
       })).id;
     // условие побудки: на переходе роль будят, дальше — строка к её следующей побудке; в цели — строка снята

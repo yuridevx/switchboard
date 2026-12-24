@@ -6,7 +6,7 @@ import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { Cell, DayHead, Days, Mark, useNear } from "./Grid.tsx";
 import { FATE_WORD, type Fate, isOut, type Item, type Line, type Shop } from "./model.ts";
-import { DAY, dueWord, nameOf, nameParts } from "./words.ts";
+import { afterWord, DAY, dueWord, nameOf, nameParts, NARROW } from "./words.ts";
 
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
 const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
@@ -31,7 +31,7 @@ export function Row({ l, s, most, home, whole, near, to: link, area, is, aim }: 
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} cap={3} to={() => pick("done", "made")} />}</span>
       <span className="rr-now"><Cell list={held} cap={3} to={pack} /></span>
       <Days list={[...rest, ...own]} now={now} near={near} to={pack} />
-      {aim !== undefined ? <span className="rr-to">{doing && <Link to={ticketPath(doing.t.id)} className="clamp2" data-ticket={doing.t.id}><i className="tmk work" />{doing.t.title}</Link>}</span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
+      {aim !== undefined ? <span className="rr-to">{doing && <Link to={ticketPath(doing.t.id)} className="clamp2" data-ticket={doing.t.id}><i className="tmk work" />{doing.t.title}</Link>}</span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? (near === NARROW ? afterWord : dueWord)(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
     </div>
   );
 }

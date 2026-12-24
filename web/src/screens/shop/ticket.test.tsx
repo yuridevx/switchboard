@@ -123,6 +123,21 @@ describe("что видно", () => {
     expect([why(65), why(57), why(49)]).toEqual(["поручил move-owner", "за ним 1", undefined]);
   });
 
+  // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «таска первая попала в прод?»
+  it("сделанное слитым запросом — в проде оно или ещё нет; без запроса, снятое и у проекта без прода — ни слова", async () => {
+    const said = async (n: number, more: object = {}, prod = true) => {
+      reads.clear();
+      served((def, r) => (def === "board.get" && r.ticket ? { ticket: { ...r.ticket, ...more } } : def === "book.get" && !prod ? { ...r, prod: undefined } : r));
+      const p = open(n), el = await read(".tp-state");
+      await waitFor(() => expect(reads.isFetching()).toBe(0));
+      const words = [...el.children].map((x) => x.textContent).filter((x) => /проде/.test(x));
+      p.unmount();
+      vi.restoreAllMocks();
+      return words;
+    };
+    expect([await said(48), await said(49)]).toEqual([["в проде"], ["ещё не в проде"]]);
+    expect([await said(49, { merged: undefined }), await said(49, { outcome: "dropped" }), await said(49, {}, false)]).toEqual([[], [], []]);
+  });
   it("закрытый: исход и факт на месте, действий нет", async () => {
     open(49);
     await read();
@@ -217,7 +232,7 @@ describe("действия человека", () => {
     expect(sent).toEqual([{ ticket: "arena-w41", do: "close", outcome: "done", line: "проверил сам" }]);
   });
 
-  it("тикет в работе: слово уходит сразу и стоит в хронологии, поле пусто; «Срочно» ставит и снимает; «Снять» без причины — «не нужно»", async () => {
+  it("тикет в работе: слово уходит сразу и стоит в хронологии, поле пусто; «Срочно» ставит и снимает; «Снять» спрашивает причину, без неё — «не нужно»", async () => {
     const sent = served();
     open(57);
     await read();
@@ -229,9 +244,28 @@ describe("действия человека", () => {
     fireEvent.click(button("Срочно"));
     await waitFor(() => expect(button("Срочно").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(button("Снять"));
+    // чьё: дела владельца руками, 24 дек. — ждал вопроса «почему», а дело закрылось с чужой причиной
+    expect([field().placeholder, document.activeElement === field(), button("Снять").getAttribute("aria-pressed")]).toEqual(["Почему? Можно без причины", true, "true"]);
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(field().placeholder).toBe("Сказать coder-2");
+    fireEvent.click(button("Снять"));
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(sent).toHaveLength(2);
+    fireEvent.click(button("Снять"));
     await vi.advanceTimersByTimeAsync(UNDO_MS);
     expect(sent.map(({ ticket: _t, ...f }) => f)).toEqual([{ do: "add", line: "сперва дверь на Валах" }, { do: "urgent", urgent: true }, { do: "close", outcome: "dropped", line: "не нужно" }]);
     await waitFor(() => expect(text(".tp-fate")).toMatch(/^снято/));
+  });
+
+  it("«Снять», причина, Enter — снято с ней", async () => {
+    const sent = served(), toast = vi.spyOn(notifications, "show");
+    open(57);
+    await read();
+    fireEvent.click(button("Снять"));
+    type("оставляем");
+    fireEvent.click(button("Отправить"));
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect([sent.map(({ ticket: _t, ...f }) => f), toast.mock.calls.length]).toEqual([[{ do: "close", outcome: "dropped", line: "оставляем" }], 1]);
   });
 
   // чьё: page/d-shop, «Когда чего-то нет»: тикет закрыли из второй вкладки — отказ словами, набранное остаётся
