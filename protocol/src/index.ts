@@ -31,6 +31,7 @@ export * from "./contracts/secrets.ts";
 export * from "./contracts/models.ts";
 export * from "./contracts/ladder.ts";
 export * from "./contracts/strategy.ts";
+export * from "./contracts/look.ts";
 export * from "./contracts/github.ts";
 export * from "./contracts/analytics.ts";
 export * from "./contracts/obs.ts";

@@ -3,6 +3,7 @@
 // машина проекта отдаёт из них реестр памяти — пути кода, новость, час страницы, куда идут проект и область; службы применяют определение и вынимают имена из части тикета для машин;
 // страница складывает из этого карту, а слово со страницы возвращается к сессии тикетом. Тест каждой части видит только свою половину: здесь — что имена и поля у всех одни.
 // Проект у проверки свой: запись проекта и папка уходят с ней. Нарисованную страницу в рамке открывает только живой флот: в коробке поддоменов нет.
+import fs from "node:fs";
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
 import { commit } from "./memory-repo.mjs";
@@ -69,6 +70,18 @@ await check(async (t) => {
       await page.screenshot({ path: path.join(t.shots(), "2-flow.png") });
     }
     return places.join(" · ");
+  });
+
+  // браузер — только у флота в облаке
+  if (!t.lacks("sites")) await t.step("глаза: та же страница картинкой — на компьютере, на телефоне и с выбранной областью", async () => {
+    const sizes = [];
+    for (const [name, view, size] of [["wide", {}, "1280×800"], ["phone", { path: "?at=system/talks", phone: true, dark: true }, "780×1688"], ["pick", { press: "Разговоры" }, "1280×800"]]) {
+      const { files: [{ base64 }] } = await t.must("page.look", { project: P, ...view }), png = Buffer.from(base64, "base64"), got = `${png.readUInt32BE(16)}×${png.readUInt32BE(20)}`;
+      fs.writeFileSync(path.join(t.shots(), `look-${name}.png`), png);
+      if (got !== size || png.length < 20_000) throw new Failed(`снимок ${name}: ${got}, ${png.length} байт`);
+      sizes.push(`${name} ${Math.round(png.length / 1024)} КБ`);
+    }
+    return sizes.join(" · ");
   });
 
   await t.step("«Дела»: новое за неделю; слово, сказанное проекту, — сразу в «Вы просили» и ход у хозяйки доски", async () => {

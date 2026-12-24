@@ -1,7 +1,7 @@
 import { CHANGED, changedKind, consoleSink, errFields, logger, type Sink } from "@sb/protocol";
 // Окружение Worker'а служб и то, что получает обработчик модуля.
 import type { PlatformApi } from "@sb/platform";
-import type { Frame, Logger, RequestDef, Who } from "@sb/protocol";
+import type { Frame, Logger, Reply, RequestDef, Who } from "@sb/protocol";
 import type { Records, Spent } from "./records.ts";
 
 /** Вход платформы по её договору. */
@@ -19,6 +19,8 @@ export interface Env {
   /** счёт строк базы за этот запрос или срок: ставит тот, кто начал работу, складывают записи модулей; вне запроса и срока его нет */
   spent?: Spent;
   ASSETS?: Fetcher;
+  /** браузер Cloudflare; в коробке его нет */
+  BROWSER?: Fetcher;
   FILES_BUCKET: string;
   R2_ACCOUNT_ID?: string;
   /** вход хранилища по подписанным ссылкам; не задан — вход R2 учётной записи R2_ACCOUNT_ID */
@@ -59,6 +61,8 @@ export interface Ctx {
   platform: Platform;
   /** сеть: в тестах подменяется */
   fetch: typeof fetch;
+  /** ещё один запрос от того же пришедшего, с его же правами */
+  ask(f: Frame): Promise<Reply>;
   /** работа после ответа; она сама может добавить следующую */
   after(work: Promise<unknown>): void;
   /** адрес, по которому пришёл запрос: для ссылок на себя */

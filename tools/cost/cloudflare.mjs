@@ -1,5 +1,5 @@
 // Расход Cloudflare своих Worker'ов и объектов (sb2-*) против включённого в подписку Workers Paid: node tools/cost/cloudflare.mjs [суток=7]
-// Печатает семь статей в пересчёте на месяц с долей включённого объёма, самые дорогие объекты базы по чтению строк — по данным Cloudflare —
+// Печатает восемь статей в пересчёте на месяц с долей включённого объёма, самые дорогие объекты базы по чтению строк — по данным Cloudflare —
 // и самые дорогие запросы служб по полю read их строки журнала. Только чтение. Токен — из ~/.switchboard-dev/v2-cloudflare.secret или окружения
 // (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN); идёт заголовком, не печатается.
 // Теста нет осознанно: запускают руками, решений по нему никто сам не принимает, а подделка ответов Cloudflare сверяла бы скрипт с самим собой.
@@ -35,7 +35,7 @@ const PERIOD = "filter:{datetime_geq:$since,datetime_leq:$until}";
 const sum = (list, pick) => list.reduce((n, x) => n + (pick(x) ?? 0), 0);
 const ours = (name) => String(name ?? "").startsWith(OURS);
 
-const [workers, calls, periodic, namespaces, queues, queueOps, kvSpaces, kvOps] = await Promise.all([
+const [workers, calls, periodic, namespaces, queues, queueOps, kvSpaces, kvOps, browser] = await Promise.all([
   graph(`workersInvocationsAdaptive(limit:1000,${PERIOD}){sum{requests}dimensions{scriptName}}`),
   graph(`durableObjectsInvocationsAdaptiveGroups(limit:1000,${PERIOD}){sum{requests}dimensions{scriptName}}`),
   graph(`durableObjectsPeriodicGroups(limit:1000,${PERIOD}){sum{duration rowsRead rowsWritten}dimensions{namespaceId}}`),
@@ -44,6 +44,8 @@ const [workers, calls, periodic, namespaces, queues, queueOps, kvSpaces, kvOps] 
   graph(`queueMessageOperationsAdaptiveGroups(limit:1000,${PERIOD}){sum{billableOperations}dimensions{queueId}}`),
   rest("GET", "/storage/kv/namespaces?per_page=100"),
   graph(`kvOperationsAdaptiveGroups(limit:1000,${PERIOD}){sum{requests}dimensions{namespaceId actionType}}`),
+  // чей Worker открывал браузер, Cloudflare здесь не говорит: счёт — на весь аккаунт
+  graph(`browserRenderingBrowserTimeUsageAdaptiveGroups(limit:1000,${PERIOD}){sum{totalSessionDurationMs}}`),
 ]);
 const spaces = new Map(namespaces.filter((n) => ours(n.script)).map((n) => [n.id, `${n.script} · ${n.class}`]));
 const ourQueues = new Set(queues.filter((q) => ours(q.queue_name)).map((q) => q.queue_id));
@@ -60,6 +62,7 @@ const BILL = [
   ["запись строк базы", sum(objects, (x) => x.sum.rowsWritten), 50e6, "млн", 1e6],
   ["чтения KV", sum(kvOps.kvOperationsAdaptiveGroups.filter((x) => ourKv.has(x.dimensions.namespaceId) && x.dimensions.actionType === "read"), (x) => x.sum.requests), 10e6, "млн", 1e6],
   ["операции очередей", sum(queueOps.queueMessageOperationsAdaptiveGroups.filter((x) => ourQueues.has(x.dimensions.queueId)), (x) => x.sum.billableOperations), 1e6, "млн", 1e6],
+  ["время браузера", sum(browser.browserRenderingBrowserTimeUsageAdaptiveGroups, (x) => x.sum.totalSessionDurationMs), 36e6, "ч", 36e5],
 ];
 const num = (x, digits = 1) => x.toLocaleString("ru", { maximumFractionDigits: digits, minimumFractionDigits: 0 });
 console.log(`Расход Cloudflare, ${OURS}-*, за ${num(days)} сут. в пересчёте на месяц · доля включённого в подписку`);

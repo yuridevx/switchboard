@@ -19,7 +19,7 @@ const ASKS = {
   "obs.health": "здоровье частей", "obs.recent": "последние события", "obs.series": "график", "obs.stats": "числа наблюдения",
   // аккаунты и ключи
   "keys.list": "список аккаунтов", "keys.models": "список моделей", "keys.set": "запись аккаунта", "keys.remove": "удаление аккаунта", "keys.fresh": "сверка лимитов", "keys.pool": "правка пула", "keys.route": "аккаунты проекта",
-  "strategy.get": "план ресурсов", "strategy.set": "правка плана", "strategy.bill": "запись счёта", "prices.get": "цены моделей", "prices.set": "запись цен", "rewrite.get": "правила замены", "rewrite.set": "запись правил замены", "rules.test": "проверка правила",
+  "strategy.get": "план ресурсов", "page.look": "снимок страницы", "strategy.set": "правка плана", "strategy.bill": "запись счёта", "prices.get": "цены моделей", "prices.set": "запись цен", "rewrite.get": "правила замены", "rewrite.set": "запись правил замены", "rules.test": "проверка правила",
   // настройки
   "prefs.get": "ваши настройки", "prefs.set": "запись настройки", "alerts.get": "правила уведомлений", "alerts.set": "запись правил уведомлений", "reach.bot": "бот Telegram", "reach.telegram": "привязка Telegram", "reach.devices": "устройства уведомлений", "reach.remove": "отписка устройства",
   "github.app": "приложение GitHub", "github.setup": "подключение GitHub", "repos.get": "список репозиториев", "repos.set": "запись репозиториев",
