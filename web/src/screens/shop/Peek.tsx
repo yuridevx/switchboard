@@ -4,11 +4,11 @@ import { nameOfRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { usePeek } from "../../lib/peek.ts";
 import { ST_WORD, StateMark, stIn } from "../../lib/state.tsx";
-import { back, count, resetWord } from "../../lib/time.ts";
+import { back, count } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { FATE_WORD, type Shop } from "./model.ts";
 import { type Atlas, trips, usedWord } from "./useMap.ts";
-import { nameOf } from "./words.ts";
+import { checkWord, nameOf } from "./words.ts";
 
 export function Peek({ s, map, children }: { s?: Shop; map?: Atlas; children: ReactNode }) {
   const { card: at, watch } = usePeek({ sel: "[data-ticket]:not(.tr), [data-session], [data-feat]", rest: 140, at: (el, e) => { const r = el.getBoundingClientRect(), { ticket, session, feat } = el.dataset; return { c: ticket ?? session ?? feat ?? "", ticket, session, feat, x: r.width > 120 ? e.clientX : r.left + r.width / 2, top: r.top, bottom: r.bottom }; } });
@@ -24,7 +24,7 @@ export function Peek({ s, map, children }: { s?: Shop; map?: Atlas; children: Re
           {feat?.doc.about && <span className="pk">{feat.doc.about}</span>}
           {feat && used && <span className={`pk${trips(feat) ? " trip" : ""}`}>{used}</span>}
           {item && <span className={`pk ${item.fate}`}><i className={`tmk ${item.fate}`} />{item.fate === "done" || item.fate === "cut" ? `${FATE_WORD[item.fate]} ${back(item.at!, s.now)}` : item.fate === "work" ? FATE_WORD.work : s.why(item)}</span>}
-          {item && item.t.state !== "closed" && item.fate !== "you" && item.at !== undefined && <span className="pk">не раньше {resetWord(item.at, s.now)}</span>}
+          {item && item.t.state !== "closed" && item.fate !== "you" && item.at !== undefined && <span className="pk">{checkWord(item.at, s.now)}</span>}
           {!!item?.t.behind && <span className="pk">за ним {count(item.t.behind, "тикет", "тикета", "тикетов")}</span>}
           {row && st && <span className="pk who"><StateMark st={st} /><span>{item ? nameOf(row.callsign) : ST_WORD[st]}{row.now ? ` — ${row.now.text}` : ""}</span></span>}
         </div>

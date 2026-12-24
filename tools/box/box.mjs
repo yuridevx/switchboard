@@ -172,7 +172,7 @@ async function up() {
   const bucket = product.r2_buckets[0].bucket_name;
   const secret = { R2_ACCESS_KEY_ID: "box", R2_SECRET_ACCESS_KEY: "box-secret-0000" };
   const ch = history ? { CH_URL: history.origin, CH_USER: decodeURIComponent(history.username) || "default", CH_PASSWORD: decodeURIComponent(history.password) } : {};
-  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...product, assets: { ...product.assets, directory: pageDir(root) }, vars: { ...product.vars, HIRE_PAID: "1", SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
+  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...product, assets: { ...product.assets, directory: pageDir(root) }, vars: { ...product.vars, SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
   fs.writeFileSync(path.join(state, "storage.jsonc"), JSON.stringify({ name: "sb2-box-storage", main: path.join(root, "tools/box/storage/worker.js"), compatibility_date: product.compatibility_date, r2_buckets: [{ binding: "FILES", bucket_name: bucket }], services: [{ binding: "SERVICES", service: product.name }, { binding: "PLATFORM", service: platform.name }], vars: { FILES_BUCKET: bucket, ...secret } }));
   fs.writeFileSync(path.join(state, "platform.jsonc"), JSON.stringify({ ...platform, vars: { BOOT: "box", DIGEST: "box" } }));
   start("services", process.execPath, [
@@ -265,7 +265,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_BOX_STATE: state, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, ...(cloudApi ? { SB2_CLOUD: `http://127.0.0.1:${cloudApi.address().port}/` } : {}), SB2_SOCKS_LOG: path.join(state, "socks.log") };
+  const env = { ...process.env, SB2_BOX_STATE: state, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).concat("kimi/k3.2-flash").join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, ...(cloudApi ? { SB2_CLOUD: `http://127.0.0.1:${cloudApi.address().port}/` } : {}), SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

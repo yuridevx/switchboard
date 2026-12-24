@@ -226,6 +226,7 @@ export const SCREENS = [
   ["safe-feed", "path:/?still&safe#/work/coder@server", async (p) => void (await p.locator(".sec-ask").waitFor())],
   ["workshop-projects", "/workshop/arena", async (p) => { await p.locator(".sh-proj").click(); await p.locator(".sh-pick").first().waitFor(); }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  ["workshop-ticket-nowhere", "/workshop/utf8/t/utf8-w3"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
   ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
   ["workshop-ticket-silent", "path:/?still&stock#/workshop/stock/t/stock-w41"],

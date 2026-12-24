@@ -73,7 +73,7 @@ export function ProjectHead({ project, tab, shop }: { project: string; tab: stri
 
 /** Телефон, запись или место: вместо шапки проекта — путь вверх: проект и место над открытым. Проект с картой ведёт на неё, без карты — к его документам. */
 export function Up({ project, name, over }: { project: string; name: string; /** место над открытым: путь и имя */ over?: readonly [path: string, title: string] }) {
-  const map = useCall(workshopGet, { project }, { quiet: true }).data?.def.map;
+  const map = useCall(workshopGet, { project, full: true }, { quiet: true }).data?.def.map;
   return (
     <nav className="shop sh-up" aria-label="Вверх">
       <Link to={pathOf(project, map === undefined ? DOCS : "")}><IconChevronLeft size={18} stroke={1.8} style={{ flex: "none" }} /><span className="trunc">{name}</span></Link>

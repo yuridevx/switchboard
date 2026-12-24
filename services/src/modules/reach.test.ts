@@ -113,11 +113,11 @@ describe("связь с людьми: веб-пуш", () => {
     expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
   });
 
-  it("ключ веб-пуша отдаётся странице; не задан — отказ словом; своё устройство убирается, чужое — нет", async () => {
+  it("ключ веб-пуша — в списке устройств; не задан — поля нет, а список цел; своё устройство убирается, чужое — нет", async () => {
     const off = stand();
-    expect(await off.ask("reach.key")).toMatchObject({ ok: false, error: "no_vapid" });
+    expect((await off.ask("reach.devices")).result).toEqual({ devices: [] });
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
-    expect(((await s.ask("reach.key")).result as { key: string }).key).toMatch(/^[\w-]{80,}$/);
+    expect(((await s.ask("reach.devices")).result as { key: string }).key).toMatch(/^[\w-]{80,}$/);
     const { id } = (await s.ask("reach.subscribe", await subscription(), "kanya1")).result as { id: string };
     expect(await s.ask("reach.subscribe", { ...(await subscription()), auth: "короткий" }, "kanya1")).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("reach.remove", { device: id }, "koleg1")).toMatchObject({ ok: false, error: "not_found" });

@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CODEX_PROGRAM, codexSecret, RULES } from "@sb/protocol";
+import { CODEX_PROGRAM, codexSecret, denialOf, RULES } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { cutOf } from "../src/core/engine/codex-turns.ts";
@@ -916,7 +916,8 @@ describe("движок Codex: вопросы человеку", () => {
     expect(await patch).toEqual({ decision: "decline" });
     cx.end();
     await until(() => s.state === "idle", "ход кончился");
-    expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
+    expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true }]);
+    expect(st!.talk().flatMap((r) => { const no = r.kind === "mark" && r.what === "answer" && denialOf(r); return no ? [[r.id, no.why]] : []; })).toEqual([["c2", "не надо"], ["p1", undefined]]);
   });
 
   // чьё: живая проверка поручений 22 дек. — отказ встроенному вопросу доходил пустым ответом, и дочь не знала, как спросить

@@ -171,23 +171,6 @@ func TestShellRefusals(t *testing.T) {
 	refusedWith(t, s.shellAsk("shell.run", person, map[string]any{"shell": "node", "script": "1"}), "no_shell")
 }
 
-// shell.info называет ОС, папку пользователя и оболочки машины с путём.
-func TestShellInfoNamesShells(t *testing.T) {
-	s, _ := shellStand(t)
-	r := ran(t, s.shellAsk("shell.info", person, map[string]any{}))
-	home, _ := os.UserHomeDir()
-	found, _ := r["found"].([]any)
-	var bash map[string]any
-	for _, f := range found {
-		if m, _ := f.(map[string]any); m["shell"] == "bash" {
-			bash = m
-		}
-	}
-	if r["os"] != runtime.GOOS+" "+runtime.GOARCH || r["home"] != home || bash == nil || bash["path"] == "" || !strings.Contains(fmt.Sprint(r["shells"]), "bash") {
-		t.Fatalf("сведения о машине: %v", r)
-	}
-}
-
 // Остановка Keeper гасит идущий запуск: дерево вышло, запуск кончен состоянием killed, сессии ушло сообщение.
 func TestKeeperStopKillsRuns(t *testing.T) {
 	s, k := shellStand(t)

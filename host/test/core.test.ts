@@ -213,13 +213,13 @@ describe("ядро Host", () => {
     h["session.stop"] = () => ({});
     h["message"] = () => ({ queued: true });
     h["notice"] = () => ({});
-    h["shell.info"] = () => ({ os: "linux", arch: "amd64", home: "/home/x", shells: ["bash"] });
-    const { message, notice, sessionStop, shellInfo } = await import("@sb/protocol");
+    h["shell.kill"] = () => ({ run: "r1", state: "killed", started: 1 });
+    const { message, notice, sessionStop, shellKill } = await import("@sb/protocol");
     await expect(st.kernel.call(sessionStop, { to: "docs@server" })).resolves.toEqual({});
     await st.kernel.call(message, { to: "docs@server", text: "привет" }, { from: SITE });
     await st.kernel.call(notice, { to: "docs@server", kind: "news", text: "весть" }, { from: SITE });
-    await st.kernel.call(shellInfo, { to: "@laptop" }, { from: "pult~yuri@example.com" });
-    const sent = ["session.stop", "message", "notice", "shell.info"];
+    await st.kernel.call(shellKill, { to: "@laptop", run: "r1" }, { from: "pult~yuri@example.com" });
+    const sent = ["session.stop", "message", "notice", "shell.kill"];
     expect(sent.map((type) => st!.services.of(type).map((f) => f.from))).toEqual([["@laptop"], [SITE], ["@laptop"], ["@laptop"]]);
     expect(st.link.sent.filter((f) => sent.includes(f.type))).toEqual([]);
     // своей сессии — у себя, мимо служб

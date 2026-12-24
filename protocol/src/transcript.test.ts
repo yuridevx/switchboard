@@ -52,15 +52,18 @@ describe("вид разговора: сводки нет", () => {
   });
 
   // чьё: дизайн «Договор: три формы», блок 3 — пересказ называет отказ человека; сбой инструмента остаётся «ошибкой»
-  it("отказ человека — «отклонено человеком» с его причиной; сбой инструмента — «ошибка»", () => {
+  it("отказ человека — строкой с его причиной перед итогом вызова; снятый вопрос строки не даёт; сбой инструмента — «ошибка»", () => {
     const v = transcript([
-      rec(1, { kind: "tool", id: "t1", text: "The user doesn't want to proceed with this tool use. Reason: не надо", error: true, denied: true, why: "не надо" }),
-      rec(2, { kind: "tool", id: "t2", text: "User rejected", error: true, denied: true }),
-      rec(3, { kind: "tool", id: "t3", text: "exit 1", error: true }),
+      rec(1, { kind: "mark", what: "answer", id: "t1", by: PULT, asked: { q: {}, answer: { action: "deny", message: "не надо" } } }),
+      rec(2, { kind: "tool", id: "t1", text: "The user doesn't want to proceed with this tool use. Reason: не надо", error: true }),
+      rec(3, { kind: "mark", what: "answer", id: "t2", by: PULT, asked: { q: {}, answer: "deny" } }),
+      rec(4, { kind: "mark", what: "answer", id: "t3", asked: { q: {}, answer: "cancelled" } }),
+      rec(5, { kind: "tool", id: "t3", text: "exit 1", error: true }),
     ]);
     expect(inner(v.text)).toEqual([
-      "[итог t1 · отклонено человеком: не надо] The user doesn't want to proceed with this tool use. Reason: не надо",
-      "[итог t2 · отклонено человеком] User rejected",
+      "[вызов t1 отклонён человеком: не надо]",
+      "[итог t1 · ошибка] The user doesn't want to proceed with this tool use. Reason: не надо",
+      "[вызов t2 отклонён человеком]",
       "[итог t3 · ошибка] exit 1",
     ]);
   });
@@ -169,10 +172,4 @@ describe("вид разговора: сводка и последний ход",
     const v = transcript([asked(1, "Меню"), said(2, "Готово"), end(3), ...joined]);
     expect([v.gist, inner(v.text)]).toEqual([false, [`[${PULT}] Меню`, "[ты] Готово", `[${PULT}] Стой, лучше шапку`, "[ты] Шапка готова"]]);
   });
-});
-
-// чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error
-it("запись результата с denied без error схему договора не проходит; с error — проходит и несёт причину", () => {
-  expect(TalkRecord.safeParse(rec(1, { kind: "tool", id: "t1", text: "ok", denied: true })).success).toBe(false);
-  expect(TalkRecord.parse(rec(1, { kind: "tool", id: "t1", text: "нет", error: true, denied: true, why: "не надо" }))).toMatchObject({ denied: true, why: "не надо" });
 });
