@@ -19,7 +19,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, type Direction, directionOf, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, wordsOf } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
@@ -566,22 +566,18 @@ export function make(o: { /** адрес репозитория для git; те
     return { docs, refs, ...(own ? { direction: directionOf(own.text) } : {}) };
   }
   /** Журнал памяти — история git путей: какой коммит запись положил, какой убрал. */
-  async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {
-    // имя записи и место идут в пути git: из папки памяти своего проекта они не выводят и шаблоном путей не читаются
-    const inside = (what: string, v: string | undefined, deep: boolean) => {
-      if (v !== undefined && (/[\\*?[\]]/.test(v) || (!deep && v.includes("/")) || v.split("/").some((x) => !x || x === "." || x === ".."))) throw new Refusal("bad_input", `${what} «${v}» — не ${deep ? "место в папке памяти: подпапки через /" : "имя записи"}, без «..», пустых частей, обратной черты и знаков шаблона * ? [ ]`);
-    };
-    inside("record", i.record, false);
-    inside("place", i.place, true);
-    const roots = i.record !== undefined || i.place !== undefined || i.shared !== undefined ? [rootOf(p, i.shared)] : p.roots;
-    const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, i.place ? `memory/${i.place}` : "memory")));
+  async function journal(p: Place, r: Repo, i: { record?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {
+    // имя записи идёт в путь git: из папки памяти своего проекта оно не выводит и шаблоном путей не читается
+    if (i.record !== undefined && (/[\\/*?[\]]/.test(i.record) || ["", ".", ".."].includes(i.record))) throw new Refusal("bad_input", `record «${i.record}» — не имя записи`);
+    const roots = i.record !== undefined ? [rootOf(p, i.shared)] : p.roots;
+    const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, "memory")));
     const commits = await history(r, paths, { limit: LOG_PAGE }, host.signal);
     // страница полна — за ней могут быть коммиты постарше: сколько их всего, считает git тем же отбором
     const total = commits.length < LOG_PAGE ? commits.length : await count(r, paths, host.signal);
     const files = commits.flatMap((c) => c.files.flatMap((f) => { const own = placed(roots, f.path), at = own && layout(own.path); return at?.kind === "record" ? [{ c, f, ...own!, at }] : []; }));
     const log = files.map(({ c, f, root, at }): LogEntry & { shared?: boolean } => ({
       id: `${c.commit}:${at.name}`, at: c.at, doc: at.name, who: c.name, what: f.gone ? "gone" : "drew", text: c.words.split("\n")[0]!,
-      ...(kindOf(c.name) === "session" ? { session: c.name } : {}), ...(shared(p, root) ? { shared: true } : {}),
+      ...(shared(p, root) ? { shared: true } : {}),
     }));
     return { log, ...(total > commits.length ? { more: total - commits.length } : {}) };
   }
@@ -715,11 +711,11 @@ export function make(o: { /** адрес репозитория для git; те
       },
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает вход служб. */
       "memory.book": ({ project }: { project: string }) => read(project, ["book"], book),
-      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
+      "memory.log": (i: { project: string; record?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.shared], (p, r) => journal(p, r, i)),
       "memory.grep": ({ project, q }: { project: string; q: string }) => read(project, ["grep", q], async (p, r) => {
         const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => {
           const at = layout(e.path), head = at.kind === "record" ? parse(e.text).head : null;
-          return at.kind === "record" ? [{ root: f.root, doc: at.name, name: `${head?.name ?? ""} ${at.name}`, about: head?.description ?? "", tags: head?.tags.join(" ") ?? "", text: wordsOf(e.text) }] : [];
+          return at.kind === "record" ? [{ root: f.root, doc: at.name, name: `${head?.name ?? ""} page/${at.name}`, about: head?.description ?? "", tags: head?.tags.join(" ") ?? "", text: wordsOf(e.text) }] : [];
         }));
         return { found: seek(records, q).map((x) => ({ doc: x.doc, line: x.line, ...(shared(p, x.root) ? { shared: true } : {}) })) };
       }),

@@ -25,7 +25,7 @@ export function OverviewPage({ v }: { v: Overview }) {
  *  коммиты. */
 function InfoView({ row, head }: { row: MemoryDoc; /** телефон: имя записи — на самой странице */ head: React.ReactNode }) {
   const t = useDocs();
-  const log = useLog(t.project, { row });
+  const log = useLog(t.project, row);
   const title = (id: string) => t.rows.find((r) => r.id === id)?.title ?? id;
   const to = t.refs.flatMap((r) => (r.from === row.id && r.to ? [r.to] : [])), back = t.refs.filter((r) => r.to === `page/${row.id}`).map((r) => r.from);
   const name = (addr: string) => (addr.startsWith("page/") ? title(addr.slice(5)) : t.pathOf(addr.replace(/^at\/?/, "")));

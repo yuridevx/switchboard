@@ -46,7 +46,7 @@ describe("эталон «Расход Cloudflare и список докумен�
   it("9 · реестр и журнал экран перечитывает по кадру «изменилось» службы памяти: кадров нет — запросов нет, дерево на месте; запись поправлена — по одному запросу", async () => {
     // чьё: дизайн «Страница узнаёт об изменении» — опроса журнала «после строки» у экрана нет: об изменении говорит хозяин записей
     const spy = vi.spyOn(apiModule.api, "call");
-    docs("/docs/bot/at");
+    docs("/docs/bot/page/log");
     const books = () => called(spy, memoryBook).length, logs = () => called(spy, memoryLog).length;
     await waitFor(() => expect(books()).toBeGreaterThan(0));
     await waitFor(() => expect(logs()).toBeGreaterThan(0));
@@ -115,8 +115,9 @@ describe("эталоны «Скилы из документов» — экран
     expect(text()).toContain("Проект — бот, который проходит кампанию игры без человека");
   });
 
-  it("эталон 33 · сессия нарисовала документ: он встал в структуру и открылся сам, над полем чата пусто", async () => {
-    // чьё: дизайн «Разбор карточками», принят 1 дек. — окна изменений над чатом нет
+  it("эталон 33 · сессия нарисовала документ: он встал в структуру, открытое осталось открытым, над полем чата пусто", async () => {
+    // чьё: дизайн «Разбор карточками», принят 1 дек. — окна изменений над чатом нет; само не открывается — приёмка code-front 24 дек.
+    const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot");
     await screen.findByLabelText("Сообщение сессии");
     await waitFor(() => expect(one('nav.ttree [data-page="charter"]')).toBeTruthy());
@@ -125,13 +126,9 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => apiModule.api.call(message, { to: "show@server", text: "[Бот · at/]\nпокажи, как идёт тикет" }));
     expect(mock.state.sessions["show@server"].state).toBe("busy");
     await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"].state).toBe("idle"); });
-    const drawn = (await waitFor(() => apiModule.api.call(memoryLog, { project: "bot" }))).log.filter((e) => e.what === "drew" && e.who === "show@server" && e.doc === "view-1");
-    expect(drawn).toHaveLength(1);
-    // документ встал в структуру, над полем чата по-прежнему пусто
+    // документ встал в структуру; журнал проекта ради этого не читан
     await waitFor(() => expect(one('nav.ttree [data-page="view-1"]')).toBeTruthy());
-    // строку журнала экран получил: нарисованный документ открылся сам
-    await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/view-1"));
-    expect(one(".tray")).toBeNull();
+    expect([at().textContent, one(".tray"), called(spy, memoryLog)]).toEqual(["/docs/bot", null, []]);
   });
 
   it("эталон 39 · Markdown отрисован: у версии для агента заголовки — элементы, знаков разметки и шапки файла в тексте нет", async () => {

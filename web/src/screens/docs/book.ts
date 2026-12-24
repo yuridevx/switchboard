@@ -26,10 +26,9 @@ export function useBook(project: string | null) {
   return { ...book, /** куда идут места: строки «Направления» */ aims: q.data?.direction?.to, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
 }
 
-/** Журнал записи (row), места и ниже (place) или всего проекта, новое сверху. */
-export function useLog(project: string | null, of: { row: MemoryDoc } | { place: string }) {
-  const at = "row" in of ? { record: of.row.id, ...(of.row.shared ? { shared: true } : {}) } : of.place ? { place: of.place } : {};
-  const q = useCall(memoryLog, project ? { project, ...at } : null);
+/** Журнал записи, а не названа — всего проекта; новое сверху. */
+export function useLog(project: string | null, row?: MemoryDoc) {
+  const q = useCall(memoryLog, project ? { project, ...(row ? { record: row.id, ...(row.shared ? { shared: true } : {}) } : {}) } : null);
   const log = useMemo<LogEntry[]>(() => q.data?.log ?? [], [q.data]);
   return { log, more: q.data?.more, loaded: !!q.data, error: q.error, refetch: () => void q.refetch() };
 }
