@@ -35,7 +35,7 @@ const fell = (why: string) => `компьютер не встал: ${why}`;
 /** Лента без своих строк страницы, о которых эти события уже сказали. */
 const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
   const said = new Set(add.map(told).filter(Boolean));
-  return list.filter((e) => !(isLocal(e) && (said.has(e.local) || (e.id && said.has(e.id)))));
+  return list.filter((e) => !(isLocal(e) && said.has(e.local)));
 };
 
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
@@ -63,12 +63,6 @@ export function insert(list: readonly Event[], seg: readonly FeedEvent[], after:
   const rest = unsaid(list.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : i > shown || !FLEETING.has(e.t))), seg);
   const next = after ? rest.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0;
   return next < 0 ? [...rest, ...seg] : [...rest.slice(0, next), ...seg, ...rest.slice(next)];
-}
-
-/** Своё сообщение получило номер у сессии. Машина о нём уже сказала — своя строка лишняя; иначе она берёт этот номер. */
-export function bindLocal(list: readonly Event[], local: string, id: string, state: "queued" | "sent"): Event[] {
-  if (list.some((e) => !isLocal(e) && told(e) === id)) return list.filter((e) => !(isLocal(e) && e.local === local));
-  return list.map((e) => (isLocal(e) && e.local === local ? { ...e, id, state } : e));
 }
 
 export type FileOut = FileRef;
@@ -309,8 +303,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     };
   }, [callsign, online, get, set, open, loadMore]);
 
-  /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт. Машина прежней
-   *  сборки ответит своим номером — строка берёт его из ответа */
+  /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт */
   const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice, local: string = crypto.randomUUID()) => {
     const patch = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === local ? { ...e, ...p } : e)));
     change((l) => [...l, { local, text, state: "sending", priority, ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) }]);
@@ -319,9 +312,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       const r = await api.call(message, { to: callsign, text, uuid: local, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
       // принято без номера — компьютер сессии спит, и письмо ждёт у службы: не проснётся — его слать снова
       if (r.queued && !r.uuid) return patch(useFleet.getState().machines[machineOfCall(callsign)]?.online ? { state: "queued" } : { state: "waking", since: Date.now() }), true;
-      const state = r.queued ? "queued" : "sent";
-      if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
-      else patch({ state });
+      patch({ state: r.queued ? "queued" : "sent" });
       return true;
     } catch (err) {
       // служба отказывает невставшему словами для сессии; человеку — причина, и поднимет его «Отправить ещё раз»
@@ -343,9 +334,9 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       const r = await api.call(messageCancel, { to: callsign, uuid: id });
       if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
       // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
-      const was = get().events.find((e) => (isLocal(e) ? (e.id ?? e.local) === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
+      const was = get().events.find((e) => (isLocal(e) ? e.local === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
       // письмо спящему сняла служба: машина о нём не знала и не скажет
-      if (was && "local" in was && !was.id) drop(id);
+      if (was && "local" in was) drop(id);
       return was?.text || null;
     } catch (err) {
       notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });

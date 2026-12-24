@@ -24,6 +24,8 @@ export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; 
 export const Days = ({ list, now, near, to, packs }: { list: Item[]; now: number; near: number; to: Go; /** сколько пачек в клетке; не названо — по ширине столбцов */ packs?: number }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={packs ?? (near === WIDE && (i < 2 || i > near) ? 3 : 2)} to={typeof to === "string" ? to : (f) => to(f, colKey(i, near))} /></span>)}</>;
 
 /** Сколько дней столбцами на этом экране. */
+/** Сколько строк видно на компьютере и на телефоне, и что не вошло: лишняя одна — встаёт сама, «ещё 1» не бывает. */
+export function useCut<T>(list: T[], wide: number, phone: number): [T[], T[]] { const cap = useNear() === NARROW ? phone : wide; return list.length - cap > 1 ? [list.slice(0, cap), list.slice(cap)] : [list, []]; }
 export const useNear = () => (useMediaQuery("(max-width: 860px)", undefined, { getInitialValueInEffect: false }) ? NARROW : WIDE);
 const kind = (i: number, near: number) => (i > near ? "rr-none" : i === near ? "rr-later" : i < 2 ? "rr-near" : "rr-day");
 const dayName = (i: number, now: number, near: number): ReactNode => { const t = new Date(now + i * DAY); return i === 0 ? "сегодня" : i === 1 ? "завтра" : i === near ? "дальше" : <><i>{t.toLocaleDateString("ru-RU", { weekday: "short" })}</i><b>{t.getDate()}</b></>; };
