@@ -49,6 +49,8 @@ export function make(): Module {
     hinted.set(cs, on);
     void s.sdk("hints", on).catch((e: unknown) => (e as Refusal).word !== "not_supported" && host.log.warn("chat", { callsign: cs, why: `${cs}: подсказка следующей реплики не переключена — ${(e as Error).message}` }));
   }
+  /** номер последней пачки ленты: зритель узнаёт по нему, какие кадры в ответ на его просьбу уже вошли */
+  let pack = 0;
   const batches = new Map<string, { events: FeedEvent[]; timer: unknown }>();
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
@@ -123,7 +125,7 @@ export function make(): Module {
     batches.delete(cs);
     host.clock.clearTimeout(b.timer);
     const to = [...(viewers.get(cs) ?? [])];
-    if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
+    if (to.length) host.emit({ type: "session.events", to, callsign: cs, pack: ++pack, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
   }
 
   /** Новый процесс узнаёт, что оборвалось, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и сессия продолжает сама — вестью,
@@ -315,14 +317,12 @@ export function make(): Module {
        *  зритель дочитывает историю. Очередь ввода, идущие работы и недописанный ответ — живыми кусками: в записях их нет. */
       "session.watch"({ to, after }: { to: string; after?: number }, ctx: Ctx) {
         const s = session(to);
-        // всё, что было до просьбы, зритель берёт из ответа, а не кадром: напечатанное встало бы в ленту дважды
-        viewers.get(to)?.delete(ctx.from);
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         hints(to);
         const seq = s.info.seq;
         const live: Live[] = [...s.queue(), ...s.info.tasks, ...(typed.get(to) ?? [])];
-        const base = { seq, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
+        const base = { seq, pack, ...(s.info.talk ? { talk: s.info.talk } : {}), ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
         return events ? { ...base, events } : { ...base, gap: true };

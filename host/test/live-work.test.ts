@@ -91,3 +91,15 @@ it("ответ ещё печатается: новый зритель получ
   proc.send({ type: "result", subtype: "success", is_error: false, result: "", session_id: "s" });
   expect(await typed()).toEqual(["c2:шаг"]);
 });
+
+// чьё: факт — у двух вкладок одного браузера один адрес: просьба одной не отнимает пачку у другой.
+it("вкладка просит ленту посреди пачки: пачка уходит всем, а ответ называет её номер", async () => {
+  const st = await up(), { proc } = await st.open("site");
+  const watch = async () => (await st.request("session.watch", { to: CS }, PULT)).result as { pack: number; live?: Array<{ text?: string }> };
+  await watch();
+  proc.send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: "Раз" } } });
+  await proc.settle();
+  const again = await watch(), sent = st.link.of("session.events").at(-1)!;
+  expect(sent).toMatchObject({ to: [PULT], events: [{ t: "delta", text: "Раз" }] });
+  expect(again).toMatchObject({ pack: sent.pack, live: [{ text: "Раз" }] });
+});

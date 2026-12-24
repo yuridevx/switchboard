@@ -206,10 +206,12 @@ export function useTalk(callsign: string): Talk {
   }, []);
 
   useEffect(() => {
-    let alive = true, last = 0, early: Frame[] | null = [];
+    let alive = true, last = 0, pack = 0, early: Frame[] | null = [];
     setEvents([]), setLocals([]), setPast([]), setUp(undefined), setMeta({ loading: true });
 
     const take = (f: Frame) => {
+      // пачка уже вошла в ответ на подписку
+      if ((f.pack as number) <= pack) return;
       const fresh = (f.events as FeedEvent[]).filter((e) => !isRecord(e) || e.seq > last);
       let next = last;
       for (const e of fresh) if (isRecord(e) && e.seq !== ++next) return void start();
@@ -235,6 +237,7 @@ export function useTalk(callsign: string): Talk {
           const more = (w.events ?? []).filter((e) => !isRecord(e) || e.seq > last);
           list = [...list, ...more, ...(w.live ?? [])];
           last = Math.max(last, w.seq);
+          pack = w.pack;
         }
         setEvents(list), setPast([]);
         const top = upOf(list.find(isRecord), h.cut, { talk: h.talk, own: true });
