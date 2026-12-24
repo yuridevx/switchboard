@@ -32,6 +32,9 @@
 .me.queued { background: none; border: 1px dashed var(--muted); color: var(--muted); }
 .me-note { font-size: 12px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .me-note > .linkbtn { flex: none; white-space: nowrap; }
+/* сообщение ещё уходит: пометка встаёт под ним и высоты его не меняет */
+.me[data-state="sending"] { position: relative; }
+.me[data-state="sending"] > .me-note { position: absolute; top: 100%; right: 4px; margin: 0; white-space: nowrap; }
 @media (max-width: 860px) {
   .dock { padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
 }

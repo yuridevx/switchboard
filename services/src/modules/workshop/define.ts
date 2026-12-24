@@ -4,7 +4,7 @@ import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { file, fleetRepos } from "../github/contract.ts";
-import { applied, db, history, NAME, ours, paused, placeIn, said, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
+import { applied, db, history, NAME, OPEN, ours, paused, placeIn, said, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
 import { pauseOver, pauseTill, scheduled } from "./rounds.ts";
@@ -115,7 +115,7 @@ export const defineHandlers: Bound[] = [
     if (!repos.includes(from.repo)) throw new Refusal("bad_workshop", `репозитория ${from.repo} нет в списке репозиториев флота (Настройки → GitHub)`);
     const got = await file(ctx, from.repo, from.path);
     const p = placeIn(ctx, project), { d } = p;
-    const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
+    const open = Object.fromEntries((await d.all<{ board: string; c: number }>(`SELECT board, count(*) AS c FROM tickets WHERE ${OPEN} GROUP BY board`)).map((r) => [r.board, r.c]));
     const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
     const def = check(got.text, project, open, { machines, members });
     // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны или такого уровня усилия

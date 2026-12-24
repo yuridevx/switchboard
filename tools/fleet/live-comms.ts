@@ -58,9 +58,9 @@ await check(async (t: any) => {
     if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Failed(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
     if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "message")) throw new Failed(`задачи от ${parent.callsign} в прочитанном нет`);
     if (text.includes('"signature"')) throw new Failed("в ответе модели осталась подпись размышления");
-    // строка о вызове инструмента message — в data строки истории флота
+    // строка о вызове инструмента message
     const line = await t.wait("строка журнала о вызове message родителем", async () =>
-      (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => (typeof l.data === "string" ? JSON.parse(l.data || "{}") : l.data ?? {}).tool === "message"));
+      (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => l.tool === "message"));
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 

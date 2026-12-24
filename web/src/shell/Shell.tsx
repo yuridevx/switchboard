@@ -2,7 +2,7 @@
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconFileText, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useNow, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
@@ -45,8 +45,11 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
   return `Нет связи с флотом · ${data} · ${o.connecting || !left ? "подключаюсь" : `снова через ${left} с`}`;
 }
 
+/** Связь обычно возвращается сама и сразу: полоса на миг только сдвинула бы экран под рукой туда и обратно. */
+const BLINK_MS = 2_500;
 function OfflineBar() {
-  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow();
+  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow(), [since] = useState(Date.now);
+  if (now - since < BLINK_MS) return null;
   return (
     <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
