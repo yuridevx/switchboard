@@ -9,6 +9,7 @@ import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
+import { holding } from "../lib/tabs.ts";
 import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
@@ -282,6 +283,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
     watching.current = new Promise<void>((r) => (ready = r));
+    // зритель для машины — устройство, а вкладок с этим разговором у него может быть несколько: «не смотрю» говорит последняя
+    const leave = holding(`talk:${callsign}`);
     const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early() ? waiting.push(f) : take(f))),
@@ -302,7 +305,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       offs.forEach((off) => off());
       ready();
       link.close();
-      quietly(sessionUnwatch, { to: callsign });
+      void leave().then((last) => last && quietly(sessionUnwatch, { to: callsign }));
     };
   }, [callsign, online, get, set, open, loadMore]);
 

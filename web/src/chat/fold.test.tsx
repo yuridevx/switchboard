@@ -49,7 +49,9 @@ describe("эталон 24 · одна лента у двух харнесов", 
   // чьё: слово пользователя 2 дек. — «протокол записи истории универсальный; единый визуальный язык»
   it("тот же ход от claude и от agy — те же строки и те же карточки: «команда» с командой и выводом, «правка» с диффом", () => {
     const a = claude(), b = agy();
-    expect(a.rows).toEqual(b.rows);
+    // чей ответ, строка помнит для выгрузки; на экране это не разнится
+    const plain = (v: ReturnType<typeof fold>) => v.rows.map((r) => (r.k === "reply" ? { ...r, model: undefined } : r));
+    expect(plain(a)).toEqual(plain(b));
     expect(kinds(a.rows)).toEqual(["me", "reply", "reply", "reply", "res"]);
     const look = (v: ReturnType<typeof fold>) => Object.values(v.tools).map((t) => ({ ...toolLook(t), result: t.result }));
     expect(look(a)).toEqual(look(b));

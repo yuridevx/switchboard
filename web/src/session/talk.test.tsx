@@ -808,6 +808,17 @@ describe("история отказала", () => {
     expect([result.current.loading, result.current.view.rows.length]).toEqual([false, 1]);
   });
 
+  // источник: w1211, коробка 24 дек. — закрыли разговор в одной вкладке, и вторая молча переставала получать записи: зритель у машины один на устройство
+  it("разговор открыт дважды: ушли в одном месте — второе слушает дальше; ушли и там — «не смотрю» сказано один раз", async () => {
+    const two = [renderHook(() => useTalk(C)), renderHook(() => useTalk(C))];
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(2));
+    two[0].unmount();
+    await act(async () => {});
+    expect(asked("session.unwatch")).toEqual([]);
+    two[1].unmount();
+    await waitFor(() => expect(asked("session.unwatch")).toHaveLength(1));
+  });
+
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
     const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
