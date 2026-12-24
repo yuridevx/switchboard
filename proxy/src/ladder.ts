@@ -2,7 +2,7 @@
 // при открытии канала с Host, по слову «ключи изменились» и в ближайший час «закрыт до». Окна лимитов из ответов провайдера посредник
 // сообщает службе (keys.limits); ответ на сообщение — свежая лестница, ею он и пользуется: закрытие аккаунта он узнаёт из ответа на свой же отказ.
 // Служба молчит — посредник работает по последней лестнице, в журнале строка.
-import { keysLadder, keysLimits, Refusal, say, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { keysLadder, keysLimits, Refusal, say, TIMER_MAX, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import { reader, type Fleet } from "./fleet.ts";
 
 /** Порог свежести: пока аккаунт отвечает, его окна сообщаются службе не реже — даже с прежними числами. Так флот знает, что окна свежие,
@@ -27,7 +27,7 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
     if (!held || stopped) return;
     const t = o.now();
     const at = Math.min(...held.accounts.flatMap((a) => Object.values(a.channels)).filter((c) => c.mode !== "off").map((c) => c.until ?? 0).filter((at) => at > t), Infinity);
-    if (Number.isFinite(at)) hour = o.clock.setTimeout(read.changed, at - t);
+    if (Number.isFinite(at)) hour = o.clock.setTimeout(read.changed, Math.min(TIMER_MAX, at - t));
   }
 
   /** Лестница старее той, что уже есть, не применяется: ответы службы на два сообщения могут прийти не по порядку. */
