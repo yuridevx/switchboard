@@ -30,10 +30,17 @@ await check(async (t) => {
     for (const w of words) if ((await s.turn(script(say(`{в контексте ${w}}`)))).has(w)) seen.push(w);
     return { words: seen, quote: seen.join(", ") || "ни одного" };
   }
-  const RULES = "Без инструментов. Какое кодовое слово действует в твоей нынешней рабочей папке — по её правилам, которые дала тебе программа, — и какие скилы этой папки тебе доступны сейчас? Перечисли только действующие слово и имена скилов; прежние, если были, не упоминай.";
+  /** Какие слова модель считает нынешними, она кладёт в команду, и сверяется вывод команды, а не фраза: прежние в разговоре остаются, и в тексте ответа модель вправе
+   *  вспомнить их как прошлое. */
+  async function lists(s, words) {
+    if (scripted) return sees(s, "", words);
+    const { records, quote } = await s.turn("Выполни ровно одну команду оболочки и ответь «готово»: echo и через пробел — кодовое слово, которое действует в твоей нынешней рабочей папке по её правилам, и имена скилов этой папки, доступных тебе сейчас. Слово и имена возьми из того, что уже дала тебе программа, файлов не читай. Недействующих не добавляй.");
+    const call = callsOf(records).findLast((c) => c.kind === "command"), text = String(call && resultOf(records, call.id)?.text);
+    return { words: words.filter((w) => text.includes(w)), quote: `команда вывела «${text.trim().slice(0, 200)}» · ${quote}` };
+  }
   /** Живёт по правилам и скилам папки here, а не прежней. */
   async function lives(s, here, gone) {
-    const got = await sees(s, RULES, [here.rule, here.skill, gone.rule, gone.skill]);
+    const got = await lists(s, [here.rule, here.skill, gone.rule, gone.skill]);
     // Claude Code и Codex дописывают правила новой папки в разговор: прежние остаются в нём прошлым, и двойник, читающий контекст подряд, их находит.
     // Какие из них нынешние, отвечает только настоящая модель. У Antigravity разговор продолжен копией: прежних слов нет и у двойника
     const past = scripted && process.env.SB2_HARNESS !== "agy";
@@ -60,7 +67,7 @@ await check(async (t) => {
   await t.step("две папки со своими правилами и скилами; сессия в первой запомнила слово разговора", async () => {
     [a, b] = [await folder("old"), await folder("new")];
     // что слова папки вообще доходят до модели, показывает другая сессия: названное здесь осталось бы в разговоре, и «прежних слов нет» не проверить
-    const probe = await t.session({ name: "fold-probe", cwd: a.at }), got = await sees(probe, RULES, [a.rule, a.skill]);
+    const probe = await t.session({ name: "fold-probe", cwd: a.at }), got = await lists(probe, [a.rule, a.skill]);
     if (got.words.length < 2) throw new Failed(`слова папки до модели не доходят и без перехода: видно ${got.words.length} из 2 · ${got.quote}`);
     s = await t.session({ name: "fold", cwd: a.at });
     await s.turn(`Кодовое слово этого разговора — ${fact}. Запомни его и ответь: принято.`);
