@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { bookGet, type BookNumber, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
+import { bookGet, type BookNumber, byHand, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
 import { anew, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
@@ -21,10 +21,10 @@ const ATTACH = "persist";
 type When = Extract<RestWhen, { run: string }> | { number: string; title: string; out: boolean };
 /** Отдых: до какого часа и что проверить, проснувшись; без text — его поставила машина. */
 type Rest = { until: number; text?: string; when?: When };
-/** Раздел сессии, пока режим включён. rest — отдых, в который она уйдёт или ушла (нет — ход прервали: стоит до ввода); next — отдых, названный
- *  в идущем ходе; gave — разговор харнеса, которому отдан текст режима; told — номер вложения с ним: ход мог его ещё не взять; spent — токены
- *  режима по запись разговора seen. */
-type Part = { rest?: Rest; next?: Rest; gave: string[]; told?: string; spent: number; seen: number };
+/** Раздел сессии, пока режим включён. rest — отдых, в который она уйдёт или ушла (нет — ход прервали: стоит до ввода); названный стоит, пока не
+ *  кончился или не назван другой; gave — разговор харнеса, которому отдан текст режима; told — номер вложения с ним: ход мог его ещё не взять;
+ *  spent — токены режима по запись разговора seen. */
+type Part = { rest?: Rest; gave: string[]; told?: string; spent: number; seen: number };
 
 /** Всё, что вызов провёл через модель: вход с кэшем и выход. */
 const tokens = (u: Usage): number => u.in + (u.cached ?? 0) + (u.written ?? 0) + u.out;
@@ -184,17 +184,19 @@ export function make(): Module {
     }
   }
 
-  /** Ход кончился: расход — в счёт, отдых — названный или час. Прерванный ход оставляет сессию стоять до ввода; ход без слов модели
-   *  (сжатие, очистка, команда) отдыха не меняет, если она его не назвала; служебный ход Host — чем бы он ни кончился. */
+  /** Ход кончился: расход — в счёт, отдых — названный, этим ходом или раньше, либо час. Ход прервал человек — сессия стоит до ввода; прервали срочное
+   *  сообщение или смерть процесса — дальше идёт другой ход, и названный отдых стоит. Ход без слов модели (сжатие, очистка, команда) отдыха не
+   *  меняет; служебный ход Host — чем бы он ни кончился. */
   function ended(s: SessionApi, r: Extract<TalkRecord, { kind: "end" }>): void {
     const p = part(s);
     if (!p) return;
     const spent = (s.tail(p.seen) ?? []).reduce((n, x) => (x.kind === "out" && x.usage ? n + tokens(x.usage) : n), p.spent);
     const count = { spent, seen: r.seq };
-    if (s.info.service || (r.stop === "done" && !s.info.answered && !p.next)) return void merge(s, count);
-    const rest = r.stop === "interrupted" ? undefined : (p.next ?? { until: host.clock.now() + REST_MS });
-    merge(s, { ...count, rest, next: undefined });
-    if (rest) host.log.info("persist", { callsign: s.callsign, kind: "rest", named: !!p.next, until: rest.until });
+    if (s.info.service || (r.stop === "done" && !s.info.answered)) return void merge(s, count);
+    const named = p.rest?.text ? p.rest : undefined, cut = r.stop === "interrupted";
+    const rest = cut && (byHand(r.halt) || !named) ? undefined : (named ?? { until: host.clock.now() + REST_MS });
+    merge(s, { ...count, rest });
+    if (rest) host.log.info("persist", { callsign: s.callsign, kind: "rest", named: !!rest.text, until: rest.until });
   }
 
   return {
@@ -252,7 +254,7 @@ export function make(): Module {
           when = { number: x.name, title: x.title, out: !!x.out };
         }
         const until = Math.min(host.clock.now() + ms, till);
-        merge(s, { next: { until, text, ...(when ? { when } : {}) } });
+        merge(s, { rest: { until, text, ...(when ? { when } : {}) } });
         return { until };
       },
       "session.sheet": ({ to }: { to: string }) => ({ text: read(host.session(to)!) }),
