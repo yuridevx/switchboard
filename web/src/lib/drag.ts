@@ -22,6 +22,13 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
   onRest.current = o.onRest;
 
   useEffect(() => () => live.current?.stop(), []);
+  // Взятое пальцем держит этот слушатель: пока строка едет, список не прокручивается. Стоит он на списке до касания — подписанного уже во время
+  // касания Safari на iPhone не слушает: прокрутка сняла бы жест
+  const quiet = useRef((ev: TouchEvent) => void (live.current && ev.preventDefault())), held = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (held.current === o.box.current) return;
+    (held.current = o.box.current)?.addEventListener("touchmove", quiet.current, { passive: false });
+  });
 
   /** Положить на строку: начало жеста. */
   const onPointerDown = (id: string) => (e: React.PointerEvent) => {
@@ -95,7 +102,6 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
       if (was && t) onDrop.current({ id, before: t.before, group: t.group, ...(t.into ? { into: t.into } : {}) });
     };
     const key = (ev: KeyboardEvent) => ev.key === "Escape" && stop();
-    const noScroll = (ev: TouchEvent) => started && ev.preventDefault();
     function stop() {
       if (hold) clearTimeout(hold);
       cancelAnimationFrame(raf);
@@ -103,7 +109,6 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", stop);
       window.removeEventListener("keydown", key);
-      window.removeEventListener("touchmove", noScroll);
       document.body.style.userSelect = "";
       live.current = null;
       setDragging(null);
@@ -114,7 +119,6 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", stop);
     window.addEventListener("keydown", key);
-    window.addEventListener("touchmove", noScroll, { passive: false });
   };
 
   return { dragging, line, over, onPointerDown };

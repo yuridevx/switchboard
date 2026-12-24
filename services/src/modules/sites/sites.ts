@@ -6,8 +6,8 @@
 // Источник файлов у сайта один: список «путь → хэш» выкладки либо папки проекта в git — оттуда файл читается в момент запроса, копии нет:
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
-import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
+import { FLEET, home, layout, page as recordPage } from "@memory/core";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, within, sitesPut, siteRemove, siteGet, siteDb, sitesFresh } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -19,7 +19,13 @@ const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
 const FROM = ".sites";
 
-const NAMES = ["CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)"];
+/** made — последняя выкладка папкой: чья, как зовут для человека и когда; её показывает страница мастерской. */
+const NAMES = [
+  "CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS made (name TEXT PRIMARY KEY, project TEXT, title TEXT, by TEXT NOT NULL, at INTEGER NOT NULL)",
+];
+/** Сколько дней выкладка свежая и сколько их видно. */
+const FRESH_MS = 3 * 86_400_000, FRESH_MAX = 12;
 /** Таблицы панели в базе сайта: комментарий привязан к элементу блока своей страницы, метка — страница, блок и правки, которые человек в нём видел. */
 const KIT = [
   "CREATE TABLE IF NOT EXISTS sb_comments (id INTEGER PRIMARY KEY, page TEXT NOT NULL, block TEXT NOT NULL, el TEXT NOT NULL, label TEXT NOT NULL, quote TEXT, text TEXT NOT NULL, ticket TEXT, reply TEXT, at INTEGER NOT NULL)",
@@ -136,6 +142,9 @@ const HEADERS = { "x-content-type-options": "nosniff", "cache-control": "no-cach
 /** Скрипт панели в странице: строка одна и всегда та же, её добавляет только сервер. Настройки сайта приходят вместе со скриптом. */
 export const KIT_LINE = `\n<script src="/_sb/kit.js"></script>\n`;
 const KIT_PATH = "/_sb/kit.js";
+/** Общий вид страниц записей: стиль и его шрифт — файлы страницы флота, один на все сайты. Правка вида — один файл, страницы о ней не знают. */
+const PAGE_CSS = "/_sb/page.css";
+const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
 
 const text = (body: string, status: number) => new Response(body + "\n", { status, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -213,11 +222,16 @@ async function settle(env: Env, label: string, next: (was?: Site) => Site): Prom
   throw new Refusal("busy", `запись сайта ${label} меняют слишком часто: правка не встала за ${AMEND_TRIES} попыток — повторите`);
 }
 
+const busy = (env: Env, label: string) => new Refusal("taken", `адрес ${label}${env.SITES_HOST} занят другим сайтом`);
+
 /** Адрес имени: есть — прежний, нет — названный либо с секретом. Адрес у имени один: двое просят разом — выдаёт та вставка, что успела, вторая
- *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись. */
+ *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись.
+ *  Адрес, выданный другому имени, второй раз не выдаётся, хоть записи под ним ещё нет, — отказ. */
 async function issued(env: Env, fleet: string, name: string, label = `${name}-${secret()}`): Promise<string> {
-  await names(env, fleet).run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", name, label);
-  return (await labelIn(env, fleet, name))!;
+  await names(env, fleet).run("INSERT INTO sites (name, label) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM sites WHERE label = ?2) ON CONFLICT(name) DO NOTHING", name, label);
+  const at = await labelIn(env, fleet, name);
+  if (!at) throw busy(env, label);
+  return at;
 }
 
 /** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
@@ -240,7 +254,7 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
 async function erase(env: Env, fleet: string, name: string, label: string): Promise<void> {
   await base(env, { fleet }, label).wipe();
   await env.FILES.delete(siteKey(label));
-  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", name);
+  await names(env, fleet).batch([["DELETE FROM sites WHERE name = ?", name], ["DELETE FROM made WHERE name = ?", name]]);
 }
 
 /** Снять сайт проекта из git — вход для службы памяти: проект убран из флота (сайт его записей) либо папки сайта в ветке больше нет. Адрес
@@ -252,25 +266,28 @@ export async function dropGitSite(env: Env, fleet: string, i: { name: string; pr
   return true;
 }
 
-/** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
- *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
+/** Файл сайта из git по пути запроса: байты и, если это текст записи проекта, её имя. Сайт записей: <место>/<имя>.md — файл записи
+ *  memory/<место>/<имя>.md, .html — страница рядом с ним, нарисованная сессией, а нет её — тот же файл записи; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
 async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
   const records = s.name === docsSite(s.project ?? "");
-  const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
-  if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
-  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
-  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+  const sub = `${records ? "memory" : `sites/${s.name}`}/${path}`, at = layout(sub);
+  if (records && at.kind !== "record" && at.kind !== "page") return null;
+  // страницу и текст записи спрашивают разом: у большинства записей страницы нет, и её отсутствие ответа не задерживает. Папка решает раньше
+  // вида: страница общей записи не встаёт под именем записи проекта
+  const names = at.kind === "page" ? [sub, sub.replace(/\.html$/, ".md")] : [sub];
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => names.map((n) => (f ? `${f}/${n}` : n))), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && got.path.endsWith(".md") ? { record: (at as { name: string }).name } : {}) };
 }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
  *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
-const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## Часть {#part}\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## Без имени\n\n`код`\n";
 let drawnAs: Promise<string> | undefined;
 const drawing = (): Promise<string> =>
-  (drawnAs ??= sha256hex(recordPage(PROBE, "probe").html + KIT_LINE).then((h) => h.slice(0, 16)));
+  (drawnAs ??= sha256hex(recordPage(PROBE, "probe", PAGE_CSS).html + KIT_LINE).then((h) => h.slice(0, 16)));
 /** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
  *  отпечаток не той формы — undefined: файл читается заново. */
 function known(asked: string | null, draw: string): string | undefined {
@@ -296,6 +313,12 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
         if (!kit?.ok) return text("скрипта панели в этой сборке нет", 404);
         const about = { name: s.name, comments: s.comments, marks: s.marks, ...(s.commit ? { commit: s.commit, dirty: !!s.dirty } : {}) };
         return new Response(`window.sbSite=${JSON.stringify(about)};\n${await kit.text()}`, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8" } });
+      }
+      if (LOOK[url.pathname] && req.method === "GET") {
+        const asked = req.headers.get("if-none-match"), got = env.ASSETS ? await env.ASSETS.fetch(new Request(new URL(url.pathname, req.url), asked ? { headers: { "if-none-match": asked } } : {})) : null;
+        if (!got || (!got.ok && got.status !== 304)) return text("стиля страниц в этой сборке нет", 404);
+        const etag = got.headers.get("etag");
+        return new Response(got.body, { status: got.status, headers: { ...HEADERS, "content-type": LOOK[url.pathname]!, ...(etag ? { etag } : {}) } });
       }
       if (url.pathname === "/_sb/db" && req.method === "POST") {
         const q = await body<{ sql?: unknown; params?: unknown }>(req);
@@ -339,7 +362,7 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
     const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(got.record && !page ? { "access-control-allow-origin": "*" } : {}) };
     if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
-    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
+    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record, PAGE_CSS).html : null;
     const out = drawn === null && !page ? got.body : new TextEncoder().encode((drawn ?? new TextDecoder().decode(got.body)) + KIT_LINE);
     return new Response(req.method === "HEAD" ? null : out, { headers: { ...headers, "content-length": String(out.length) } });
   }
@@ -357,19 +380,6 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
-/** Замечания к странице: меры — одни с проверкой памяти проекта, у замечания службы место — блок страницы. */
-const siteNotes = (html: string, path: string): Note[] => measured(html, path).map(({ sign, text, section }) => ({ sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) }));
-
-/** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
-async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
-  const out: Array<{ path: string; note: Note }> = [];
-  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages)) {
-    const body = await read(ctx.env, ctx.fleet, f.hash);
-    for (const note of body ? siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
-  }
-  return out;
-}
-
 export const sites: Module = {
   name: NAME,
   handlers: [
@@ -378,10 +388,8 @@ export const sites: Module = {
       // адрес записей проекта ведёт служба памяти: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
       // занятый адрес не берётся: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
-      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw new Refusal("taken", `адрес ${i.address}${host} занят другим сайтом`);
+      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw busy(ctx.env, i.address);
       const project = await projectOf(ctx, i.callsign);
-      // страницы сайта — глазами человека: замечания — подсказка автору, их сбой выкладку не останавливает
-      const seen = await pageNotes(ctx, i.files).catch((e: Error) => void ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, why: e.message }));
       const label = await issued(ctx.env, ctx.fleet, i.name, i.address), url = `https://${label}${host}/`;
       let notes: Note[] = [], stays: Record<string, number> = {};
       const was = await settle(ctx.env, label, (old) => {
@@ -392,11 +400,11 @@ export const sites: Module = {
         const before = old?.stays ?? {}, files = Object.fromEntries(i.files.map((f) => [f.path, { hash: f.hash, size: f.size }]));
         // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
         const step = old && i.files.length === Object.keys(old.files).length && i.files.every((f) => old.files[f.path]?.hash === f.hash) ? 0 : 1;
-        // замечания не посчитаны — в запись идёт прежний счёт
-        stays = seen ? {} : before;
+        // замечания машина не посчитала — в запись идёт прежний счёт
+        stays = i.notes ? {} : before;
         // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
         // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
-        notes = (seen ?? []).map(({ path, note: n }) => {
+        notes = (i.notes ?? []).map(({ path, note: n }) => {
           const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (stays[key] = Math.max(1, (before[key] ?? 0) + step));
           return times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n;
         });
@@ -405,19 +413,12 @@ export const sites: Module = {
           ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}), files,
         };
       });
+      await names(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO made (name, project, title, by, at) VALUES (?, ?, ?, ?, ?)", i.name, project ?? null, i.title ?? null, i.callsign, Date.now());
       await changed(ctx, NAME);
       // «сайт выложен» — событие работы автора: будит роли, которые назвали его в будильниках
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });
       return { url, notes };
-    }),
-
-    // те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет; текст страниц — в запросе
-    handle(sitesCheck, async (i, ctx) => {
-      const notes: Note[] = [];
-      for (const p of i.pages) notes.push(...siteNotes(p.text, p.path));
-      ctx.log.info("страницы проверены", { pages: i.pages.length, from: i.callsign, notes: notes.length });
-      return { notes };
     }),
 
     handle(siteRemove, async (i, ctx) => {
@@ -448,9 +449,10 @@ export const sites: Module = {
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
     }),
 
-    handle(siteList, async (i, ctx) => {
-      // сайт записей проекта и сайт из папки в git сессия перевести не может: исполнителя их комментариев ведёт не выкладка
-      return { sites: (await all(ctx.env, ctx.fleet)).filter(({ name, site }) => !site.git && !name.startsWith(DOCS_SITE) && (site.feedback ?? site.callsign) === i.to).map(({ name }) => ({ name })) };
+    handle(sitesFresh, async (i, ctx) => {
+      await member(ctx, i.project);
+      const rows = await names(ctx.env, ctx.fleet).all<{ name: string; label: string; title: string | null; by: string; at: number }>("SELECT m.name, s.label, m.title, m.by, m.at FROM made m JOIN sites s ON s.name = m.name WHERE m.project = ? AND m.at > ? ORDER BY m.at DESC LIMIT ?", i.project, Date.now() - FRESH_MS, FRESH_MAX);
+      return { sites: rows.map((r) => ({ name: r.name, ...(r.title ? { title: r.title } : {}), url: `https://${r.label}${tail(ctx.env)}/`, by: r.by, at: r.at })) };
     }),
 
     handle(siteDb, async (i, ctx) => {

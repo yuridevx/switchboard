@@ -74,7 +74,7 @@ describe("знак ∞", () => {
     // вечер: «8 часов» и «сутки» кончаются завтра — их различает час; дальше завтра хватает дня
     const evening = new Date(2026, 11, 23, 18, 16).getTime();
     vi.spyOn(Date, "now").mockReturnValue(evening);
-    expect([4, 8, 24, 72, 168].map((h) => (set(PLAIN, { spec: { ...row(PLAIN).spec, persist: evening + h * HOUR } }), brief()))).toEqual(["22:16", "чт 02:16", "чт 18:16", "сб", "30 дек."]);
+    expect([4, 8, 24, 72, 168].map((h) => (set(PLAIN, { spec: { ...row(PLAIN).spec, persist: evening + h * HOUR } }), brief()))).toEqual(["22:16", "завтра 02:16", "завтра 18:16", "сб", "30 дек."]);
   });
   it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));

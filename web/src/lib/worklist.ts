@@ -1,6 +1,11 @@
 // «Работа»: что видно из дерева проекта и какие тикеты держит сессия. Место в дереве — правило договора (place.ts); чистые правила, экран только
 // рисует готовое.
+import { create } from "zustand";
 import { type Branch, forHuman, type SessionRow, standsNow, type WsBoard, type WsRow } from "@sb/protocol";
+
+/** Список «Работы», каким его оставили: ушли в другой раздел и вернулись — он тот же. q — поиск, past — человек вывел его за фильтр, top — прокрутка,
+ *  held — строка открытой сессии, к которой список уже подъехал. */
+export const useList = create<{ q: string; past: boolean; top: number; held?: string }>(() => ({ q: "", past: false, top: 0 }));
 
 /** Тикеты в руках у сессии: stuck — стоят, holds — остальные. Стоит ли тикет, решают службы. Доска человека в работу не входит. */
 export type Hands = { stuck: WsRow[]; holds: WsRow[] };

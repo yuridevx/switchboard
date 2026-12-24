@@ -1,8 +1,8 @@
 // Рабочая сессия экрана «Документы»: кому идут слова человека, что ей уходит само и что открывается вслед за ней.
 import { Menu } from "@mantine/core";
-import { isUp, type MemoryDoc, type MemoryPart, message, type SessionRow, siteDb } from "@sb/protocol";
+import { isUp, type MemoryDoc, message, type SessionRow, siteDb } from "@sb/protocol";
 import { IconChevronDown } from "@tabler/icons-react";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { act } from "../../api.ts";
 import { useCall } from "../../common.tsx";
 import { stateOf, StateMark } from "../../lib/state.tsx";
@@ -10,7 +10,7 @@ import { linkOf, useFleet } from "../../store/fleet.ts";
 import type { useLog } from "./book.ts";
 import type { Note } from "./shared.tsx";
 
-/** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения, комментарии и весть о закреплённом. */
+/** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения и комментарии. */
 export function SessionPick({ value, project, onPick }: { value: string; project: string; onPick: (callsign: string) => void }) {
   const sessions = useFleet((f) => f.sessions), machines = useFleet((f) => f.machines), me = useFleet((f) => f.you?.person ?? "");
   const nameOf = (s: SessionRow) => s.title ?? s.spec.name;
@@ -39,14 +39,12 @@ const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS
 
 /** Комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
  *  сайта её именем. Сессии нет — комментарий ждёт, пока её выберут. site — сайт документов проекта; tell — вход открытой страницы.
- *  Ответ — сказанное о документе до сессии не дошло: сессии нет, она не приняла сообщение или база
- *  комментариев не ответила. */
+ *  Ответ — записи, чьи комментарии до сессии не дошли: её нет, она не приняла сообщение или база комментариев не ответила. */
 export function useNotes(site: string | null, chat: string | undefined, rows: MemoryDoc[], pathOf: (place: string) => string, tell: (m: object) => void): (doc: string) => boolean {
   const drafts = useCall(siteDb, site ? { name: site, sql: NOTES_SQL } : null);
   // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
   const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
-  const sending = useRef(false);
-  const [refused, setRefused] = useState(false);
+  const sending = useRef(false), [refused, setRefused] = useState(false);
   // повод отправить — новый комментарий или выбранная сессия; остальное берётся нынешним: сменилось оно само — слать нечего
   const send = useEffectEvent(() => {
     if (!site || !chat || !notes.length || sending.current) return;
@@ -66,12 +64,12 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
     })();
   });
   useEffect(() => send(), [chat, notes]);
-  return useCallback((doc) => !!drafts.error || ((!chat || refused) && notes.some((n) => n.page === doc)), [drafts.error, chat, refused, notes]);
+  return (doc) => !!drafts.error || ((!chat || refused) && notes.some((n) => n.page === doc));
 }
 
 /** Документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
  *  новая строка «нарисовал» от этой сессии о записи с одним коммитом. */
-export function useDrawn(project: string | undefined, { log, loaded }: Pick<ReturnType<typeof useLog>, "log" | "loaded">, rows: MemoryDoc[], said: MemoryPart[], chat: string | undefined, open: (id: string) => void): void {
+export function useDrawn(project: string | undefined, { log, loaded }: Pick<ReturnType<typeof useLog>, "log" | "loaded">, rows: MemoryDoc[], chat: string | undefined, open: (id: string) => void): void {
   const known = useRef<{ project: string; ids: Set<string> } | null>(null), show = useEffectEvent(open);
   useEffect(() => {
     if (!loaded || !project) return;
@@ -80,7 +78,6 @@ export function useDrawn(project: string | undefined, { log, loaded }: Pick<Retu
     // строка журнала пришла раньше самого документа — подождём его: строка остаётся неучтённой
     if (drawn && !rows.some((r) => r.id === drawn.doc)) ids.delete(drawn.id);
     known.current = { project, ids };
-    // документ с предложением не открывается: предложение и так встало в закреплённое его места и ждёт слова там
-    if (drawn && ids.has(drawn.id) && !said.some((s) => s.doc === drawn.doc && s.state === "ask")) show(drawn.doc);
-  }, [project, log, rows, said, chat, loaded]);
+    if (drawn && ids.has(drawn.id)) show(drawn.doc);
+  }, [project, log, rows, chat, loaded]);
 }

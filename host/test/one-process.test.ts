@@ -132,6 +132,21 @@ describe("связь с живым держателем оборвалась", (
   });
 });
 
+describe("процесс жив, а записи о нём на диске нет", () => {
+  // чьё: тикет pmx6r0757-w1145 — смена Host молча поднимала рядом с живым второй процесс
+  it("новый Host второго рядом не ставит: сессия стоит с причиной; процесса не стало — встаёт по просьбе", async () => {
+    const holders = new FakeHolders(), spawn = holders.spawn.bind(holders);
+    let asked = 0, alive = true;
+    holders.spawn = (x) => (asked++, alive ? Promise.reject(Object.assign(new Error("держатель вышел с кодом 1: hold: locked"), { word: "locked" })) : spawn(x));
+    st = await stand({ holders, sessions: [{ callsign: CS }] });
+    await until(() => session().state === "failed", "сессия стоит");
+    expect([asked, session().rec.error]).toEqual([1, expect.stringContaining("процесс этой сессии жив, а записи о нём нет")]);
+    alive = false;
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    expect([session().state, holders.spawns.length]).toEqual(["idle", 1]);
+  });
+});
+
 describe("процесс прежнего харнеса при старте Host", () => {
   // чьё: приёмка w818, 23 дек. — проба: прежний не снялся, запуск по просьбе поднимал второй рядом с живым
   it("не снять: второго рядом нет ни при старте, ни по просьбе; снялся — новый встаёт", async () => {

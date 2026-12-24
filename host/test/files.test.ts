@@ -1,11 +1,11 @@
 // Эталоны машины (дизайн «Файлы сессии», 5–14, 23, 24): номер эталона — номер теста. Хранилище — локальный сервер, служба файлов — подделка стенда.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CALL_MS, Refusal } from "@sb/protocol";
+import { CALL_MS, SITE_CHECK } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
@@ -23,6 +23,8 @@ afterEach(async () => {
 
 const CS = "site@laptop";
 const PULT = "pult~yuri@example.com", ANYA = "pult~anya@example.com";
+/** Страница с одним замечанием: таблица на виду. */
+const TABLE = `<section data-block id="t"><svg viewBox="0 0 9 9"><g data-tip="Число опыта"><text>Таблица</text></g></svg><table><tr><td>1</td></tr></table></section>`;
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const row = (cs: string) => st!.link.rows(cs).at(-1)!.row as any;
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
@@ -130,7 +132,6 @@ describe("файлы: человек загружает файл", () => {
     writeFileSync(join(st.dir, "uploads"), "файл на месте папки");
     const f = uploaded(store, "maket.png", "PNG-байты макета");
     expect(await st.request("message", { to: CS, text: "вот", files: [f] }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect((await st.request("message", { to: CS, text: "без файла" }, PULT)).ok).toBe(true);
     await st.settle(CS);
     expect(proc.inputs).toHaveLength(1);
@@ -268,7 +269,6 @@ describe("файлы: сессия поднимает сайт", () => {
     st.services.handlers["files.put"] = (f) => (rmSync(join(st!.dir, "out/site/js/app.js"), { force: true }), links(f));
     expect(await publish()).toMatchObject({ ok: false, error: "bad_dir" });
     expect(journal("os_refused")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect(await publish()).toMatchObject({ ok: true });
   });
 
@@ -294,6 +294,8 @@ describe("файлы: сессия поднимает сайт", () => {
     expect(r).toEqual({ url: "https://report-secret-t.fleet.test/", notes: [], files: 3, size: whole });
     expect(store.puts.sort()).toEqual(list.files.map((f: { hash: string }) => f.hash).sort());
     expect(journal("site_publish")).toMatchObject([{ callsign: CS, site: "report", url: r.url, files: 3, size: whole, sent: 3 }]);
+    // имя для человека уходит службе сайтов: по нему выкладку показывает страница мастерской
+    expect(list.title).toBe("Отчёт за сутки");
   });
 
   it("эталон 12 · повтор с одним изменённым файлом и после очистки разговора: загружен 1 файл — число в строке журнала; адрес тот же", async () => {
@@ -379,32 +381,42 @@ describe("файлы: сессия поднимает сайт", () => {
   });
 
   // чьё: слово пользователя (секция «Проверка стоит там, где текст кладут»): проба страницы без выкладки
-  it("site.check: папка без index.html проверяется — службе идёт текст страниц, в хранилище ничего, сайт не записан; в ответе замечания", async () => {
+  it("site.check: папка без index.html проверяется на месте — в хранилище ничего, сайт не записан, службу не спрашивают; в ответе замечания", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
     await st.open("site");
-    write(st.dir, "out/page/report.html", "<h1>Отчёт</h1>");
+    write(st.dir, "out/page/report.html", TABLE);
     write(st.dir, "out/page/style.css", "h1{}");
-    const note = { sign: "таблица", text: "страница report.html: таблица на виду" };
-    st.services.handlers["sites.check"] = () => ({ notes: [note] });
-    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: true, result: { pages: 1, notes: [note] } });
-    expect(st.services.of("sites.check")).toMatchObject([{ callsign: CS, pages: [{ path: "report.html", text: "<h1>Отчёт</h1>" }] }]);
-    expect(st.services.of("sites.put")).toEqual([]);
-    expect(st.services.of("files.put")).toEqual([]);
+    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: true, result: { pages: 1, notes: [{ sign: "таблица", text: expect.stringContaining("report.html") }] } });
+    for (const name of ["sites.put", "files.put"]) expect(st.services.of(name)).toEqual([]);
     expect(store.puts).toEqual([]);
     expect(await st.request("site.check", { to: CS, dir: "нет-такой" }, CS)).toMatchObject({ ok: false, error: "no_dir" });
   });
 
+  // чьё: слово пользователя 3 дек. (та же секция: те же замечания при выкладке сайта) и 2 нояб. («у всех операций должен быть лимит»)
+  it("выкладка: замечания к первым десяти страницам не длиннее предела едут с записью сайта; не страница и чистая страница замечаний не дают", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    st.services.handlers["sites.put"] = (f) => ({ url: "https://report/", notes: (f.notes as Array<{ note: object }>).map((x) => x.note) });
+    await st.open("site");
+    write(st.dir, "out/index.html", "<p>Коротко.</p>");
+    write(st.dir, "out/app.js", `const path = "services/src/modules/docs/page.ts";`);
+    write(st.dir, "out/long.html", TABLE + " ".repeat(SITE_CHECK.bytes));
+    for (let n = 10; n < 22; n++) write(st.dir, `out/p${n}.html`, TABLE);
+    const r = await st.request("site.publish", { to: CS, dir: "out", name: "report" }, CS);
+    expect((r.result as { notes: object[] }).notes).toHaveLength(9);
+    expect((st.services.of("sites.put")[0]!.notes as Array<{ path: string }>).map((x) => x.path)).toEqual(Array.from({ length: 9 }, (_, n) => `p${n + 10}.html`));
+  });
+
   // чьё: совет по выкладке прода 9 дек. — проверка обходила всю папку и только потом брала первые страницы
-  it("site.check: страниц в папке больше предела — службе идут первые по алфавиту путей, каталоги после последней нужной страницы не читаются", async () => {
+  it("site.check: страниц в папке больше предела — читаются первые по алфавиту путей, каталоги после последней нужной страницы не читаются", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
     await st.open("site");
     // порядок полных путей: a-b.html, a.html, a/0…a/9.html — файл «a.html» раньше каталога «a/»
-    for (const p of ["a-b.html", "a.html", ...Array.from({ length: 10 }, (_, n) => `a/${n}.html`), "b/x.html", "c/d/y.html"]) write(st.dir, `out/big/${p}`, `<p>${p}</p>`);
-    st.services.handlers["sites.check"] = () => ({ notes: [] });
-    expect(await st.request("site.check", { to: CS, dir: "out/big" }, CS)).toMatchObject({ ok: true, result: { pages: 10 } });
-    expect(st.services.of("sites.check")).toMatchObject([{ pages: ["a-b.html", "a.html", ...Array.from({ length: 8 }, (_, n) => `a/${n}.html`)].map((path) => ({ path })) }]);
+    for (const p of ["a-b.html", "a.html", ...Array.from({ length: 10 }, (_, n) => `a/${n}.html`), "b/x.html", "c/d/y.html"]) write(st.dir, `out/big/${p}`, TABLE.replace("Таблица", p));
+    const { notes } = (await st.request("site.check", { to: CS, dir: "out/big" }, CS)).result as { notes: Array<{ text: string }> };
+    expect(notes.map((n) => /[\w/-]+\.html/.exec(n.text)![0])).toEqual(["a-b.html", "a.html", ...Array.from({ length: 8 }, (_, n) => `a/${n}.html`)]);
     // прочитаны сама папка и a/; обход всей папки прочёл бы ещё b/, c/ и c/d/
     expect(journal("site_check")).toMatchObject([{ pages: 10, dirs: 2 }]);
   });
@@ -413,25 +425,13 @@ describe("файлы: сессия поднимает сайт", () => {
   it("site.check с путём к файлу — отказ словом not_dir; модуль файлов в сессии жив: file.send после него работает", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
-    const { s } = await st.open("site");
+    await st.open("site");
     write(st.dir, "out/report.html", "<h1>Отчёт</h1>");
     expect(await st.request("site.check", { to: CS, dir: "out/report.html" }, CS)).toMatchObject({ ok: false, error: "not_dir" });
-    expect(s.off.size).toBe(0);
     expect(await st.request("file.send", { to: CS, path: "out/report.html" }, CS)).toMatchObject({ ok: true });
   });
 
-  // чьё: совет по выкладке прода 9 дек. — dry полем выкладки старая сторона молча теряла и выкладывала сайт
-  it("проверка — свой запрос: службы, которые его не знают, отвечают отказом — сайт не записан; Host без модуля файлов отвечает unknown_request", async () => {
-    st = await stand({ modules: [chat(), files()] });
-    await storage(st);
-    await st.open("site");
-    write(st.dir, "out/page/index.html", "<h1>Отчёт</h1>");
-    st.services.handlers["sites.check"] = () => {
-      throw new Refusal("unknown_request", "sites.check: такого запроса здесь нет");
-    };
-    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: false, error: "unknown_request" });
-    expect(st.services.of("sites.put")).toEqual([]);
-    await st.stop();
+  it("Host без модуля файлов на проверку страниц отвечает unknown_request", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: false, error: "unknown_request" });
@@ -487,8 +487,7 @@ describe("файлы: история, предел", () => {
     expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
   });
 
-  // находки совета 8 дек.: обход и хэш делят предел с загрузкой — повтор хэшировал заново, и сайт, чей хэш дольше предела, не выкладывался никогда
-  it("выкладка сайта не уложилась в предел после хэширования: повтор хэширует только изменённый файл и выкладывает сайт", async () => {
+  it("выкладка сайта не уложилась в предел после хэширования: повтор выкладывает сайт с тем, что лежит на диске сейчас", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
     await st.open("site");
@@ -501,93 +500,12 @@ describe("файлы: история, предел", () => {
     expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("повторите выкладку") });
     expect(store.puts).toEqual([]);
     expect(st.services.of("sites.put")).toHaveLength(0);
-    // между попытками один файл переписан: его прежний хэш не годен — размер другой
+    // между попытками один файл переписан
     st.services.handlers["files.put"] = put;
     write(st.dir, "out/site/site.css", "h1 { color: darkslateblue }");
     expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
-    expect(journal("site_publish")).toMatchObject([{ files: 3, hashed: 1, sent: 3 }]);
+    expect(journal("site_publish")).toMatchObject([{ files: 3, sent: 3 }]);
     expect((st.services.of("sites.put")[0] as any).files.map((x: { hash: string }) => x.hash)).toEqual([sha("<h1>Отчёт</h1>"), sha("console.log(1)"), sha("h1 { color: darkslateblue }")]);
-    // сайт выложен — посчитанное снято: следующая выкладка считает хэши заново
-    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
-    expect(journal("site_publish").at(-1)).toMatchObject({ hashed: 3, sent: 0 });
-  });
-
-  // находки совета 8 дек. о записи хэшей, по которой повтор продолжает выкладку
-  it("файл подменён между попытками при тех же размере и дате правки: повтор хэширует его заново и выкладывает новое содержимое", async () => {
-    st = await stand({ modules: [chat(), files()] });
-    await storage(st);
-    await st.open("site");
-    write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
-    write(st.dir, "out/site/site.css", "h1 { color: teal }");
-    // дата правки — из архива сборки, а не время записи на диск
-    const css = join(st.dir, "out/site/site.css"), built = new Date("2026-12-01T10:00:00Z");
-    utimesSync(css, built, built);
-    const was = statSync(css);
-    const put = st.services.handlers["files.put"]!;
-    st.services.handlers["files.put"] = (f) => (st!.clock.advance(CALL_MS), put(f));
-    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout" });
-    // распаковка сборки с сохранёнными датами: на месте файла — другой, того же размера и с той же датой правки
-    write(st.dir, "next.css", "h1 { color: navy }");
-    utimesSync(join(st.dir, "next.css"), built, built);
-    renameSync(join(st.dir, "next.css"), css);
-    expect({ size: statSync(css).size, mtimeMs: statSync(css).mtimeMs }).toEqual({ size: was.size, mtimeMs: was.mtimeMs });
-    st.services.handlers["files.put"] = put;
-    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
-    expect(journal("site_publish")).toMatchObject([{ files: 2, hashed: 1 }]);
-    expect((st.services.of("sites.put")[0] as any).files.map((x: { hash: string }) => x.hash)).toEqual([sha("<h1>Отчёт</h1>"), sha("h1 { color: navy }")]);
-  });
-
-  it("брошенная выкладка не копит посчитанное: у сессии одна запись — её заменяет выкладка другой папки и уносит сессия", async () => {
-    st = await stand({ modules: [chat(), files()] });
-    await storage(st);
-    await st.open("site");
-    for (const dir of ["a", "b", "c"]) write(st.dir, `${dir}/index.html`, `<h1>${dir}</h1>`);
-    const put = st.services.handlers["files.put"]!;
-    const late: typeof put = (f) => (st!.clock.advance(CALL_MS), put(f));
-    // три выкладки из разных папок не уложились в предел и брошены: посчитанное осталось только у последней
-    for (const dir of ["a", "b", "c"]) {
-      st.services.handlers["files.put"] = late;
-      expect(await st.request("site.publish", { to: CS, dir, name: dir }, CS)).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("хэшей посчитано 1") });
-    }
-    st.services.handlers["files.put"] = put;
-    for (const dir of ["c", "a", "b"]) expect((await st.request("site.publish", { to: CS, dir, name: dir }, CS)).ok).toBe(true);
-    expect(journal("site_publish").map((l) => [l.site, l.hashed])).toEqual([["c", 0], ["a", 1], ["b", 1]]);
-    // сессии больше нет — её записи тоже: сессия под тем же именем считает хэши заново
-    st.services.handlers["files.put"] = late;
-    expect(await st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS)).toMatchObject({ ok: false, error: "timeout" });
-    expect((await st.request("session.remove", { to: CS })).ok).toBe(true);
-    await st.open("site");
-    st.services.handlers["files.put"] = put;
-    expect((await st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS)).ok).toBe(true);
-    expect(journal("site_publish").at(-1)).toMatchObject({ site: "a", hashed: 1 });
-  });
-
-  // находка совета 8 дек.: конец первой выкладки снимал запись хэшей безусловно — и уносил запись второй, начатой позже из другой папки
-  it("две выкладки разных папок от одной сессии разом: конец первой не снимает запись второй — вторая продолжает без пересчёта хэшей", async () => {
-    st = await stand({ modules: [chat(), files()] });
-    const store = await storage(st);
-    await st.open("site");
-    for (const dir of ["a", "b"]) write(st.dir, `${dir}/index.html`, `<h1>${dir}</h1>`);
-    // первая выкладка стоит на записи сайта, пока служба не ответит
-    const sitesPut = st.services.handlers["sites.put"]!;
-    let answer!: () => void;
-    const held = new Promise<void>((r) => (answer = r));
-    st.services.handlers["sites.put"] = async (f) => (await held, sitesPut(f));
-    const first = st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS);
-    await until(() => st!.services.of("sites.put").length === 1, "первая выкладка дошла до записи сайта");
-    // вторая — из другой папки: запись сессии теперь её; её файл хранилище не принимает
-    store.hang.add(sha("<h1>b</h1>"));
-    const second = st.request("site.publish", { to: CS, dir: "b", name: "b" }, CS);
-    await until(() => store.hung.includes(sha("<h1>b</h1>")), "файл второй выкладки висит в хранилище");
-    // первая кончилась, вторая не уложилась в предел
-    answer();
-    expect((await first).ok).toBe(true);
-    await st.clock.due(CALL_MS);
-    expect(await second).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("хэшей посчитано 1") });
-    // повтор второй продолжает с места: её запись на месте, хэши не считаются заново
-    store.hang.clear();
-    expect((await st.request("site.publish", { to: CS, dir: "b", name: "b" }, CS)).ok).toBe(true);
-    expect(journal("site_publish").map((l) => [l.site, l.hashed])).toEqual([["a", 1], ["b", 0]]);
   });
 
   it("срок предела вышел, пока служба отвечала, а загружать нечего: отказ называет шаг, сайт не записан", async () => {

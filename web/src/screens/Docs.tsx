@@ -1,23 +1,18 @@
-// «Документы» — всё, чем человек управляет проектом: устав, правила, дизайны, эталоны, срезы, источники. Каждый документ —
-// визуальная страница для человека: её рисует агент, и живёт она по правилам
-// документа — «да» закрепляет, комментарий возвращает агенту. Часть документа закреплена
-// (замок: меняет только слово человека, держит проверка), предложена (жёлтая, ждёт слова) или свободна (агент меняет сам).
-// Закреплённое и есть источник: у части видно, чьим словом и в каком разговоре она закреплена. Документ можно закрепить целиком —
-// тогда агент его только уточняет. Документ без закреплённого свободен: такой срез — одноразовый.
+// «Документы» — всё, чем человек управляет проектом: устав, правила, дизайны, эталоны, записи фич. Каждый документ — визуальная страница
+// для человека: её рисует агент, а человек правит его комментарием к любому месту страницы.
 // У документа три вида: страница; версия для агента — сам файл записи; связи и журнал — на что он ссылается, кто на него и что с ним
 // делали. Экран — три колонки одной работы.
-// Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах; документы, которых сотни, — в месте;
+// Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
-// с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
-// «снять»: слово применяется сразу.
-import { docsSite, type KindDef, peopleList, memorySay, siteGet, workDictionary } from "@sb/protocol";
+// с тем, кто рисует страницы.
+import { docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { act } from "../api.ts";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
+import { rootOf } from "../lib/roots.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -26,13 +21,13 @@ import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, PageHead, usePage } from "./docs/doc.tsx";
 import { TagPage } from "./docs/pages.tsx";
 import { Place } from "./docs/place.tsx";
-import { type DocsCtx, DocsProvider, OVERVIEW, overviewsOf, pathUp } from "./docs/shared.tsx";
+import { type DocsCtx, DocsProvider, overviewsOf, pathUp } from "./docs/shared.tsx";
 import { ProjectPick, Side } from "./docs/tree.tsx";
 
 export function Docs() {
   const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
   const go = useNavigate();
-  // телефон — главное место разбора: одна колонка, раздел открывается сразу разбором «Ждёт слова»
+  // телефон — одна колонка: место или документ
   const wide = useWide();
   // проекты экрана — записи проектов флота: свои, у админа — все
   const people = useCall(peopleList, {});
@@ -41,9 +36,9 @@ export function Docs() {
   const [last, setLast] = useLocal("docs.project", "");
   const pick = project ?? (have.find((x) => x.id === last) ?? have.find((x) => x.repo) ?? have[0])?.id;
   useEffect(() => {
-    if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
+    if (!project && pick) go(`/docs/${pick}`, { replace: true });
     if (project && project !== last) setLast(project);
-  }, [project, pick, go, wide, last, setLast]);
+  }, [project, pick, go, last, setLast]);
   // словарь проекта — виды, места, теги и готовые просьбы — отдаёт мастерская проекта; определения нет — словарь пуст
   const dict = useCall(workDictionary, pick ? { project: pick } : null);
   const words = dict.data;
@@ -51,17 +46,19 @@ export function Docs() {
   const siteName = pick ? docsSite(pick) : "";
   // чтения документов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
   // память есть у проекта, чья запись называет папку в git
-  const mem = pick && words && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
+  const mem = pick && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
-  const { rows, said, refs } = book, has = rows.length > 0;
+  const { rows, refs } = book, has = rows.length > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
-  // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт документов. Ей идут сообщения, комментарии и весть о закреплённом
+  // рабочая сессия: какую выбрал человек; не выбрал — та, что ведёт сайт документов, а не работает она — корневая проекта: она всегда живая.
+  // Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from) setPicked(from); }, [from, setPicked]);
-  const chat = picked && sessions[picked] ? picked : site.data?.by;
+  const lead = site.data?.by ? sessions[site.data.by] : undefined, asked = !!site.data || !!site.error;
+  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? rootOf(Object.values(sessions), people.data?.projects.find((x) => x.id === pick))?.callsign : undefined;
   const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
@@ -79,55 +76,47 @@ export function Docs() {
   const talks = useSame(Object.keys(sessions));
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
-  const known = useMemo<Omit<DocsCtx, "unsent">>(() => {
+  const ctx = useMemo<DocsCtx>(() => {
     const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
     // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
     const bare = [...new Set(rows.flatMap((r) => pathUp(r.place)))].filter((p) => !named.some((g) => g.path === p)).sort();
     const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, kinds, tagDefs: words?.tags ?? [], talks,
-      // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
-      // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
-      say: (says) => void (async () => {
-        if (!(await act(memorySay, { project: pick ?? "", says }))) return;
-        tell({ sb: "fresh" });
-      })(),
+      project: pick ?? "", rows, places, views: overviewsOf(rows), refs, kinds, tagDefs: words?.tags ?? [], talks,
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
-      toPage: (id, among, sel) => go(`${base}/page/${id}`, among || sel ? { state: { among, sel } } : undefined),
+      toPage: (id, among) => go(`${base}/page/${id}`, among ? { state: { among } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
       toTalk: (session) => { if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
-      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
-      many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
+      kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, said, refs, words, talks, chat, name, site.data, base, go, tell, setPicked]);
+  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked]);
 
-  const unsent = useNotes(has ? siteName : null, chat, rows, known.pathOf, tell);
-  const ctx = useMemo<DocsCtx>(() => ({ ...known, unsent }), [known, unsent]);
-  useDrawn(pick, journal, rows, said, chat, ctx.toPage);
+  const unsent = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  useDrawn(pick, journal, rows, chat, ctx.toPage);
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
-  // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит
-  if (!people.data || !pick || !words) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  // есть ли у проекта папка памяти, говорит список проектов, что ждёт слова — реестр записей: без них экран молчит
+  if (!people.data || !pick || !words || (mem && !book.loaded)) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
-  const row = pageId ? rows.find((r) => r.id === pageId) ?? view : undefined;
+  const row = pageId ? rows.find((r) => r.id === pageId) : undefined;
   const at = pageId ? row?.place ?? "" : splat ?? "";
-  // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека, комментариев и вести о закреплённом
-  const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : ctx.pathOf(at);
-  const head = row ? `${about} · page/${row.id}` : `${about}${at ? ` · at/${at}` : ""}`;
+  // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека и комментариев
+  const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
+  const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
   // реестр не перечитался, а записи на экране есть: они остаются, отказ стоит вверху структуры; показывать нечего — отказ в середине
   const main = book.error && !has ? <Failed error={book.error} retry={book.refetch} />
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
-    : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <Place key={at} at={at} />;
+    : view ? <OverviewPage key={view.id} v={view} />
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : <Place key={at} at={at} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -138,18 +127,18 @@ export function Docs() {
         {right.edge}
         {!tree && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>}
         {tree && (
-          <Side at={at} sel={tag ? "" : row && !ctx.many(row.kind) ? "page:" + row.id : "at:" + at} name={name} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
+          <Side at={at} sel={row ? "page:" + row.id : tag || view ? "" : "at:" + at} name={name} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
             failed={book.error && has && <Failed error={book.error} retry={book.refetch} />} pick={have.length > 1 && <ProjectPick value={pick} all={have} onPick={(id) => go(`/docs/${id}`)} />} />
         )}
         <section className="pane detail tmain">{main}</section>
-        {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке разбора */}
+        {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
         {wide && <aside className="pane tchat" aria-label="Рабочая сессия">
           {chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
-              top: <div className="tabout" data-about={row ? `page/${row.id}` : at ? `at/${at}` : "at/"}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
+              top: <div className="tabout" data-about={addr}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: words.asks,
             }} />
           ) : (

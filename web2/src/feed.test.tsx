@@ -112,13 +112,24 @@ test("своё сообщение — одна строка, что бы ни п
   }
 });
 
+test("ответ потерялся, а сессия сообщение взяла: повтор идёт с тем же номером, строка о неушедшем уходит сама", async () => {
+  wire.state.on.message = () => { throw { error: "offline" }; };
+  const t = await talk();
+  await act(async () => void t.now.send("почини"));
+  await act(async () => t.now.again(t.now.items.at(-1)!.key));
+  const [first, second] = wire.asked("message").map((x) => x.uuid);
+  expect([typeof first, second]).toEqual(["string", first]);
+  await act(async () => wire.feed(word(1, first as string, "почини")));
+  expect(t.texts()).toEqual(["почини"]);
+});
+
 test("отказ отправки остаётся строкой с причиной; «Ещё раз» отправляет то же слово, и строка одна", async () => {
   wire.state.on.message = () => { throw { error: "stopped" }; };
   render(<TalkPage callsign={C} />);
   await settle();
   fireEvent.change(screen.getByLabelText("Написать"), { target: { value: "почини" } });
   await act(async () => void fireEvent.click(screen.getByText("Отправить")));
-  expect(screen.getByText("Сессия остановлена")).toBeTruthy();
+  expect(screen.getByText("Остановлено")).toBeTruthy();
   expect(screen.getAllByText("почини").length).toBe(1);
 
   wire.state.on.message = () => ({ uuid: "own" });
@@ -126,7 +137,7 @@ test("отказ отправки остаётся строкой с причи�
   await act(async () => wire.feed(word(1, "own", "почини")));
   expect(wire.asked("message").map((f) => f.text)).toEqual(["почини", "почини"]);
   expect(screen.getAllByText("почини").length).toBe(1);
-  expect(screen.queryByText("Сессия остановлена")).toBeNull();
+  expect(screen.queryByText("Остановлено")).toBeNull();
   expect(screen.queryByText("Ещё раз")).toBeNull();
 });
 

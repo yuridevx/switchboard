@@ -33,7 +33,7 @@ const stamp = (f: { size: number; blocks: string[] }) => sha256(Buffer.from(JSON
 const stamps = (files: PointFile[]) => Object.fromEntries(files.filter(isMemory).map((f) => [f.path, stamp(f)]));
 /** Что из записи убранной сессии нужно её последней точке. */
 type CoreRow = { sessionId: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number };
-type SaveOpts = { stop?: boolean; interrupt?: boolean; move?: boolean };
+type SaveOpts = { move?: boolean };
 
 async function readAt(f: FileHandle, at: number, size: number): Promise<Buffer> {
   const buf = Buffer.alloc(size);
@@ -226,12 +226,10 @@ export function make(): Module {
     return turn.finally(() => queue.get(s.serial) === turn && queue.delete(s.serial));
   }
 
-  /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
+  /** Точка по запросу; при переносе сессия перед ней останавливается, и ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь
+   *  начала бы следующий. */
   async function saveNow(s: SessionApi, o: SaveOpts, by: string): Promise<{ point: string; same?: boolean }> {
-    // при переносе ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий
-    if (o.stop && !o.move) await host.keep(s, "остановить");
-    if (o.interrupt && !o.move) await s.halt({ why: "save", by });
-    if (o.stop || o.move) await s.stop({ why: o.move ? "move" : "save", by });
+    if (o.move) await s.stop({ why: "move", by });
     return save(s, o.move);
   }
 

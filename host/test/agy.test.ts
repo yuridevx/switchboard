@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort, type Mode, type TalkRecord, transcript as viewOf } from "@sb/protocol";
+import { ANTIGRAVITY, openPort, type Mode, RULES, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -88,6 +88,8 @@ describe("движок agy", () => {
     });
     expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
+    // чьё: факт опыта 23 дек. — инструкций сервера agy модели не показывает: правила флота несёт добавка
+    expect(opened._meta.antigravity.systemPrompt.append.split(RULES)).toHaveLength(2);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);

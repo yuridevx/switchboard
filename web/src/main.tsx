@@ -9,23 +9,20 @@ import "./styles.css";
 import "./screens/screens.css";
 import "./screens/fleet/fleet.css";
 import "./screens/docs/docs.css";
-import "./screens/workshop.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { given } from "./given.ts";
-import { lazyScreen } from "./lib/chunk.tsx";
+import { lazyScreen, readAhead } from "./lib/chunk.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
 import { eventText, isNotice, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
 import { Work } from "./screens/Work.tsx";
-import { Loading } from "./shell/Busy.tsx";
 import { Consent } from "./shell/Consent.tsx";
 import { Gate } from "./shell/Gate.tsx";
 import { openFromQuery } from "./shell/open.ts";
@@ -33,20 +30,18 @@ import { Find, Keys, More } from "./shell/Find.tsx";
 import { NewSession } from "./shell/NewSession.tsx";
 import { Shell } from "./shell/Shell.tsx";
 import { giveSpeech } from "./speech/index.ts";
-import { theme } from "./theme.ts";
+import { look } from "./theme.ts";
 
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
 const Docs = lazyScreen(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
-const Workshop = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
-const WorkshopTicket = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
+const Workshop = lazyScreen(() => import("./screens/shop/Shop.tsx").then((m) => ({ default: m.Workshop })));
+const WorkshopTicket = lazyScreen(() => import("./screens/shop/Ticket.tsx").then((m) => ({ default: m.WorkshopTicket })));
 const Fleet = lazyScreen(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazyScreen(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
 const Observe = lazyScreen(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
 const Settings = lazyScreen(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Spend = lazyScreen(() => import("./screens/Spend.tsx").then((m) => ({ default: m.Spend })));
-// пока кусок сборки грузится, экран занят: знак aria-busy у области экрана
-const late = (el: React.ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
 const opened = openFromQuery(location.search, location.hash);
 if (opened) history.replaceState(null, "", location.pathname + opened.search + opened.hash);
@@ -57,18 +52,18 @@ const router = createHashRouter([
     children: [
       { index: true, element: <Navigate to="/work" replace /> },
       { path: "work/:callsign?", element: <Work /> },
-      { path: "workshop/:project?/:tab?", element: late(<Workshop />) },
-      { path: "workshop/:project/t/:id", element: late(<WorkshopTicket />) },
-      { path: "docs/:project?", element: late(<Docs />) },
-      { path: "docs/:project/at/*", element: late(<Docs />) },
-      { path: "docs/:project/page/:page", element: late(<Docs />) },
-      { path: "docs/:project/tag/:tag", element: late(<Docs />) },
-      { path: "archive/:talk?", element: late(<Archive />) },
-      { path: "spend", element: late(<Spend />) },
-      { path: "fleet/:tab?", element: late(<Fleet />) },
-      { path: "machine/:name", element: late(<Machine />) },
-      { path: "observe/:tab?", element: late(<Observe />) },
-      { path: "settings/:tab?", element: late(<Settings />) },
+      { path: "workshop/:project?/:tab?", element: <Workshop /> },
+      { path: "workshop/:project/t/:id", element: <WorkshopTicket /> },
+      { path: "docs/:project?", element: <Docs /> },
+      { path: "docs/:project/at/*", element: <Docs /> },
+      { path: "docs/:project/page/:page", element: <Docs /> },
+      { path: "docs/:project/tag/:tag", element: <Docs /> },
+      { path: "archive/:talk?", element: <Archive /> },
+      { path: "spend", element: <Spend /> },
+      { path: "fleet/:tab?", element: <Fleet /> },
+      { path: "machine/:name", element: <Machine /> },
+      { path: "observe/:tab?", element: <Observe /> },
+      { path: "settings/:tab?", element: <Settings /> },
       { path: "new", element: <NewSession /> },
       { path: "find", element: <Find /> },
       { path: "more", element: <More /> },
@@ -94,14 +89,14 @@ const lacks = browserLacks();
 // Ошибка отрисовки: React отдаёт её сюда с местом в дереве; без этого браузер показывает безымянную «Script error.»
 const start = () => createRoot(document.getElementById("root")!, rootErrors(report)).render(
   lacks.length ? (
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+    <MantineProvider {...look}>
       <div className="hole" role="alert" style={{ height: "100dvh", flexDirection: "column", gap: 8, padding: 24, textAlign: "center" }}>
         <b>Браузер устарел</b>
         <span>Странице не хватает: {lacks.join(", ")}. Обновите браузер или откройте страницу в другом.</span>
       </div>
     </MantineProvider>
   ) : (
-  <MantineProvider theme={theme} defaultColorScheme="auto">
+  <MantineProvider {...look}>
     <QueryClientProvider client={reads}>
         <Notifications position="bottom-right" />
         <Boundary name="Страница"><Gate>{isConsent ? <Consent /> : <RouterProvider router={router} />}</Gate></Boundary>
@@ -113,3 +108,5 @@ const start = () => createRoot(document.getElementById("root")!, rootErrors(repo
 // Адрес флота не назван — страница живёт на моке: он и речь по сценарию грузятся отдельными кусками, вход ждёт их. На настоящем флоте вход рисуется сразу.
 if (isMock) void Promise.all([import("./mock/fleet.ts"), import("./mock/speech.ts")]).then(([{ createMock }, { scriptedSpeech }]) => (Object.assign(given, { createMock }), giveSpeech(scriptedSpeech()), start()));
 else start();
+// первый экран загрузился — куски разделов едут следом: переход их уже не ждёт
+document.readyState === "complete" ? readAhead() : window.addEventListener("load", readAhead);

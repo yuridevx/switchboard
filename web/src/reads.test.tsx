@@ -21,7 +21,7 @@ import type { Mock } from "./mock/fleet.ts";
 import { reads, staleBy } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { People } from "./screens/settings/People.tsx";
-import { Workshop } from "./screens/Workshop.tsx";
+import { Workshop } from "./screens/shop/Shop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
 
@@ -175,7 +175,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("прежнее"));
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def === prefsSet ? Promise.reject(new CallError("forbidden", "запись закрыта")) : call(def, input, o))) as never);
-    void save("work.view", "новое");
+    void save("work.view", () => "новое");
     // запись видна сразу — до ответа флота
     await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("новое"));
     await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("прежнее"));

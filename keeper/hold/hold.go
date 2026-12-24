@@ -24,6 +24,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -167,7 +168,7 @@ type holder struct {
 	rec  wire.WireProcRecord
 	j    *journal.Journal
 	tree *Tree
-	lock io.Closer
+	free []func() // отпустить замки, под которыми программа одна
 
 	mu   sync.Mutex
 	cond *sync.Cond
@@ -249,9 +250,9 @@ func (h *holder) serve() error {
 		if err != nil {
 			return err
 		}
-		h.lock = l
-		defer h.unlock()
+		h.free = append(h.free, func() { l.Close() })
 	}
+	defer h.unlock()
 	me, err := os.Executable()
 	if err != nil {
 		return err
@@ -261,6 +262,11 @@ func (h *holder) serve() error {
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		return err
 	}
+	run, err := runLock(h.dir, h.rec, RunWait)
+	if err != nil {
+		return err
+	}
+	h.free = append(h.free, run)
 	mine := filepath.Join(h.dir, wire.WireProcFileLock(h.rec))
 	held, err := lockFile(mine)
 	if err != nil {
@@ -281,7 +287,11 @@ func (h *holder) serve() error {
 	outR, outW, _ := os.Pipe()
 	errR, errW, _ := os.Pipe()
 	// группа ОС программы — до запуска: создать её нельзя — программа не запущена
-	if h.tree, err = NewTree(group, wire.WireProcFileGroup(h.rec), h.spec.detach); err != nil {
+	name := wire.WireProcFileGroup(h.rec)
+	if h.rec.Owner == "keeper" {
+		name = path.Join(PartsGroup, path.Base(name))
+	}
+	if h.tree, err = NewTree(group, name, h.spec.detach); err != nil {
 		return err
 	}
 	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Env: h.env(), Stdin: stdin, Stdout: outW, Stderr: errW})
@@ -352,15 +362,54 @@ func (h *holder) serve() error {
 	return nil
 }
 
+// unlock — программы нет: замки, под которыми она одна, свободны.
 func (h *holder) unlock() {
-	if h.lock != nil {
-		h.lock.Close()
-		h.lock = nil
+	for _, free := range h.free {
+		free()
+	}
+	h.free = nil
+}
+
+// RunWait — сколько ждут замка запуска: уборка чужой записи держит его миг, дольше — под тем же id жива программа.
+var RunWait = 2 * time.Second
+
+// runLock — замок запуска id: под ним живёт программа, пишут и убирают запись. Возврат — отпустить: файл уходит вместе с замком. Файл сменился, пока
+// его брали, — прежний хозяин уже убрал его, и замок на нём никого не держит: берётся заново. wait — сколько ждать занятого.
+func runLock(dir string, r wire.WireProcRecord, wait time.Duration) (func(), error) {
+	path := filepath.Join(dir, wire.WireProcFileRun(r))
+	for end := time.Now().Add(wait); ; time.Sleep(5 * time.Millisecond) {
+		l, err := lockFile(path)
+		if err == nil {
+			mine, e1 := l.Stat()
+			now, e2 := os.Stat(path)
+			if e1 == nil && e2 == nil && os.SameFile(mine, now) {
+				return func() {
+					// Unix убирает файл до того, как отпустить замок; Windows открытый файл не удалит — там после, и только если его не взял другой
+					gone := os.Remove(path) == nil
+					l.Close()
+					if !gone {
+						os.Remove(path)
+					}
+				}, nil
+			}
+			l.Close()
+			err = errLocked
+		}
+		// любой отказ, а не только «занят»: пока прежний хозяин убирает файл, Windows открыть его не даёт вовсе
+		if time.Now().After(end) {
+			return nil, err
+		}
 	}
 }
 
-// removeRecord — убрать запись держателя r: только если в файле всё ещё он — под тем же id мог встать новый. Чтение и удаление подряд.
+// removeRecord — убрать запись держателя r: только если в файле всё ещё он — под тем же id мог встать новый. Удаление — под замком запуска: новый
+// пишет о себе под ним же. Замок занят — новый уже жив, и файл его: ни ждать, ни читать незачем — открытый на чтение файл Windows не даст ему заменить.
 func removeRecord(dir string, r wire.WireProcRecord) bool {
+	free, err := runLock(dir, r, 0)
+	if err != nil {
+		return false
+	}
+	defer free()
 	file := filepath.Join(dir, wire.WireProcFileRecord(r))
 	var now wire.WireProcRecord
 	b, err := os.ReadFile(file)

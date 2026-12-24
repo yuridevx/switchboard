@@ -161,6 +161,30 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(limits(s)[0]!.limits).toHaveLength(1);
   });
 
+  // чьё: факт прода 17–18 и 20 дек. 2026 — токен доступа единственного аккаунта ChatGPT отвергнут, долгий служил: сессии стояли 13,6 и 10,6 ч
+  it("отказ 401 токену доступа, служба вернула аккаунт с новым входом: тот же вызов идёт тем же аккаунтом с новым токеном — отказа и ожидания нет; отвергнут и новый — следующего захода нет", async () => {
+    const { s, host, talk } = await codex([gpt(G)]);
+    let n = 0;
+    s.fleet.limits = (i) => {
+      if (!i.dead) return s.fleet.ladder;
+      const tail = `new${++n}`;
+      s.fleet.values[G] = { ...s.fleet.values[G]!, value: token("acc-new").replace(/AAAA$/, tail) };
+      return (s.fleet.ladder = { ...s.fleet.ladder, at: s.clock.now(), accounts: [gpt(G, {}, { tail })] });
+    };
+    const EXPIRED = '{"error":{"message":"Your authentication token has expired."}}';
+    const res = talk();
+    await reply(s, 0, 401, {}, EXPIRED);
+    const again = await reply(s, 1);
+    expect([again.req.headers["chatgpt-account-id"], (await res).status]).toEqual(["acc-new", 200]);
+    await until(() => frames(host, "proxy.called").length === 1, "итог вызова");
+    expect(frames(host, "proxy.seat")).toMatchObject([{ serial: S1, account: G }]);
+    const second = talk();
+    await reply(s, 2, 401, {}, EXPIRED);
+    await reply(s, 3, 401, {}, EXPIRED);
+    expect((await second).status).toBeGreaterThanOrEqual(400);
+    expect(s.provider.seen).toHaveLength(4);
+  });
+
   // чьё: факт прода 7 дек. 03:07:34 UTC — 401 со словами сбоя сервера входа OpenAI помечен bad_token, через 40 с тот же вход ответил 200;
   // слово тикета: «не „вход умер“ — нет account.token bad_token и нет dead»
   it("отказ 401 со словами «authentication failed (status=503)»: сбой сервера входа провайдера — не «вход умер»: программе 503, аккаунт в выборе", async () => {

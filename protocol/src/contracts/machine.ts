@@ -8,9 +8,9 @@ const toMachine = z.object({ to: MachineAddr });
 
 export const pointsSave = request("points.save", {
   owner: "host-points", target: "session",
-  tool: "Сохранить сессию в архив сейчас: сама она сохраняется не позже двух минут после перемены. stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop"},
-  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
-  input: z.object({ to: Callsign, stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
+  tool: "Сохранить сессию в архив сейчас: сама она сохраняется не позже двух минут после перемены. Ответ: point — номер точки.", example: {"to":"site@laptop"}, hidden: ["move"],
+  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается. Зовёт машина, куда сессия едет */
+  input: z.object({ to: Callsign, move: z.boolean().optional() }),
   /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
   output: z.object({ point: z.string(), same: z.boolean().optional() }),
 });
@@ -76,7 +76,9 @@ export type HostMetrics = z.infer<typeof HostMetrics>;
 export const keeperState = request("keeper.state", {
   owner: "keeper", target: "keeper", tool: "Состояние Keeper машины: какая сборка Host стоит, работает ли он.", example: {"to":".keeper@laptop"}, reads: true,
   input: z.object({ to: KeeperAddr }),
-  output: KeeperState,
+  /** host — то же, что часть host в parts, прежними словами: не читает никто. Служба машины шлёт его, пока рабочий флот может вернуться на службы, где
+   *  поле обязательно; уйдёт отсюда и из неё следующей выкладкой после этой (pmx6r0757-w1205) */
+  output: KeeperState.partial({ host: true }),
 });
 
 /** Перезапустить часть машины той же сборки: остановить и запустить; упавшую — поднять. Сессии живут в держателях. Себя Keeper так не

@@ -18,7 +18,8 @@ describe("вопрос человеку", () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     await st.request("message", { to: "site@laptop", text: "выкладывай" }, PULT);
-    await st.request("session.watch", { to: "site@laptop" }, PHONE);
+    const watch = () => st!.request("session.watch", { to: "site@laptop" }, PHONE);
+    await watch();
     const input = { questions: [{ question: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] }] };
     const asked = proc.ask("AskUserQuestion", input, "q-1");
     const row = await until(() => (st!.link.rows("site@laptop").at(-1)!.row as any).ask, "вопрос в строке");
@@ -29,6 +30,8 @@ describe("вопрос человеку", () => {
     // итог вопроса — отметка в разговоре: сам вопрос, кто ответил и чем
     const done = events(st).find((e) => e.kind === "mark" && e.what === "answer");
     expect(done).toMatchObject({ kind: "mark", what: "answer", id: "q-1", by: PHONE, asked: { q: { id: "q-1", kind: "question", text: "Какую ветку?" }, answer: "main" } });
+    // зритель узнаёт номер разговора: позывной раньше мог носить другой, и история по позывному отдаёт его
+    expect((await watch()).result).toMatchObject({ talk: done!.talk });
   });
 });
 

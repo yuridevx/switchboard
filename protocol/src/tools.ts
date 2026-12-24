@@ -18,7 +18,7 @@ const ACTION_LOOK: Record<Exclude<Action, "other">, Required<Pick<ToolKind, "wor
   fetch: { word: "Страница", icon: "globe", body: "output" },
   todos: { word: "Задачи", icon: "list-checks", body: "todos", open: true },
   agent: { word: "Субагент", icon: "bot", body: "agent" },
-  ask: { word: "Вопрос", icon: "message-circle-question", body: "ask", open: true },
+  ask: { word: "Вопрос", icon: "message-circle-question", body: "ask" },
   plan: { word: "План", icon: "clipboard-list", body: "plan", open: true },
 };
 

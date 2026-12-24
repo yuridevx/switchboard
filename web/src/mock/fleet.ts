@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
+  type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type FleetLine, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
@@ -57,7 +57,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
-  workshop: ["workshop.pause"],
+  workshop: ["workshop.pause", "board.do"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
 /** Скилы памяти: столько же, сколько у живой сессии проекта, — меню длиннее окна списка. */
@@ -487,14 +487,14 @@ export function createMock(o: MockOptions = {}) {
     ...(o.stock ? [] : [{ name: "xai-down", protocol: "openai" as const, at: T - DAY, tail: "…0b1e" }]),
   ];
   /** История флота (ClickHouse): что система сделала с аккаунтами сама. */
-  const moves: LogRow[] = ([
+  const moves: FleetLine[] = ([
     ["account.moved", "laptop", 14 * MIN, "docs@laptop", "ops@example.com", "docs: work → ops · неделя work выбрана, вызов перешёл"],
     ["account.moved", "anya-pc", 47 * MIN, "forms@anya-pc", "anya@example.com", "forms → anya · кэш остыл, выбран заново"],
     ["account.closed", "laptop", 3 * HOUR + 10 * MIN, undefined, "work@example.com", "work: окно Fable закрыто до сброса"],
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
-  ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
+  ] as const).map(([msg, machine, agoMs, callsign, account, why]) => ({ t: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(callsign ? { callsign } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), why }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
-  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
+  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${ME}` });
   const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), ...(o.stock ? { projects: [STOCK_PROJECT] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
@@ -1049,7 +1049,7 @@ export function createMock(o: MockOptions = {}) {
       watched.add(c);
       const all = talk(c), seq = all.length;
       const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
-      const base = { seq, ...(going.length ? { live: going } : {}) };
+      const base = { seq, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },
@@ -1239,7 +1239,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project)) : undefined);
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
     return r;
   };
@@ -1279,6 +1279,8 @@ export function createMock(o: MockOptions = {}) {
     /** память проекта в git не отвечает: нет машины на связи */
     /** строка сессии меняется, как от машины: кадром всем страницам */
     setRow,
+    /** события ленты, как их шлёт машина: записи встают в разговор, живые куски идут одним зрителям */
+    feed: (c: string, events: Ev[]) => void emit(c, events),
     /** прошлый ход разговора: что сказал человек и чем сессия ответила */
     pastTurn: (c: string, ago: number, ask: string, answer: string) => void emit(c, shortTurn(now() - ago, ask, answer)),
     setMemoryDown: memory.setDown,

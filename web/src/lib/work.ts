@@ -1,6 +1,7 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, имена строк, куда упала строка.
 import { type Ask, byPlace, modelFits, type SessionRow } from "@sb/protocol";
-import { type Group, groupOf, isMine, machineOfCall, type Picture } from "../store/fleet.ts";
+import { isMine, machineOfCall, type Picture } from "../store/fleet.ts";
+import { GROUP, type Group, stIn } from "./state.tsx";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
@@ -10,25 +11,27 @@ export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, {
 export const NO_PROJECT = "";
 
 /** Подходит ли сессия под фильтр. */
-export function matches(p: Pick<Picture, "sessions" | "you">, s: SessionRow, f: Filter): boolean {
+export function matches(p: Picture, s: SessionRow, f: Filter): boolean {
   if (f.who === "mine" && !isMine(p, s)) return false;
-  if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
+  if (f.states?.length && !f.states.includes(GROUP[stIn(p, s)])) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
   return true;
 }
 /** Строки списка по местам: место — часть документа сессии, одно для всех, кто смотрит. Занятость его не меняет. */
-export const rowsOf = (p: Pick<Picture, "sessions" | "you">, f: Filter): SessionRow[] => Object.values(p.sessions).filter((s) => matches(p, s, f)).sort(byPlace);
+export const rowsOf = (p: Picture, f: Filter): SessionRow[] => Object.values(p.sessions).filter((s) => matches(p, s, f)).sort(byPlace);
 
 type Rows = { project: string; name: string; rows: SessionRow[] };
 /** В чьей группе стоит сессия: проект — тот, что в её документе. Во флоте его уже нет — «Без проекта»: документ удаление не правит. names — имена
  *  проектов флота; список ещё не прочитан — как в документе. */
 export const homeOf = (s: SessionRow, names?: Record<string, string>): string => { const id = s.spec.project ?? NO_PROJECT; return names && !(id in names) ? NO_PROJECT : id; };
-/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
+/** Порядок проектов человека: расставленные рукой, остальные — после, по имени; «Без проекта» — последней. */
+export const byHand = (order: string[]) => { const rank = (id: string) => (id === NO_PROJECT ? 1e9 : order.indexOf(id) + 1 || 1e6); return (a: { id: string; name: string }, b: { id: string; name: string }) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, "ru"); };
+/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт. */
 export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] {
-  const by = new Map<string, SessionRow[]>(), rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
+  const by = new Map<string, SessionRow[]>();
   for (const s of rows) { const id = homeOf(s, names); by.set(id, [...(by.get(id) ?? []), s]); }
-  return [...by].map(([project, list]) => ({ project, name: names?.[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
+  return [...by].map(([id, rows]) => ({ id, name: names?.[id] ?? (id || "Без проекта"), rows })).sort(byHand(projectOrder)).map(({ id, ...x }) => ({ project: id, ...x }));
 }
 
 /** Имя сессии для людей: заголовок, а нет его — имя из позывного. */

@@ -1,14 +1,16 @@
 // Оболочка: панель разделов слева (на телефоне — снизу), горячие клавиши, полоса «нет связи», место для страницы шага.
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
-import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
+import { IconDots, IconFileText, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Boundary, personWord, useNow, useUi } from "../common.tsx";
+import { Boundary, personWord, useNow, useUi, useWide } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
-import { useFleet, waitsYou } from "../store/fleet.ts";
+import { waitsYou } from "../lib/state.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
-import { Screen } from "./Busy.tsx";
+import { Loading, Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
 import { KEY, LAMP, NAV, REST } from "./nav.ts";
@@ -38,20 +40,27 @@ function useGoKeys() {
   }, [go]);
 }
 
-/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». */
+/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». Обрыв короче двух с половиной секунд говорит одна лампа. */
 export function offlineLine(o: { seen: number; retryAt?: number; now: number; connecting: boolean }): string {
   const data = o.seen ? `данные на ${hhmm(o.seen)}` : "данных ещё нет";
   const left = o.retryAt ? Math.max(0, Math.ceil((o.retryAt - o.now) / 1000)) : 0;
   return `Нет связи с флотом · ${data} · ${o.connecting || !left ? "подключаюсь" : `снова через ${left} с`}`;
 }
 
+/** Связь обычно возвращается сама и сразу: полоса на миг только сдвинула бы экран под рукой туда и обратно. */
+const BLINK_MS = 2_500;
 function OfflineBar() {
-  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow();
-  return (
-    <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
+  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow(), [since] = useState(Date.now);
+  const wide = useWide();
+  if (now - since < BLINK_MS) return null;
+  const bar = (
+    <Bar over text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );
+  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, иначе над меню разделов
+  const spot = wide ? null : document.querySelector(".feed-wrap, .app:not(.in-talk) .tabbar");
+  return spot ? createPortal(bar, spot) : bar;
 }
 
 /** Сама страница не перезагружается: человек мог набирать текст. */
@@ -110,15 +119,16 @@ export function Shell() {
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
         <div id={HOST} className="pagehost" />
-        <Screen><Boundary name={[...NAV, ...REST].find(([to]) => to === path)?.[1] ?? NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Screen>
+        {/* граница загрузки одна и стоит всегда: кусок нового раздела ещё едет — на экране прежний, а не пустое место */}
+        <Screen><Suspense fallback={<Loading />}><Boundary name={[...NAV, ...REST].find(([to]) => to === path)?.[1] ?? NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Suspense></Screen>
         <Steps />
         <StepUrl />
       </main>
       <nav className="tabbar" aria-label="Разделы">
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
-        <NavLink to="/docs"><IconLock size={21} stroke={1.6} />Документы</NavLink>
-        {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
+        <NavLink to="/docs"><IconFileText size={21} stroke={1.6} />Документы</NavLink>
+        {["/workshop", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
       </nav>

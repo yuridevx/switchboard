@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
+import { CODEX_PROGRAM, codexSecret, RULES } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { cutOf } from "../src/core/engine/codex-turns.ts";
@@ -129,6 +129,8 @@ describe("движок Codex", () => {
     expect(opened.config.bypass_hook_trust).toBe(true);
     expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-tools-lack": "turn_end", "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
+    // чьё: факт опыта 23 дек. — инструкций сервера Codex модели не показывает: правила флота несёт добавка
+    expect(opened.developerInstructions.split(RULES)).toHaveLength(2);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
     const auth = JSON.parse(readFileSync(join(st!.home, "codex", "auth.json"), "utf8"));
@@ -1286,6 +1288,33 @@ describe("движок Codex: действия над разговором", () 
     sub.ended("c-10", "echo два", "два");
     await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c-10"), "итог команды субагента");
     expect(st!.talk().filter((r) => r.under === "call_1").map((r) => r.kind)).toEqual(["out", "tool"]);
+  });
+
+  // чьё: pmx6r0757-w1192 — «стоп» у субагента отвечал «уже кончила», а он шёл дальше; как Codex его снимает — проба на настоящей программе 23 дек.
+  it("«стоп» снимает субагента Codex: его ход прерван, его команда снята, работа кончена и держать перезапуск нечему — и после подмены Host", async () => {
+    for (const after of [false, true]) {
+      await fleet();
+      await st!.open("site", CHATGPT);
+      const cx = st!.codex(CS);
+      await say("поручи", 1);
+      await cx.settle();
+      const sub = cx.helper("call_1", "t-sub", "probe");
+      sub.say("начал");
+      sub.began("c-10", "npm test");
+      cx.end();
+      const s = () => st!.kernel.sessions.get(CS)!;
+      await until(() => s().rec.tasks?.length === 1 && s().state === "idle" && st!.talk().some((r) => r.under === "call_1"), "субагент — идущая работа");
+      if (after) {
+        await cx.settle();
+        await swap();
+        await until(() => s().launched === "attach" && s().state === "idle", "подключение");
+      }
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: true });
+      await until(() => !s().rec.tasks, "работы нет");
+      expect([cx.of("turn/interrupt").at(-1), cx.asides.get("t-sub")!.size, s().free]).toEqual([{ threadId: "t-sub", turnId: "turn-t-sub" }, 0, true]);
+      expect(st!.talk().find((r) => r.kind === "tool" && r.id === "call_1")).toMatchObject({ error: true, ...(after ? {} : { text: "начал" }) });
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    }
   });
 
   // чьё: приёмка w502 (code-triage, 22 дек.) — прежний тред движок больше не слушает: без конца работа держала бы перезапуск и удаление до 6 часов

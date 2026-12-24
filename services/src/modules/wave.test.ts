@@ -598,23 +598,20 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   });
 
   // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
-  it("два запроса значения разом у срока — в записи вход первого обмена: опоздавший обмен его не затирает и отдаёт записанный токен", async () => {
+  it("два запроса значения разом у срока — обмен один: второй ждёт его итога и отдаёт тот же токен", async () => {
     const { s } = await logged(12);
     const far = expOf(Date.now() + 240 * HOUR);
-    // сервер входа держит оба обмена, пока стенд не отпустит: оба запроса прочли прежний вход
-    const held: Array<(r: Response) => void> = [];
-    let both!: () => void;
-    const arrived = new Promise<void>((ok) => (both = ok));
-    s.state.net = (url) => (url === AUTH ? new Promise<Response>((ok) => { held.push(ok); if (held.length === 2) both(); }) : new Response("нет", { status: 404 }));
+    // долгий токен ChatGPT одноразовый: второй обмен тем же токеном мог бы погубить вход
+    let answer!: (r: Response) => void, came!: () => void;
+    const arrived = new Promise<void>((ok) => (came = ok));
+    s.state.net = (url) => (url === AUTH ? new Promise<Response>((ok) => { answer = ok; came(); }) : new Response("нет", { status: 404 }));
     const first = value(s), second = value(s);
     await arrived;
-    held[0]!(Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
-    expect((await first).result).toMatchObject({ value: access(far, "a2") });
-    held[1]!(Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" }));
-    expect((await second).result).toMatchObject({ value: access(far, "a2"), until: far - 24 * HOUR });
-    // в записи — вход первого обмена: следующий запрос отдаёт его без похода в OpenAI
+    answer(Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    for (const r of [await first, await second]) expect(r.result).toMatchObject({ value: access(far, "a2"), until: far - 24 * HOUR });
+    // в записи — вход этого обмена: следующий запрос отдаёт его без похода в OpenAI
     expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
-    expect(asked(s).map((x) => x.refresh_token)).toEqual(["rt-0", "rt-1", "rt-1"]);
+    expect(asked(s).map((x) => x.refresh_token)).toEqual(["rt-0", "rt-1"]);
   });
 
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
@@ -630,12 +627,18 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     auth(late, () => new Response("upstream", { status: 503 }));
     expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
     late.state.net = () => Promise.reject(new Error("connect timeout"));
+    // сервер входа не ответил: следующая попытка — через минуту, до неё к нему не ходит никто
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("следующая попытка позже") });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
     expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
     // отказ ничего не записал: следующий обмен идёт прежним refresh-токеном
     const far = expOf(Date.now() + 240 * HOUR);
     auth(s, () => Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    vi.setSystemTime(Date.now() + 121_000);
     expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
     expect(asked(s).at(-1)!.refresh_token).toBe("rt-1");
+    vi.useRealTimers();
   });
 
   // эталон 2 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — файл моделей Codex 0.179.0: у gpt-6.3-astra семь уровней, среди них ultra и persistent

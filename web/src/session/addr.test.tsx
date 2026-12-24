@@ -90,7 +90,7 @@ describe("из ленты в документ и обратно", () => {
     await inFeed('.tchat .feed a.addr[data-addr="page/flow-bug"]');
     expect(getLocal("docs.chat.bot", "")).toBe("show@server");
     // возврат на телефоне — ссылка в шапке документа на ту же сессию
-    expect(document.querySelector<HTMLAnchorElement>(".tphead [data-back]")!.dataset.back).toBe("show@server");
+    expect((await inFeed(".tphead [data-back]")).dataset.back).toBe("show@server");
   });
   it("возврат в работу ставит ленту на тот же ответ с тем же сдвигом, даже если лента выросла, — один раз", async () => {
     // чьё: слово владельца 3 дек. — «быстрый переход обратно в работу»

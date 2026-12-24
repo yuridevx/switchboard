@@ -67,7 +67,7 @@ export const ToolRecord = z.object({
 }).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Почему остановлено — хода, сессии и процесса одним закрытым списком: слово записи и журнала и его слова человеку. */
 export const HALT_WORD = {
-  asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора", save: "сохранение точки",
+  asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора",
   stop: "просьба остановить", remove: "просьба убрать", move: "перенос на другую машину", folder: "открыта без запуска",
   late: "не уложилось в срок", died: "процесс умер", system: "компьютер выключается", update: "новая сборка или остановка службы",
   harness: "прервала сама программа модели",
@@ -218,6 +218,7 @@ export const Live = z.discriminatedUnion("t", [
   }),
   z.object({
     t: z.literal("queue"), id: z.string(), status: z.enum(["queued", "cancelled"]), from: z.string().optional(), text: z.string().optional(), at: z.number().optional(),
+    /** письмо «к сведению»: ждёт ближайшего хода и само его не начинает */ quiet: z.literal(true).optional(),
     tag: Tag.optional(), files: z.array(FileNote).optional(), voice: Voice.optional(),
   }),
   z.object({ t: z.literal("status"), compacting: z.boolean().optional(), thinking: z.number().nullable().optional() }),
