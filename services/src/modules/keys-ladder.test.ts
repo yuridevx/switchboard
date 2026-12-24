@@ -1,9 +1,10 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, keysFresh, keysList, type Reply } from "@sb/protocol";
+import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, keysFresh, keysList, type Reply, utcWord } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand, stand } from "../../test/stand.ts";
+import { list as timers } from "./clock/clock.ts";
 import { appliedShop, board, ticket } from "../../test/workshop.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -429,45 +430,137 @@ describe("аккаунты флота для страницы — служба �
       const one = dead(s, "tok1");
       await arrived;
       // второй запрос дошёл до записей и ждёт чужого обмена: обмен всё ещё один
-      const real = s.env.RECORDS, waits = new Promise<void>((r) => {
-        const seen = (stub: object) => new Proxy(stub, { get: (o, k) => (...a: unknown[]) => { if (JSON.stringify(a).includes("FROM swaps")) r(); return (o as Record<PropertyKey, (...x: unknown[]) => unknown>)[k]!(...a); } });
-        s.env.RECORDS = new Proxy(real, { get: (o, k) => (k === "get" ? (id: DurableObjectId) => seen(o.get(id)) : (Reflect.get(o, k) as (...a: unknown[]) => unknown).bind(o)) });
-      });
+      const waits = new Promise<void>((r) => onRecords(s, async (ops) => { if (ops.includes("FROM swaps")) r(); }));
       const two = second(s);
       await waits;
-      s.env.RECORDS = real;
       expect(spent).toEqual(["rt-0", "rt-1"]);
       answer();
       expect([of(good(await one), G), read(await two)]).toMatchObject([{ ok: true, tail: "tok2" }, { ok: true, tail: "tok2" }]);
       expect(spent).toEqual(["rt-0", "rt-1"]);
     });
 
+    /** Перед каждым обращением к записям — hook с текстом обращения. */
+    function onRecords(s: Stand, hook: (ops: string) => Promise<void>): void {
+      const real = s.env.RECORDS, over = (o: object, k: PropertyKey) => (Reflect.get(o, k) as (...a: unknown[]) => unknown).bind(o);
+      s.env.RECORDS = new Proxy(real, { get: (o, k) => (k !== "get" ? over(o, k) : (id: DurableObjectId) => { const stub = o.get(id) as object; return new Proxy(stub, { get: (_t, m) => async (...a: unknown[]) => (await hook(JSON.stringify(a)), (stub as Record<PropertyKey, (...x: unknown[]) => unknown>)[m]!(...a)) }); }) });
+    }
+
+    // чьё: совет prod72 (Astra), воспроизведено на стенде 24 дек. — новый вход получен, а записать его некуда или поздно: долгий токен уже потрачен
+    it("ключ переименовывают между ответом сервера входа и записью: отказ словами, новый вход цел; обмен кончился — переименование проходит", async () => {
+      const { s, spent } = await fleet(), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
+      let said: Reply | undefined;
+      onRecords(s, async (ops) => { if (ops.includes("UPDATE keys SET value") && !said) said = await rename(); });
+      expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: true, tail: "tok2" });
+      expect(said).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("идёт обмен входа") });
+      expect(await rename()).toMatchObject({ ok: true });
+      expect([of(await ladder(s), to), spent]).toMatchObject([{ ok: true, tail: "tok2" }, ["rt-0", "rt-1"]]);
+    });
+
+    it("запись нового входа задержалась на сорок секунд, и в этот миг машина пришла за токеном: второго обмена нет, она получает новый вход", async () => {
+      const { s, spent } = await fleet(3_600);
+      let late: Promise<Reply> | undefined, waits!: () => void;
+      const waiting = new Promise<void>((r) => (waits = r));
+      onRecords(s, async (ops) => {
+        if (late && ops.includes("SELECT at, until, tries FROM swaps")) waits();
+        if (late || !ops.includes("UPDATE keys SET value")) return;
+        vi.setSystemTime(Date.now() + 40_000);
+        late = s.ask("keys.value", { name: G }, "klaptop");
+        await waiting;
+      });
+      expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: true, tail: "tok2" });
+      expect([((await late!).result as { value: string }).value.slice(-4), spent]).toEqual(["tok2", ["rt-0", "rt-1"]]);
+    });
+
+    // чьё: совет prod72 (Opus), воспроизведено 4 раза из 8 — ключ без значения ронял лестницу и список ключей всем машинам и странице
+    it("ключ удалили посреди правки его канала: правка получает отказ, ключа без значения не остаётся — лестница и список отвечают", async () => {
+      const { s } = await fleet();
+      let gone: Reply | undefined;
+      onRecords(s, async (ops) => { if (ops.includes("SET provider") && !gone) gone = await s.ask("keys.remove", { name: G }); });
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "first" } } })).toMatchObject({ ok: false, error: "not_found" });
+      expect([gone!.ok, (await s.ask("keys.list", {})).ok, (await ladder(s)).accounts.map((a) => a.name)]).toEqual([true, true, []]);
+    });
+
+    /** Часы флота идут до часа to: каждая назначенная попытка срабатывает в свой срок. Ответ — минуты попыток от T. */
+    async function hours(s: Stand, to: number): Promise<number[]> {
+      const at: number[] = [];
+      for (;;) {
+        const [next] = await timers(s.env, s.fleet, "keys.cure");
+        if (!next || next.at > to) return vi.setSystemTime(to), at;
+        vi.setSystemTime(next.at);
+        await fire(s.env, s.fleet, outside(s));
+        at.push((next.at - T) / 60_000);
+      }
+    }
+    const silent = () => new Response("", { status: 503 });
+
     // чьё: тикет pmx6r0757-w1210 — «вход умер, только если отказал и сервер входа»; факт прода 17–20 дек. — аккаунт ждал слова человека десять часов
-    it("сервер входа не ответил: вход не умер, события нет — служба через минуту пробует сама, и машины узнают о новом входе; отказал — событие и конец попыткам", async () => {
+    it("сервер входа не ответил: вход не умер, события нет — служба пробует сама, и машины узнают о новом входе; отказал — событие и конец попыткам", async () => {
       const { s, spent, server } = await fleet(), told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-      server.answer = () => new Response("", { status: 503 });
+      server.answer = silent;
       expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: false, tail: "tok1" });
-      vi.setSystemTime(T + 60_000);
-      await fire(s.env, s.fleet, outside(s));
-      expect([await board(s), of(await ladder(s), G).ok]).toEqual([[], false]);
+      expect([await hours(s, T + 2 * 60_000), await board(s)]).toEqual([[1], []]);
       server.answer = () => Response.json(token(spent.length));
       const base = told();
-      vi.setSystemTime(T + 120_000);
-      await fire(s.env, s.fleet, outside(s));
-      expect([of(await ladder(s), G), told() - base, spent]).toMatchObject([{ ok: true, tail: "tok4" }, 1, ["rt-0", "rt-1", "rt-1", "rt-1"]]);
+      expect([await hours(s, T + 4 * 60_000), of(await ladder(s), G), told() - base]).toMatchObject([[3], { ok: true, tail: "tok4" }, 1]);
+      expect(spent).toEqual(["rt-0", "rt-1", "rt-1", "rt-1"]);
 
       // новый вход отвергнут позже часа, и сервер входа сперва молчит, а потом отказывает
       vi.setSystemTime(T + 3 * HOUR);
-      server.answer = () => new Response("", { status: 503 });
+      server.answer = silent;
       await dead(s, "tok4");
       server.answer = () => Response.json({ error: { code: "refresh_token_expired", message: "expired" } }, { status: 401 });
-      vi.setSystemTime(T + 3 * HOUR + 60_000);
-      await fire(s.env, s.fleet, outside(s));
-      expect([(await board(s)).length, of(await ladder(s), G).ok]).toEqual([1, false]);
+      expect([await hours(s, T + 40 * HOUR), (await board(s)).length, of(await ladder(s), G).ok]).toEqual([[181], 1, false]);
+    });
+
+    // чьё: слово code-chief 24 дек. — «что скажет сервер входа на такой ритм в его часовом сбое, и есть ли предел»; совет (Opus): попытки не кончать, а
+    // замедлить — «полная остановка вернула бы ту же беду»
+    it("сервер входа молчит: шесть попыток за первый час, дальше раз в час без конца; через час — одно событие; причина у аккаунта говорит, что входить заново не нужно; ожил — аккаунт в выборе без человека", async () => {
+      const { s, spent, server } = await fleet(), why = async () => of(await ladder(s), G).why;
+      server.answer = silent;
+      await dead(s, "tok1");
+      const said = `сервер входа OpenAI не отвечает с ${utcWord(T)}. Аккаунт пока не в выборе, вход цел, служба пробует`;
+      expect(await why()).toBe(`${said} сама. Входить заново не нужно`);
+      expect([await hours(s, T + 62 * 60_000), spent.length - 1, await board(s)]).toEqual([[1, 3, 7, 15, 31], 6 + 0, []]);
+      // машина, которой нужен токен, паузы не обходит: отдан прежний
+      expect([(await s.ask("keys.value", { name: G }, "klaptop")).ok, spent.length - 1]).toEqual([true, 6]);
+      expect([await hours(s, T + 64 * 60_000), await why(), (await board(s)).length]).toEqual([[63], `${said} раз в час. Входить заново не нужно`, 1]);
+      expect(await hours(s, T + 26 * HOUR)).toEqual(Array.from({ length: 24 }, (_, i) => 63 + 60 * (i + 1)));
+      expect((await board(s)).length).toBe(1);
+      server.answer = () => Response.json(token(spent.length));
+      expect([(await hours(s, T + 27 * HOUR + 5 * 60_000)).length, of(await ladder(s), G)]).toMatchObject([1, { ok: true }]);
+      expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
+    });
+
+    // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»
+    it.each([
+      ["канал выключен", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } }],
+      ["ключ удалён", undefined],
+      ["человек записал новый вход", { name: G, protocol: "chatgpt", value: "rt-human" }],
+    ])("сервер входа молчит, и посреди серии %s: попыток больше нет, события нет", async (_name, patch) => {
+      const { s, spent, server } = await fleet();
+      server.answer = silent;
+      await dead(s, "tok1");
+      expect(await hours(s, T + 4 * 60_000)).toEqual([1, 3]);
+      server.answer = () => Response.json(token(spent.length));
+      expect(await s.ask(patch ? "keys.set" : "keys.remove", patch ?? { name: G })).toMatchObject({ ok: true });
+      server.answer = silent;
       const n = spent.length;
-      vi.setSystemTime(T + 5 * HOUR);
-      await fire(s.env, s.fleet, outside(s));
-      expect(spent).toHaveLength(n);
+      // назначенная раньше попытка срабатывает последней и к серверу входа не идёт
+      expect([await hours(s, T + 9 * HOUR), spent.length - n, await timers(s.env, s.fleet, "keys.cure"), await board(s)]).toEqual([[7], 0, [], []]);
+      if (patch && "value" in patch) expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "tok5" });
+    });
+
+    it("«обновить лимиты» паузы не ждёт, и счёт попыток идёт заново; выключенный аккаунт служба не пробует", async () => {
+      const { s, spent, server } = await fleet();
+      server.answer = silent;
+      await dead(s, "tok1");
+      await hours(s, T + 5 * HOUR);
+      const n = spent.length;
+      expect((await s.ask("keys.fresh", {})).ok).toBe(true);
+      expect([spent.length - n, (await timers(s.env, s.fleet, "keys.cure")).map((x) => (x.at - Date.now()) / 60_000)]).toEqual([1, [1]]);
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } })).toMatchObject({ ok: true });
+      await hours(s, T + 9 * HOUR);
+      expect([spent.length - n, await timers(s.env, s.fleet, "keys.cure"), (await board(s)).length]).toEqual([1, [], 1]);
     });
 
     it("новый вход отвергнут в тот же час: второго обмена сразу нет, событие есть; через час служба пробует снова сама", async () => {
