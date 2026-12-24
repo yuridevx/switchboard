@@ -136,8 +136,6 @@ async function lineEnd(fd: FileHandle, at: number, step: number): Promise<number
 
 export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_MS, batch = BATCH }: { home?: string; metricsMs?: number; shipMs?: number; batch?: number } = {}): Module {
   let host: HostApi;
-  /** закрыть окно счётчиков Host: даёт ядро перед start */
-  let take: () => Window;
   let timer: unknown;
   /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, сбои и возобновления — за окно. */
   const numbers = (w: Window): HostMetrics => {
@@ -156,7 +154,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   };
   /** Такт: закрыть окно и отдать числа службе; служба не ответила — строка журнала, следующее окно уйдёт своим тактом. */
   const tick = async () => {
-    await host.call(obsMetrics, numbers(take())).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
+    await host.call(obsMetrics, numbers(host.meter.take())).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
   };
   let stopped = false;
   let shipTimer: unknown;
@@ -264,9 +262,6 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   const go = () => void (run = ship());
   return {
     name: "host-machine",
-    window(t) {
-      take = t;
-    },
     start(h) {
       host = h;
       timer = host.clock.setInterval(() => void tick(), metricsMs);

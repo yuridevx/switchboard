@@ -221,9 +221,8 @@ export function coreModule(k: Kernel): CoreModule {
     if (moving && !s.free) return wait();
     // процесс поднимается, и что он успел взять из документа, неизвестно: правка ждёт, пока он встанет
     if (s.state === "starting" && keys.some((key) => !ASIDE.has(key))) {
-      const stopped = new Promise<boolean>((r) => (ctx.signal.aborted ? r(false) : ctx.signal.addEventListener("abort", () => r(false), { once: true })));
-      const up = await Promise.race([s.settled(RISE_MS), stopped]);
-      if (ctx.signal.aborted) throw new Refusal("shutting_down", "Host останавливается");
+      const up = await Promise.race([s.settled(RISE_MS), k.stopped]);
+      if (up === null) throw new Refusal("shutting_down", "Host останавливается");
       if (!up) throw new Refusal("timeout", `сессия поднимается дольше ${RISE_MS / 1000} с, правка не принята: повторите, когда она встанет`);
     }
     // пока ждали очередь, картину или подъём, сессию могли убрать
@@ -472,7 +471,6 @@ export function coreModule(k: Kernel): CoreModule {
       return {};
     },
 
-    /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
     "session.rewind"(input: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx) {
       // показ ничего не правит; сам откат идёт в ряду правок сессии
       return input.dry ? rewind(input, ctx) : inLine(input.to, async () => {

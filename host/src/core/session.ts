@@ -976,7 +976,7 @@ export class Session {
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
-    if (move || remove) return this.k.after(this, after);
+    if (move || remove) return this.k.core.after(this, after);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (this.live) this.events.post({ t: "renew", kind: "resume", cause: { why: "asked", ...after.restart } });
   }

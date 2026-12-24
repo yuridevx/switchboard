@@ -30,7 +30,7 @@ import { landed, shoot } from "./image.ts";
 import { Raise } from "./raise.ts";
 import { Removed } from "./removed.ts";
 import { Roots } from "./root.ts";
-import { begun, Disk, SEATED, StoreError, uncarried, type After, type CoreRecord, type Rows, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, uncarried, type CoreRecord, type Rows, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
@@ -78,7 +78,6 @@ export type KernelOptions = {
   /** файл программы codex закреплённой версии: его называет Keeper; нет — сессии на аккаунтах ChatGPT не запускаются */
   codex?: () => string | undefined;
   holders: HolderApi;
-  /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
   connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState, why?: string) => void }) => Link;
   /** провод к службам; по умолчанию — POST /call */
@@ -105,7 +104,7 @@ const stable = (v: unknown): string =>
 export const launchPrint = (parts: Record<string, unknown>): string => createHash("sha256").update(stable(parts)).digest("hex").slice(0, 16);
 
 /** Отказ запросу: сказанный словом или отказ ОС — нет файла, прав, места (у такой ошибки назван вызов ОС). Папку и файл называет вызывающий, и меняются
- *  они под рукой: это о них, а не об ошибке кода модуля — она одна его и выключает. */
+ *  они под рукой: это о них, а не об ошибке кода модуля. */
 const refused = (e: unknown): Refusal | undefined =>
   e instanceof Refusal ? e : typeof (e as NodeJS.ErrnoException)?.syscall === "string" ? new Refusal("bad_dir", `ОС отказала: ${(e as Error).message}`) : undefined;
 
@@ -130,7 +129,7 @@ export type OpenOpts = {
 export type Landing = { rows: Rows; cwd: string; memory: string; at?: number; spec?: Partial<Spec>; moved?: boolean; by: string; /** что это за разговор, словами человеку */ text: string; point: string };
 
 /** Дела, которые ведёт один модуль набора, словами отказа. */
-const SOLE = { decide: "решения", window: "окно счётчиков", archive: "архив сессий", proxied: "строка снимка посреднику", elicit: "формы" } as const;
+const SOLE = { decide: "решения", archive: "архив сессий", proxied: "строка снимка посреднику", elicit: "формы" } as const;
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
@@ -189,7 +188,7 @@ export class Kernel {
   private snapNext: Promise<void> | null = null;
   private abort = new AbortController();
   /** Host останавливается: старт и ожидания запуска кончаются */
-  private readonly stopped = new Promise<null>((r) => this.abort.signal.addEventListener("abort", () => r(null), { once: true }));
+  readonly stopped = new Promise<null>((r) => this.abort.signal.addEventListener("abort", () => r(null), { once: true }));
   /** сколько раз рвался канал с посредником */
   private drops = 0;
   private inflight = new Set<Promise<unknown>>();
@@ -210,7 +209,7 @@ export class Kernel {
   /** сессии с прошлым из архива: копия, перенос, новый компьютер */
   readonly raise = new Raise(this);
   /** модуль ядра: запросы о сессиях */
-  private readonly core: CoreModule;
+  readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
   private showing = false;
 
@@ -219,7 +218,6 @@ export class Kernel {
     this.machine = o.machine;
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
-    // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
     this.journalDir = o.journal ?? join(o.home, "journal");
@@ -413,7 +411,7 @@ export class Kernel {
 
   /** Точки хода сессии — одна пара из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
    *  по порядку списка модулей: у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
-   *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
+   *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
     /** слова первого подписчика, кому есть что сказать; остальных не зовём */
     const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>): Promise<string | undefined> => {
@@ -515,7 +513,6 @@ export class Kernel {
     const { stopped } = this;
     for (const m of this.mods) {
       if (this.shutting) return;
-      m.window?.(() => this.meter.take());
       if (!m.start) continue;
       const why = await waitOr<string | null>(this.clock, Promise.race([Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), stopped]), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
@@ -1023,11 +1020,6 @@ export class Kernel {
     });
   }
 
-  /** Отложенная операция сессии сработала: убрать и перевести ведут запросы ядра о сессиях. */
-  after(s: Session, op: After): void {
-    this.core.after(s, op);
-  }
-
   /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. */
   private gone({ callsign, serial }: CoreRecord, drop: () => void): void {
     const own = this.disk.sections(serial);
@@ -1095,7 +1087,7 @@ export class Kernel {
       clean: () => quiet(this.removed.clean()),
       talk: this.talk,
       clock: this.clock,
-      meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
+      meter: this.meter,
     };
   }
 

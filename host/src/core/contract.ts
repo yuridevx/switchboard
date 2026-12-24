@@ -1,7 +1,7 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
 import type { Action, Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
-import type { Meter, Window } from "./meter.ts";
+import type { Meter } from "./meter.ts";
 import type { Broken } from "./broken.ts";
 export { type Broken, goes, KILLED } from "./broken.ts";
 export { sealed, unkeyed } from "./keyish.ts";
@@ -59,7 +59,7 @@ export const OUTER_MS = 5_000;
 /** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
 export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "under" | "harness"> : never) : never;
 
-/** Сессия глазами модуля. Чего сессия или её процесс не смогли — отказ словом (Refusal): ошибка выключила бы в сессии модуль, который просил. */
+/** Сессия глазами модуля. Чего сессия или её процесс не смогли — отказ словом (Refusal): ошибка легла бы в журнал сбоем модуля, который просил. */
 export interface SessionApi {
   readonly callsign: string;
   /** постоянный номер сессии: позывной — имя, номер — ключ */
@@ -180,8 +180,6 @@ export interface Module {
    *  убранной и её память ждут. get — последний снимок по разговору, позывному или постоянному номеру; нет его — отказ no_memory. move — перенос от
    *  имени by: можно ли сессию забрать, судит хранилище. Хозяин один */
   archive?: { put(image: Image): Promise<{ point: string; same?: boolean }>; get(ask: { talk?: string; session?: string; serial?: string; move?: true; by?: string }): Promise<Saved> };
-  /** окно счётчиков Host: take отдаёт окно и начинает новое — модуль зовёт его своим тактом. Ядро даёт take перед start; хозяин один */
-  window?(take: () => Window): void;
   /** строка сессии в снимке посреднику — то, что о сессии знает хозяин пары «провайдер · модель»: готовая пара и место, которое помнит Host.
    *  Синхронно и из записи сессии: снимок уходит первым делом при открытии канала. Пара ещё не известна — undefined: сессии в снимке нет.
    *  Хозяин один */
@@ -247,7 +245,7 @@ export interface HostApi {
   readonly talk: { unsent(): Iterable<{ n: number; day: string; value: string }>; sent(n: number, lost: number[]): void; drop(day: string): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
-  /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
+  /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает модуль машины: take */
   readonly meter: Meter;
 }
 
