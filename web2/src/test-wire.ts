@@ -18,6 +18,7 @@ export function testWire() {
       return { talk: f.talk ?? "t", records, cut: records.length < all.length };
     },
     "session.watch": (f) => ({ seq: state.machine.at(-1)?.seq ?? 0, ...(state.gap ? { gap: true } : { events: state.machine.filter((r) => r.seq > f.after) }) }),
+    "keys.list": () => ({ keys: ["claude", "chatgpt"].map((protocol) => ({ name: `${protocol}/you@example.com`, protocol, at: 0, tail: "abcd" })) }),
     "keys.models": () => ({ models: [] }),
   };
   const transport: Transport = {

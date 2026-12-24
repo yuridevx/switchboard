@@ -1,5 +1,5 @@
 // Лестница аккаунтов: кто открыт, кто горяч и кого брать. Правило, а не договор: зовут его служба ключей, посредник и страница.
-import { type AccountKind, Channel, ChannelMode, ChannelUse, CLAUDE, KIND_CHANNELS, Ladder, LadderChannel, Limit, Pool, ProjectRoute, WINDOWS } from "./keys.ts";
+import { type AccountKind, Channel, ChannelMode, ChannelUse, CLAUDE, EVERY, isProvider, type KeyRow, KIND_CHANNELS, KINDS, Ladder, LadderChannel, Limit, Pool, ProjectRoute, WINDOWS } from "./keys.ts";
 
 /** Факт лестницы — аккаунт в канале и проекте одной сессии: строка лестницы службы, уже отобранная под её канал и подключение её проекта.
  *  Открыт — режим не «выключен» и until не назван; горяч — назван hotUntil. Часы until и hotUntil, которые уже прошли, машина снимает сама:
@@ -70,7 +70,8 @@ export type LimitWindow = { used: number; resets: number; at: number; over?: tru
 export type AccountSeen = { ok: boolean; why?: string; refusedAt?: number; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: boolean; limits: Record<string, LimitWindow> };
 const HOUR_MS = 3_600_000;
 const FIVE_MS = 5 * HOUR_MS;
-const WEEK_MS = 168 * HOUR_MS;
+/** Сколько длится длинное окно канала, мс: неделя, у Kimi — месяц. Аккаунты сравниваются внутри канала, поэтому мера у вида своя. */
+const longMs = (channel: Channel) => EVERY[WINDOWS[channel].every].ms;
 const EPS = 1e-9;
 /** Черта темпа для страницы: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
  *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
@@ -78,7 +79,7 @@ const EPS = 1e-9;
 const LATE = 1 / 1.3;
 
 /** Окна своего потолка каналов: имя окна → его доля недели и имя этой недели. */
-const CAPS: Record<string, { share: number; week: string }> = Object.fromEntries(Object.values(WINDOWS).flatMap((w) => (w.cap ? [[w.cap.name, { share: w.cap.share, week: w.week }]] : [])));
+const CAPS: Record<string, { share: number; week: string }> = Object.fromEntries(Object.values(WINDOWS).flatMap((w) => (w.cap ? [[w.cap.name, { share: w.cap.share, week: w.long }]] : [])));
 /** Окно, чей сброс ещё не прошёл. Окно своего потолка провайдер называет не в каждом ответе, и его запись переживает сброс недели: запись старше
  *  свежей записи недели, по которой канал потратил больше всей недели (доля потолка × окно > неделя), живой не считается — потолок нетронут. */
 const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
@@ -94,7 +95,7 @@ const shut = (a: AccountSeen, name: string, now: number) => { const w = liveWind
 /** Не оплачен: подписка кончилась, а нового платежа нет. */
 const unpaid = (a: Pick<AccountSeen, "paid">, now: number): boolean => a.paid !== undefined && a.paid <= now;
 /** Канал отвечает сверх любого своего окна — пяти часов, недели или потолка: ответ сверх окна — кредиты, остатка подписки для счёта нет, а канал открыт. */
-const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.five, w.week, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
+const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.five, w.long, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
 
 /** Каналы аккаунта — по его виду. */
 const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
@@ -103,23 +104,27 @@ const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): Channel
 
 /** Аккаунт выключен человеком: выключены все его каналы — его токеном к провайдеру не ходит никто. */
 export const accountOff = (a: Pick<AccountSeen, "kind" | "channels">): boolean => kindChannels(a).every((ch) => channelUse(a, ch).mode === "off");
+/** Провайдеры, из чьих каталогов выбирают модель: вид аккаунтов — один провайдер с общим каталогом, ключ провайдера — сам себе провайдер.
+ *  Вид, чьи аккаунты человек выключил все, — не провайдер. */
+export const providersOf = (keys: Pick<KeyRow, "name" | "protocol" | "channels">[]): string[] =>
+  [...KINDS.filter((kind) => keys.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...keys.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
 
-/** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
- *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
+/** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса длинного окна канала (недели, у Kimi — месяца);
+ *  окно не начато или флот ещё не видел ответа аккаунта — вся его длина от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
 function channelDue(a: AccountSeen, channel: Channel, now: number): number {
-  const w = liveWindow(a, WINDOWS[channel].week, now), reset = w && w.resets ? w.resets : now + WEEK_MS;
+  const w = liveWindow(a, WINDOWS[channel].long, now), reset = w && w.resets ? w.resets : now + longMs(channel);
   return a.paid !== undefined && a.paid > now ? Math.min(reset, a.paid) : reset;
 }
 
 /** Потолок, под который канал аккаунта держит запас: свой потолок соседнего канала той же недели — у аккаунта с меткой «беречь Fable». */
 const keptCap = (a: AccountSeen, channel: Channel) =>
-  a.keep && !WINDOWS[channel].cap ? kindChannels(a).map((ch) => WINDOWS[ch]).find((x) => x.cap && x.week === WINDOWS[channel].week)?.cap : undefined;
+  a.keep && !WINDOWS[channel].cap ? kindChannels(a).map((ch) => WINDOWS[ch]).find((x) => x.cap && x.long === WINDOWS[channel].long)?.cap : undefined;
 
 /** Длина ровной траты запаса — от начала недели до срока канала. Начало — час, когда неделя стала нетронутой: после сброса посреди
  *  цикла (22 дек.: 93 % → 0 за 48 ч до срока) целому окну Fable нужен весь его потолок, а не доля прошедшей недели. Флот этого часа не видел — срок минус неделя. */
 function keptSpan(a: AccountSeen, channel: Channel, now: number): number {
-  const zero = liveWindow(a, WINDOWS[channel].week, now)?.zero ?? 0;
-  return Math.min(WEEK_MS, channelDue(a, channel, now) - Math.min(now, zero));
+  const zero = liveWindow(a, WINDOWS[channel].long, now)?.zero ?? 0;
+  return Math.min(longMs(channel), channelDue(a, channel, now) - Math.min(now, zero));
 }
 
 /** Запас Fable — доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable»: не больше остатка недели, остатка окна Fable
@@ -128,7 +133,7 @@ function keptSpan(a: AccountSeen, channel: Channel, now: number): number {
 export function channelReserve(a: AccountSeen, channel: Channel, now: number): number {
   const w = WINDOWS[channel], cap = keptCap(a, channel);
   if (!cap) return 0;
-  return Math.min(1 - usedOf(a, w.week, now), cap.share * (1 - usedOf(a, cap.name, now)), (cap.share * Math.max(0, channelDue(a, channel, now) - now)) / keptSpan(a, channel, now));
+  return Math.min(1 - usedOf(a, w.long, now), cap.share * (1 - usedOf(a, cap.name, now)), (cap.share * Math.max(0, channelDue(a, channel, now) - now)) / keptSpan(a, channel, now));
 }
 
 /** Остаток аккаунта для канала: доля недели канала, которую сессия может потратить. Канал со своим потолком ограничен ещё и его окном;
@@ -136,7 +141,7 @@ export function channelReserve(a: AccountSeen, channel: Channel, now: number): n
 export function channelRemainder(a: AccountSeen, channel: Channel, now: number): number {
   const w = WINDOWS[channel];
   if (beyond(a, channel, now)) return 0;
-  const week = 1 - usedOf(a, w.week, now);
+  const week = 1 - usedOf(a, w.long, now);
   return w.cap ? Math.min(week, w.cap.share * (1 - usedOf(a, w.cap.name, now))) : week - channelReserve(a, channel, now);
 }
 
@@ -144,14 +149,14 @@ export function channelRemainder(a: AccountSeen, channel: Channel, now: number):
  *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
 export function channelOpen(a: AccountSeen | undefined, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
-  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || unpaid(a, now) || shut(a, w.five, now) || shut(a, w.week, now) || (w.cap && shut(a, w.cap.name, now))) return false;
+  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || unpaid(a, now) || shut(a, w.five, now) || shut(a, w.long, now) || (w.cap && shut(a, w.cap.name, now))) return false;
   return beyond(a, channel, now) || channelRemainder(a, channel, now) > EPS;
 }
 
 /** Закрыт только запасом Fable: окна не выбраны и подписка оплачена, а остаток недели сохранён целиком. */
 function channelKept(a: AccountSeen, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
-  return a.ok && channelUse(a, channel).mode !== "off" && !unpaid(a, now) && !shut(a, w.five, now) && !shut(a, w.week, now)
+  return a.ok && channelUse(a, channel).mode !== "off" && !unpaid(a, now) && !shut(a, w.five, now) && !shut(a, w.long, now)
     && channelReserve(a, channel, now) > 0 && !channelOpen(a, channel, now);
 }
 
@@ -161,9 +166,9 @@ function channelKept(a: AccountSeen, channel: Channel, now: number): boolean {
 function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
   if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
   const w = WINDOWS[channel];
-  if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.week, now)) * keptSpan(a, channel, now)) / keptCap(a, channel)!.share;
+  if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.long, now)) * keptSpan(a, channel, now)) / keptCap(a, channel)!.share;
   const at = (name: string) => (shut(a, name, now) ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
-  return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
+  return Math.max(at(w.five), at(w.long), w.cap ? at(w.cap.name) : 0);
 }
 
 /** Час, когда аккаунт остынет. Горяч — пять часов идут быстрее времени: потрачено больше, чем прошло от начала окна по черте до его конца или срока
@@ -179,11 +184,11 @@ function channelHotUntil(a: AccountSeen, channel: Channel, now: number): number 
 /** Давление канала: остаток на оставшиеся до срока часы, в неделях своего потолка: 1 — нетронутая неделя (у канала со своим потолком — нетронутый
  *  потолок), та же корзина на 36 часов — 4,7. Счётчик — из ответа провайдера, поэтому расход вне флота уже в нём. */
 const channelPressure = (a: AccountSeen, channel: Channel, now: number): number =>
-  ((channelRemainder(a, channel, now) / (WINDOWS[channel].cap?.share ?? 1)) * WEEK_MS) / Math.max(HOUR_MS, channelDue(a, channel, now) - now);
+  ((channelRemainder(a, channel, now) / (WINDOWS[channel].cap?.share ?? 1)) * longMs(channel)) / Math.max(HOUR_MS, channelDue(a, channel, now) - now);
 
 /** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
  *  и недобор до неё. */
-export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / WEEK_MS);
+export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / longMs(channel));
 
 /** Факты канала аккаунта на час now: режим, давление, «закрыт до» (0 — час неизвестен; поля нет — открыт), «остынет в» и час «все сюда». */
 export function channelFact(a: AccountSeen, channel: Channel, now: number): LadderChannel {
@@ -245,7 +250,7 @@ export function ladderRungs(ladder: Ladder, channel: Channel, project?: string):
 
 /** Окна аккаунта наружу: живые и недели каналов — у недели срок, темп, запас Fable и час «остынет в»; что закрыто — у окна и у полосы канала. */
 export function accountLimits(a: AccountSeen, now: number): Limit[] {
-  const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].week, ch])), bars = new Set([...weeks.keys(), ...kindChannels(a).flatMap((ch) => WINDOWS[ch].cap?.name ?? [])]);
+  const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].long, ch])), bars = new Set([...weeks.keys(), ...kindChannels(a).flatMap((ch) => WINDOWS[ch].cap?.name ?? [])]);
   return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => liveWindow(a, n, now))])].map((n) => {
     const w = liveWindow(a, n, now), ch = weeks.get(n);
     const reserve = ch ? channelReserve(a, ch, now) : 0, hot = ch ? channelHotUntil(a, ch, now) : 0;

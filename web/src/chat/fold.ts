@@ -272,7 +272,7 @@ function mark(w: Work, r: Rec<"mark">) {
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Ask | undefined;
-    const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer, via: r.asked?.via });
+    const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer });
     // номер вопроса — номер вызова: итог встаёт и на его карточку
     const asked = v.tools[r.id];
     if (asked) asked.answer = o.text;

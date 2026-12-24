@@ -251,6 +251,16 @@ test("чужой класс: css другого модуля красит его
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+// чьё: замер 24 дек. (w1341) — пять таких правил «Мастерской» стоили 144 мс на каждую букву в разговоре, где их блока нет
+test("счёт мест внутри :has — правило красное, на любой глубине; :has с классом, счёт мест снаружи и в примечании — нет", () => {
+  const base = tree({
+    "web/package.json": pkg("@sb/web"),
+    "web/src/styles.css": "/* .p:has(> :nth-child(4)) */ .a:has(> .b:hover) > :nth-child(2) { color: red; }\n.p:not(:has(> :nth-child(4))), .p:has(:is(.x, :not(:first-child))) { color: red; }\n",
+  });
+  assert.deepEqual(check(base).map((b) => b.split(" — ")[0]), ["web/src/styles.css: :has(> :nth-child(4))", "web/src/styles.css: :has(:is(.x, :not(:first-child)))"]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 // чьё: слово владельца 23 дек. — «переопределение границ апи и модульности»; факт: лист страницы лежал в оболочке, и шесть папок замкнулись в кольцо
 test("порядок папок страницы: нижняя зовёт верхнюю — правило красное; верхняя нижнюю, тест, мок и сборка страницы — нет", () => {
   const imp = (...to) => to.map((x) => `import "${x}";`).join("\n") + "\n";

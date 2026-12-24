@@ -7,10 +7,10 @@ import { channelsOf, db, inPools, kindOf, optsOf, OWNED, type Stored, tailOf, to
 
 /** Токен `claude setup-token` действует год. */
 const TOKEN_MS = 365 * 24 * 3_600_000;
-/** Свойства ключа в списке: адрес, настройки и окружение сессии. */
+/** Свойства ключа в списке: адрес и окружение сессии. */
 function extras(s: Stored) {
-  const { settings, env, cache } = optsOf(s);
-  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}) };
+  const { env } = optsOf(s);
+  return { ...(s.base ? { base: s.base } : {}), ...(env ? { env } : {}) };
 }
 /** Настройки аккаунта — только в список ключей; прокси — без имени и пароля. */
 const accountOf = (s: Stored) => {
