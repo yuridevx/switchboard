@@ -54,25 +54,11 @@ export const CASES = [
     ev(9 * MIN, "post", "t4", "free", { urgent: true }), ev(8 * MIN, "take", "t4", "taken", { urgent: true }), ev(9 * MIN, "post", "t5", "free", { urgent: true }), ev(8 * MIN, "urgent", "t5", "free"),
   ], 1],
   ["urgent-free", B, [], 0],
-  // от «свободен» до «взят»: 20, 10, после «отдал» — 25 и 40 минут
-  ["take-time", { ...B, ...DAY }, [
-    ev(100 * MIN, "post", "t1", "free"), ev(80 * MIN, "take", "t1", "taken"), ev(60 * MIN, "post", "t2", "free"), ev(50 * MIN, "take", "t2", "taken"),
-    ev(40 * MIN, "give", "t2", "free"), ev(15 * MIN, "take", "t2", "taken"), ev(50 * MIN, "post", "t3", "free"), ev(10 * MIN, "take", "t3", "taken"),
-  ], 25],
-  ["take-time", { ...B, ...DAY }, [ev(HOUR, "post", "t1", "free")], null],
-  // ждут двое, взятый и свободный: третий дождался, четвёртый закрыт, пятый на другой доске, шестой не ждал
-  ["waiting", B, [
-    ev(9 * MIN, "take", "t1", "taken", { waits: 2 }), ev(9 * MIN, "post", "t2", "free", { waits: 1 }), ev(9 * MIN, "take", "t3", "taken", { waits: 1 }), ev(8 * MIN, "fact", "t3", "taken"),
-    ev(9 * MIN, "post", "t4", "free", { waits: 1 }), closed(8 * MIN, "t4", "dropped"), ev(9 * MIN, "post", "t5", "free", { waits: 1, board: "other" }), ev(9 * MIN, "post", "t6", "free"),
-  ], 2],
-  ["waiting", B, [], 0],
   // четыре пути машины из шести «сделано»
   ["fact-done", DAY, DONE, 66.7],
   // путь назван полем: слова факта значения не имеют
   ["fact-done", DAY, ["pr", "tickets", "number", "check", "human"].map((way, i) => closed(MIN, "t" + i, "done", { fact: "иначе сказано", way })), 80],
   ["fact-done", DAY, [closed(MIN, "t1", "dropped")], null],
-  ["dup-caught", DAY, [ev(3 * MIN, "repeat", "t1", "free"), ev(2 * MIN, "repeat", "t1", "free"), ev(MIN, "repeat", "t1", "free"), ev(MIN, "merge", "t2", "closed")], 75],
-  ["dup-caught", DAY, [ev(MIN, "post", "t1", "free")], null],
   // после первой побудки работник действовал, после двух других — нет: событие запроса и «держатель ушёл» — не его действия; не дошедшая не в счёт
   ["empty-wakes", DAY, [
     wake(100 * MIN, "tick", "w@m"), ev(90 * MIN, "add", "t1", "taken"), wake(80 * MIN, "knock", "w@m"), ev(70 * MIN, "fact", "t1", "taken"), wake(30 * MIN, "failed", "w@m"),

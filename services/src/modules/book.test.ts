@@ -585,7 +585,7 @@ describe("книга метрик: числа — условия побудки 
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, waiting, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, fact-done, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);
@@ -595,29 +595,29 @@ describe("книга метрик: числа — условия побудки 
 
   // чьё: закреплённая секция «Обзор отвечает на вопросы владельца»: «Числа о самой мастерской — готовые меры книги; подключать базу проекту для них не нужно»
   it("готовая мера без подключения: службы считают её своим доступом к истории флота — значение есть, пустое окно — «рано»; история не подключена — мера молчит с причиной", async () => {
-    const take = { title: "Минут до «взят»", owner: "fight", measure: "take-time", params: { board: "perf", hours: "24" }, goal: "≤ 60", every: "15m" };
-    const { s } = await shop({ ...DEF, connections: {}, numbers: { "take-time": take } }, {});
+    const take = { title: "«Сделано» фактом", owner: "fight", measure: "fact-done", params: { hours: "24" }, goal: "≤ 60", every: "15m" };
+    const { s } = await shop({ ...DEF, connections: {}, numbers: { "fact-done": take } }, {});
     const CH = "https://ch.fleet:8443/";
     const asked: { query: string; url: URL; auth: string }[] = [];
     let answer: unknown[][] = [[12.5, 3]];
     const net = s.state.net;
     s.state.net = (url, init) => {
-      if (!url.startsWith(CH) || String(init?.body ?? "") !== MEASURES["take-time"]) return net(url, init);
+      if (!url.startsWith(CH) || String(init?.body ?? "") !== MEASURES["fact-done"]) return net(url, init);
       asked.push({ query: String(init!.body), url: new URL(url), auth: String(new Headers(init!.headers).get("authorization")) });
-      return Response.json({ meta: [{ name: "value" }, { name: "takes" }], data: answer, rows: answer.length });
+      return Response.json({ meta: [{ name: "value" }, { name: "done" }], data: answer, rows: answer.length });
     };
     expect(await apply(s)).toMatchObject({ ok: true });
     const t0 = Date.now() + STEP + 1000;
     await fire(s.env, s.fleet, outside(s), t0);
-    expect(await number(s, "take-time")).toMatchObject({ silent: { why: expect.stringContaining("история флота не подключена") } });
+    expect(await number(s, "fact-done")).toMatchObject({ silent: { why: expect.stringContaining("история флота не подключена") } });
     Object.assign(s.env, { CH_URL: CH, CH_USER: "sb2", CH_PASSWORD: "fleet-pass" });
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(await number(s, "take-time")).toMatchObject({ value: 12.5, at: t0 + STEP });
-    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", final: "1", param_board: "perf", param_hours: "24", param_fleet: s.fleet, param_project: "site", param_workers: "['fight@laptop']" });
+    expect(await number(s, "fact-done")).toMatchObject({ value: 12.5, at: t0 + STEP });
+    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", final: "1", param_hours: "24", param_fleet: s.fleet, param_project: "site", param_workers: "['fight@laptop']" });
     expect(asked[0]!.auth).toBe("Basic " + btoa("sb2:fleet-pass"));
     answer = [[null, 0]];
     await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
-    expect(await number(s, "take-time")).toMatchObject({ value: 12.5, at: t0 + STEP, silent: { at: t0 + 2 * STEP, why: expect.stringContaining("рано") } });
+    expect(await number(s, "fact-done")).toMatchObject({ value: 12.5, at: t0 + STEP, silent: { at: t0 + 2 * STEP, why: expect.stringContaining("рано") } });
   });
 
   it("событие срочного тикета несёт в историю флота urgent: по нему готовая мера читает «срочные свободные»", async () => {
