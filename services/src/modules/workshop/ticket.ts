@@ -90,9 +90,10 @@ export async function change(sh: Shop, t: Pick<Stored, "n" | "board" | "title" |
 
 /** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
  *  он ложится фактом. «Слит» решает по тому же правилу, что факт «сделано» (proof). Тикету больше ничего не нужно — он закрыт этим фактом, и
- *  держателя не будят; срок закрыть не мешает, как и у числа. Поручение принимает поручившая, вопрос закрывает человек, проверку без расписания
+ *  держателя не будят. Срок держит: его ставят на дело после слияния. Поручение принимает поручившая, вопрос закрывает человек, проверку без расписания
  *  спрашивает само «сделано» — им строка зовёт закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
  *  Сделан кусок (done), а тикет ждёт ещё других ссылок — делать держателю пока нечего: строка придёт со следующей сводкой, разбудит последний кусок.
+ *  Тикет себе дождался — сессии говорят сразу, как и о его сроке: и на паузе, и роли без будильника запросов.
  *  Ответ человека на вопрос держателя (asker) — не кусок: он будит спросившую сразу, чего бы её тикет ни ждал ещё.
  *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
  *  Ответ — номера тикетов. */
@@ -101,7 +102,7 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   // исход — раньше чтения: он есть и у ссылки, которая ляжет позже, а из двух событий рядом позднее видит оба
   if (o.end !== undefined) await d.batch([...refs].map((l) => decide(l, o.end!)));
-  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { passes: number | null }>(`SELECT n, board, title, state, holder, links, rev, urgent, (SELECT passes FROM errands e WHERE e.n = tickets.n) AS passes FROM tickets WHERE ${OPEN} AND links <> '[]'`))
+  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { passes: number | null; term: number }>(`SELECT n, board, title, state, holder, links, rev, urgent, (SELECT passes FROM errands e WHERE e.n = tickets.n) AS passes, n IN (SELECT n FROM terms) AS term FROM tickets WHERE ${OPEN} AND links <> '[]'`))
     .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
   const sessions = o.asker || o.gave ? await sh.sessions() : [], other = (serial?: string | null) => { const row = bySerial(sessions, serial); return row && row.callsign !== by ? row.serial : undefined; }, asked = other(o.asker);
   // держит ссылающийся тикет — исход придёт ей его строкой
@@ -111,11 +112,12 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   const left = o.end?.word === "merged" || o.done ? await lacks(sh, hit, () => false) : null;
   const closed = new Set<number>();
   // тикет сменился с чтения — строка ляжет в него, как в прочие; закрыт — ни строки, ни побудки
-  if (o.end?.word === "merged") for (const t of hit) if (t.passes === null && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
+  if (o.end?.word === "merged") for (const t of hit) if (t.passes === null && !t.term && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
   const all = hit.map((t) => idOf(project, t.n));
   hit = hit.filter((t) => !closed.has(t.n));
-  // тикет себе ждёт сессия, а не мастерская: о нём говорят, как о его сроке, — мимо паузы и будильников роли
-  const calls = new Set(!o.source ? [] : o.done ? hit.filter((t) => (asked && t.holder === asked) || !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit), own = (t: (typeof hit)[number]) => t.passes === 0 && calls.has(t);
+  const waits = (t: (typeof hit)[number]) => !!left?.get(t.n)!.some((x) => x.kind === "wait"), calls = new Set(!o.source ? [] : o.done ? hit.filter((t) => (asked && t.holder === asked) || !waits(t)) : hit);
+  // тикет себе дождался: ждала сессия, а не мастерская, и говорят ей, как о сроке, — мимо паузы и будильников роли
+  const own = (t: (typeof hit)[number]) => t.passes === 0 && calls.has(t) && !waits(t);
   const textOf = (t: (typeof hit)[number]) => {
     if (o.end?.word !== "merged") return o.text;
     const lack = left!.get(t.n)!, number = lack.find((x) => x.kind === "number");

@@ -622,11 +622,11 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: замер 17–24 дек. — в 189 случаях из 236 между «тикет можно закрыть» и «сделано» держатель не делал ничего
-  it("последний запрос тикета слит — он закрыт службой и при сроке: держателя не будит ни событие, ни такт, строка приходит со следующей сводкой; ждавший его тикет слышит исход", async () => {
+  it("последний запрос тикета слит — он закрыт службой: держателя не будит ни событие, ни такт, строка приходит со следующей сводкой; ждавший его тикет слышит исход", async () => {
     const { s } = await shop(NUMBERED);
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол", { links: ["team/site#7", "team/site#8"] });
-    await act(s, "coder@laptop", { do: "take", ticket: id, in: "8h", or: "поезд слит — закрыть" });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
     const deal = await post(s, "move-owner@laptop", "Дело ствола", { links: [id] });
     await act(s, "move-owner@laptop", { do: "take", ticket: deal });
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
@@ -644,6 +644,37 @@ describe("мастерская: будильники роли", () => {
     await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "посмотри дверь" });
     expect(wakes(s).flatMap((x) => x.lines)).toContain(`— твой ${id} «Свести ветку в ствол» закрыт: сделано — запрос team/site#8 слит (octocat)`);
   });
+  // чьё: совет о выкладке 24 дек. — за неделю после «можно закрыть» работа шла ещё у 53 тикетов из 315: срок ставят на дело после слияния
+  it("последний запрос слит, а у тикета срок — открыт, держатель разбужен строкой; срок цел и приходит в свой час", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол", { links: ["team/site#7"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id, in: "8h", or: "проверить на живом" });
+    wakes(s);
+    await github(s, 7, true, "closed", `Закрывает: ${id}`);
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop", term: { or: "проверить на живом" } });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Свести ветку в ствол»: .workshop — запрос team/site#7 слит (octocat) — тикет можно закрыть: сделано`] }]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 9 * 60 * MIN);
+    expect(wakes(s).flatMap((x) => x.lines)).toEqual([expect.stringContaining("срок пришёл: проверить на живом")]);
+  });
+
+  // чьё: тот же совет — ждать поставила сессия, а не мастерская: так же, как у срока тикета себе
+  it("тикет себе со ссылкой: дождался — одна строка сразу, и у роли без будильника запросов, и на паузе; ждёт ещё — молча", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const other = await post(s, "coder@laptop", "Чужой кусок");
+    const mine = async (links: string[]) => ((await act(s, "move-owner@laptop", { do: "post", to: "move-owner@laptop", title: "Жду", links })).result as { id: string }).id;
+    const one = await mine(["team/site#7"]), two = await mine(["team/site#7", other]);
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).ok).toBe(true);
+    wakes(s);
+    await github(s, 7, true);
+    expect(wakes(s)).toEqual([{ to: "move-owner@laptop", lines: [`— твой ${one} «Жду»: .workshop — запрос team/site#7 слит (octocat) — тикет можно закрыть: сделано`] }]);
+    await s.ask("board.do", { do: "close", ticket: other, outcome: "done" });
+    expect(wakes(s)).toMatchObject([{ to: "move-owner@laptop", lines: [expect.stringContaining(`твой ${two} «Жду»`)] }]);
+    await s.ask("workshop.pause", { project: "site", on: false });
+    expect(wakes(s).flatMap((x) => x.lines).filter((l) => l.includes(one))).toEqual([]);
+  });
+
   // чьё: тот же кусок — «есть срок, проверка, число, второй запрос или это поручение — открыт, как сейчас»
   it("запрос слит, а у тикета проверка, число, другое ожидание, он поручение или вопрос человеку — открыт, и строка об этом в нём", async () => {
     const { s } = await shop({ ...NUMBERED, checks: { landed: { title: "код в стволе", at: "@laptop", run: "true", for: "60s" } } });

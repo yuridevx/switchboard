@@ -281,7 +281,9 @@ export async function leftover(sh: Shop): Promise<void> {
   if (!boxes.size) return;
   const up = new Set((await within(sh.w.platform.machines(sh.fleet), CALL_MS, "платформа не назвала машины")).filter((m) => m.online).map((m) => `@${m.name}`));
   const alone = (await sh.sessions()).flatMap((row) => { const me = workerOf(sh, row); return me && !me.role && alive(me) && boxes.has(boxOf(me)) && up.has(`@${machineOf(row.callsign)}`) ? [me] : []; });
-  await Promise.all([...Object.entries(sh.def.roles).filter(([, r]) => up.has(r.at)).map(([role]) => tick(sh, role, true)), ...alone.map((me) => poke(sh, me, "event"))]);
+  // сессии у роли нет вовсе — её откроет побудка, как открыло бы само событие
+  const none = async (role: string) => boxes.has(role) && (await byLoad(sh, role)).every((x) => !x.row && !x.taken);
+  await Promise.all([...Object.entries(sh.def.roles).filter(([, r]) => up.has(r.at)).map(async ([role]) => void ((await none(role)) ? await rouse(sh, role, "event") : await tick(sh, role, true))), ...alone.map((me) => poke(sh, me, "event"))]);
 }
 
 /** Одно слово сессии, мимо сводки и паузы мастерской. */

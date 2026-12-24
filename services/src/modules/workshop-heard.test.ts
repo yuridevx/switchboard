@@ -28,6 +28,13 @@ const errand = async (s: Stand, by: string, to: string, more: object = {}) => {
 const human = (s: Stand, f: object) => s.ask("board.do", f as Record<string, unknown>);
 const pause = (s: Stand, on: boolean) => s.ask("workshop.pause", { project: "site", on });
 
+/** Машина не ответила на запрос type; during — что случилось, пока ждали. Ответ — связь снова есть. */
+const offline = (s: Stand, type: string, during?: () => Promise<unknown>) => {
+  const { answer } = s.state;
+  s.state.answer = ((f: { type: string; id?: string }) => (f.type !== type || !f.id ? answer(f as never) : Promise.resolve(during?.()).then(() => fail(f.id!, "offline", "связь оборвалась до ответа")))) as never;
+  return () => void (s.state.answer = answer);
+};
+
 describe("тикет себе", () => {
   const SELF = { do: "post", to: DESIGN, title: "Жду соседа", board: "problems" };
   it("ждать закрытого тикета: отказ или слово сразу — иначе сессия спит у события, которое уже было", async () => {
@@ -42,6 +49,12 @@ describe("тикет себе", () => {
     s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init));
     const r = await act(s, DESIGN, { ...SELF, links: ["team/site#12"] });
     expect(!r.ok || heard(s, DESIGN).length > 0).toBe(true);
+  });
+  // чьё: взгляд code-2, 24 дек. (w1402)
+  it.each(["check:held", "page/door"])("о ссылке никто не скажет, а часа нет: %s — отказ", async (link) => {
+    const s = await world({ ...DEF, checks: { held: { title: "держит", at: "@laptop", run: "true", for: "30s" } } });
+    expect(refused(await act(s, DESIGN, { ...SELF, links: [link] }))).toBe("bad_input");
+    expect(refused(await act(s, DESIGN, { ...SELF, links: [link], in: "1h", or: "посмотрю" }))).toBe("ok");
   });
   it("пауза: тикет себе по ссылке будит, как по сроку", async () => {
     const s = await world(), part = await post(s, LEAD, "Кусок");
@@ -73,14 +86,18 @@ describe("событие и запись", () => {
     const t = await ticket(s, id);
     expect([t.state, t.lines.filter((l) => l.text.includes("ещё ждёт")).length]).toEqual(["closed", 0]);
   });
-  it("поручение не дошло, а за это время в тикет легла чужая строка: тикет там, где был", async () => {
-    const s = await world(), id = await errand(s, LEAD, KID), answer = s.state.answer;
-    s.state.answer = ((f: { type: string; id?: string }) => {
-      if (f.type !== "notice" || !f.id) return answer(f as never);
-      return act(s, KID2, { do: "add", ticket: id, line: "видел похожее" }).then(() => fail(f.id!, "offline", "машина не на связи"));
-    }) as never;
+  it("поручение не дошло, а за это время в тикет легла строка службы: тикет там, где был", async () => {
+    const s = await world(), id = await errand(s, LEAD, KID, { links: ["team/site#12"] });
+    offline(s, "notice", () => github(s, 12, true));
     expect(refused(await act(s, KID, { do: "give", ticket: id, to: DESIGN, line: "передаю" }))).toBe("not_given");
     expect(await ticket(s, id)).toMatchObject({ holder: KID, passes: 1 });
+  });
+  // чьё: взгляд code-2, 24 дек. (w1402)
+  it("поручение дошло, а ответ машины потерялся: она уже работает — тикет у неё не отбирают", async () => {
+    const s = await world(), id = await errand(s, LEAD, KID);
+    offline(s, "notice", () => act(s, DESIGN, { do: "add", ticket: id, line: "взялась", in: "2h", or: "пришлю замер" }));
+    await act(s, KID, { do: "give", ticket: id, to: DESIGN, line: "передаю" });
+    expect(await ticket(s, id)).toMatchObject({ holder: DESIGN, term: { or: "пришлю замер" } });
   });
   it("тикет закрыли, пока шло событие запроса: в закрытый ничего не ложится", async () => {
     const s = await world(), id = await held(s, KID, "Свести ветку", { links: ["team/site#12"] }), net = s.state.net;
@@ -218,6 +235,18 @@ describe("побудки", () => {
     wakes(s);
     for (let i = 1; i < 10; i++) await fire(s.env, s.fleet, outside(s), t0 + i * 10 * MIN + 2000);
     expect(heard(s, LEAD).filter((l) => l.includes("упала ночная сборка"))).toHaveLength(1);
+  });
+  // чьё: взгляд code-2, 24 дек. (w1402)
+  it("событие роли, у которой сессии нет, а машина не ответила: проход откроет работника, как открыло бы само событие", async () => {
+    const roles = { ...DEF.roles, "move-owner": { ...DEF.roles["move-owner"], wake: { hook: "door" } } };
+    const s = await world({ ...DEF, roles }), t0 = Date.now(), url = ((await s.ask("hook.url", { project: "site", name: "door" })).result as { url: string }).url;
+    s.state.sessions = s.state.sessions.filter((r: SessionRow) => r.callsign !== LEAD);
+    const back = offline(s, "role.wake");
+    await hook(s, url, { text: "упала ночная сборка" });
+    back();
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 2000);
+    expect(heard(s, LEAD).join()).toContain("упала ночная сборка");
   });
   it("тикеты себе — не дело: стук роли идёт той, у кого нет работы", async () => {
     const s = await world();
