@@ -233,12 +233,12 @@ describe("перевод разговора между харнесами", () =
   // чьё: код — при отказе хозяина настройки возвращается прежний разговор, а не новый с занятым номером.
   it("отказ в переводе на agy: прежний номер Claude Code запускается продолжением", async () => {
     const host = await fleet({ modules: [{ name: "own", applied: (_s, keys) => {
-      if (keys.includes("key")) throw new Refusal("nope", "хозяин отказал");
+      if (keys.includes("key")) throw new Refusal("changed", "хозяин отказал");
     } }] });
     const { s } = await host.open("site", CLAUDE);
     await claudeTurn("Запомни слово", "Запомнил");
     const old = s.rec.sessionId;
-    expect(await host.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "nope" });
+    expect(await host.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "changed" });
     expect(s.rec.sessionId).toBe(old);
     expect(host.sdk.last(CS)!.options).toMatchObject({ resume: old });
   });

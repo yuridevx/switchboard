@@ -3,7 +3,7 @@
 import { isDirection, layout } from "./layout.ts";
 import type { Entry } from "./message.ts";
 import { type Note, recordNotes } from "./notes.ts";
-import { parse } from "./record.ts";
+import { type MemoryRecord, parse } from "./record.ts";
 import { siteNotes } from "./site.ts";
 
 export type { Note };
@@ -57,15 +57,23 @@ export function check(w: Write): Verdict {
 
   const all = w.now.filter(isRecord).map((e) => layout(e.path) as { place: string; name: string });
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place === dest.slice(3) || r.place.startsWith(`${dest.slice(3)}/`)));
-  // файл вне раскладки запись не держит: автор узнаёт, что читатели его не получат
-  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
+  // текст вне раскладки могли принять за запись: автор узнаёт, что читатели его не получат. Данные и скрипты проекта (меры, рубежи) записью не бывают
+  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && /\.(md|html)$/i.test(p) && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
   if (w.shared) notes.push({ sign: "общая", path: w.paths[0]!, text: `правка в общей папке флота (${w.paths.join(", ")}): её получат сессии всех проектов. Знание своего проекта клади в его папку` });
   for (const r of records) {
-    const head = r.rec.head!, place = (layout(r.path) as { place: string }).place;
-    // место — папка записи: по нему её ищут; корень памяти — место записей всего проекта
-    if (w.places && place && !w.places.includes(place)) notes.push({ sign: "место", path: r.path, text: `места «${place}» в словаре проекта нет: есть ${w.places.join(", ") || "ни одного"} — перенеси запись или добавь место в словарь` });
-    if (!head.tags.length && !isDirection(r.path)) notes.push({ sign: "тег", path: r.path, text: "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)" });
-    notes.push(...recordNotes(r.path, { ...r.rec, head }, { known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [] }));
+    const { place } = layout(r.path) as { place: string };
+    const of = (rec: MemoryRecord): Note[] => {
+      const { head } = rec, note = (sign: string, text: string): Note => ({ sign, path: r.path, text });
+      return head ? [
+        // место — папка записи: по нему её ищут; корень памяти — место записей всего проекта
+        ...(w.places && place && !w.places.includes(place) ? [note("место", `места «${place}» в словаре проекта нет: есть ${w.places.join(", ") || "ни одного"} — перенеси запись или добавь место в словарь`)] : []),
+        ...(!head.tags.length && !isDirection(r.path) ? [note("тег", "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)")] : []),
+        ...recordNotes(r.path, { ...rec, head }, { known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [] }),
+      ] : [];
+    };
+    // замечание — тому, кто его принёс: стояло в записи и до этой правки — её автору чинить чужое незачем
+    const before = was.get(r.path), stood = new Set(before === undefined ? [] : of(parse(before)).map((n) => n.text));
+    notes.push(...of(r.rec).filter((n) => !stood.has(n.text)));
   }
   for (const e of touched) { const p = layout(e.path); if (p.kind === "page" || (p.kind === "site" && p.page)) notes.push(...siteNotes(e.text, e.path)); }
   // страница записи живёт рядом с её текстом: текста нет — открыть её неоткуда

@@ -4,7 +4,7 @@
 // Обрыв канала идущих вызовов не трогает — они идут мимо Host; канал открывается заново, и первым делом по нему уходит снимок сессий.
 import { readFileSync } from "node:fs";
 import net from "node:net";
-import { isReply, MAX_FRAME, newId, parseFrame, PROTO, ProxyDoor, READ_MS, Refusal, within, type Frame, type InputOf, type Logger, type OutputOf, type Reply, type RequestDef } from "@sb/protocol";
+import { fail, isReply, MAX_FRAME, newId, parseFrame, PROTO, ProxyDoor, READ_MS, Refusal, within, type Frame, type InputOf, type Logger, type OutputOf, type Reply, type RequestDef } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
 /** Через сколько Host пробует открыть канал снова. */
@@ -77,7 +77,7 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
     wire = null;
     door = undefined;
     open = new Promise<void>((r) => (up = r));
-    for (const [id, done] of [...pending]) done({ type: "reply", id, ok: false, error: "no_proxy", why: `канал с посредником оборвался: ${why}` });
+    for (const [id, done] of [...pending]) done(fail(id, "no_proxy", `канал с посредником оборвался: ${why}`));
     if (stopped) return;
     o.log[planned ? "info" : "warn"]("proxy_closed", { why: `канал с посредником закрыт: ${why} — вызовы сессий идут, Host подключается заново` });
     o.closed();
