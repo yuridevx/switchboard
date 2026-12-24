@@ -151,6 +151,22 @@ describe("усилие — уровень из каталога модели", (
     expect(s.rec.spec.effort).toBeUndefined();
   });
 
+  // чьё: слово владельца 24 дек. (pmx6r0757-w1339) — Kimi провайдером флота; помощник «haiku» на имени Claude ушёл бы моделью сессии
+  it("сессия Kimi: малые имена Claude — flash каталога, большие — pro; двух pro разных поколений — имя не ставится", async () => {
+    await fleet();
+    const at = (...ids: string[]) => ids.map((id) => ({ id, window: 262_144, efforts: ["low", "high", "max"], effortDefault: "high" })), models = st!.services.handlers["keys.models"]!;
+    let list = at("k3.1-pro-highspeed", "k3.1-pro", "k3.2-flash", "k3");
+    st!.services.handlers["keys.models"] = (f: any) => (f.name === "kimi" ? { models: list } : models(f));
+    const env = (q: { options: { env?: Record<string, string | undefined> } }) => Object.fromEntries(Object.entries(q.options.env!).filter(([k]) => /_MODEL$|COMPACT_WINDOW/.test(k)));
+    const { q } = await st!.open("site", { key: "kimi", model: "k3.1-pro", effort: "max" });
+    expect([q.options.model, q.options.effort, env(q)]).toEqual(["k3.1-pro[1m]", "max", {
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash", ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash", ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.1-pro", ANTHROPIC_DEFAULT_FABLE_MODEL: "k3.1-pro", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+    }]);
+    expect(shot()!.pair).toEqual({ key: "kimi", model: "k3.1-pro", protocol: "kimi", window: 262_144 });
+    list = at("k3.1-pro", "k4.0-pro");
+    expect(Object.keys(env((await st!.open("b", { key: "kimi", model: "k4.0-pro" })).q))).toEqual(["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]);
+  });
+
   // чьё: приёмка code-triage 24 дек. — каталог отклонённого открытия доставался следующему под тем же именем: ложное «модели нет»
   it("открытие отклонено после чтения каталога; то же имя у другого провайдера с названным усилием — открыта по своему каталогу", async () => {
     await fleet();

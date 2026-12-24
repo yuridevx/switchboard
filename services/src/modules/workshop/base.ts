@@ -41,7 +41,7 @@ const SCHEMA = [
   // команда срока (WsWhen): живёт и уходит вместе с ним
   "CREATE TABLE IF NOT EXISTS conds (n INTEGER PRIMARY KEY, json TEXT NOT NULL)",
   // поручение: asker — номер поручившей сессии; passes — сколько было передач, 0 — тикет себе; told — держателю сказано, что ход кончается без решения. Тикет ушёл
-  // на доску или закрыт — строки нет, он обычный
+  // на доску или закрыт — строки нет, он обычный; у закрытого тикета себе она остаётся
   "CREATE TABLE IF NOT EXISTS errands (n INTEGER PRIMARY KEY, asker TEXT NOT NULL, passes INTEGER NOT NULL, told INTEGER NOT NULL)",
   // кто спросил человека: asker — номер сессии, которая положила тикет на его доску. Унесли с доски или закрыли — строки нет; взяли и вернули —
   // вопрос прежний
@@ -90,7 +90,7 @@ export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since
 /** Условия запроса к тикетам. Открытые — перечнем: «не закрыт» база ищет не по индексу, а просмотром всех, и закрытых тоже. Закрытые из
  *  названных номеров — с плюсом у состояния: он уводит базу от индекса состояния к номерам, иначе она читает всех закрытых. */
 export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed' AND n IN (SELECT value FROM json_each(?))";
-/** Тикет себе — ожидание своей сессии (own правил поручения): остальным он не дело. */
+/** Тикет себе — ожидание своей сессии (own правил поручения): остальным он не дело. Запись остаётся и у закрытого: ни в счёт, ни в чтение досок он не идёт. */
 export const AWAITS = "n IN (SELECT n FROM errands WHERE passes = 0)";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
@@ -163,8 +163,9 @@ export function taken(project: string, sessions: SessionRow[], callsign: string)
 export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME, changedWhat("workshop", p.project));
 export const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу; передача поручения. */
-export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4, passed: 5 } as const;
+/** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу; передача поручения; told —
+ *  держателю она пришла своей побудкой, и сводка её не повторяет. */
+export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4, passed: 5, told: 6 } as const;
 export type Line = { text: string; sys: number; by?: string };
 /** Правка тикета: что меняется, строки хронологии, записи той же пачкой (also — с условием «правка прошла») и условие на другой тикет
  *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так.
@@ -202,7 +203,7 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
     [`UPDATE tickets SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...Object.values(set), t.n, t.rev, ...guard.slice(1)],
     ...(e.also?.(passed) ?? []),
     ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? termOps(e.term ?? null, it) : []),
-    ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(e.errand ?? null, it)] : []),
+    ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(e.errand ?? null, e.set?.state === "closed" ? [`${it[0]} AND NOT ${AWAITS}`, ...it.slice(1)] : it)] : []),
     ...(e.asker !== undefined || e.set?.board || e.set?.state === "closed" ? [askerOp(e.asker ?? null, it)] : []),
     ...lines.map((l) => lineOp(l, e.by, now, it)),
   ]);

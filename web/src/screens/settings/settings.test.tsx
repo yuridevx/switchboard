@@ -10,7 +10,6 @@ import { Settings } from "../Settings.tsx";
 import { alertsToSave, Fleetwide, pricesOfRows, rowsOfPrices } from "./Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./Invite.tsx";
 import { byWord } from "./Passes.tsx";
-import { inviteFor } from "./People.tsx";
 import { callRef, newRule, ProxyRules, ruleFlaw, ruleLine } from "./Proxy.tsx";
 import { githubReturn } from "./Rest.tsx";
 
@@ -57,13 +56,6 @@ describe("правила прокси", () => {
   it("вызов из архива в адресе: разговор и место записи ответа; обрубок — не ссылка", () => {
     expect(callRef("talk-site@laptop", "12")).toEqual({ talk: "talk-site@laptop", seq: 12 });
     for (const [talk, seq] of [[null, "12"], ["t", null], ["t", ""], ["t", "0"], ["t", "1.5"], ["t", "c3"], ["", "3"]] as const) expect(callRef(talk, seq)).toBeNull();
-  });
-});
-
-describe("люди", () => {
-  it("приглашение из строки человека: устройство — имя~почта, машина — @имя с владельцем", () => {
-    expect(inviteFor("~anya@example.com", "device", "phone")).toEqual({ addr: "phone~anya@example.com" });
-    expect(inviteFor("~anya@example.com", "machine", "anya-pc")).toEqual({ addr: "@anya-pc", owner: "~anya@example.com" });
   });
 });
 

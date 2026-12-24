@@ -1,5 +1,5 @@
 // Вход аккаунта ChatGPT и Antigravity: обмен refresh-токена у сервера входа, запись нового и отметка «вход умер».
-import { CHATGPT, claimsOf, errFields, GEMINI, keyTail, KIND_WORD, Refusal } from "@sb/protocol";
+import { BASE_OF, CHATGPT, claimsOf, errFields, GEMINI, keyTail, KIND_WORD, Refusal } from "@sb/protocol";
 import { type Ctx } from "../../env.ts";
 import { type Db, RECORDS_MS } from "../../records.ts";
 import { type Ask, inTime, out, type Out, OUT_MS } from "./out.ts";
@@ -9,9 +9,8 @@ import { db, egress, hasLogin, isOff, keyOf, type Login, loginOf, markOf, marksO
  *  бэкенд подписки запросам из Worker'а закрыт (замер 18 нояб.: 403), репо отвечает без токена. */
 const OPENAI_TOKEN = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
-export const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 /** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
-export const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
+export const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== BASE_OF[CHATGPT] ? new URL(base).origin : null);
 /** Аккаунт Antigravity: сервер входа Google; API Cloud Code, которым ходит agy, — ANTIGRAVITY договора. Клиент входа — тот, которым вход выдан: он зашит в agy и лежит
  *  в значении ключа рядом с refresh-токеном — своей настройки у службы для него нет. Адрес ключа назван (флот в коробке) — и обмен, и каталог идут на него. */
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";

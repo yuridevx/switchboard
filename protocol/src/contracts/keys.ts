@@ -8,6 +8,8 @@ export const CLAUDE = "claude";
 export const GEMINI = "gemini";
 /** Имя провайдера «аккаунты ChatGPT флота» в документе сессии (key) и в keys.models: подписка ChatGPT несёт модели GPT. Ключ флота так назвать нельзя. */
 export const CHATGPT = "chatgpt";
+/** Имя провайдера «аккаунты Kimi флота» в документе сессии (key) и в keys.models: подписка Kimi Code. Ключ флота так назвать нельзя. */
+export const KIMI = "kimi";
 /** Закреплённый выпуск agy: версия и номер его сборки (cl). Программу этой версии качает Host; номер сборки называет user-agent выпуска. */
 const AGY_VERSION = "1.6.1", AGY_BUILD = "1048171266";
 /** Служебные запросы Antigravity, которые флот шлёт сам (каталог — служба ключей, квота — машина), — как их шлёт agy: адрес API Cloud Code,
@@ -21,61 +23,70 @@ export const ANTIGRAVITY = {
 /** Виды API провайдера: claude — аккаунт Claude (имя — почта, значение — годовой токен claude setup-token); gemini — аккаунт Antigravity (имя — почта,
  *  значение — вход agy: refresh-токен Google и клиент входа, которым он выдан; служба ключей меняет его на токен доступа и обновляет сама); anthropic — Messages API по адресу base;
  *  openai — OpenAI Responses API по адресу base: запрос и поток переводит прокси машины;
- *  chatgpt — аккаунт ChatGPT: его сессии ведёт Codex, вызовы идут проходом; значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама; */
-export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "chatgpt", "cloud"] as const;
+ *  chatgpt — аккаунт ChatGPT: его сессии ведёт Codex, вызовы идут проходом; значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама;
+ *  kimi — аккаунт Kimi Code: его сессии ведёт Claude Code, вызовы идут проходом; значение — ключ API, обмена нет. */
+export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "chatgpt", "kimi", "cloud"] as const;
 /** Вид ключа «провайдер компьютеров»: им заказывает машины служба hire; машинам и сессиям он не отдаётся. */
 export const CLOUD = "cloud";
 export const Protocol = z.enum(PROTOCOLS);
 export type Protocol = z.infer<typeof Protocol>;
 /** Адрес провайдера с версией API: назван с ней — как есть, без неё — /v1. */
 export const versioned = (base: string): string => { const root = base.replace(/\/+$/, ""); return /\/v\d+$/.test(root) ? root : `${root}/v1`; };
-/** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
- *  cache — сколько минут живёт кэш разговора у этого провайдера: сам он срока не называет (нет или 0 — срок неизвестен). */
-const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z.record(z.string(), z.string()).optional(), cache: z.number().nonnegative().optional() };
-/** Вид аккаунта (ресурса) — подписка, которую флот делит между сессиями лестницей: аккаунт Claude, ChatGPT и Antigravity. Имя вида — оно же вид
+/** Дополнение ключа провайдера: env — окружение сессии на этом ключе. */
+const KeyOpts = { env: z.record(z.string(), z.string()).optional() };
+/** Вид аккаунта (ресурса) — подписка, которую флот делит между сессиями лестницей: аккаунт Claude, ChatGPT, Antigravity и Kimi. Имя вида — оно же вид
  *  его ключа флота и имя провайдера в документе сессии. */
-export const KINDS = [CLAUDE, CHATGPT, GEMINI] as const;
+export const KINDS = [CLAUDE, CHATGPT, GEMINI, KIMI] as const;
 export type AccountKind = (typeof KINDS)[number];
 export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
 /** Ключ провайдера модели: у него свой каталог моделей, и сессия зовёт его по имени. Не аккаунт и не ключ провайдера компьютеров. */
 export const isProvider = (protocol?: string | null): boolean => !isAccount(protocol) && protocol !== CLOUD;
 /** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
  *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов.
- *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. */
-export const CLAUDE_CHANNELS = ["fable", "other"] as const, GEMINI_CHANNELS = ["gemini", "3p"] as const, CHATGPT_CHANNELS = ["codex"] as const;
-export const CHANNELS = [...CLAUDE_CHANNELS, ...GEMINI_CHANNELS, ...CHATGPT_CHANNELS] as const;
+ *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. У Kimi — kimi: месяц и пять часов. */
+export const CLAUDE_CHANNELS = ["fable", "other"] as const, GEMINI_CHANNELS = ["gemini", "3p"] as const, CHATGPT_CHANNELS = ["codex"] as const, KIMI_CHANNELS = ["kimi"] as const;
+export const CHANNELS = [...CLAUDE_CHANNELS, ...GEMINI_CHANNELS, ...CHATGPT_CHANNELS, ...KIMI_CHANNELS] as const;
 export const Channel = z.enum(CHANNELS);
 export type Channel = z.infer<typeof Channel>;
 /** Вид аккаунта — таблица: его каналы. Режимы каналов, «все сюда» и подключение проектов от вида не зависят. */
-export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS };
+export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS, kimi: KIMI_CHANNELS };
 /** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. Antigravity — не аккаунт, а харнес его сессий. */
-export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
-/** Пробует ли посредник машины аккаунт вида сам, не тратя лимит: Claude — разовым запуском, Antigravity — запросом квоты. ChatGPT называет окна
+export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", kimi: "Kimi" };
+/** Адрес провайдера вида — когда запись ключа своего не назвала. Kimi — только .ai: службам Cloudflare .com отвечает 403, страницей защиты
+ *  (проба 24 дек. 2026). */
+export const BASE_OF: Record<AccountKind, string> = { claude: "https://api.anthropic.com", chatgpt: "https://chatgpt.com/backend-api/codex", gemini: ANTIGRAVITY.base, kimi: "https://api.kimi.ai/coding" };
+/** Значение ключа вида — вход, который служба ключей меняет у сервера входа; иначе — сам секрет, и человек вводит его на странице. */
+export const LOGIN = { claude: false, chatgpt: true, gemini: true, kimi: false } as const satisfies Record<AccountKind, boolean>;
+/** Пробует ли посредник машины аккаунт вида сам, не тратя лимит: Claude — разовым запуском, Antigravity и Kimi — запросом квоты. ChatGPT называет окна
  *  только в ответе на вызов модели, а вызов тратит лимит: пробы нет. У вида без пробы запись «окно выбрано» поправить некому — её пишет только
  *  отказ 429 (посредник) и снимает слово человека «лимиты сброшены» (служба ключей). */
-export const PROBED: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true };
-/** Окна канала, имена — как у провайдера: five — пять часов, week — неделя; cap — свой потолок канала в неделе: его окно и доля недели
- *  (окно Fable — половина недели: заголовок fallback-percentage Claude). */
-export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name: string; share: number } }> = {
-  fable: { five: "five_hour", week: "seven_day", cap: { name: "seven_day_overage_included", share: 0.5 } },
-  other: { five: "five_hour", week: "seven_day" },
-  gemini: { five: "gemini-5h", week: "gemini-weekly" },
-  "3p": { five: "3p-5h", week: "3p-weekly" },
-  codex: { five: "codex-5h", week: "codex-weekly" },
+export const PROBED: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true, kimi: true };
+/** Окна канала, имена — как у провайдера: five — пять часов, long — длинное окно, every — сколько оно идёт: неделя, у Kimi — месяц подписки;
+ *  cap — свой потолок канала в длинном окне: его окно и доля (окно Fable — половина недели: заголовок fallback-percentage Claude). */
+export const WINDOWS: Record<Channel, { five: string; long: string; every: Every; cap?: { name: string; share: number } }> = {
+  fable: { five: "five_hour", long: "seven_day", every: "week", cap: { name: "seven_day_overage_included", share: 0.5 } },
+  other: { five: "five_hour", long: "seven_day", every: "week" },
+  gemini: { five: "gemini-5h", long: "gemini-weekly", every: "week" },
+  "3p": { five: "3p-5h", long: "3p-weekly", every: "week" },
+  codex: { five: "codex-5h", long: "codex-weekly", every: "week" },
+  kimi: { five: "kimi-5h", long: "kimi-month", every: "month" },
 };
+/** Длинное окно словом и его длина, мс: месяц — мера давления и темпа, его сбросы идут по числу месяца. */
+export const EVERY = { week: { word: "неделя", ms: 7 * 86_400_000 }, month: { word: "месяц", ms: 30 * 86_400_000 } } as const;
+export type Every = keyof typeof EVERY;
 /** Полоса ресурса — одно окно, которое тратится: name — имя окна; word — подпись; channel — канал, чьи сессии её тратят (его рычаг стоит у полосы);
- *  five — пять часов этой полосы. Полосы вида — из таблиц каналов и окон: свой потолок канала (окно Fable) — своя полоса, неделя — своя;
- *  у вида, где у каждого канала своя неделя (Antigravity), полоса на канал. Её зовут страница и служба плана. */
-export type Bar = { name: string; word: string; channel: Channel; five?: string };
+ *  five — пять часов этой полосы; every — сколько идёт окно. Полосы вида — из таблиц каналов и окон: свой потолок канала (окно Fable) — своя
+ *  полоса, длинное окно — своя; у вида, где у каждого канала своя неделя (Antigravity), полоса на канал. Её зовут страница и служба плана. */
+export type Bar = { name: string; word: string; channel: Channel; five?: string; every: Every };
 export function barsOf(kind: AccountKind): Bar[] {
-  const chans = KIND_CHANNELS[kind], weeks = [...new Set(chans.map((ch) => WINDOWS[ch].week))];
-  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], channel: ch }));
-  return [...caps, ...weeks.map((name): Bar => {
-    const mine = chans.filter((ch) => WINDOWS[ch].week === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!;
-    return { name, word: weeks.length === 1 ? "Неделя" : CHANNEL_WORD[ch], channel: ch, five: WINDOWS[ch].five };
+  const chans = KIND_CHANNELS[kind], longs = [...new Set(chans.map((ch) => WINDOWS[ch].long))];
+  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], channel: ch, every: WINDOWS[ch].every }));
+  return [...caps, ...longs.map((name): Bar => {
+    const mine = chans.filter((ch) => WINDOWS[ch].long === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!, { five, every } = WINDOWS[ch], { word } = EVERY[every];
+    return { name, word: longs.length === 1 ? word[0]!.toUpperCase() + word.slice(1) : CHANNEL_WORD[ch], channel: ch, five, every };
   })];
 }
-/** Имя ресурса — «вид/почта» одной строкой: ключ записи аккаунта (почта бывает общей у двух провайдеров). Формат знают только эти три функции;
+/** Имя ресурса — «вид/почта» одной строкой (у Kimi — «вид/имя»: почты его ключ не называет): ключ записи аккаунта (почта бывает общей у двух провайдеров). Формат знают только эти три функции;
  *  вид из имени никто не разбирает — его называет запись. */
 export const resourceName = (kind: AccountKind, mail: string): string => `${kind}/${mail}`;
 /** Имя построено от этого вида: такое служба ключей принимает у новой записи аккаунта. */
@@ -85,16 +96,16 @@ export const resourceMail = (name: string): string => name.slice(name.indexOf("/
 /** Имя ресурса → подпись: почта до @. */
 export const resourceLabel = (name: string): string => resourceMail(name).split("@")[0]!;
 /** Канал словами — одно на флот. */
-export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT", codex: "GPT" };
+export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT", codex: "GPT", kimi: "Kimi" };
 /** Имя окна лимита словами — для строк журнала: строится из таблицы окон. У аккаунта Claude окна общие для его каналов — без имени канала;
  *  свой потолок канала и окна каналов Antigravity называют канал. */
 export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatMap((kind) => KIND_CHANNELS[kind].flatMap((ch) => {
   const w = WINDOWS[ch], of = kind === CLAUDE ? "" : ` ${CHANNEL_WORD[ch]}`;
-  return [[w.week, `неделя${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
+  return [[w.long, `${EVERY[w.every].word}${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
 })));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
-  kind === CHATGPT ? "codex" : kind === GEMINI ? (modelFits("gemini", model ?? "") ? "gemini" : "3p") : modelFits("fable", model ?? "") ? "fable" : "other";
+  KIND_CHANNELS[kind].length === 1 ? KIND_CHANNELS[kind][0]! : kind === GEMINI ? (modelFits("gemini", model ?? "") ? "gemini" : "3p") : modelFits("fable", model ?? "") ? "fable" : "other";
 /** Режим канала — ступень аккаунта в выборе сессии этого канала: off — выключен: сессии канала аккаунт не берут, идущий вызов машина обрывает;
  *  auto — по счёту; first — первым. Оба канала выключены — аккаунт выключен: ни одного вызова его токеном. */
 export const MODES = ["off", "auto", "first"] as const;
@@ -107,7 +118,7 @@ export const MODE_WORD: Record<ChannelMode, string> = { off: "выключен",
 export const ChannelUse = z.object({ mode: ChannelMode, pull: z.number().optional() });
 export type ChannelUse = z.infer<typeof ChannelUse>;
 /** По каналу — значение одной формы; канал не назван — значения нет. */
-const byChannel = <T extends z.ZodType>(use: T) => z.object({ fable: use, other: use, gemini: use, "3p": use, codex: use } satisfies Record<Channel, T>).partial();
+const byChannel = <T extends z.ZodType>(use: T) => z.object({ fable: use, other: use, gemini: use, "3p": use, codex: use, kimi: use } satisfies Record<Channel, T>).partial();
 const Channels = byChannel(ChannelUse);
 /** Правка канала: новый режим и (или) «все сюда». */
 const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
@@ -234,7 +245,7 @@ export const keysLimits = request("keys.limits", {
   output: Ladder,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude, ChatGPT и Gemini (имя — «вид/почта») и ключи API с адресом; сколько сессий на ключе. Значений в ответе нет. Аккаунты — в порядке траты: сверху тот, кого возьмёт новая сессия. ok: false — вход не принят, why — причина. channels — режим каналов (Claude — fable и other, ChatGPT — codex, Gemini — gemini и 3p): off — выключен, auto — по счёту, first — первым; keep — метка «беречь Fable»; tier — тариф; proxy — адрес прокси без пароля; credits — остаток кредитов сверх подписки (ChatGPT). limits — окна лимитов по последним ответам провайдера: full — выбрано; shut — закрыто по другой причине (не оплачен, запас Fable); opens — когда откроется, мс; у недели due — срок, к которому лимит надо потратить, pace — сколько должно быть потрачено к этому часу (меньше — недобирает), reserve — доля недели, которую на аккаунте с keep обычные модели не трогают, hotUntil — до какого часа аккаунт горяч. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. Лимиты сбросил человек — keys_fresh; модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude, ChatGPT, Gemini и Kimi (имя — «вид/почта», у Kimi — kimi/имя) и ключи API с адресом; сколько сессий на ключе. Значений в ответе нет. Аккаунты — в порядке траты: сверху тот, кого возьмёт новая сессия. ok: false — вход не принят, why — причина. channels — режим каналов (Claude — fable и other, ChatGPT — codex, Gemini — gemini и 3p, Kimi — kimi): off — выключен, auto — по счёту, first — первым; keep — метка «беречь Fable»; tier — тариф; proxy — адрес прокси без пароля; credits — остаток кредитов сверх подписки (ChatGPT). limits — окна лимитов по последним ответам провайдера: full — выбрано; shut — закрыто по другой причине (не оплачен, запас Fable); opens — когда откроется, мс; у недели (у Kimi — месяца) due — срок, к которому лимит надо потратить, pace — сколько должно быть потрачено к этому часу (меньше — недобирает), reserve — доля недели, которую на аккаунте с keep обычные модели не трогают, hotUntil — до какого часа аккаунт горяч. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. Лимиты сбросил человек — keys_fresh; модели провайдера — keys_models.", example: {}, reads: true,
   input: Empty, output: z.object({ keys: z.array(KeyRow), /** что дано проектам */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
@@ -251,7 +262,7 @@ export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
   // значение ключа и адрес прокси с паролем — секреты: в записи разговора о вызове инструмента их нет
   secret: ["value", "proxy"],
-  tool: "Записать ключ флота. name — имя (у аккаунта — «вид/почта»: claude/a@b.c). protocol: claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini, его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — Responses API; cloud — ключ провайдера компьютеров для hire_set. value — значение, base — адрес API, settings и env — настройки и окружение его сессий, cache — сколько минут живёт кэш разговора у провайдера. Не названное остаётся; пустое (\"\", {}, 0) у base, settings, env и cache снимает прежнее. У аккаунта: channels — режим канала off, auto или first (Claude — fable и other, ChatGPT — codex, Gemini — gemini и 3p; назван один — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — «беречь Fable»; tier — тариф; proxy — socks5://имя:пароль@хост:порт, через него идут все вызовы аккаунта с машин; tier и proxy снимает null. rename — новое имя записи: настройки, окна, пулы и маршруты переезжают с ней.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  tool: "Записать ключ флота. name — имя (у аккаунта — «вид/почта»: claude/a@b.c; у Kimi — kimi/имя). protocol: claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini, его записывает tools/fleet/key-gemini.ts; kimi — аккаунт Kimi Code, value — ключ API с kimi.ai/code/console, адрес не нужен; anthropic — Messages API; openai — Responses API; cloud — ключ провайдера компьютеров для hire_set. value — значение, base — адрес API, env — окружение его сессий. Не названное остаётся; пустое (\"\", {}) у base и env снимает прежнее. У аккаунта: channels — режим канала off, auto или first (Claude — fable и other, ChatGPT — codex, Gemini — gemini и 3p, Kimi — kimi; назван один — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — «беречь Fable»; tier — тариф; proxy — socks5://имя:пароль@хост:порт, через него идут все вызовы аккаунта с машин; tier и proxy снимает null. rename — новое имя записи: настройки, окна, пулы и маршруты переезжают с ней.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
   input: z.object({ name: z.string(), protocol: Protocol, value: z.string().min(1).optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: byChannel(ChannelSet).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
@@ -294,7 +305,7 @@ export function effortCarry(models: Model[], to: string, was: string | undefined
 }
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Gemini). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort, effortDefault — уровень без него, если провайдер его назвал; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt, gemini или kimi. В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort, effortDefault — уровень без него, если провайдер его назвал; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Человек сбросил лимиты у провайдера: служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново. */

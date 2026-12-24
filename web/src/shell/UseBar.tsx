@@ -7,7 +7,6 @@ import { useEffect } from "react";
 import { useLocation } from "react-router";
 import { quietly, setHand } from "../api.ts";
 import { useCall, useMyPrefs } from "../common.tsx";
-import { kvSet } from "../lib/kv.ts";
 import { Bar } from "./FailedBar.tsx";
 
 type Row = InputOf<typeof useAdd>["rows"][number];
@@ -66,8 +65,6 @@ export function UseBar() {
   const prefs = useMyPrefs(), known = prefs.values[KNOWN] === true, on = prefs.ready && !navigator.webdriver, screen = useScreen(on);
   useEffect(() => (on ? count() : undefined), [on]);
   useEffect(() => { if (on && screen) seen(screen); }, [on, screen]);
-  // на вопрос из уведомления отвечает сервис-воркер: метку он берёт там же, где пропуск
-  useEffect(() => { if (on && known) void kvSet("hand", hand()); }, [on, known]);
   if (!on || known) return null;
   return (
     <Bar text="Флот записывает, какими функциями вы пользуетесь, — без текста">

@@ -26,7 +26,7 @@ function doing(s: Shop, hands: Hand[]): Array<{ x: Item; crew: Hand[] }> {
 export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: string; owner?: string }) {
   const busy = hands.filter((h) => h.live).length, now = doing(s, hands).slice(0, useNear() < WIDE ? 3 : 4), more = busy - now.reduce((n, x) => n + x.crew.length, 0), rest = restOf(hands), names = owner === undefined ? [] : [...hands].sort((a, b) => Number(b.role === owner) - Number(a.role === owner));
   return (
-    <section className="ps" aria-label="Сессии">
+    <section className={names.length || now.length ? "ps ps-wide" : "ps"} aria-label="Сессии">
       <h2><Link to={`${home}/people`}><b>{busy}</b> {plural(busy, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
       {names.length ? <div className="ps-team">{names.slice(0, 6).map(({ s: r, st }) => <Link key={r.callsign} to={`/work/${r.callsign}`} data-session={r.callsign}><StateMark st={st} /><span className="trunc">{nameOf(r.callsign)}</span></Link>)}</div>
         : now.length ? <div className="ps-lines">{now.map(({ x, crew }) => <Link key={x.t.id} to={ticketPath(x.t.id)} data-ticket={x.t.id}><span className="ps-marks">{crew.slice(0, 4).map((h) => <StateMark key={h.s.callsign} st={h.st} />)}</span><span className="trunc">{nameParts(x.t.title)[0]}</span></Link>)}</div>
@@ -91,7 +91,7 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 function sayHold(c: Cause): ReactNode {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
   const down = `${stand}: ${downWord(c)}`;
-  return { pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{plural(c.n, "ждёт", "ждут", "ждут")} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
+  return { pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{wait} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {
@@ -108,7 +108,7 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
   }
 }
 /** Где видно, чем причина держит: сам тикет, машина, список стоящих. */
-const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hot && !c.list[0].down ? "stuck" : "wait"}`);
+const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hold === "free" || c.hold === "silent" ? "stuck" : "wait"}`);
 /** Слово о проекте ведёт к ответу на «почему»: идёт — кто и над чем, стоит — что держит, сделано — что именно. */
 export const wordTo = (s: Shop, { tone }: Verdict, home: string) => (tone === "go" ? `${home}/people` : tone === "ok" ? `${home}/boards?p=done` : s.causes[0] ? causeTo(s.causes[0], home) : `${home}/boards${s.you.length ? `?b=${HUMAN}` : ""}`);
 const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, now) : c.since !== undefined ? lasts(c.since, now) : "");

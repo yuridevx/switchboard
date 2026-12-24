@@ -143,6 +143,23 @@ describe("ключи флота: каталог моделей", () => {
     ] });
   });
 
+  // чьё: слово владельца 24 дек. 2026 (pmx6r0757-w1339); форма строки — живой ответ api.kimi.ai того же дня
+  it("аккаунт Kimi — имя и ключ: адрес служба знает сама; уровни усилия — think_efforts, по умолчанию — как назвал провайдер", async () => {
+    const s = stand();
+    expect(await s.ask("keys.set", { name: "main", protocol: "kimi", value: "sk-kimi-a" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("«kimi/имя»") });
+    expect(await s.ask("keys.set", { name: "kimi/main", protocol: "kimi", value: "sk-kimi-a" })).toMatchObject({ ok: true });
+    s.state.net = () => Response.json({ data: [
+      { id: "k3.1-pro", display_name: "K3.1 Pro", context_length: 262_144, think_efforts: { support: true, valid_efforts: ["low", "high", "max"], default_effort: "high" } },
+      { id: "kimi-for-coding-highspeed", display_name: "K2.7 Code Highspeed", context_length: 262_144 },
+    ] });
+    expect((await models(s, "kimi")).result).toEqual({ models: [
+      { id: "k3.1-pro", name: "K3.1 Pro", window: 262_144, protocol: "kimi", efforts: ["low", "high", "max"], effortDefault: "high" },
+      { id: "kimi-for-coding-highspeed", name: "K2.7 Code Highspeed", window: 262_144, protocol: "kimi" },
+    ] });
+    expect(s.seen.net.at(-1)).toMatchObject({ url: "https://api.kimi.ai/coding/v1/models?limit=1000", init: { headers: { authorization: "Bearer sk-kimi-a" } } });
+    expect((await s.ask("keys.value", { name: "kimi/main" }, "klaptop")).result).toEqual({ value: "sk-kimi-a" });
+  });
+
   // эталон: «Каталог Claude по токену аккаунта» — чьё: слово пользователя 15 нояб. — «все доступные в API модели»; факт опыта (15 моделей по токену подписки)
   it("каталог Claude — токеном аккаунта: все модели API с семейством и окном; непринятый токен — следующим аккаунтом", async () => {
     const s = stand();
@@ -211,17 +228,15 @@ describe("ключи флота: каталог моделей", () => {
   });
 
   // эталон 15: провайдер API не объявляет — чьё: слово пользователя 17 нояб. — матрица «Anthropic-протокол, OpenAI-протокол, Claude нейтив аккаунты», muse-адаптер
-  it("провайдер API не объявляет: протокол модели — вид ключа; срок кэша — поле ключа", async () => {
+  it("провайдер API не объявляет: протокол модели — вид ключа", async () => {
     const s = stand();
-    await s.ask("keys.set", { name: "oai", protocol: "openai", value: "sk-oai", base: "https://api.oai.example/v1", cache: 10 });
+    await s.ask("keys.set", { name: "oai", protocol: "openai", value: "sk-oai", base: "https://api.oai.example/v1" });
     catalogNet(s, { "https://api.oai.example": () => Response.json({ data: [{ id: "gpt-x", context_length: 400_000 }] }) });
     expect((await models(s, "oai")).result).toEqual({ models: [{ id: "gpt-x", window: 400_000, protocol: "openai" }] });
     // ключ OpenAI-вида спрашивает каталог списком OpenAI: заголовка версии Anthropic в запросе нет
     expect((s.seen.net.at(-1)!.init!.headers as Record<string, string>)["anthropic-version"]).toBeUndefined();
-    expect((await s.ask("keys.list", {}, "kanya1")).result).toMatchObject({ keys: [{ name: "oai", protocol: "openai", cache: 10 }] });
-    // срок снят нулём; вид ключа вне списка договора — отказ словом
-    await s.ask("keys.set", { name: "oai", protocol: "openai", cache: 0 });
-    expect(((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ cache?: number }> }).keys[0]!.cache).toBeUndefined();
+    expect((await s.ask("keys.list", {}, "kanya1")).result).toMatchObject({ keys: [{ name: "oai", protocol: "openai" }] });
+    // вид ключа вне списка договора — отказ словом
     expect(await s.ask("keys.set", { name: "x", protocol: "soap", value: "v" })).toMatchObject({ ok: false });
   });
 });
@@ -264,13 +279,13 @@ describe("ключи флота: свойства и сессии", () => {
     expect(told()).toBe(base + 1);
   });
 
-  it("настройки и окружение хранятся с ключом и названы в списке, значение — только машине; значение при правке свойств не нужно; модели, соответствия имён и окна у ключа нет", async () => {
+  it("окружение хранится с ключом и названо в списке, значение — только машине; значение при правке свойств не нужно; моделей, соответствия имён, окна, настроек сессии и срока кэша у ключа нет", async () => {
     const s = stand();
-    await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-orca-9999", base: "https://api.orca.example", model: "orca/flash", models: { "claude-fable-5-2": "orca/flash" }, window: 128000 });
+    await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-orca-9999", base: "https://api.orca.example", model: "orca/flash", models: { "claude-fable-5-2": "orca/flash" }, window: 128000, settings: { a: 1 }, cache: 10 });
     expect(await list(s)).toEqual([{ name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: expect.any(Number), tail: "9999", sessions: 0 }]);
     // правка свойств без значения: значение прежнее, прежние свойства целы
-    expect((await s.ask("keys.set", { name: "orca", protocol: "anthropic", env: { ORCA_REGION: "eu" }, settings: { alwaysThinkingEnabled: false } })).ok).toBe(true);
-    expect(await list(s)).toMatchObject([{ protocol: "anthropic", env: { ORCA_REGION: "eu" }, settings: { alwaysThinkingEnabled: false } }]);
+    expect((await s.ask("keys.set", { name: "orca", protocol: "anthropic", env: { ORCA_REGION: "eu" } })).ok).toBe(true);
+    expect(await list(s)).toMatchObject([{ protocol: "anthropic", env: { ORCA_REGION: "eu" } }]);
     expect((await s.ask("keys.value", { name: "orca" }, "klaptop")).result).toEqual({ value: "sk-orca-9999", base: "https://api.orca.example" });
     expect(s.seen.broadcasts.filter((b) => b.frame.what === "keys")).toHaveLength(2);
     expect(await s.ask("keys.set", { name: "new", protocol: "anthropic" })).toMatchObject({ ok: false, error: "not_found" });
