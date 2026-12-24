@@ -984,6 +984,8 @@ export class Session {
     const { after } = this.rec;
     // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
     if (!after || this.holds.has("rewind") || this.changing) return;
+    // сама сессия уходит, прочитав всё принятое: пришедшее после её последней сверки начнёт ход, и просьба сработает с его концом
+    if (after.remove?.by === this.callsign && this.state === "idle" && this.messages().length) return;
     const move = !after.remove && !!after.move;
     this.changing = move;
     // с этого места ввод — новой модели: и сообщения, и приказы

@@ -195,7 +195,7 @@ const OURS = [400, 413, 422];
  *  неподключённая база — не окружение. Не о ней — null. */
 const historyDown = (why) =>
   /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
-/** Отказы, которые показал экран, — все до одного о том, что история флота не ответила за предел служб. Слова — страницы (SAY, web/src/lib/words.ts) и среды
+/** Отказы, которые показал экран, — все до одного о том, что история флота не ответила за предел служб. Слова — таблицы договора (SAY, protocol/src/refusals.ts) и среды
  *  Cloudflare; переменятся — раздел станет красным, а не зелёным. */
 export const slowHistory = (shown) => shown.length > 0 && shown.every((s) => /Аналитика недоступна: The operation was aborted due to timeout\b/.test(s));
 /** Запрос проверки оборвался по дороге: соединение сброшено, закрыто другой стороной или не встало за срок. Код называет отказ провода

@@ -237,7 +237,7 @@ describe("процесс умер посреди хода", () => {
   });
 
   const REBOOT = async (st: Stand) => {
-    if (st.holders.procs.has(CS)) await st.settle(CS);
+    if (st.holders.procs.get(CS)?.alive) await st.settle(CS);
     await st.holders.reboot();
     return keep(await crashed(st, { modules: [chat()] }));
   };

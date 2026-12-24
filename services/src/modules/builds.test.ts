@@ -240,11 +240,13 @@ describe("выпуски: части и программы", () => {
     expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
 
-  it("вопрос о плане без поля parts — bad_input, а не план, который спросивший не прочтёт", async () => {
+  it("вопрос о плане без поля parts — тот же план: службу машины, которая поле уже не шлёт, прежние службы не запрут", async () => {
     const s = stand();
     await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
-    expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    const [bare, named] = [await s.ask("builds.plan", { os: "linux" }, "klaptop"), await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")];
+    expect(bare).toMatchObject({ ok: true, result: { build: 500 } });
+    expect((bare as { result: unknown }).result).toEqual((named as { result: unknown }).result);
   });
 
   it("Host в сборке частью не назван — нет архива или архив не называет программ: отказ словом, а не план, который снял бы Host с машины", async () => {
