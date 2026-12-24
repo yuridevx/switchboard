@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Меню «/» в поле ввода: скилы памяти сессии — у любой модели, команды программы — где они у неё есть.
 // чьё: закреплённая секция «Меню и лента одинаковы у любой модели» (слово владельца 22 дек.)
-import { memorySkills, sessionCall } from "@sb/protocol";
+import { memorySkills, message, sessionCall } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useParams } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -66,4 +66,16 @@ it("буквы сужают список, выбор ставит «/имя» с
   expect(box().value).toBe("/retro ");
   fireEvent.change(box(), { target: { value: "сделай ретро" } });
   expect(screen.queryByRole("listbox", { name: "Меню «/»" })).toBeNull();
+});
+
+// чьё: слово владельца 24 дек. 2026 — подсказку файлов по «@» убрать
+it("«@» в тексте — просто текст: списка над полем нет, машину не спрашивают, Enter отправляет", async () => {
+  await open(CLAUDE, "посмотри @src");
+  const before = calls.length;
+  fireEvent.change(box(), { target: { value: "посмотри @src/r" } });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(calls.slice(before).filter((c) => c.input?.q !== undefined)).toEqual([]);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await waitFor(() => expect(calls.filter((c) => c.def === message).map((c) => c.input)).toMatchObject([{ to: CLAUDE, text: "посмотри @src/r" }]));
 });
