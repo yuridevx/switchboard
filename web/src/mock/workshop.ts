@@ -267,7 +267,7 @@ export function workshopHandlers(c: MockCtx): H {
       const over = (outcome: "done" | "dropped", fact?: string) => { Object.assign(x, { state: "closed", outcome, holder: undefined, ...(fact ? { fact } : {}) }); delete waits[x.id]; delete x.term; };
       const asks = forHuman({ owner: def.boards[x.board]!.owner }, x) && !!askerOf(x);
       if (f.do === "urgent") { x.urgent = f.urgent !== false; say(x, x.urgent ? "пометил срочным" : "снял срочность", true); }
-      if (f.do === "close") { say(x, `закрыл: ${f.outcome === "done" ? "сделано" : "снято"}${f.line ? ` — ${f.line}` : ""}`, true); over(f.outcome as "done" | "dropped", f.outcome === "done" ? `подтвердил человек ${c.ME}` : undefined); }
+      if (f.do === "close") { if (f.line) say(x, f.line); say(x, `закрыл: ${f.outcome === "done" ? "сделано" : "снято"}`, true); over(f.outcome as "done" | "dropped", f.outcome === "done" ? `подтвердил человек ${c.ME}` : undefined); }
       if (f.do === "add") {
         if (f.line) say(x, f.line);
         if (f.in) x.term = { at: now + termMs(f.in), or: f.or! };

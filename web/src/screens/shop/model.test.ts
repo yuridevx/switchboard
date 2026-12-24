@@ -29,7 +29,7 @@ describe("что держит работу: у каждого стоящего �
     const x = shop([t("mine", { holder: "coder@far" }), t("free"), t("next", { waits: ["mine"], root: "mine" })], { off: NOW - 2 * H });
     expect(x.causes.map((c) => [c.hold, c.machine, c.since, c.n])).toEqual([["off", "far", NOW - 2 * H, 3]]);
     // строка у тикета спокойная: кричит одна причина сверху
-    expect(x.stuck).toEqual([]);
+    expect(x.open.filter((y) => y.fate === "stuck")).toEqual([]);
   });
   it("все, кто мог бы взяться, остановлены — причина в этом, а не в том, что никто не берёт", () => {
     expect(says(shop([t("free", { stands: 1 })], { rows: [s("coder", { state: "stopped" })] }))).toEqual([["stopped", 1]]);

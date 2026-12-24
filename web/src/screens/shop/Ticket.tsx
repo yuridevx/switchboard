@@ -15,6 +15,7 @@ import { Act } from "./Act.tsx";
 import { downWord, FATE_WORD, isOut, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
+import { Say } from "./Say.tsx";
 import { useShop } from "./useShop.ts";
 import { nameOf } from "./words.ts";
 import { URL_AT, Words } from "./Words.tsx";
@@ -45,14 +46,16 @@ function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: I
 }
 
 export function WorkshopTicket() {
-  const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
+  const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name, root } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
+  // последнее слово о деле, у закрытого — сказанное вместе с закрытием: чем кончилось. Сказавшему и отвечают, а его уже нет — корневой
+  const spoken = t?.lines.findLast((l) => !l.sys && !l.by.startsWith(".") && (t.state !== "closed" || l.at === t.moved)), hears = useFleet((f) => (f.sessions[spoken?.by ?? ""] ? spoken!.by : root));
   const docs = useCall(memoryBook, { project }, { quiet: true }).data?.docs, sites = useCall(sitesFresh, { project }, { quiet: true }).data?.sites;
   if (broken) return <RoutePage title={t?.title ?? id} home={home}><Failed error={broken} retry={() => (void got.refetch(), retry())} /></RoutePage>;
   if (!t || !s || !def || !boards) return <RoutePage title={name ?? ""} home={home}>{null}</RoutePage>;
   const closed = t.state === "closed", me: Item = s.items.get(t.id) ?? { t, fate: closed ? (t.outcome === "done" ? "done" : "cut") : "wait" }, board = boards.find((b) => b.name === t.board), human = !closed && !!board && forHuman(board, t);
   const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), crew = [...new Set(left.flatMap((x) => (x.t.holder && !x.t.holder.startsWith("~") ? [x.t.holder] : [])))], done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
-  const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), told = (t.refs ?? []).flatMap((r) => docs?.find((d) => !d.shared && r === `page/${d.id}`) ?? []).slice(0, 3), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
+  const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), told = (t.refs ?? []).flatMap((r) => docs?.find((d) => !d.shared && r === `page/${d.id}`) ?? []).slice(0, 3), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), asker = t.asker ?? me.t.asker;
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
   const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, seat }) : "";
   return (
@@ -62,7 +65,7 @@ export function WorkshopTicket() {
           <div className="tp-state">
             <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
             {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
-            {t.outcome === "done" && t.merged !== undefined && s.prod !== undefined && <span>{isOut({ ...me, t }, s.prod) ? "в проде" : "ещё не в проде"}</span>}
+            {t.outcome === "done" && (t.merged !== undefined || t.pieces?.all) && s.prod !== undefined && <span>{isOut({ ...me, t }, s) ? "в проде" : "ещё не в проде"}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
@@ -75,7 +78,7 @@ export function WorkshopTicket() {
             <span className="mono">{t.id.split("-").at(-1)}</span>
             {!!t.count && t.count > 1 && <span title="сколько раз пришло событие">×{t.count}</span>}
           </div>
-          {closed ? t.fact && <blockquote><Words text={t.fact} /></blockquote> : spoken && <blockquote><Words text={spoken.text} /><cite>{nameOf(spoken.by)}, {lasts(spoken.at, s.now)}</cite></blockquote>}
+          {(spoken || (closed && t.fact)) && <blockquote><Words text={spoken?.text ?? t.fact!} />{spoken && <cite>{nameOf(spoken.by)}, {lasts(spoken.at, s.now)}</cite>}</blockquote>}
           {links.length + told.length > 0 && <div className="tp-links">{told.map((d) => <Link key={d.id} to={docsPath(project, `page/${d.id}`)}><IconFileText size={15} stroke={1.8} />{d.title}</Link>)}{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{sites?.find((x) => x.url.startsWith(u))?.title ?? hostOf(u)}</a>)}</div>}
           {!closed && <Chain t={t} me={me} s={s} checks={def.checks} human={human} />}
           {parts.length > 0 && <section><h3>{left.length ? `${done.length} из ${done.length + left.length} частей сделано` : done.length ? "Все части сделаны" : "Части сняты"}</h3>{[...left, ...done, ...cut].map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}</section>}
@@ -86,7 +89,7 @@ export function WorkshopTicket() {
           </section>}
           {refs.length > 0 && <section><h3>Ссылки</h3><p className="tp-refs">{refs.map((l) => l.kind === "ticket" ? (/-w\d+$/.test(l.name) ? <Link key={l.name} to={ticketPath(l.name)} data-ticket={l.name}><i className={`tmk ${s.items.get(l.name)?.fate ?? "wait"}`} />{s.items.get(l.name)?.t.title ?? l.name.split("-").at(-1)}</Link> : <Link key={l.name} to={docsPath(project, l.name)}><IconFileText size={15} stroke={1.8} />{l.name.replace(/^page\//, "")}</Link>) : l.kind === "pr" ? <a key={l.name} href={`https://github.com/${l.name.replace("#", "/pull/")}`} target="_blank" rel="noreferrer"><IconGitPullRequest size={15} stroke={1.8} />{l.name.split("#")[1]}</a> : l.kind === "number" ? <Link key={l.name} to={`${home}/numbers?n=${l.name}`}><IconRuler2 size={15} stroke={1.8} />{def.numbers[l.name]?.title ?? l.name}</Link> : <span key={l.name}><IconRuler2 size={15} stroke={1.8} />{def.checks[l.name.split(" ")[0]]?.title ?? l.name}</span>)}</p></section>}
           {t.machine && <details className="tp-machine"><summary>Для машин</summary><pre>{t.machine}</pre></details>}
-          {!closed && <div className="tp-act"><Act t={{ ...t, asker }} human={human} said={!!me.t.said} /></div>}
+          {(!closed || hears) && <div className="tp-act">{closed ? <Say to={hears} at={t.id} ask={hears === root ? "Сказать об этом деле" : `Сказать ${nameOf(hears)}`} head={`${t.id} «${t.title}»`} /> : <Act t={{ ...t, asker }} human={human} said={!!me.t.said} />}</div>}
         </div>
       </Peek>
     </RoutePage>

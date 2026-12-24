@@ -23,7 +23,7 @@ describe("карта", () => {
     await row("all");
     await still();
     expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "pulse", "mp", "nw"]);
-    expect([...document.querySelector(".mp")!.children].map((x) => x.className.split(" ")[0])).toEqual(["road", "deeds", "look"]);
+    expect(all(".mp > div > *").map((x) => x.className.split(" ")[0])).toEqual(["road", "deeds", "look"]);
     expect(all(".areas [data-line]").map((x) => [x.dataset.line, x.querySelector("b")!.textContent])).toEqual([["all", "Весь проект"], ["fight", "Бой"], ["move", "Движение"], ["farm", "Ферма"], ["rest", "Вне областей"]]);
     expect([text(".aim"), document.querySelector(".aim")!.getAttribute("href")]).toEqual([["Герой проходит игру сам, а человек только смотрит, где стало лучше."], "/docs/arena/page/direction"]);
   });
