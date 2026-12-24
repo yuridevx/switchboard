@@ -796,6 +796,27 @@ describe("ничего не теряется и не стоит молча", () 
     for (let n = 0; n < 3; n++) await w.tick();
     expect([...w.computers.keys()]).toEqual([]);
   });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию спящего убирают, а ей лежит письмо «к сведению», — убрана", async () => {
+    const w = await world();
+    await up(w);
+    await w.tick(56 * MIN);
+    expect(await boss(w, "слито", { priority: "quiet" })).toMatchObject({ ok: true });
+    expect(await w.s.ask("session.remove", { to: "site@box" })).toMatchObject({ ok: true });
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию невставшего компьютера убирают — убрана, а не «закажите его снова»", async () => {
+    const w = await world();
+    await up(w, { keep: "sessions" });
+    w.leave("box");
+    w.computers.clear();
+    w.refuse = "региона нет";
+    await w.tick(3 * MIN);
+    await w.tick();
+    expect(await w.s.ask("session.remove", { to: "site@box" })).toMatchObject({ ok: true });
+  });
 });
 
 describe("драйвер container: место на своей машине", () => {

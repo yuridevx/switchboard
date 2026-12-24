@@ -357,13 +357,13 @@ onAsleep(async (w, fleet, f) => {
   if (!o) return null;
   const id = f.id ?? "", no = (word: RefusalWord, why: string) => fail(id, word, why), def = contract.request(f.type);
   const c: World = { env, fleet, platform: w.platform, fetch: outbound, log };
-  if (o.state === "asleep" && o.dead) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
   const rows = (await w.platform.sessions(fleet)).filter((s) => machineOf(s.callsign) === name);
   const queued = (await d.all<{ frame: string }>("SELECT frame FROM waiting WHERE name = ?", name)).map((x) => JSON.parse(x.frame) as Frame);
-  if (def?.name === sessionRemove.name && o.state === "asleep" && !queued.length && rows.length === 1 && rows[0]!.callsign === f.to) {
+  if (def?.name === sessionRemove.name && o.state === "asleep" && queued.every((q) => q.priority === "quiet") && rows.length === 1 && rows[0]!.callsign === f.to) {
     await forget(c, o, `последняя сессия ${f.to} убрана`);
     return ok(id, {});
   }
+  if (o.state === "asleep" && o.dead) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
   // спящего из-за денег не поднять — просящий узнаёт сразу, и просьба в очередь не ложится
   if (def?.wakes && o.state === "asleep" && f.priority !== "quiet") {
     const price = (await driversOf(c)).get(o.driver)?.sizes[o.size]?.price ?? 0, now = Date.now(), over = overWord(await d.all<Over>(OVER, ...overOf(o, price, now)));
