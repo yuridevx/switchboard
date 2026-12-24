@@ -197,7 +197,7 @@ describe("пульс", () => {
     open("/workshop/arena/deeds");
     const holds = await tile("Стоит"), lines = () => [...holds.querySelectorAll(".ps-hold")].map((x) => [x.textContent, x.getAttribute("href")]);
     expect([holds.querySelector("h2")!.textContent, holds.querySelector("h2")!.className]).toEqual(["2 тикета ждут «Таблицы опасностей собраны на прошлой версии игры»", "hot"]);
-    expect(lines()).toEqual([["никто не берёт 17 ч", "/workshop/arena/t/arena-w62"], ["ещё 3ждут «Смертей в час»12:18", "/workshop/arena/t/arena-w60"]]);
+    expect(lines()).toEqual([["никто не берёт 17 ч", "/workshop/arena/t/arena-w62"], ["ещё 3ждут «Смертей в час»проверят в 12:18", "/workshop/arena/t/arena-w60"]]);
   });
   it("никто не берёт — сказано, кто мог бы: работники этих досок, свободные первыми; без связи и остановленных нет", async () => {
     seat("move-owner", { state: "busy" }); seat("coder"); seat("coder-2", { state: "stopped" });

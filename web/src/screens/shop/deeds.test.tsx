@@ -1,6 +1,7 @@
 // Дела рядом с картой. чьё: свежий взгляд 24 дек. — из 273 вопросов владельца 48 % об одном деле, а на первом экране дел не было; условия — приёмка code-front.
 import { fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ME } from "../../mock/convo.ts";
 import { reads } from "../../reads.ts";
 import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
@@ -86,6 +87,38 @@ describe("дела рядом с картой", () => {
     boards([...many(6), t(9)], [done(7)]);
     open("/workshop/arena");
     await waitFor(() => expect([all(".deed").length, all(".deed-more").length]).toEqual([6, 0]));
+  });
+});
+
+// чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране не было вовсе
+describe("вы просили", () => {
+  const ask = (n: number, title: string, text: string, more: object = {}) => t(n, { title, asked: { at: Date.now() - n * 60_000, by: ME, text }, ...more });
+  const asks = () => all(".asks .deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, x.querySelector(":scope > span")!.textContent]);
+  it("просьба — его словами, и что из неё вышло; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
+    boards([
+      ask(20, "Дизайн «Щит»: держит удар", "сделай щит", { pieces: { all: [id(7), id(9)] } }), t(9), ask(21, "Чужое", "и мне", { asked: { at: Date.now(), by: "~other@example.com", text: "и мне" } }),
+    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", `наточи меч ${"и ещё раз ".repeat(12)}`, { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
+    open("/workshop/arena");
+    await seen(".asks .deed");
+    expect(text(".asks h2")).toEqual(["Вы просили · 1 из 2 ещё не готово"]);
+    expect(asks()).toEqual([["Щит", "«сделай щит» — в работе: Кусок 9", "в работе"], ["Меч", expect.stringMatching(/^«наточи меч .{60,80}…» — Меч точится сам$/), "в проде"]]);
+  });
+  it("просьб много — пять, на своём списке все; ничего не просил — раздела нет", async () => {
+    boards([...Array.from({ length: 9 }, (_, i) => ask(30 + i, `Просьба ${i}`, `слова ${i}`))], []);
+    const first = open("/workshop/arena");
+    await seen(".asks .deed");
+    expect([asks().length, text(".asks .deed-more")]).toEqual([5, ["ещё 4"]]);
+    expect([".asks h2 a", ".asks .deed-more"].map((x) => document.querySelector(x)!.getAttribute("href"))).toEqual(["/workshop/arena/boards?p=asked", "/workshop/arena/boards?p=asked"]);
+    fireEvent.click(document.querySelector(".asks .deed-more")!);
+    await waitFor(() => expect(asks().length).toBe(9));
+    expect(all('[role="radio"]').map((x) => x.textContent)).toContain("вы просили9");
+    first.unmount();
+    vi.restoreAllMocks();
+    reads.clear();
+    boards([t(9)], []);
+    open("/workshop/arena");
+    await seen(".areas [data-line]");
+    expect(document.querySelector(".asks")).toBeNull();
   });
 });
 
