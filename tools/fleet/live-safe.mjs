@@ -15,7 +15,7 @@ const BOX = process.env.SB2_BOX_STATE, BASE = process.env.SB2_BOX_CH ? new URL(p
 /** Не данные, а сами программы: их гигабайты, и сборка кладёт их до проверки. */
 const PROGRAMS = new Set(["programs", "node_modules"]);
 /** Замки: Windows запертое место читать не даёт, а данных в этих файлах нет — у SQLite это -shm, разметка журнала, что лежит рядом. */
-const LOCKS = /(-shm|\.lock)$/;
+const LOCKS = /(-shm|\.lock|\.run)$/;
 
 /** В каких файлах папки лежит слово. */
 function filesWith(dir, word) {
