@@ -147,6 +147,22 @@ describe("рассадка", () => {
     expect(s.provider.seen).toHaveLength(0);
   });
 
+  // чьё: находка code-think 24 дек. (pmx6r0757-w1339) — у единственного аккаунта Kimi две паузы подряд оставляли сессию «ждать сброса», которого нет
+  it("провайдер дважды просит подождать, а аккаунт один и открыт: отказ временный, сессия не ждёт — следующий вызов идёт сразу", async () => {
+    const { s, host, secret } = await model([rung(A)]), no = '{"type":"error","error":{"type":"rate_limit_error","message":"too many requests"}}';
+    const res = ask(s, secret);
+    await reply(s, 0, 429, { "retry-after": "5" }, no);
+    await until(() => s.clock.pending().includes(5000), "пауза");
+    s.clock.advance(5000);
+    await reply(s, 1, 429, { "retry-after": "5" }, no);
+    expect((await res).status).toBe(529);
+    const next = ask(s, secret);
+    expect(by(await reply(s, 2))).toBe(A);
+    expect((await next).status).toBe(200);
+    await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: A, why: "новая сессия" }]);
+  });
+
   it("«все сюда»: идущий вызов оборван, место — с пометкой broken; повтор идёт на названный аккаунт", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     expect(await call(s, secret)).toBe(B);

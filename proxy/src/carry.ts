@@ -69,9 +69,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     return { to: v.base ?? BASE_OF[kind], protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
   };
 
-  /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
+  /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; paused — те из них, кто просил подождать; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
    *  и ставит её ждать сброса, служебный запрос харнеса идёт аккаунтом проекта, места не трогая. */
-  async function routeOf(who: Caller, tried: Set<string>, talks: boolean, asked?: string): Promise<Route> {
+  async function routeOf(who: Caller, tried: Set<string>, paused: Set<string>, talks: boolean, asked?: string): Promise<Route> {
     // вызов пробы идёт названным аккаунтом и ни на какой другой не уходит
     if (who.run) {
       const name = who.run.account, kind = o.ladder.current()?.accounts.find((a) => a.name === name)?.kind;
@@ -82,7 +82,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     if (!isAccount(pair.key)) return keyRoute(pair);
     const ladder = await o.ladder.ready();
     for (;;) {
-      const d = talks ? o.seats.decide(s, tried, ladder) : { account: o.seats.service(s, tried, ladder), commit: () => {} };
+      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder), commit: () => {} };
       try {
         const route = await accountRoute(d.account, pair.key);
         d.commit();
@@ -144,7 +144,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       else res.destroy();
       called(e.status, why ? `${word}: ${why}` : word);
     };
-    const tried = new Set<string>();
+    const tried = new Set<string>(), paused = new Set<string>();
     try {
       const body = await readBody(req);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
@@ -165,7 +165,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       }
       // правила — раньше места: вызов, который не уйдёт, места сессии не меняет
       const set = await o.rules.get();
-      route = await routeOf(who, tried, door.texts, asked);
+      route = await routeOf(who, tried, paused, door.texts, asked);
       // правила — по текстам тела, которые называет диалект; срабатывания идут в строку журнала вызова
       const hits: RuleHits = {};
       if (anth && !set.empty) d.walk(anth, (scope, text) => set.apply(scope, asked ?? "", text, hits));
@@ -181,7 +181,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         waited = same;
         o.seats.done(route!.fly!);
         route = { ...route!, fly: undefined };
-        route = await routeOf(who, tried, door.texts, asked);
+        route = await routeOf(who, tried, paused, door.texts, asked);
       };
       /** Прокси аккаунта не довёл вызов до провайдера, программе модели ещё ничего не отдано: аккаунт для этого вызова отказал — тот же
        *  вызов уходит на следующий, как после отказа провайдера. Причина — строкой журнала уровня error: чинит агент. Не о прокси, вызов
@@ -269,6 +269,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           await sleep(verdict.ms, signal);
           continue;
         }
+        if (verdict.act === "next" && verdict.paused) paused.add(route.account!);
         await next(verdict.act === "wait");
       }
     } catch (e) {
