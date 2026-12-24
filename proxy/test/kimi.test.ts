@@ -24,7 +24,8 @@ describe("аккаунт Kimi", () => {
       const { s, host, secret } = await fleet();
       s.fleet.limits = () => ({ at: s.clock.now(), accounts: [kimi(A), kimi(B, { pressure: 2, until: T0 + 3 * HOUR })], routes: ALL });
       const res = ask(s, secret, talk());
-      expect(by(await reply(s, 0, status, {}, no(words)))).toBe(B);
+      // срок в заголовке — о частоте вызовов, а не об окне: ждать его незачем
+      expect(by(await reply(s, 0, status, { "retry-after": "30" }, no(words, "exceeded_current_quota_error")))).toBe(B);
       // число квоты слова отказа ещё не догнало
       const quota = await reply(s, 1, 200, {}, usages(0.99, 0.5));
       expect([quota.req.method, quota.req.url, by(quota)]).toEqual(["GET", "/v1/usages", B]);
