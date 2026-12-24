@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { current, cutOf, goes, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -622,6 +622,7 @@ export class Session {
           this.sync();
         }
       }
+      if (this.want !== "run") this.lower(run, "stopping");
     },
 
     /** Движок отказал запуску: процесс снимается — его выход ведёт ветку сбоя. */
@@ -797,7 +798,7 @@ export class Session {
     // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
     const known = async (parts: Parts): Promise<void> => {
       if (kind === "attach" || parts.conflicts.length || this.run !== run) return;
-      await this.k.snapshot().catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
+      await this.k.onProxy(() => this.k.snapshot()).catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
     };
     // способ раньше частей: он выбирает номер разговора харнеса, а части запуска его читают
     const talk = this.rec.sessionId;
@@ -829,6 +830,8 @@ export class Session {
   private lower(run: Run, to: "stopping" | Renewal): void {
     const stop = to === "stopping", was = run.phase;
     if (was === "build" && !stop) return this.raise(to);
+    // процесс жив, а Host к нему ещё не подключился: снимет его готовность
+    if (was === "build" && run.kind === "attach") return;
     // ход прерывает только остановка: перезапуск, откат и перевод приходят, когда ход кончился или уже прерван запросом
     const next = lowered(run) ? undefined : was !== "ready" ? "kill" : stop && this.rec.turn ? "turn" : "close";
     // остановка отменяет запуск; «снять и поднять» — нет: кто ждал прежний запуск, получит исход нового
@@ -875,6 +878,7 @@ export class Session {
   private crashed(x: Exit, dropped = false, works = 0, /** процесс сняла сама машина: почему */ cut?: string): void {
     const { k, callsign } = this;
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
+    if (this.want !== "run") return this.rest();
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       const halt = (this.rec.halt = { why: "system", by: `@${k.machine}` } satisfies Halt);
@@ -1418,13 +1422,15 @@ export class Session {
   }
 
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
-   *  или поднимается — запрос ничего не ждёт. */
+   *  или поднимается — запрос ничего не ждёт. Посредника нет — просивший ждёт его до предела чтения и получает отказ no_proxy, а подъём
+   *  остаётся: принятое сообщение цело, и сессия встанет, как только посредник вернётся. */
   async start(by?: string, moving = false): Promise<void> {
     this.moving = moving;
     this.pause("away", false);
     const was = this.launches, failed = this.state === "failed";
     this.events.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
-    await this.risen(was, failed);
+    const up = this.risen(was, failed);
+    await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
