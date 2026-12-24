@@ -1,12 +1,12 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
 import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo, type WsTerm } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
-import { applied, asking, askerOp, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, termOp, watched } from "./base.ts";
-import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, pass, unfit } from "./errands.ts";
+import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, watched } from "./base.ts";
+import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vetted } from "./links.ts";
 import { rowOf } from "./read.ts";
@@ -18,7 +18,7 @@ type Answer = OutputOf<typeof boardDo>;
 /** Кто вызвал: адрес; holder — чем он записан держателем: человек — адресом, сессия — постоянным номером; role — его роль в мастерской. */
 type Caller = { addr: string; human: boolean; holder: string | null; role?: string };
 /** Вызов: что просят, кто, слово человека (spoke) и срок. */
-type Call = { i: Input; ctx: Ctx; sh: Shop; sessions: SessionRow[]; now: number; me: Caller; spoke?: { by: string; text: string }; term?: WsTerm };
+type Call = { i: Input; ctx: Ctx; sh: Shop; sessions: SessionRow[]; now: number; me: Caller; spoke?: { by: string; text: string }; term?: Term };
 /** Вызов о прочитанном тикете: question — им спрошен человек: кем и до какого часа; mine — держит вызвавший; errand и hand — его поручение и чьи руки, acting — вызвавший глазами правил поручения. */
 type Case = Call & { id: string; was: Stored; mine: boolean; question: { asker?: string; term?: number }; errand?: Errand; hand: Hand; acting: Actor };
 /** Что меняет действие: поля тикета, строки хронологии, данные строки истории. closed — слова о закрытии; to — кому уходит поручение; also и guard —
@@ -58,22 +58,24 @@ async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[]): P
   const said = await cited(ctx, sessions, sh.project, i.word, "Строку от имени человека в тикет пишет только его сообщение: перечитай номер в разговоре либо допиши пересказ своей строкой (line)");
   return { by: said.who, text: `${said.words} (сообщение ${i.word.id} в разговоре ${i.word.session})` };
 }
-function termIn(i: Input, now: number): WsTerm | undefined {
+function termIn(i: Input, now: number): Term | undefined {
   if ((i.in === undefined) !== (i.or === undefined)) throw bad("срок — час и что будет сделано, когда он придёт: in и or вместе");
+  if (i.when && i.in === undefined) throw bad("when — к сроку: час, раньше которого команда может ответить, и что тогда сделаешь — in и or");
   if (i.or && i.or.length > LINE_MAX) throw bad(`or — ${i.or.length} знаков при мере ${LINE_MAX}: одной фразой, что будет сделано в этот час`);
-  return i.in === undefined ? undefined : { at: now + termMs(i.in), or: i.or! };
+  return i.in === undefined ? undefined : { at: now + termMs(i.in), or: i.or!, ...(i.when ? { when: i.when } : {}) };
 }
 /** Строка хронологии о сроке. */
-const termLine = (t: WsTerm): Line => ({ text: `срок ${utcWord(t.at)}: ${t.or}`, sys: LINE.service });
+const termLine = (t: Term): Line => ({ text: `срок ${utcWord(t.at)}${t.when ? " или раньше, по команде" : ""}: ${t.or}`, sys: LINE.service });
 /** Срок называет тот, на ком тикет после действия: держатель — своему, роль-хозяин доски — свободному; человек — любому. Свободному
  *  на доске человека — тот, кто его туда кладёт. Слова человека не ждут: свободным на его доску сессия кладёт либо вопрос со сроком, либо
- *  то, что он сам просил показать, — с его словом. */
+ *  то, что он сам просил показать, — с его словом. Команду к сроку (when) — только держатель-сессия: она идёт на его машине. */
 function mayTerm({ i, sh, me, spoke, term }: Call, t: Pick<Stored, "state" | "holder" | "board">, asker?: string): void {
   const owner = ownerOf(sh, t.board);
   if (t.state === "free" && owner === HUMAN && !me.human && ["post", "move", "give"].includes(i.do) && !term && !spoke)
     throw bad("слова человека не ждут: делай по рекомендации, а вопрос положи с in и or — до какого часа он открыт и что ты делаешь без ответа; просил показать сам — word с его сообщением");
   if (!term) return;
   if (t.state === "closed") throw bad("закрытому тикету срок не нужен");
+  if (term.when && (me.human || t.state !== "taken" || t.holder !== me.holder)) throw new Refusal("not_yours", "команда (when) идёт на машине держателя, и ставит её он сам: возьми тикет — take, in, or и when одним вызовом");
   if (me.human || (t.state === "taken" ? t.holder === me.holder : owner === HUMAN ? i.do !== "add" || asker === me.holder : me.role === owner)) return;
   throw new Refusal("not_yours", `срок тикету называет его держатель, а свободному — роль-хозяин доски (${owner}) и человек`);
 }
@@ -146,9 +148,11 @@ const noted = (i: Parameters<typeof notesOf>[0]) => { const notes = notesOf(i); 
 async function post(c: Call): Promise<Answer> {
   const { i, ctx, sh, sessions, now, me, spoke, term } = c, { d, def, project } = sh;
   if (i.key !== undefined && (spoke || term)) throw bad("слово человека (word) и срок (in, or) — не посту службы по ключу");
-  const taking = i.to === undefined ? undefined : await taker(c, i.to), given = taking && give(actorOn(c, ""), taking.serial);
-  if (given && (i.key !== undefined || term)) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
-  if (given) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
+  // себе — ожидание: письма не везут, условие готовности не нужно, а будит его срок или ссылка
+  const taking = i.to === undefined ? undefined : await taker(c, i.to, me.holder ?? undefined), given = taking && give(actorOn(c, ""), taking.serial), self = ownErrand(given?.errand);
+  if (given && (i.key !== undefined || (term && !self))) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
+  if (self && !term && !i.links?.length) throw bad("тикет себе — для ожидания: назови час (in, or) или то, чего ждёшь (links); дело берут с доски — take");
+  if (given && !self) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
   const board = boardIn(sh, need(i.board ?? (given ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
@@ -160,21 +164,21 @@ async function post(c: Call): Promise<Answer> {
     ctx.after(spread(sh, p, me.addr, i.line ?? title));
     return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
   }
-  mayTerm(c, { state, holder: null, board });
-  const asker = askerOf(c, board);
-  const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE ${OPEN}`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
+  mayTerm(c, { state, holder: taking?.serial ?? null, board });
+  const asker = given ? undefined : askerOf(c, board);
+  const open = self ? [] : await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE ${OPEN} AND NOT ${AWAITS}`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
   const lines: Line[] = [
     ...own(i), ...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
-    ...(taking ? [{ text: `поручил ${taking.callsign}`, sys: LINE.passed }] : []),
+    ...(taking && !self ? [{ text: `поручил ${taking.callsign}`, sys: LINE.passed }] : []),
   ];
   const [made] = await d.batch([
     [`INSERT INTO tickets (${COLS}, holder) VALUES (?, ?, ?, ?, ?, ?, '${state}', ?, ?, ?, ?, ?, ?) RETURNING n`, ...row, taking?.serial ?? null],
-    ...lines.map((l) => lineOp(l, me.addr, now, it)), ...(term ? [termOp(term, it)] : []), ...(given ? [errandOp(given.errand, it)] : []), ...(asker ? [askerOp(asker, it)] : []),
+    ...lines.map((l) => lineOp(l, me.addr, now, it)), ...(term ? termOps(term, it) : []), ...(given ? [errandOp(given.errand, it)] : []), ...(asker ? [askerOp(asker, it)] : []),
   ]);
   const n = (made![0] as { n: number }).n, id = idOf(project, n), like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
   await watched(sh);
-  if (term) await onTime(sh, n, term.at);
-  if (given) {
+  if (term) await onTime(sh, n, term);
+  if (given && !self) {
     const why = await deliver(sh, { n, title, gist: i.gist ?? "", ready: i.ready ?? "", machine: i.machine ?? "" }, given, { from: me.addr, line: i.line });
     // не дошло — тикета не было: держать его некому, а поручившая зовёт другую
     if (why) await d.batch(["tickets", "lines", "errands", "questions"].map((x): Op => [`DELETE FROM ${x} WHERE n = ?`, n]));
@@ -261,7 +265,7 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     over(c);
     // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof; у поручения условие назвала поручившая — её слово и есть приёмка
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
-      : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, was, mine, me.addr);
+      : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, was, mine, me.addr);
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
     return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
   },
@@ -333,7 +337,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
     if (what === "take" && s?.state === "taken") throw new Refusal("taken", `тикет ${id} уже взят: держит ${holderName(s.holder!, sessions)}`);
     throw stale(id);
   }
-  if (term) await onTime(sh, was.n, term.at);
+  if (term) await onTime(sh, was.n, term);
   if (to && before) missed(holderName(to.holder, sessions), await handed(sh, before, to, { from: me.addr, line: i.line, machine: i.machine }));
   if (errand) {
     // решила одно — остальные поручения в её руках назовут снова, а не вернут: она идёт по списку

@@ -1,15 +1,16 @@
 // Часы мастерской: такт роли, проход по стоящим и срокам, проверки по расписанию, отложенный стук.
-import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP, type WorkshopDef } from "@sb/protocol";
+import { bySerial, checkLink, errFields, HUMAN, kindOf, machineOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP, type WorkshopDef, type WsWhen } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
-import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
+import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, ours, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
+import { own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { lacks, ran } from "./links.ts";
+import { about, lacks, ran, told } from "./links.ts";
 import { nudge } from "./stand.ts";
 import { standings } from "./standing.ts";
 import { change, closing } from "./ticket.ts";
-import { type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
+import { awoke, type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
@@ -56,12 +57,19 @@ on(TICK, async (env, fleet, input, w) => {
   await tick(shopOf(p, def, await crew(p)), role);
 });
 
-// проход мастерской: сроки, чей час пришёл, потом — о стоящих. Мастерская на паузе — тишина: накопленное скажет первый проход после неё
+/** Срок тикета пришёл — в час или раньше, по команде: строка в тикет, срок снят, держатель разбужен. self — тикет себе: о нём говорят и на паузе. Ответ — прошла ли правка. */
+async function came(sh: Shop, t: Stored, text: string, self: boolean): Promise<boolean> {
+  if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: self ? LINE.told : LINE.service }], term: null, mine: self }))) return false;
+  if (self) await awoke(sh, t.holder, `— твой ${idOf(sh.project, t.n)} «${t.title}»: ${WORKSHOP} — ${text}`);
+  return true;
+}
+// проход мастерской: сроки, чей час пришёл, потом — о стоящих. Мастерская на паузе — тишина: накопленное скажет первый проход после неё. Кроме
+// тикетов себе: ждать поставила сессия, а не мастерская
 on(STAND, async (env, fleet, input, w) => {
-  const { project } = input as { project: string }, def = (await running(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
+  const { project } = input as { project: string }, def = (await quietly(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
   if (!def) return;
-  const p = placeOf(env, w, fleet, project), due = await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now);
-  if (!due.length && !(await p.d.first(`SELECT n FROM tickets WHERE ${OPEN} LIMIT 1`))) return;
+  const p = placeOf(env, w, fleet, project), rest = await paused(p.d), errands = await errandsOf(p.d), self = (n: number) => own(errands.get(n)), due = (await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now)).filter((t) => !rest || self(t.n));
+  if (!due.length && (rest || !(await p.d.first(`SELECT n FROM tickets WHERE ${OPEN} LIMIT 1`)))) return;
   // держатель ушёл — тикет свободен, срок снят вместе с ним: прочитанный до этого он не пройдёт
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const { due: or, till, asker, ...t } of due) {
@@ -73,10 +81,11 @@ on(STAND, async (env, fleet, input, w) => {
     }
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
     const text = `срок пришёл: ${or}`, owner = def.boards[t.board]?.owner;
-    if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: LINE.service }], term: null }))) continue;
+    if (!(await came(sh, t, text, self(t.n)))) continue;
     if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `— у свободного ${idOf(project, t.n)} «${t.title}» ${text}`);
   }
-  const errands = await errandsOf(p.d), { open, waits, stand } = await standings(p, def, sessions, errands, w.now);
+  if (rest) return;
+  const { open, waits, stand } = await standings(p, def, sessions, errands, w.now);
   await nudge(sh, open.flatMap((t) => { const { stands, limit, behind, steps } = stand.get(t.n)!; return stands === undefined ? [] : [{ t, stands, limit: limit!, waits: waits.get(t.n)!.waits, chain: behind, steps: steps!, asker: errands.get(t.n)?.asker }]; }), w.now);
 });
 
@@ -94,12 +103,12 @@ on(CHECK, async (env, fleet, input, w) => {
   if (!open.length) return;
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const t of open) {
-    const id = idOf(project, t.n), r = await ran(w, fleet, trace, project, c, t.n, t.holder ? holderName(t.holder, sessions) : "");
+    const id = idOf(project, t.n), r = await ran(w, fleet, trace, about(c, project, t.n, t.holder ? holderName(t.holder, sessions) : ""));
     const was = await d.first<{ word: string; rounds: number }>("SELECT word, rounds FROM answers WHERE n = ? AND name = ?", t.n, check);
     // незапущенная проверка не ответила: «рано» до неё остаётся последним ответом
     const early = was?.word === "early" || was?.word === "lost";
     const word = "why" in r ? (early ? "lost" : "failed") : r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no";
-    const text = cut("why" in r ? r.why : r.out[0] ?? (r.got.state === "timeout" ? `не уложилась в ${c.for}` : ""));
+    const text = cut("why" in r ? r.why : r.out[0] ?? (r.word === "fail" ? r.end : ""));
     const round = word === "no" && early, rounds = (was?.rounds ?? 0) + (round ? 1 : 0), { now } = w;
     const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET at = CASE WHEN word = ?3 AND text = ?4 THEN at ELSE ?5 END, word = ?3, text = ?4, rounds = ?6", t.n, check, word, text, now, rounds];
     if ("why" in r) w.log.warn("проверка тикета не запущена", { module: NAME, fleet, project, check, ticket: id, why: r.why });
@@ -121,6 +130,22 @@ on(CHECK, async (env, fleet, input, w) => {
       also: ([passed, ...mark]) => [[`INSERT INTO answers (n, name, word, text, at, rounds) SELECT ?, ?, ?, ?, ?, ? WHERE ${passed} ON CONFLICT (n, name) DO UPDATE SET word = excluded.word, text = excluded.text, at = excluded.at, rounds = excluded.rounds`, t.n, check, word, text, now, rounds, ...mark]],
     });
   }
+});
+
+// команда срока: идёт на машине держателя, в его папке. «Рано» — молча, спросят снова; «да» и сломанная — час пришёл раньше: та же правка и та же
+// побудка, что у прохода в свой час. Срок снят, заменён или тикет сменил держателя — строки нет, правило уходит само
+on(WHEN, async (env, fleet, input, w) => {
+  const { project, n } = input as { project: string; n: number }, def = (await quietly(env, w, fleet, project, "команда срока не прошла", { ticket: n }))?.def;
+  if (!def) return;
+  const sh = shopOf(placeOf(env, w, fleet, project), def), x = await sh.d.first<Stored & { due: string; json: string; self: number }>("SELECT t.*, x.text AS due, c.json, EXISTS (SELECT 1 FROM errands e WHERE e.n = t.n AND e.passes = 0) AS self FROM conds c JOIN terms x ON x.n = c.n JOIN tickets t ON t.n = c.n WHERE c.n = ?", n);
+  if (!x) return drop(env, fleet, { id: w.id });
+  const { due, json, self, ...t } = x, row = bySerial(await sh.sessions(), t.holder);
+  if (!row || (!self && (await paused(sh.d)))) return;
+  const r = await ran(w, fleet, sh.trace, { ...(JSON.parse(json) as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
+  if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, ticket: idOf(project, n), why: r.why });
+  if (r.word === "early") return;
+  const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
+  await came(sh, t, `условие ${r.word === "pass" ? "выполнено" : "сломано"}: ${due}${out ? ` — ${out}` : ""}`, !!self);
 });
 
 // отложенный стук дождался срока; роли уже нет или машина отказала — строка журнала

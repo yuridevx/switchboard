@@ -4,7 +4,7 @@
 // Параметры: fleet, project, workers (позывные работников ролей из определения) и root (позывной корневой сессии проекта, нет её — пусто) даёт
 // книга в момент прохода, остальные — params числа. Первая колонка первой строки — значение.
 
-/** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события. */
+/** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события; у тикета себе его нет. */
 const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
   FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = 'ticket' AND JSONExtractString(data, 'project') = {project:String}`;
 /** Сколько у тикета открытых ожиданий сейчас — по его последнему событию. Признак «ждёт» один на все меры: больше нуля — тикет ждёт
@@ -61,10 +61,11 @@ export const MEASURES: Record<string, string> = {
   // и какие. Никто не ждёт — 0
   waiting: `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state <> 'closed' AND last_waits > 0 AND last_board = {board:String}`,
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
-  // проекта), а не словом человека или поручившей, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
+  // проекта), а не словом человека или поручившей, в процентах; рядом — счёт по путям. Тикет себе (self) — ожидание, а не дело: в счёт не идёт.
+  // Закрытий «сделано» нет — «рано»
   "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'asker', 'none')) / count(), 1)) AS value, count() AS done,
     countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'asker') AS by_asker, countIf(way = 'none') AS no_fact
-    FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR))`,
+    FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR)) WHERE way <> 'self'`,
   // доля дублей за последние hours часов, пойманных при постинге (пост по ключу лёг в открытый тикет), среди всех дублей — пойманных
   // и слитых позже руками, в процентах. Ни тех, ни других — «рано»
   "dup-caught": `SELECT if(caught + merged = 0, NULL, round(100 * caught / (caught + merged), 1)) AS value, caught, merged
