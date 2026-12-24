@@ -94,9 +94,9 @@ export const USES = {
   // человек
   "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
   // без запроса
-  "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
+  "screen:work": "work-list", "screen:workshop": "project-map", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
-  "screen:workshop:boards": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
+  "screen:workshop:deeds": "workshop-screen", "screen:workshop:boards": "boards", "screen:workshop:t": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
   "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
   "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
   "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
