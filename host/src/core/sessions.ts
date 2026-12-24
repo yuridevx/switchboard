@@ -130,7 +130,7 @@ export function coreModule(k: Kernel): CoreModule {
   /** Место в памяти харнеса, которым кончается копия «до записи upto»: запись после неё — входящее, память берётся до него. Его номер у флота
    *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес или перед ним в памяти пусто. */
   async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
-    const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
+    const { talk } = src.rec, next = talk && upto < (src.rec.seq ?? 0) ? (k.talk.at(talk, upto + 1) ?? (await k.recordsFrom(talk, upto + 1))[0]) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
     // с этим сообщением модель взяла вид: то, что в нём пересказано, до него в её памяти не стоит
     if (src.rec.view?.msg === next.id) return undefined;
@@ -143,9 +143,9 @@ export function coreModule(k: Kernel): CoreModule {
     try {
       return await within(sdk(s.facade(self), "rewindPoint", id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${s.callsign}: rewindPoint — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
     } catch (e) {
-      const talk = s.rec.talk, at = id && talk && (e as Refusal).word === "not_found" ? s.place(id) : undefined;
+      const { talk } = s.rec, at = id && (e as Refusal).word === "not_found" ? await k.placeOf(talk, id) : undefined;
       if (!talk || !at) throw e;
-      const before = k.talk.at(talk, at - 1), after = visible(k.talk.after(talk, at - 1) ?? []).filter((r) => r.kind === "in"), first = after[0];
+      const rows = await k.recordsFrom(talk, Math.max(1, at - 1)), before = at > 1 ? rows.shift() : undefined, after = visible(rows).filter((r) => r.kind === "in"), first = after[0];
       // сообщение, пришедшее посреди хода, местом не бывает
       if (!first || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
       return { gone: after.length, text: first.text };
@@ -303,8 +303,9 @@ export function coreModule(k: Kernel): CoreModule {
       const cut = await cutAt(s, upto);
       const text = humanText(cut.text);
       const { gone, kept } = cut;
+      const at = upto ? await k.placeOf(s.rec.talk, upto) : undefined;
       // с этим сообщением модель взяла вид, а места его в разговоре машина уже не знает: что было до него, не вернуть, и очистка вместо отката стёрла бы всё
-      if (upto && !kept && s.rec.view && s.place(upto) === undefined) throw new Refusal("no_history", "записи этого сообщения на машине уже нет — вернуть разговор до него нельзя");
+      if (upto && !kept && s.rec.view && !at) throw new Refusal("no_history", "записи этого сообщения нет ни на машине, ни в истории — вернуть разговор до него нельзя");
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
       const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
         if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
@@ -317,19 +318,19 @@ export function coreModule(k: Kernel): CoreModule {
       if (dry) return out;
       const cutTalk = async () => {
         // перед первым сообщением разговора ничего нет: откат к нему — та же очистка
-        if (!upto || (!kept && (s.place(upto) ?? 1) === 1)) {
+        if (!upto || (!kept && (at ?? 1) === 1)) {
           // разговор начинается заново действием движка — событие сброса придёт от харнеса
           await step("clear", s.act("clear", []));
           return out;
         }
         try {
-          await s.rewind(kept, upto, ctx.from);
+          await s.rewind(kept, upto, at ?? 1, ctx.from);
         } catch (e) {
           throw new Refusal("open_failed", (e as Error).message);
         }
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : nofiles !== undefined ? ` · файлы не возвращены: ${nofiles}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
-        s.rewound(upto, ctx.from, words);
+        s.rewound(at, ctx.from, words);
         // ждавшие сообщения — к разговору, которого больше нет; откат не состоялся — они остаются. Пришедшие после просьбы — уже к новому
         s.lose(waited, "разговор откатили раньше, чем ход его взял");
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
