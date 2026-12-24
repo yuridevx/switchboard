@@ -821,7 +821,7 @@ describe("история отказала", () => {
 
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
-    const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
+    const mine = { local: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
     expect(insert([mine, lost, b, c], [a, b], 0)).toEqual([a, b, lost, c]);
   });
 
@@ -859,7 +859,7 @@ describe("история отказала", () => {
           if (up) on = true;
           const r = input.after === undefined ? { seq } : input.after < kept ? { seq, gap: true } : { seq, events: recs.slice(input.after) };
           wait(name, up ? () => ok(r) : () => no(new Error("нет связи")));
-        } else if (name === "message") wait(name, () => (ok({ uuid: `m${seq}` }), add(`m${seq}`)));
+        } else if (name === "message") wait(name, () => (ok({ uuid: input.uuid }), add(input.uuid)));
         else ok({});
       });
       const { result, unmount } = renderHook(() => useTalk(C));
@@ -903,7 +903,7 @@ describe("история отказала", () => {
       const end = `зерно ${seed}: ${steps.join(" · ")}`;
       expect(places(result.current.events), end).toEqual(range(1, recs.length));
       expect(result.current.error, end).toBeNull();
-      expect(result.current.events.filter((e) => "local" in e && recs.some((r) => "id" in r && r.id === e.id)), end).toEqual([]);
+      expect(result.current.events.filter((e) => "local" in e && recs.some((r) => "id" in r && r.id === e.local)), end).toEqual([]);
       unmount();
     }
   });
@@ -988,5 +988,20 @@ describe("история отказала", () => {
     expect(mine()).not.toContain("lost");
     const [first, second, third] = asked("message").map((i) => i.uuid);
     expect([second === third, first === second]).toEqual([true, false]);
+  });
+
+  // чьё: приёмка w940 — отправленное стоит в ленте один раз и до ответа машины, и после
+  it("машина сказала о сообщении раньше, чем ответила на отправку: строка одна и до ответа, и после", async () => {
+    await grow(3);
+    let answer!: () => void;
+    stub = async (name, _input, real) => { const r = await real(); if (name === "message") await new Promise<void>((go) => (answer = go)); return r; };
+    const { result } = renderHook(() => useTalk(C)), mine = () => result.current.view.rows.filter((r) => r.k === "me" && r.text === "раз");
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("раз"));
+    expect(mine()).toHaveLength(1);
+    await waitFor(() => expect(result.current.events.some((e) => "kind" in e && e.kind === "in" && e.text === "раз")).toBe(true));
+    expect([answer !== undefined, mine().length]).toEqual([true, 1]);
+    await act(async () => answer());
+    expect(mine()).toHaveLength(1);
   });
 });
