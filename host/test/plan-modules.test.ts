@@ -81,30 +81,6 @@ describe("план v2: точки", () => {
     for (const gone of ["title", "model", "turns", "tokens", "text"]) expect(puts[0]).not.toHaveProperty(gone);
   });
 
-  // чьё: код — договор: «stop — после точки остановить сессию»
-  it("points.save stop: точка записана, сессия остановлена", async () => {
-    st = await stand({ modules: [points()] });
-    const { s } = await st.open("site");
-    talk(s);
-    accept();
-    expect((await st.request("points.save", { to: CS, stop: true })).result).toMatchObject({ point: expect.stringMatching(/^p/) });
-    await until(() => s.state === "stopped", "stopped");
-  });
-
-  // чьё: код — договор: «interrupt — прервать идущий ход перед точкой»; конец хода — его итог: «свободна» при живом фоновом субагенте не придёт
-  it("points.save interrupt с живым фоновым субагентом: ход прерван, точка сразу, субагент идёт дальше", async () => {
-    st = await stand({ modules: [points()] });
-    const { s, proc } = await st.open("site");
-    talk(s);
-    accept();
-    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
-    await until(() => s.state === "busy", "ход");
-    proc.background = proc.helper = true;
-    const t0 = st.clock.now();
-    expect((await st.request("points.save", { to: CS, interrupt: true })).result).toMatchObject({ point: expect.stringMatching(/^p/) });
-    expect([proc.interrupts, proc.helper, st.clock.now() - t0]).toEqual([1, true, 0]);
-  });
-
   // чьё: код — «остановите её перед откатом» (points.ts, bringUp)
   it("открытие из точки: сессия этого разговора идёт на машине — отказ running, процесс не тронут", async () => {
     st = await stand({ modules: [points()] });

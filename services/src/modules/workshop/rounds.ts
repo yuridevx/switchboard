@@ -3,7 +3,7 @@ import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf,
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
-import { applied, asking, cut, full, holderName, idOf, LINE, NAME, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
+import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { lacks, ran } from "./links.ts";
 import { nudge } from "./stand.ts";
@@ -61,7 +61,7 @@ on(STAND, async (env, fleet, input, w) => {
   const { project } = input as { project: string }, def = (await running(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
   if (!def) return;
   const p = placeOf(env, w, fleet, project), due = await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now);
-  if (!due.length && !(await p.d.first("SELECT n FROM tickets WHERE state <> 'closed' LIMIT 1"))) return;
+  if (!due.length && !(await p.d.first(`SELECT n FROM tickets WHERE ${OPEN} LIMIT 1`))) return;
   // держатель ушёл — тикет свободен, срок снят вместе с ним: прочитанный до этого он не пройдёт
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const { due: or, till, asker, ...t } of due) {
@@ -89,7 +89,7 @@ on(CHECK, async (env, fleet, input, w) => {
   if (!def) return;
   if (!c?.every) return w.log.warn("проверки с расписанием нет в определении мастерской", { module: NAME, fleet, project, check });
   const p = placeOf(env, w, fleet, project), { d, trace } = p, link = checkLink(check);
-  const open = await d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", link);
+  const open = await d.all<Stored>(`SELECT * FROM tickets WHERE ${OPEN} AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n`, link);
   if (!open.length) return;
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const t of open) {
