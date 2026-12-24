@@ -557,7 +557,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: (id) => memoryFiles(id), place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
+    memory: { files: (id) => memoryFiles(id), place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: memoryDrop },
 
     // папки вопрос не называет: файл разговора лежит в памяти той, где он начат, а сессия могла перейти в другую; SDK ищет его во всех
     ask(name, id, args, upto) {
