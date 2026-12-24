@@ -364,7 +364,7 @@ function queue(w: Work, e: Chunk<"queue">) {
   w.queued.set(e.id, message(w, { ...e, text: e.text }, e.status) as Extract<Row, { k: "me" | "in" }>);
 }
 
-/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, лимит на подходе, справка. */
+/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, справка. Незнакомое — от машины другой сборки — не рисуется. */
 function note(w: Work, e: Chunk<"note">) {
   if (e.what === "retry") {
     // строка о повторе одна — последняя
@@ -375,8 +375,7 @@ function note(w: Work, e: Chunk<"note">) {
     if (cut) cut.list.splice(cut.list.indexOf(cut.row), 1), w.typing.delete("");
     push(w, { k: "sys", tone: "wait", icon: "refresh-cw", text: e.text, retry: true });
   } else if (e.what === "fallback") ban(w, "wait", e.text, e.body);
-  else if (e.what === "limit") ban(w, "wait", "Лимит подписки скоро кончится", e.text ? `${e.text}${e.at ? `, сброс в ${hhmm(e.at)}` : ""}` : "", "gauge");
-  else push(w, { k: "line", text: e.text, icon: "info" });
+  else if (e.what === "info") push(w, { k: "line", text: e.text, icon: "info" });
 }
 
 /** Беда сессии — строка журнала машины о ней (warn или error): причина словами машины; без причины — имя строки журнала.

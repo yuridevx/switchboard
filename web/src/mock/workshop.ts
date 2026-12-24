@@ -207,7 +207,7 @@ export function workshopHandlers(c: MockCtx): H {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   };
   /** как у служб: тикеты работника — взятые им с досок */
-  const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ ...row(x), waits: waits[x.id] ?? [] }));
+  const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ id: x.id, title: x.title, ...(x.urgent ? { urgent: true } : {}), waits: waits[x.id] ?? [], ...(x.term ? { term: x.term.at } : {}) }));
   const worker = (role: string | undefined, name: string, state: NonNullable<PanelRow["state"]>, text: string, minAgo: number): PanelRow => ({ ...(role ? { role } : {}), callsign: `${name}${M}`, state, now: { text, at: at(minAgo) }, last: at(minAgo), tickets: held(`${name}${M}`) });
   return {
     "panel.get": (f: { project?: string }): OutputOf<typeof panelGet> => {
@@ -293,7 +293,10 @@ export function workshopHandlers(c: MockCtx): H {
         if (f.find !== undefined) return { name, ...b, tickets: [...asked, ...mine.filter((x) => x.state === "closed")].filter((x) => hasWords(`${x.title} ${x.gist} ${x.id.split("-").at(-1)}`, f.find!.replaceAll(`${WORKSHOP_PROJECT}-`, ""))).map(wide), closed };
         return f.full ? { name, ...b, tickets: asked.map(wide), closed, ended: mine.filter((x) => x.state === "closed").sort((a, z) => z.moved - a.moved).map(wide) } : { name, ...b, tickets: asked.map(row), closed };
       });
-      return { boards, ...(paused ? { paused } : {}) };
+      // дела за сутки называет служба: только у чтения всех досок, крупные первыми
+      const size = (x: (typeof tickets)[number]) => wide(x).pieces?.all?.length ?? 0, parts = new Set(tickets.flatMap((x) => wide(x).pieces?.all ?? [])), late = Date.now() - DAY * MIN;
+      const over = tickets.filter((x) => x.outcome === "done" && x.moved > late && size(x) && !parts.has(x.id)).sort((a, b) => size(b) - size(a) || b.moved - a.moved).map((x) => ({ id: x.id, at: x.moved }));
+      return { boards, ...(paused ? { paused } : {}), ...(f.board === undefined && f.find === undefined ? { over, made: Math.max(...tickets.filter((x) => x.outcome === "done" && def.boards[x.board]!.owner !== HUMAN).map((x) => x.moved)) } : {}) };
     },
   };
 }

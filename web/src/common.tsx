@@ -87,6 +87,9 @@ export function useNow(on = true, every = 1000): number {
   return Date.now();
 }
 
+/** Нынешняя минута: картина с «сколько ждёт» и счётом за сутки считается раз в минуту, а не на каждый кадр. */
+export const useMinute = (): number => Math.floor(useNow(true, 60_000) / 60_000) * 60_000;
+
 /** Нажатие с ответом машины: пока ответа нет, кнопка неактивна — видно, что нажато, и второй просьбы не уйдёт. */
 export function usePress(run: () => unknown, off = false): { disabled: boolean; onClick(): void } {
   const [busy, setBusy] = useState(false);

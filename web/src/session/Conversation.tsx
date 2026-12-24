@@ -185,7 +185,7 @@ async function dropSession({ callsign: to, state, spec: { project } }: SessionRo
     title: `Остановить ${to}?`, body: `${worker} Остановленный стоит, пока вы его не запустите.${turn ? " Идущий ход прервётся." : ""}`,
     confirm: "Остановить", onConfirm: () => act(sessionStop, { to }),
   });
-  const leaves = turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.";
+  const leaves = turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Память останется в архиве." : "Сессия уйдёт с машины. Память останется в архиве.";
   confirmDanger({
     title: `Убрать ${to}?`, body: worker ? `${worker} Сейчас он остановлен и стоит, пока вы его не запустите.` : leaves,
     confirm: turn ? "Убрать после хода" : "Убрать",
@@ -291,7 +291,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; /** журнал сессии
       )}
       {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
       {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
-      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
+      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Сессия не сохранилась в архив</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );
 }

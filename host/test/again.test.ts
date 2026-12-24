@@ -34,14 +34,14 @@ async function cloud() {
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   const url = (h: string) => `http://127.0.0.1:${(srv.address() as { port: number }).port}/${h}`;
   const rows = new Map<string, SessionRow>();
-  const card = (p: Put) => ({ sid: p.sid, machine: "laptop", callsign: p.callsign, serial: p.serial, points: 1, last: 1, cwd: p.cwd, spec: p.spec, ...(p.talk ? { talk: p.talk } : {}) });
+  const card = (p: Put) => ({ sid: p.sid, machine: "laptop", callsign: p.callsign, serial: p.serial, point: p.point, last: 1, bytes: 0, cwd: p.cwd, spec: p.spec, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) });
   const wire = (st: Stand) => Object.assign(st.services.handlers, {
     "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f as Put).files.flatMap((x) => x.blocks).map((h) => [h, url(h)])), done: false }),
-    "points.list": (f: any) => ({ sessions: saved.filter((p) => p.serial === f.serial).reverse().map(card), points: [], cut: false }),
+    "points.list": (f: any) => ({ sessions: saved.filter((p) => p.serial === f.serial).reverse().map(card), cut: false }),
     "points.get": (f: any) => {
       const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session);
       if (!p) throw { word: "not_found", message: "точек нет" };
-      return { session: card(p), point: { point: p.point, at: 1, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) }, files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
+      return { session: card(p), files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
     },
     "log.write": (f: any) => (told.push(...(f.files as any[]).flatMap((x) => x.lines as string[]).map((l) => JSON.parse(l) as TalkRecord).filter((r) => r.talk)), {}),
     "session.history": (f: any) => ({ talk: f.talk, records: told.filter((r) => r.talk === f.talk && r.seq < (f.before ?? Infinity)).slice(-(f.limit ?? 50)), cut: false }),
@@ -470,6 +470,9 @@ describe("перенос занятой сессии", () => {
     expect(heard(now, MOVED_CS).split("второе из очереди")).toHaveLength(2);
     expect(got()).toEqual(ids);
     expect(was.kernel.sessions.has(CS)).toBe(false);
+    // чьё: красное поезда 72 — уборка у прежней машины клала переехавшее отметкой «сессию убрали» на место отметки переноса: у места в истории одна запись
+    const seqs = [was, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk).map((r) => r.seq));
+    expect([was.talk().filter((r) => r.kind === "mark" && r.what === "dropped"), seqs.length]).toEqual([[], new Set(seqs).size]);
   });
 
   // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется
@@ -533,7 +536,7 @@ describe("перенос занятой сессии", () => {
 
   it("перенос не вышел, а ход им прерван — прежняя машина говорит об этом сессии, и ход продолжается", async () => {
     const { was, now, s, move } = await busy([]);
-    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p", at: 1 }, files: [] }; };
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p", last: 1, bytes: 0, cwd: s.rec.cwd, spec: s.rec.spec }, files: [] }; };
     expect(await move()).toMatchObject({ ok: false });
     await until(() => heard(was).includes("перенос не вышел"), "весть у прежней");
     expect(heard(was)).not.toContain(NOTICE);
@@ -542,7 +545,7 @@ describe("перенос занятой сессии", () => {
 
   it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
     const { was, now, s, ids, move } = await busy();
-    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p0", at: 1 }, files: [] }; };
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p0", last: 1, bytes: 0, cwd: s.rec.cwd, spec: s.rec.spec }, files: [] }; };
     expect(await move()).toMatchObject({ ok: false, error: "no_memory" });
     await until(() => heard(was).includes("первое из очереди"), "очередь у прежней");
     expect(was.proc(CS).inputs.map((i) => i.uuid)).toContain(ids[0]);

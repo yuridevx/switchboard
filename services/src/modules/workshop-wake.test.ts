@@ -1506,7 +1506,7 @@ describe("мастерская: панель работы", () => {
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, state: "busy" as const, doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4 } : r));
     const rows = await panel(s);
     expect(rows.map((r) => [r.role, r.callsign])).toEqual([["coder", "coder@laptop"], ["coder", "coder-2@laptop"], ["move-owner", "move-owner@laptop"]]);
-    expect(rows[0]).toEqual({ role: "coder", callsign: "coder@laptop", state: "busy", doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4, tickets: [expect.objectContaining({ id, title: "Бот стоит у двери арены", state: "taken", holder: "coder@laptop", waits: [] })] });
+    expect(rows[0]).toEqual({ role: "coder", callsign: "coder@laptop", state: "busy", doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4, tickets: [{ id, title: "Бот стоит у двери арены", waits: [] }] });
     expect(rows[1]).toEqual({ role: "coder", callsign: "coder-2@laptop", state: "idle", tickets: [] });
     // копии нет: фраза сменилась в картине флота — панель отдаёт новую
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, state: "idle" as const, now: { text: "свободна", at: 9 } } : r));

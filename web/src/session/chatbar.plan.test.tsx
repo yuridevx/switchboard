@@ -113,7 +113,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     await waitFor(() => expect(mock.state.sessions[coder]).toBeUndefined());
     still.unmount();
     const guest = await ask(seat("guest"));
-    guest.sheet.getByText("Сессия уйдёт с машины. Точки в архиве останутся.");
+    guest.sheet.getByText("Сессия уйдёт с машины. Память останется в архиве.");
     guest.sheet.getByRole("button", { name: "Убрать" });
   });
 

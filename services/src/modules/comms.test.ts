@@ -22,7 +22,7 @@ const known = () => {
       fields(v);
     }
   };
-  for (const d of contract.tools()) fields(z.toJSONSchema(d.input, { unrepresentable: "any" }));
+  for (const d of contract.tools()) fields(z.toJSONSchema(d.input, { unrepresentable: "any", io: "input" }));
   // слова отказов: их называют описания инструментов — справка новых не вводит
   for (const d of contract.tools()) for (const n of names(d.tool!)) all.add(n);
   return all;
@@ -31,7 +31,7 @@ const known = () => {
 describe("знание о флоте", () => {
   // чьё: слово пользователя 15 нояб. — «все доки MCP с примерами»
   it("каждый инструмент: описание с примером вызова; читающим — пометка «только чтение», меняющим её нет", async () => {
-    const tools = (await rpc(stand(), "tools/list", {})).result.tools as { name: string; description: string; annotations?: { readOnlyHint?: boolean } }[];
+    const tools = (await rpc(stand(), "tools/list", {})).result.tools as { name: string; description: string; inputSchema: { required?: string[] }; annotations?: { readOnlyHint?: boolean } }[];
     expect(tools.length).toBe(contract.tools().length);
     for (const t of tools) expect(t.description, t.name).toMatch(/\nПример: \{/);
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
@@ -40,6 +40,8 @@ describe("знание о флоте", () => {
     expect(by.message!.annotations).toBeUndefined();
     expect(by.session_remove!.annotations).toBeUndefined();
     expect(JSON.parse(by.message!.description.split("\nПример: ")[1]!)).toEqual({ to: "coder@server", text: "Собери срез 2 и пришли номер коммита" });
+    // чьё: код — модель пишет вход: поле со значением по умолчанию ей не обязательно (сменить одно место сессии — без пустого patch)
+    expect(by.session_update!.inputSchema.required).toEqual(["to"]);
   });
 
   // чьё: факт опыта — Claude Code показывает инструкции сервера; предел 4 096 знаков

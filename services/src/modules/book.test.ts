@@ -1,10 +1,11 @@
 // Эталоны «Книги метрик»: числа проекта-мастерской. чьё: дизайн мастерской, секции «Книга метрик: у числа одна мера
 // и хозяин» и «Базы данных: ClickHouse — первая» (слово владельца 10 дек.); правило «пост только на переходе» — уточнение приёмки 10 дек.
 import { describe, expect, it } from "vitest";
-import { type BookConnection, bookGet, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type BookConnection, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { basePassword, FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
+import { GUIDES } from "./mcp/guide.ts";
 import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
@@ -530,8 +531,8 @@ describe("книга метрик: числа — условия побудки 
   });
 
   // чьё: закреплённое «Книга метрик: у числа одна мера и хозяин»; находка 23 дек. — описание звало к двум снятым мерам и молчало о пяти
-  it("описание book_get называет ровно те готовые меры, что есть, и ровно их параметры", () => {
-    const said = /measure — готовая мера(.*?); либо check /.exec(bookGet.tool!)![1]!;
+  it("справка мастерской называет ровно те готовые меры, что есть, и ровно их параметры", () => {
+    const said = /^- measure и params — готовая мера(.*)$/m.exec(GUIDES.find((g) => g.uri === "fleet://guide/workshop")!.text)![1]!;
     const named = [...said.matchAll(/([a-z][a-z-]*) \{([a-z, ]+)\}/g)].map(([, name, params]) => [name!, params!.split(", ").sort()] as const);
     // остальное книга даёт мере сама
     const own = ["fleet", "project", "workers", "root"];

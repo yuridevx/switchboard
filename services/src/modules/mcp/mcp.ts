@@ -18,7 +18,7 @@ const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "acces
 
 function schemaOf(def: RequestDef): unknown {
   try {
-    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any" }) as { $schema?: string; properties?: Record<string, unknown>; required?: string[] };
+    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any", io: "input" }) as { $schema?: string; properties?: Record<string, unknown>; required?: string[] };
     const shown = (k: string) => !def.hidden!.includes(k);
     return def.hidden ? { ...schema, properties: Object.fromEntries(Object.entries(schema.properties!).filter(([k]) => shown(k))), required: schema.required?.filter(shown) } : schema;
   } catch {

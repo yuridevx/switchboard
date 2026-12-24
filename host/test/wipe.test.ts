@@ -125,10 +125,10 @@ class Fleet {
       return { upload: {}, done: true };
     };
     on["points.get"] = (f: any) => {
-      const p = this.saved.filter((x) => (f.sid ? x.sid === f.sid : f.talk ? x.talk === f.talk : x.callsign === f.session)).filter((x) => !f.point || x.point === f.point).at(-1);
+      const p = this.saved.filter((x) => (f.sid ? x.sid === f.sid : f.talk ? x.talk === f.talk : x.callsign === f.session)).at(-1);
       if (!p) throw { word: "not_found", message: "точек нет" };
       return {
-        session: { sid: p.sid, machine: "laptop", callsign: p.callsign, cwd: p.cwd, points: 1, last: 1, spec: p.spec }, point: { point: p.point, at: 1, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) },
+        session: { sid: p.sid, machine: "laptop", callsign: p.callsign, cwd: p.cwd, serial: p.serial, point: p.point, last: 1, bytes: 0, spec: p.spec, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) },
         files: p.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: this.url + hash })) })),
       };
     };
@@ -198,6 +198,8 @@ describe.each(ALL)("память убранной сессии и архив · 
     for (let i = 0; i < 5; i++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
     expect(existsSync(file)).toBe(true);
     expect(logged(st).filter((l) => l.why.includes(id))).toMatchObject([{ level: "warn", word: "memory_kept", why: expect.stringContaining("503") }]);
+    // чьё: стенд двух сборок 24 дек. — 988df7be читает talks у каждой такой строки и без него после отката не открывала ни одной сессии
+    expect(st.kernel.disk.removedAll()).toMatchObject([{ session: { sessionId: id }, talks: [] }]);
     f.answer = "принимает";
     const next = await f.again(st), copied = file.replace(st.home, next.home);
     if (h === "codex") return void (await pass(next, () => f.saved.at(-1).files.length > 1 && f.text(f.saved.at(-1), pathOf(f.saved.at(-1))[0]).includes("последние слова"), "точка дописана"));
@@ -549,13 +551,13 @@ describe.each(ALL.flatMap((h) => (["очистка", "откат", "смена �
     await until(() => ends() > was && s.state === "idle", "ход кончен");
   };
 
-  it("файлов разговора на диске нет, хоть архив и не видел конца прошлого; точка до перемены открывается со своей памятью", async () => {
+  it("файлов разговора на диске нет, хоть архив и не видел конца прошлого", async () => {
     const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc);
     await turn(st, "слово ГРАНАТ");
     await turn(st, "лишнее");
     const was = s.rec.sessionId, old = fileOf(st, was);
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
-    const past = f.saved.at(-1), ins = st.talk().filter((r) => r.kind === "in").map((r) => r.id!);
+    const ins = st.talk().filter((r) => r.kind === "in").map((r) => r.id!);
     if (h === "claude") (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? ins.flatMap((uuid, n) => [{ type: "user", uuid, message: { role: "user", content: `слово ${n}` } }, { type: "assistant", uuid: `a${n}`, message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]) : {}) });
     if (why === "смена программы") {
       const moved = st.request("session.update", { to: CS, patch: { key: "claude", model: "claude-fable-5-2", ...HARNESS[h === "claude" ? "agy" : "claude"].doc } }, PULT);
@@ -575,12 +577,6 @@ describe.each(ALL.flatMap((h) => (["очистка", "откат", "смена �
     await remove(f, st);
     for (const x of new Set([was, s.rec.sessionId])) await gone(st, x);
     expect(existsSync(old)).toBe(false);
-    f.bin = CODEX_BIN;
-    const back = await st.request("session.open", { to: "@laptop", spec: { name: "past" }, source: { talk: past.talk, point: past.point } }, PULT);
-    expect(back.result).toEqual({ callsign: "past@laptop" });
-    await until(() => st.kernel.sessions.get("past@laptop")!.state === "idle", "прошлое открыто");
-    expect(words(old)).toContain("ГРАНАТ");
-    expect(words(old)).not.toContain("не видел");
     expect(st.journal().filter((l: any) => l.level === "error")).toEqual([]);
   });
 });
@@ -660,7 +656,7 @@ it("codex: на разговоре убранной сессии стоит чу
 });
 
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
-it.each(ALL)("убрали и сразу подняли ею же, она пошла дальше, рядом открыли копию прежней точки · %s: за живую сессию ничего не дописано, её память и после прохода на месте", async (h: H) => {
+it.each(ALL)("убрали и сразу подняли ею же, она пошла дальше, рядом открыли её копию · %s: за живую сессию ничего не дописано, её память и после прохода на месте", async (h: H) => {
   const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
   s.record({ kind: "mark", what: "clear" });
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
@@ -675,7 +671,7 @@ it.each(ALL)("убрали и сразу подняли ею же, она пош
   const n = f.saved.length;
   expect(f.saved.at(-1)).toMatchObject({ sid: lead, seq: live.rec.seq });
   M.add(file, "самое новое, точки ещё нет");
-  await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { talk: first.talk, point: first.point } }, PULT);
+  await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { talk: first.talk } }, PULT);
   for (let i = 0; i < 4; i++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
   expect(f.saved.slice(n).filter((p) => p.sid === lead && p.seq < live.rec.seq!)).toEqual([]);
   expect(words(file)).toContain("самое новое");
@@ -732,7 +728,7 @@ describe.each(ALL)("две убранные с одним именем · %s", (
     expect(words(file)).toContain("свежая: последнее");
   });
 
-  it("архив отказывает давней, а с её именем идёт живая — копия точки живой по имени открывается", async () => {
+  it("архив отказывает давней, а с её именем идёт живая — копия живой по имени открывается", async () => {
     const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc);
     M.talk(st, s.rec.sessionId, "давняя");
     f.refused.add(s.rec.sessionId);
@@ -743,15 +739,15 @@ describe.each(ALL)("две убранные с одним именем · %s", (
     M.talk(st, live.rec.sessionId, "живая");
     live.record({ kind: "mark", what: "clear" });
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
-    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: f.saved.at(-1).point } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
   });
 
-  // чьё: проба приёмки code-triage, 23 дек. — ранняя точка ложилась поверх слов, которых архив не принял, и их не оставалось нигде
-  it.each([["живая", true], ["убранная", false]])("копия из ранней точки давней по имени, которое теперь носит %s: архив отказал — отказ, слова и запись целы; принял — дописана и открыта", async (_what, live) => {
+  // чьё: проба приёмки code-triage, 23 дек. — точка архива ложилась поверх слов, которых он не принял, и их не оставалось нигде
+  it.each([["живая", true], ["убранная", false]])("копия давней по разговору, её имя теперь носит %s: архив отказал — отказ, слова и запись целы; принял — дописана и открыта", async (_what, live) => {
     const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc), old = s.rec.sessionId, file = M.talk(st, old, "давняя: начало");
     s.record({ kind: "mark", what: "clear" });
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
-    const early = f.saved.at(-1).point;
+    const { talk } = s.rec;
     M.add(file, "давняя: последнее");
     f.refused.add(old);
     await remove(f, st);
@@ -763,7 +759,7 @@ describe.each(ALL)("две убранные с одним именем · %s", (
       await remove(f, st);
       f.bin = CODEX_BIN;
     }
-    const copy = () => st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: early } }, PULT);
+    const copy = () => st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { talk } }, PULT);
     expect(await copy()).toMatchObject({ ok: false, error: "store_failed" });
     expect(words(file)).toContain("давняя: последнее");
     expect(st.kernel.disk.removedAll().map((r) => r.session.sessionId)).toContain(old);
@@ -820,7 +816,7 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     const st = await f.up(), { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
     M.add(file, said);
-    return { f, st, id, file, early: f.saved.at(-1).point as string };
+    return { f, st, id, file };
   };
 
   it("сессию убрали, архив принял, срок прошёл: последняя точка дописана, строк убранной нет, а файлы и её, и субагента целы", async () => {
@@ -841,21 +837,24 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     expect(f.saved.filter((p) => p.sid === id)).toHaveLength(2);
     expect(st.kernel.disk.dead(st.clock.now()).map((x) => x.id)).toContain(id);
   });
+});
 
-  // прохода между удалением и копией не было: запись убранной ещё стоит
-  it.each([[false], [true]])("убрана → копия из ранней точки → подъём убранной: последней в архиве стоит прежняя точка, и сессия встаёт с последними словами (удаление включено: %s)", async (erasing) => {
-    const { f, st, id, file, early } = await open("последние слова");
-    st.kernel.removed.erasing = erasing;
+// чьё: приёмка code-trim 23 дек. 2026: по позывному архив отдаёт давнюю, когда у её новой тёзки своей точки нет
+describe.each(ALL)("убранная и её тёзка · %s", (h) => {
+  it("архив отказал обеим, новая ушла без единого ответа; архив ожил — подъём по имени последних слов давней не теряет", async () => {
+    const M = HARNESS[h], f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc), old = s.rec.sessionId, file = M.talk(st, old, "давняя: начало");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    M.add(file, "давняя: последнее");
+    f.answer = "отказывает";
     await remove(f, st);
-    await until(() => logged(st, "point").length > 1, "последняя точка записана");
-    const last = f.saved.filter((p) => p.sid === id).at(-1).point;
-    expect(last).not.toBe(early);
+    await stayed(st, old);
     f.bin = CODEX_BIN;
-    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: early } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
-    // файл разговора Codex только растёт: ранняя точка его не укорачивает
-    if (h !== "codex") expect(words(file)).not.toContain("последние слова");
-    expect((await st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "back@laptop" });
-    expect(f.saved.filter((p) => p.sid === id).at(-1).point).toBe(last);
-    expect(words(file)).toContain("последние слова");
+    await st.open("site", M.doc);
+    await remove(f, st);
+    f.bin = CODEX_BIN;
+    f.answer = "принимает";
+    await st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT);
+    const kept = f.saved.filter((x) => x.sid === old).some((x) => pathOf(x).some((p: string) => p.includes(old) && f.text(x, p).includes("последнее")));
+    expect(words(file).includes("давняя: последнее") || kept).toBe(true);
   });
 });
