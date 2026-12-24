@@ -1,11 +1,12 @@
 // Новая сессия: форма одного уровня, папка.
-import { CallError, keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
+import { CallError, keysList, machineDirs, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
+import { FailedBar } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -96,6 +97,15 @@ describe("форма", () => {
     fireEvent.click(go);
     fireEvent.click(await screen.findByText("Вернуться"));
     expect((await screen.findByLabelText<HTMLInputElement>("Номер к имени")).checked).toBe(true);
+  });
+
+  it("папки прошлой сессии на машине уже нет — у поля одна фраза о ней, без имён запросов; полоса отказов её не повторяет", async () => {
+    // источник: факт — дев-флот 23 дек.: форма трижды говорила «Не найдено: machine.dirs «/tmp/…»: ENOENT»
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: { path?: string }) => ((def as unknown) === machineDirs && input.path === "~/gone" ? Promise.reject(new CallError("not_found", "machine.dirs «~/gone»: ENOENT")) : real(def, input as never))) as never);
+    page(<><FailedBar /><NewForm /></>, "/new?machine=laptop&cwd=" + encodeURIComponent("~/gone/site"));
+    expect(await screen.findByText("Папки ~/gone нет на laptop")).toBeTruthy();
+    expect(screen.queryByText(/machine\.dirs/)).toBeNull();
   });
 
   // чьё: слово code-front 23 дек. (w816) — сессия без аккаунтов встаёт и отказывает на первом ходу; форма говорит это заранее, правилом grantOf
