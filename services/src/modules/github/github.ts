@@ -3,8 +3,9 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken, splitFolder } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
@@ -263,8 +264,12 @@ export const github: Module = {
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
       // токен — только репозиторию из списка флота, а заказанному компьютеру — ещё из его заказа: допуск приложения GitHub к репозиторию сам его флоту не открывает
-      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo) && !(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo))
-        throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
+      if (!(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo)) {
+        if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
+        // в репозитории память проектов — токен машине участника хотя бы одного из них: GitHub открывает репозиторий целиком
+        const held = (await projects(ctx, ctx.fleet)).filter((p) => p.repo && (splitFolder(p.repo)?.repo ?? p.repo) === i.repo);
+        if (held.length && !ctx.who.admin && !held.some((p) => p.members.includes(ctx.who.person))) throw new Refusal("forbidden", `в ${i.repo} память проектов, где владелец машины не участник`);
+      }
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);
