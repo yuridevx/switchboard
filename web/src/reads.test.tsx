@@ -71,6 +71,27 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect(calls.names()).toEqual(["passes"]);
   });
 
+  // чьё: приёмка договора 24 дек. (code-think-api) — прежний кадр без вида лечил отказы, когда машина возвращалась на связь
+  it("машины не было на связи, и она вернулась — отказавшее ей чтение перечитано без нажатия; отказ службы и удачные чтения — нет", async () => {
+    let away = true;
+    const asked: string[] = [], said = (name: string, no: boolean) => (asked.push(name), no ? Promise.reject(new CallError("offline", "машина не на связи")) : Promise.resolve(name));
+    const Open = () => {
+      const book = useQuery({ queryKey: [memoryBook.name, { project: "bot" }], queryFn: () => said("память", away), retry: false });
+      useQuery({ queryKey: [memoryBook.name, { project: "site" }], queryFn: () => said("другая память", false), retry: false });
+      useQuery({ queryKey: [prefsGet.name, {}], queryFn: () => said("настройки", true), retry: false });
+      return <output data-testid="book">{book.error ? "отказ" : book.data}</output>;
+    };
+    show(<Open />);
+    await waitFor(() => expect(screen.getByTestId("book").textContent).toBe("отказ"));
+    await settled();
+    asked.length = 0;
+    away = false;
+    staleBy({ type: "changed", from: ".fleet", what: "presence" }, false);
+    await waitFor(() => expect(screen.getByTestId("book").textContent).toBe("память"));
+    await settled();
+    expect(asked).toEqual(["память"]);
+  });
+
   it("кадр во время первой загрузки: запрос ушёл до записи — его ответ снят, чтение взято заново", async () => {
     const anya = mock.state.people.find((p) => p.name === "Аня")!;
     const calls = spyCalls();

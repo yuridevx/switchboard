@@ -20,8 +20,8 @@ const stale = (predicate: (q: Query) => boolean): void => void reads.cancelQueri
 export function staleBy(f: Frame, again: boolean): void {
   if (f.type === "changed") {
     const module = serviceOf(f.from), what = changedKind(f.what);
-    // присутствие — не записи: устарело только «на связи» у пропусков
-    if (what?.kind === "presence") return stale((q) => q.queryKey[0] === passes.name);
+    // присутствие — не записи: устарело «на связи» у пропусков и отказ того, на что отвечает машина, — она могла вернуться
+    if (what?.kind === "presence") return stale((q) => q.queryKey[0] === passes.name || (q.state.status === "error" && !["service", "fleet"].includes(defOf(q)?.target ?? "service")));
     // мастерская назвала проект — чтения других проектов прежние; чтение, которое проекта не называет, устаревает как раньше
     const other = (q: Query) => { const project = what?.kind === "workshop" ? projectOf(q) : undefined; return project !== undefined && project !== what?.name; };
     if (module) stale((q) => { const d = defOf(q); return !!d && (d.owner === module || !!d.uses?.includes(module)) && !other(q); });
