@@ -74,12 +74,16 @@ describe("GitHub", () => {
     expect((issue.init!.headers as Record<string, string>).authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(await s.ask("github.token", { repo: "yuri/other" }, "klaptop")).toMatchObject({ ok: false, error: "not_installed" });
     expect(await s.ask("github.token", { repo: "yuri/site" }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
-    // источник: тикет w1299 — в репозитории память проекта: машине, чей владелец ни в одном из таких проектов не участник, токена нет
-    expect((await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).ok).toBe(true);
+    // источник: тикеты w1299 и w1432 — GitHub открывает репозиторий целиком: машине не админа он отдан, когда её владелец участник всех проектов, чья
+    // память там лежит; репозиторий без памяти проектов — только машине админа
+    expect(await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
     const at = (id: string, ...members: string[]) => ({ id, name: id, repo: `yuri/site/${id}`, members });
     s.state.projects = [at("docs", "~yuri@example.com")];
     expect(await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
-    s.state.projects = [at("docs", "~yuri@example.com"), at("site", "~oleg@example.com")];
+    s.state.projects = [{ ...at("docs", "~yuri@example.com"), repo: "Yuri/Site/docs" }, at("site", "~oleg@example.com")];
+    expect(await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("yuri/site") });
+    expect((await s.ask("github.token", { repo: "yuri/site" }, "klaptop")).ok).toBe(true);
+    s.state.projects = [at("docs", "~yuri@example.com", "~oleg@example.com"), at("site", "~oleg@example.com"), { ...at("own", "~yuri@example.com"), repo: "yuri/other" }];
     expect((await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).ok).toBe(true);
     expect(await s.ask("github.token", { repo: "не репозиторий" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
     // замена приложения на подписанное на события. Без replace формы нет; с ним — форма: названной организации либо, без неё, личному аккаунту
