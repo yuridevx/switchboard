@@ -205,10 +205,10 @@ export const SCREENS = [
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
-  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".star").first().waitFor(); }],
+  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".star-say").first().waitFor(); }],
   ["workshop-area", "/workshop/arena?at=fight", async (p) => { await led(p); await p.locator(".at-thing").first().waitFor(); }],
   ["workshop-area-bare", "/workshop/arena?at=farm", (p) => p.locator(".at-dot").first().waitFor()],
-  ["workshop-picked", "/workshop/arena", async (p) => { await led(p); await p.locator('.star[data-place="fight"] .at-name').click(); await p.locator(".star.on").waitFor(); }],
+  ["workshop-picked", "/workshop/arena", async (p) => { await led(p); await p.locator('.star[data-place="fight"] .at-name').click(); await p.locator(".star.on .star-pic").waitFor(); }],
   ["workshop-flow", "/workshop/arena?at=fight&in=rewind", async (p) => { await led(p); await p.locator(".fl-step").first().waitFor(); }],
   ["workshop-deeds", "/workshop/arena/deeds"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],

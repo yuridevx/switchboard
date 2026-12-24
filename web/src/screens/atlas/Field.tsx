@@ -207,7 +207,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
   useLayoutEffect(() => { if (was.current !== level) { was.current = level; onPick(undefined); } }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { clearTimeout(settled.current); put2.current(); }, [sel?.key, sel?.say, laid, size]);
   useEffect(() => { const off = new AbortController(); addEventListener("keydown", (e) => { if (e.key === "Escape" && sel && !(e.target as Element).closest?.("textarea, input, [role=dialog]")) onPick(undefined); }, { signal: off.signal }); return () => off.abort(); }, [sel, onPick]);
-  const p = into?.p, around = (word: string, l: Place[]) => l.length > 0 && <span className={word}>{l.map((q) => <Portrait key={q.path} p={q} on={sel?.key === `near ${q.path}`} />)}</span>;
+  const p = into?.p, from = p ? places.filter((o) => o.gives.some((g) => g.to === p.path)) : [], next = p ? places.filter((o) => p.gives.some((g) => g.to === o.path)) : [], around = (word: string, l: Place[]) => l.length > 0 && <span className={word}>{l.map((q) => <Portrait key={q.path} p={q} on={sel?.key === `near ${q.path}`} />)}</span>;
   return (
     <div className={`fd-box${near ? " near" : ""}${inPart ? " in-part" : ""}`} ref={box} onDragStart={(e) => e.preventDefault()} onClickCapture={press} onKeyDown={(e) => { if (e.key === "Enter" && (e.target as Element).closest("[data-step]")) onPick(hit({ target: e.target, clientX: 0, clientY: 0 })); }}>
       <div className="fd-world" ref={world} inert={inPart}>
@@ -215,7 +215,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
         <div style={into ? { "--gap": `${(tight / W) * into.w}px` } as CSSProperties : undefined}>{spots.map((s) => <Star key={s.p.path} s={s} near={near} on={!into && sel?.key === s.p.path} picked={s === into && !part ? sel?.key : undefined} scene={s === into ? scene : undefined} nameOf={nameOf} />)}</div>
       </div>
       {inPart && laid && leaf && <div className="fd-sheet" ref={sheet} key={leaf.key}><div className="fd-in">{leaf.scene ? <Drawn scene={leaf.scene} nameOf={nameOf} picked={sel?.key} gap={tightOf(leaf.scene.things)} /> : <Flow runs={leaf.runs!} laid={laid} on={sel?.key} />}</div></div>}
-      {p && !part && <nav className="fd-near" aria-label="Соседи">{around("in", places.filter((o) => o.gives.some((g) => g.to === p.path)))}<IconArrowRight size={16} /><b className="fd-self" /><IconArrowRight size={16} />{around("out", places.filter((o) => p.gives.some((g) => g.to === o.path)))}</nav>}
+      {!part && from.length + next.length > 0 && <nav className="fd-near" aria-label="Соседи">{around("in", from)}{from.length > 0 && <IconArrowRight size={16} />}<b className="fd-self" />{next.length > 0 && <IconArrowRight size={16} />}{around("out", next)}</nav>}
       <p className="fd-tip fd-probe" aria-hidden />
       {tip && <p className="fd-tip" role="status" style={{ left: tip.x, top: tip.y, width: tip.w }}>{tip.text}</p>}
       <div className="fd-zoom"><button type="button" aria-label="Ближе" onClick={() => centre(1.5)}><IconPlus size={17} /></button><button type="button" aria-label="Дальше" onClick={() => centre(1 / 1.5)}><IconMinus size={17} /></button></div>

@@ -68,7 +68,7 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
   };
   // карта — весь экран: листать нечего, приближают её саму. Рамка у разделов одна: шапка с открытым меню переживает и приход карты
   return (
-    <div className={onMap ? undefined : "scroll"} {...place}>
+    <div className={onMap ? "mv-out" : "scroll"} {...place}>
       <Peek s={s}>
         <div className={onMap ? "shop mv-page" : "page shop"}>
           <ProjectHead project={project} tab={tab} shop={shop} />
