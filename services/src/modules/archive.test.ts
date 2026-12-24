@@ -150,6 +150,8 @@ describe("архив: удаление", () => {
     expect(await remove(s, { sid: "one" }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
     expect(await remove(s, { sid: "one", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
     expect(await remove(s, { sid: "нет" })).toMatchObject({ ok: false, error: "not_found" });
+    // поле, которого договор не знает, не отбрасывается: просьба об одной прежней точке стёрла бы последнюю
+    expect(await remove(s, { sid: "one", point: "p1" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await read(s, await get(s, { sid: "one" }))).toEqual(["а"]);
     await save(s, "his", "p1", ["а"], { callsign: "site@oleg-mac" }, "kolegm");
     expect((await remove(s, { sid: "his" }, "koleg1")).ok).toBe(true);

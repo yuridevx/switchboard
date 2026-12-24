@@ -67,8 +67,8 @@ export const pointsGet = request("points.get", {
 });
 /** Удаляет владелец машины и админ, иначе not_owner. Что удалить — одно из двух: sid — запись архива; expect — точка, которую видел удаляющий: в архиве
  *  уже другая — отказ changed. serial — всё, что положила в архив сессия с этим постоянным номером: записей у неё бывает несколько; нет ни одной —
- *  удалять нечего, это не отказ. */
+ *  удалять нечего, это не отказ. Лишнее поле — отказ: просьба о чём-то более узком не должна стереть всю запись. */
 export const pointsDelete = request("points.delete", {
   owner: "archive", target: "service", tool: "Удалить запись архива (sid) или все записи сессии с этим постоянным номером (serial).", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
-  input: z.object({ sid: z.string().optional(), serial: Serial.optional(), expect: z.string().optional() }), output: Done,
+  input: z.strictObject({ sid: z.string().optional(), serial: Serial.optional(), expect: z.string().optional() }), output: Done,
 });
