@@ -84,7 +84,7 @@ export const USES = {
   "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },
   "session.update:mode": { page: "session-values", again: true }, "session.update:place": "work-list", "session.update": "session-values",
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
-  "points.delete": "archive", "talk.find": "history-search",
+  "talk.find": "history-search",
   // проект и записи
   "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "board.do": "boards",
   // ресурсы

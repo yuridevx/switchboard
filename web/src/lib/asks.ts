@@ -7,7 +7,7 @@ const ASKS = {
   // сессии
   answer: "ответ на вопрос", message: "сообщение", "session.call": "просьба к сессии", "session.history": "разговор", "session.open": "открытие сессии", "session.read": "отметка о прочитанном",
   "session.remove": "удаление сессии", "session.rewind": "откат разговора", "session.sheet": "сводка сессии", "session.start": "запуск сессии", "session.stop": "остановка сессии", "session.update": "правка сессии",
-  "memory.skills": "список скилов", "talk.find": "поиск по архиву", "points.list": "точки архива", "points.stats": "размер архива", "points.save": "сохранение в архив", "points.delete": "удаление из архива",
+  "memory.skills": "список скилов", "talk.find": "поиск по архиву", "points.list": "точки архива", "points.stats": "размер архива", "points.save": "сохранение в архив",
   // проект
   "people.list": "список людей и проектов", "project.set": "правка проекта", "project.remove": "удаление проекта", "workshop.get": "настройка мастерской", "workshop.pause": "пауза мастерской", "board.get": "доски", "board.do": "действие с тикетом",
   "book.get": "книга метрик", "book.history": "история чисел", "work.dictionary": "словарь тегов", "use.get": "счёт использования",

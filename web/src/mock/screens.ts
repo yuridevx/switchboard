@@ -207,17 +207,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
       return { sessions: found.slice(0, limit).map((a) => ({ ...a, live: c.liveOf(a) })), cut: found.length > limit };
     },
-    "points.delete": (f) => {
-      if (f.serial) {
-        for (let i = archive.length; i--; ) if (archive[i]!.serial === f.serial) archive.splice(i, 1);
-        return {};
-      }
-      const i = archive.findIndex((a) => a.sid === f.sid);
-      if (i < 0) throw new Refusal("not_found", "такой сессии в архиве нет");
-      if (f.expect && f.expect !== archive[i]!.point) throw new Refusal("changed", "в архиве уже есть более новая точка");
-      archive.splice(i, 1);
-      return {};
-    },
 
     /* журналы */
     "machine.journal": (f) => {

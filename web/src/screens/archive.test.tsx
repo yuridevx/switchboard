@@ -1,7 +1,7 @@
 // Экран «Архив» и проверка правил прокси на вызове из разговора — в отрисовке, на моке флота.
 // Договор: архив держит память сессии, а не разговор. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
 // память сессии — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
-import { pointsDelete, pointsList, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
+import { pointsList, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -199,29 +199,15 @@ describe("архив: разговор", () => {
     expect(live.filter((row) => rows.includes(row))).toEqual(rows);
   });
 
-  // чьё: договор points.delete — expect: память, которую человек видел; сессия сохранилась ещё раз — отказ changed
-  it("удаление называет архиву ту память, что была на экране, и говорит, что останется", async () => {
-    await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));
-    page(`/archive/${BILLING}`);
-    const { sid, point } = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0];
-    fireEvent.click(screen.getByLabelText("Действия с разговором"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Удалить/, hidden: true }));
-    fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "billing" } });
-    expect(screen.getByText(/будет удалена, поднять её станет нельзя\. Разговор останется в истории\.$/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
-    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid, expect: point }]));
-    await waitFor(() => expect(at()).toBe("/archive"));
-  });
-
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без архива; поднимают из памяти в архиве — без неё поднимать не из чего
   it("память в архиве есть — разговор можно поднять; нет — только прочесть, и отказа чтения на экране нет", async () => {
     page(`/archive/${BILLING}`);
     await waitFor(() => expect(screen.getByRole("button", { name: "Поднять…" })).toBeTruthy());
     expect(asked("points.list")).toEqual([{ talk: BILLING }]);
-    // память удалена из архива: разговор остался в истории
-    const sid = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0].sid;
-    await answer(apiModule.api.call(pointsDelete, { sid }));
+    // памяти в архиве больше нет: разговор остался в истории
+    mock.state.archive.splice(mock.state.archive.findIndex((a) => a.talk === BILLING), 1);
     cleanup();
+    reads.clear();
     page(`/archive/${BILLING}`);
     await waitFor(() => expect(feed().textContent).toContain("Счёт 412 от 4 ноября на 18 400 ₽ проведён"));
     await waitFor(() => expect(reads.getQueryState(["points.list", { talk: BILLING }])?.status).toBe("success"));
@@ -250,7 +236,7 @@ describe("архив: сессия идёт", () => {
     // картина страницы следует за моком по соединению страницы теста: остановка и новая сессия приходят в неё кадром
     const serial = useFleet.getState().sessions["site@laptop"].serial;
     page("/archive/talk-site@laptop");
-    // сессия идёт: пометка, путь в разговор и перенос; поднять и удалить нельзя
+    // сессия идёт: пометка, путь в разговор и перенос; поднять нельзя
     expect(await shown()).toEqual({ goes: true, open: true, raise: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
     expect((await answer(apiModule.api.call(pointsList, { talk: "talk-site@laptop" }))).sessions[0]).toMatchObject({ live: true, serial });
     // остановлена, но стоит на машине: «идёт» нет, действия с ней остались
@@ -267,7 +253,7 @@ describe("архив: сессия идёт", () => {
     expect(useFleet.getState().sessions["site@laptop"].state).not.toBe("stopped");
     cleanup();
     page("/archive/talk-site@laptop");
-    expect(await shown()).toEqual({ goes: false, open: false, raise: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
+    expect(await shown()).toEqual({ goes: false, open: false, raise: true, menu: ["Копия…", "Вызовы модели"] });
   });
 });
 
