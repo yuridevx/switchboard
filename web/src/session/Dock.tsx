@@ -5,7 +5,7 @@ import { useState } from "react";
 import { act, actSession, sayError } from "../api.ts";
 import { unableProps, useNow, useSessionCall, useShown } from "../common.tsx";
 import type { Task, Tool, View } from "../chat/fold.ts";
-import { agentSteps, isAgent } from "../chat/tools.ts";
+import { agentSteps, isAgent, isShell } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
 import { useModelWord } from "../lib/ModelPicker.tsx";
 import { duration } from "../lib/time.ts";
@@ -27,9 +27,9 @@ export function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
 }
 
 export type Run = { id: string; task?: Task; tool?: Tool };
-/** Что идёт сейчас у сессии: субагенты и команды в фоне. Команду хода уже показывает её строка в ленте: в полосе она вставала бы и уходила на каждой, и лента прыгала бы. */
+/** Что идёт сейчас у сессии: субагенты и работа в фоне. Команду хода уже показывает её строка в ленте: в полосе она вставала бы и уходила на каждой, и лента прыгала бы. */
 export function runningOf(v: View): Run[] {
-  const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined })).filter((r) => r.task.bg || agentOf(r));
+  const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined })).filter((r) => r.task.bg || !r.tool || !isShell(r.tool));
   // харнес ещё не прислал задачу
   const bare: Run[] = Object.values(v.tools).filter((t) => isAgent(t) && !t.result && !t.cut && !t.task).map((t) => ({ id: t.id, tool: t }));
   // субагенты — раньше команд; внутри — по времени запуска

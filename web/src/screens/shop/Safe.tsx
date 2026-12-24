@@ -3,7 +3,8 @@ import { peopleList, secretList, secretRemove, type SecretRow, sessionName, kind
 import { IconChevronRight } from "@tabler/icons-react";
 import { useState } from "react";
 import { act } from "../../api.ts";
-import { NONE, useCall, usePress } from "../../common.tsx";
+import { NONE, useCall } from "../../common.tsx";
+import { confirmDanger } from "../../lib/Page.tsx";
 import { Seal, SecretAsk } from "../../lib/Secret.tsx";
 import { back, day, daysTo } from "../../lib/time.ts";
 import "./safe.css";
@@ -16,7 +17,8 @@ const useWho = () => { const people = useCall(peopleList, {}).data?.people ?? NO
 const till = (s: SecretRow, now: number) => { const d = s.until === undefined ? undefined : daysTo(s.until, now); return d === undefined || d > SOON ? undefined : d < 0 ? `истёк ${day(s.until!)}` : `до ${day(s.until!)}`; };
 
 function One({ s, now }: { s: SecretRow; now: number }) {
-  const [open, setOpen] = useState(false), [put, setPut] = useState(false), who = useWho(), drop = usePress(() => act(secretRemove, { project: s.project, name: s.name })), last = s.used?.[0], soon = till(s, now), projects = useCall(peopleList, {}).data?.projects ?? NONE;
+  const [open, setOpen] = useState(false), [put, setPut] = useState(false), who = useWho(), last = s.used?.[0], soon = till(s, now), projects = useCall(peopleList, {}).data?.projects ?? NONE;
+  const drop = () => confirmDanger({ title: `Убрать «${s.about}»?`, confirm: "Убрать", body: "Значение сотрётся, вернуть его нельзя: понадобится — введёте заново.", onConfirm: () => act(secretRemove, { project: s.project, name: s.name }) });
   return (
     <div className="safe-one" data-secret={s.name}>
       <button type="button" className="safe-row" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -35,7 +37,7 @@ function One({ s, now }: { s: SecretRow; now: number }) {
           </dl>
           <div className="safe-uses">{s.used?.map((u) => <div key={u.at + u.by} style={{ display: "contents" }}><span>{who(u.by)}</span><span className="mono trunc">{u.run}</span><time>{back(u.at, now)}</time></div>)}</div>
           {put ? <div className="safe-put"><Seal row={s} go={s.put ? "Сменить" : "Положить"} done={() => setPut(false)}><button type="button" onClick={() => setPut(false)}>Отмена</button></Seal></div>
-            : <div className="sec-acts">{!s.same && <button type="button" onClick={() => setPut(true)}>{s.put ? "Сменить" : "Положить"}</button>}<button type="button" {...drop}>Убрать</button></div>}
+            : <div className="sec-acts">{!s.same && <button type="button" onClick={() => setPut(true)}>{s.put ? "Сменить" : "Положить"}</button>}<button type="button" onClick={drop}>Убрать</button></div>}
         </div>
       )}
     </div>

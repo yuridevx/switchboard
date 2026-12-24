@@ -100,6 +100,20 @@ describe("просьба", () => {
 });
 
 describe("список", () => {
+  // чьё: совет о поезде 85 (w1475) — значение назад не вернуть
+  it("«Убрать» спрашивает: до ответа ничего не ушло, «Отмена» — секрет на месте", async () => {
+    const out = sent();
+    setup();
+    const line = await row("cloudflare"), drop = () => fireEvent.click(within(line).getByRole("button", { name: "Убрать" }));
+    fireEvent.click(line.querySelector(".safe-row")!);
+    drop();
+    fireEvent.click(await screen.findByRole("button", { name: "Отмена" }));
+    drop();
+    expect(out).toEqual([]);
+    const asks = await screen.findAllByRole("button", { name: "Убрать" });
+    fireEvent.click(asks.find((x) => !line.contains(x))!);
+    await waitFor(() => expect(out).toEqual([["secret.remove", { project: "arena", name: "cloudflare" }]]));
+  });
   it("что это, кто запускал и чем; скоро истекает — первым и с днём; дальний срок — в раскрытой строке", async () => {
     setup();
     await row("storage");
