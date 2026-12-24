@@ -546,6 +546,31 @@ describe("мастерская: доски и тикет", () => {
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
     });
 
+    // чьё: приёмка договора 24 дек. — «кусок закрытого дела может ссылаться из открытого», закрытое больше суток назад не в счёт, сессиям поле не отдаётся
+    it("дела за сутки и час последнего сделанного: устройству у чтения всех досок, крупные первыми; кусок другого дела — открытого или закрытого — не дело, одиночный тикет и снятое — тоже", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const pair = async (name: string, more: string[] = []) => { const links = [await post(s, `${name}: раз`), await post(s, `${name}: два`), ...more]; return { links, id: await post(s, name, { links }) }; };
+      const read = async (more: Record<string, unknown> = {}, by?: string) => (await (by ? as(s, by, "board.get", more) : s.ask("board.get", { project: "site", ...more }))).result as { over?: { id: string; at: number }[]; made?: number }, over = async (more = {}, by?: string) => (await read(more, by)).over;
+      const small = await pair("Звонок"), inner = await pair("Засов"), big = await pair("Дверь", [inner.id]), part = await pair("Петли"), open = await pair("Ворота", [part.id]), old = await pair("Коврик"), cut = await pair("Навес");
+      for (const x of [small, inner, big, part, old, cut]) for (const id of [...x.links, x.id]) await close(s, id, x === cut && id === x.id ? "dropped" : "done");
+      const at = Date.now() - 3_600_000;
+      for (const x of [small, big]) await movedAt(s, x.id, at);
+      await movedAt(s, old.id, Date.now() - 25 * 3_600_000);
+      // тикет числа: завела служба по ключу, ссылки — кто чинит
+      const red = await post(s, "Красный main", { key: "number:red-main", links: [await post(s, "Починка: раз"), await post(s, "Починка: два")] });
+      for (const id of [...(await ticket(s, red)).links, red]) await close(s, id);
+      expect(await ticket(s, red)).toMatchObject({ state: "closed", pieces: { done: 2 } });
+      expect((await ticket(s, open.id)).state).toBe("free");
+      const want = [{ id: big.id, at }, { id: small.id, at }];
+      expect([await over(), await over({ full: true })]).toEqual([want, want]);
+      expect([await over({ board: "problems" }), await over({ board: "problems", full: true }), await over({ find: "Дверь" }), await over({ ticket: big.id }), await over({}, "coder@laptop")]).toEqual(Array(5).fill(undefined));
+      // вопрос человеку — не работа: его ответ часа не двигает; сессии час не отдаётся
+      const made = (await read()).made!;
+      await close(s, await post(s, "Какой срок?", { board: "human", ...TERM }));
+      expect([made > at, (await read()).made === made, (await read({ full: true })).made === made, (await read({}, "coder@laptop")).made]).toEqual([true, true, true, undefined]);
+    });
+
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
     it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, страницы сайтов флота адресом до пути, каждое один раз; прочие адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
       const { s } = await shop();

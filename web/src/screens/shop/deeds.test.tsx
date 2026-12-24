@@ -67,18 +67,18 @@ describe("дела рядом с картой", () => {
 // чьё: первые слова владельца в девяти возвращениях из четырнадцати, 10–23 дек. — «какой успех за ночь, все тикеты закрыты?»; пределы и состав — приёмка code-front 24 дек.
 describe("готово за сутки", () => {
   const over = (n: number, title: string, pieces: number[], more: object = {}) => deed(n, title, pieces, { state: "closed", outcome: "done", holder: undefined, ...more }), said = (text: string) => ({ said: { at: Date.now() - HOUR, by: "coder@server", text } });
-  /** Доски: закрытое на «Проблемах» и на доске человека; out — сколько часов назад была выкладка. */
-  const night = (ended: object[], asks: object[] = [], out = 2) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [t(9)] : [], ended: b.name === "problems" ? ended : b.name === "human" ? asks : [] })) } : def === "book.get" ? { ...r, prod: Date.now() - out * HOUR } : r));
+  /** Доски: закрытое на «Проблемах» и на доске человека; out — сколько часов назад была выкладка; deeds — номера дел, как их назвала служба. */
+  const night = (ended: any[], asks: object[] = [], out = 2, deeds: string[] = ended.filter((x) => x.pieces).map((x) => x.id)) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [t(9)] : [], ended: b.name === "problems" ? ended : b.name === "human" ? asks : [] })), over: deeds.map((id) => ({ id, at: ended.find((x) => x.id === id).moved })) } : def === "book.get" ? { ...r, prod: Date.now() - out * HOUR } : r));
   const asked = (n: number, title: string, outcome: string, by: string) => t(n, { board: "human", title, state: "closed", outcome, holder: undefined, said: { at: Date.now() - HOUR, by, text: "не нужно" } });
   const strip = '[aria-label="Готово за сутки"]', lines = () => all(`${strip} > a`).map((x) => [...x.children].map((y) => y.textContent));
 
-  it("дело — чем кончилось и дошло ли до прода: крупное первым; часть другого дела, одиночный тикет и позавчерашнее — не строки; снятый сессией вопрос человеку назван отдельно, отвеченный и снятый им самим — нет", async () => {
+  it("дело — чем кончилось и дошло ли до прода, порядок — как назвала служба; чьи сутки вышли — не строка; снятый сессией вопрос человеку назван отдельно, отвеченный и снятый им самим — нет", async () => {
     const T = Date.now(), merged = (n: number, h: number) => ({ ...done(n), merged: T - h * HOUR });
     night([
       over(910, "Дизайн «форк»: копия с любого места", [11, 12], said("Копия открывается сразу")), merged(11, 5), merged(12, 3),
       over(920, "Дверь арены: бот входит с первого раза", [21, 22, 930], said("50 заходов из 50")), merged(21, 5), merged(22, 1), over(930, "Засов", [31, 32]), done(31), done(32),
       done(40), over(950, "Позавчерашнее", [51, 52], { moved: T - 30 * HOUR }),
-    ], [asked(940, "Модели Meta: ключ или убрать?", "dropped", "coder@server"), asked(941, "Отвеченный", "done", "coder@server"), asked(942, "Снял сам", "dropped", "~yuri@example.com")]);
+    ], [asked(940, "Модели Meta: ключ или убрать?", "dropped", "coder@server"), asked(941, "Отвеченный", "done", "coder@server"), asked(942, "Снял сам", "dropped", "~yuri@example.com")], 2, [920, 910, 950].map(id));
     open("/workshop/arena");
     await seen(strip);
     expect(lines()).toEqual([["Дверь арены", "50 заходов из 50", "ещё не в проде"], ["Форк", "Копия открывается сразу", "в проде"]]);

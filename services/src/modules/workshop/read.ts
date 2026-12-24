@@ -1,9 +1,9 @@
 // Чтение досок и панели работы: своих записей у них нет — всё складывается в момент вопроса.
 import { SERVICE } from "@memory/core";
-import { boardGet, crewOf, forHuman, hasWords, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
+import { boardGet, crewOf, forHuman, hasWords, HUMAN, kindOf, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, bare, boardIn, CLOSED_OF, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
@@ -30,7 +30,7 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 }
 
 /** Сколько закрытых видит страница — за двое суток; сколько подошедших отдаёт поиск — самых свежих. */
-const ENDED_MS = 2 * 86_400_000, FOUND_MAX = 60;
+const DAY = 86_400_000, ENDED_MS = 2 * DAY, FOUND_MAX = 60;
 type Linked = Row & { links: string };
 
 /** Имя в части для машин: запись (page/имя), файл путём — с любым расширением — либо одним именем, когда расширение у него кода: одно имя с точкой
@@ -91,25 +91,28 @@ export const readHandlers: Bound[] = [
     }
     const { def } = await applied(ctx.env, ctx.fleet, project);
     if (i.board !== undefined) boardIn({ def }, i.board);
-    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>("SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome");
+    // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было; списку проектов — за сутки: из него только кончившиеся дела.
+    // Номера недавних называет тот же счёт: второй проход по закрытым удвоил бы цену чтения
+    const page = i.full && i.find === undefined, whole = kindOf(ctx.who.addr) === "device" && i.board === undefined && i.find === undefined, now = Date.now();
+    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number; last: number; late: string }>("SELECT board, outcome, count(*) AS c, max(moved) AS last, json_group_array(n) FILTER (WHERE moved > ?) AS late FROM tickets WHERE state = 'closed' GROUP BY board, outcome", now - (page ? ENDED_MS : DAY));
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
     const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, here = (s: Row) => i.board === undefined || s.board === i.board;
     const rounds = await roundsOf(d, open.map((s) => s.n)), live = open.filter(here);
     // поиск: слова сверяет правило договора, а не база — кириллицу без регистра она не сравнит; номер — и коротким, и полным
     const q = i.find?.replaceAll(`${project}-`, ""), found = q === undefined ? undefined : (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets ORDER BY moved DESC`)).filter((s) => here(s) && hasWords(`${s.title} ${s.gist} w${s.n}`, q)).slice(0, FOUND_MAX);
-    // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было
-    const kin = i.full && !found ? [...(await deedsOf(p, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
-    const ended = i.full && !found ? (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE state = 'closed' AND (moved > ? OR n IN (SELECT value FROM json_each(?))) ORDER BY moved DESC`, Date.now() - ENDED_MS, JSON.stringify(kin))).filter(here) : [];
+    const kin = page ? [...(await deedsOf(p, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
+    const ended = whole || page ? (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE ${CLOSED_OF} ORDER BY moved DESC`, JSON.stringify([...kin, ...closed.flatMap((c) => JSON.parse(c.late) as number[])]))).filter(here) : [];
     const rows = found ?? live, deeds = await deedsOf(p, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(p, def, [...rows, ...ended], sessions, deeds) : undefined;
     const line = lineOf(project, sessions, errands, all, rounds, deeds, more);
     const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
       name, title: b.title, about: b.about, owner: b.owner,
       tickets: rows.filter((s) => s.board === name).map(line),
       closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
-      ...(i.full && !found ? { ended: ended.filter((s) => s.board === name).map(line) } : {}),
+      ...(page ? { ended: ended.filter((s) => s.board === name).map(line) } : {}),
     }));
-    const rest = await paused(d);
-    return { boards, ...(rest ? { paused: rest } : {}) };
+    const size = (s: Row) => deeds.get(s.n)?.all?.length ?? 0, over = whole ? ended.filter((s) => s.outcome === "done" && s.moved > now - DAY && size(s)).sort((a, b) => size(b) - size(a) || b.moved - a.moved).map((s) => ({ id: idOf(project, s.n), at: s.moved })) : undefined;
+    const rest = await paused(d), made = Math.max(0, ...closed.filter((c) => c.outcome === "done" && def.boards[c.board]?.owner !== HUMAN).map((c) => c.last));
+    return { boards, ...(rest ? { paused: rest } : {}), ...(over ? { over, ...(made ? { made } : {}) } : {}) };
   }),
 
   handle(panelGet, async (i, ctx) => {
