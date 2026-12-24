@@ -151,6 +151,16 @@ describe("усилие — уровень из каталога модели", (
     expect(s.rec.spec.effort).toBeUndefined();
   });
 
+  // чьё: приёмка code-triage 24 дек. — каталог отклонённого открытия доставался следующему под тем же именем: ложное «модели нет»
+  it("открытие отклонено после чтения каталога; то же имя у другого провайдера с названным усилием — открыта по своему каталогу", async () => {
+    await fleet();
+    const models = st!.services.handlers["keys.models"]!;
+    st!.services.handlers["keys.models"] = (f: any) => (f.name === "orca" ? { models: [{ id: "qwen-think", efforts: ["low", "high"] }] } : models(f));
+    const open = (spec: object) => st!.request("session.open", { to: "@laptop", spec: { name: "x", cwd: st!.dir, ...spec } });
+    expect(await open({ ...claude("claude-opus-5-5"), project: "нет-такого" })).toMatchObject({ ok: false });
+    expect(await open({ key: "orca", model: "qwen-think", effort: "low" })).toMatchObject({ ok: true });
+  });
+
   // эталоны 4 и 5 дизайна «Усилие у каждого харнеса» — чьё: слово владельца 21 дек. «добей неизвестности и делай»; сверка покрытия 21 дек.:
   // оба пути — открытие и правка; смена модели без снятия уровня — отказ; effort: null снимает
   it("5 · уровня нет у модели — отказ bad_effort со списком при открытии и правке; смена модели без effort: null — отказ, с ним — уровень снят", async () => {

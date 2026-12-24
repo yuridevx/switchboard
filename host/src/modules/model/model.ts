@@ -62,8 +62,9 @@ export function make(): Module {
   const squeezed = new Set<string>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
-  /** каталог, прочитанный ради уровня открываемой сессии, — по её имени: проверка документа берёт его, второй раз он не читается */
-  const read = new Map<string, Model[]>();
+  /** каталог провайдера, прочитанный ради уровня открываемой сессии, — по её имени: проверка документа берёт его, второй раз он не читается. Открытие
+   *  отклонили раньше проверки — он остаётся лежать, поэтому берётся только своему провайдеру */
+  const read = new Map<string, { key: string; models: Model[] }>();
   /** идущие пробы аккаунтов: на аккаунт — одна */
   const probing = new Set<string>();
 
@@ -324,7 +325,7 @@ export function make(): Module {
       async effort({ name, key, model }) {
         if (!key || !model) return undefined;
         const models = await catalog(key), m = models.find((x) => x.id === model);
-        read.set(name, models);
+        read.set(name, { key, models });
         return m && !m.effortDefault && m.efforts?.includes(EFFORT) ? EFFORT : undefined;
       },
     },
@@ -337,7 +338,7 @@ export function make(): Module {
       if (!spec.model) throw new Refusal("model_required", `назовите модель: model — точное имя из каталога провайдера ${spec.key} (keys.models)`);
       const have = read.get(spec.name);
       read.delete(spec.name);
-      const learned = await learn(spec.key, spec.model, spec.effort, have);
+      const learned = await learn(spec.key, spec.model, spec.effort, have?.key === spec.key ? have.models : undefined);
       if (!pair) return;
       fresh.set(`${spec.key}/${spec.model}`, learned);
     },
