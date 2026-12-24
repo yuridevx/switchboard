@@ -1,5 +1,5 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
-import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, sayError, sayWord, type SdkMethod, sessionCall } from "@sb/protocol";
+import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, machineOf, type OutputOf, READ_MS, redeem, type RequestDef, sayError, sayWord, type SdkMethod, sessionCall, sessionOpen } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
@@ -45,13 +45,27 @@ export async function getText(url: string): Promise<string> {
   return res.text();
 }
 
+/** Строка сессии в картине. Ответ на просьбу и картина едут двумя соединениями, и ответ бывает первым: экран открыл бы сессию, которой у него ещё нет. Нет связи или компьютер спит — ждать нечего: строки пока и не будет. */
+const inPicture = (c: string) => new Promise<void>((done) => {
+  const there = (f = useFleet.getState()) => !!f.sessions[c] || f.link !== "open" || !f.machines[machineOf(c)!]?.online;
+  if (there()) return done();
+  const off = useFleet.subscribe((f) => there(f) && end()), timer = setTimeout(() => end(), READ_MS), end = () => (off(), clearTimeout(timer), done());
+});
+
 export function connect(): void {
   if (isMock) {
     mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, hired: q.get("hired") !== null, noMemory: q.get("nomemory") !== null });
     (window as any).__mock = mock;
   }
   const wire = mock?.transport ?? httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() });
-  api = createApi({ open: (role, o) => wire.open(role, o), call: (f, as) => wire.call(hand ? { ...f, hand } : f, as) });
+  api = createApi({
+    open: (role, o) => wire.open(role, o),
+    call: async (f, as) => {
+      const r = await wire.call(hand ? { ...f, hand } : f, as), opened = f.type === sessionOpen.name && r.ok ? (r.result as { callsign?: string }).callsign : undefined;
+      if (opened) await inPicture(opened);
+      return r;
+    },
+  });
 }
 
 /** Приглашение из адреса, у мока его нет: #invite=… или ?invite=… (так его несёт приложение с экрана «Домой»: iPhone открывает его с адреса из манифеста). */

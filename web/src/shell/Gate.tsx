@@ -1,11 +1,12 @@
 // Вход страницы: приглашение, замена пропуска, подключение, остановки связи. Экран выбирает чистое правило gateOf.
-import { CallError, parsePass, sayWord, whoami } from "@sb/protocol";
+import { CallError, parsePass, peopleList, prefsGet, sayWord, whoami } from "@sb/protocol";
 import { Button, Group, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { acceptInvite, api, connect, inviteFrom, inviteInHash, isMock, keyStore, sayError } from "../api.ts";
-import { confirmDanger } from "../common.tsx";
+import { confirmDanger, readOf } from "../common.tsx";
 import { getLocal, setLocal, wipeDevice } from "../lib/local.ts";
 import { isIos, standalone } from "../lib/push.ts";
+import { reads } from "../reads.ts";
 import { useFleet } from "../store/fleet.ts";
 import { closePage, openPage, useLink } from "./link.ts";
 import { HOST, Steps } from "./Page.tsx";
@@ -109,6 +110,8 @@ export function Gate({ children }: { children: ReactNode }) {
       keyStore.set(keyStore.get());
     }
     openPage();
+    // чем собран список «Работы», кроме картины, едет вместе с ней, а не после: список встаёт сразу целиком
+    void Promise.allSettled([reads.query(readOf(peopleList, {})), reads.query(readOf(prefsGet, {}))]);
     setView({ screen: "ready" });
   };
 
@@ -133,7 +136,7 @@ export function Gate({ children }: { children: ReactNode }) {
   // строка сверху: человек мог набирать текст; картины ещё не было — показывать нечего
   const shown: GateView = view.screen === "ready" && stopped && !(why === "proto" && seen) ? stopOf(why, kid) : view;
 
-  if (shown.screen === "ready" && (seen || isMock)) return children;
+  if (shown.screen === "ready" && seen) return children;
   if (shown.screen === "ready" || shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "install") return (
     <Frame title="Добавьте Switchboard на экран «Домой»">

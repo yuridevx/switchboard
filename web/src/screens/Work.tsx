@@ -1,15 +1,15 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
-import { aboveOf, asks, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
-import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { aboveOf, asks, bySerial, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
+import { ActionIcon, Button, Chip, Group, Loader, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconCornerDownRight, IconFilter, IconFolderPlus, IconHome, IconMessagePlus, IconPencil, IconSearch, IconTicket, IconTrash, IconX } from "@tabler/icons-react";
-import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
-import { alienOf, NONE, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
+import { alienOf, NONE, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { humanOf } from "../lib/boards.ts";
@@ -21,7 +21,7 @@ import { bySeat, rootOf, seated, useRoots } from "../lib/roots.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ticketLines, ticketsSay } from "../lib/tickets.ts";
 import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, nameOfRow, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
-import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/worklist.ts";
+import { branchId, folded, type Hands, isShut, seenOf, toggled, useList } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
@@ -106,6 +106,7 @@ function RowItems({ s, flush, hands, on, admin }: { s: SessionRow; /** стои�
     </>
   );
 }
+const setQ = (q: string) => useList.setState({ q, ...(q.trim() ? {} : /* следующий поиск начинается снова внутри фильтра */ { past: false }) });
 /** Открытый разговор на картину подписан сам: список вокруг рисуется — он стоит. */
 const Talk = memo(Conversation);
 
@@ -142,16 +143,18 @@ function NamePage({ of, onClose }: { of: Naming | null; onClose: () => void }) {
   return <Page name="naming" opened={!!of} onClose={onClose} title={of?.title ?? ""}>{of && <NameForm of={of} onClose={onClose} />}</Page>;
 }
 function NameForm({ of, onClose }: { of: Naming; onClose: () => void }) {
-  const [name, setName] = useState(of.name), can = of.empty || !!name.trim();
-  const save = async () => { if (can && await of.save(name.trim())) onClose(); };
-  return <Stack gap="sm"><TextInput aria-label={of.label} value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus onKeyDown={(e) => e.key === "Enter" && void save()} /><Button disabled={!can} onClick={() => void save()}>{of.button}</Button></Stack>;
+  const [name, setName] = useState(of.name), [busy, setBusy] = useState(false), can = !busy && (of.empty || !!name.trim());
+  const save = async () => { if (!can) return; setBusy(true); if (await of.save(name.trim())) onClose(); else setBusy(false); };
+  return <Stack gap="sm"><TextInput aria-label={of.label} value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus onKeyDown={(e) => e.key === "Enter" && void save()} /><Button loading={busy} disabled={!can} onClick={() => void save()}>{of.button}</Button></Stack>;
 }
 
 export function Work() {
-  const { callsign } = useParams();
+  const { callsign: at } = useParams();
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
+  // время в строках идёт и тогда, когда флот молчит
+  useNow(true, 30_000);
   const { sessions, machines, you } = useFleet(), me = you?.person ?? "", admin = !!you?.admin;
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
@@ -161,15 +164,10 @@ export function Work() {
   // «Вид списка»: что стоит в строке — помнит устройство
   const [view] = useView();
   // поиск по названию и позывному: по сессиям выбранного фильтра, мимо свёрнутого
-  const [q, setQ] = useState("");
+  const q = useList((l) => l.q), past = useList((l) => l.past), asked = q.trim();
   const find = useRef<HTMLInputElement>(null);
-  const asked = q.trim();
-  // этот поиск человек вывел за фильтр; следующий начинается снова внутри него
-  const [past, setPast] = useState(false);
-  if (past && !asked) setPast(false);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
   const [last, setLast] = useLocal<string>("work.last", "");
-  const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
   const [editFilters, setEditFilters] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const custom = (prefs.values.filters as Filter[] | undefined) ?? NONE;
@@ -179,11 +177,18 @@ export function Work() {
   const { boards, hands, titles } = useBoards(people.data?.projects, sessions);
   const all = useMemo(() => rowsOf({ sessions, machines, you }, BUILTIN[1]), [sessions, machines, you]);
   const kept = useMemo(() => all.filter((s) => matches({ sessions, machines, you }, s, filter)), [all, sessions, machines, you, filter]);
+  // сессию, которую смотрят, перенесли на другую машину: позывной другой, номер тот же
+  const seenAs = useRef<SessionRow>(undefined), gone = at && !sessions[at] && seenAs.current?.callsign === at ? bySerial(all, seenAs.current.serial)?.callsign : undefined;
   const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
-  const groups = useMemo(() => groupsOf(rows, projectOrder, names), [rows, projectOrder, names]);
+  // что открыто: названная в адресе; на широком экране «Работа» без сессии в адресе открывает её сама — пустого разговора нет ни на кадр, адрес догоняет
+  const pick = gone ?? (you && wide && !at ? pickOpen(sessions, rows.map((s) => s.callsign), me, last) : undefined), callsign = pick ?? at;
+  const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
+  // имена, корневые и порядок проектов приходят после картины. Список встаёт один раз — когда прочитано и то и другое: раньше он стоял бы под номерами вместо имён и переставлялся на глазах
+  const settled = !people.isPending && !prefs.pending;
+  const groups = useMemo(() => (settled ? groupsOf(rows, projectOrder, names) : NONE), [settled, rows, projectOrder, names]);
   // корневая — сам заголовок проекта: в дереве её строки нет. Найденное стоит под своими проектами, мимо свёрнутого и без отступов: верхней среди
   // найденных может и не быть, а найденная корневая — такая же строка
   const roots = useRoots(), seats = useMemo(() => seated(all, roots), [all, roots]);
@@ -196,10 +201,10 @@ export function Work() {
   const flat = blocks.flatMap((b) => [...(b.root && !asked ? [b.root] : []), ...seenOf(b.nodes, closed, callsign)]).map((s) => s.callsign);
   const held = callsign && flat.includes(callsign) ? callsign : undefined;
   const open = (c: string) => void go(`/work/${c}`);
-  // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
+  // открытая сессия запоминается
   const known = callsign && sessions[callsign] ? callsign : undefined;
   useEffect(() => { if (known && known !== last) setLast(known); }, [known, last, setLast]);
-  const pick = you && wide && !callsign ? pickOpen(sessions, rows.map((s) => s.callsign), me, last) : undefined;
+  useEffect(() => { if (known) seenAs.current = sessions[known]; });
   useEffect(() => {
     if (!pick) return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
@@ -214,14 +219,13 @@ export function Work() {
   };
   useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => find.current?.focus(), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
-  const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
-  useEffect(() => showHeld(), [held, callsign]);
-  // порядок проектов и их имена приходят после картины, кто первый — неизвестно: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
-  const settled = prefs.ready && !!people.data;
   useEffect(() => {
-    box.current?.scrollTo?.({ top: 0 });
-    showHeld();
-  }, [settled]);
+    if (held && held !== useList.getState().held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    useList.setState({ held });
+  }, [held]);
+  // вернулись к списку — из раздела или, на телефоне, из разговора: он там, где его оставили
+  const seen = settled && (wide || !callsign);
+  useLayoutEffect(() => { if (seen) box.current!.scrollTop = useList.getState().top; }, [seen]);
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
@@ -273,7 +277,7 @@ export function Work() {
   const acts = {
     open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), lift: lift.grab, order: lift.shift, rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession, crown: (c: string) => void crown(c),
     shift: (c: string, d: -1 | 1) => { const seen = new Set(rows.map((s) => s.callsign)); shift(c, d, (s) => seen.has(s.callsign)); },
-    filter: (id: string) => (setPast(false), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
+    filter: (id: string) => (useList.setState({ past: false }), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
   };
   const latest = useRef(acts);
   latest.current = acts;
@@ -302,11 +306,12 @@ export function Work() {
   };
 
   return (
-    <div ref={split.box} className={`panes${callsign || pick ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
+    <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
-        <div className="scroll dragbox" ref={box} {...watch}>
-          {!rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
+        <div className="scroll dragbox" ref={box} {...watch} onScroll={(e) => (watch.onScroll(), useList.setState({ top: e.currentTarget.scrollTop }))}>
+          {!settled && <div className="hole late" style={{ height: "60%" }}><Loader size="sm" aria-label="Список читается" /></div>}
+          {settled && !rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
           {lift.line !== null && <div className="dragline whole" style={{ top: lift.line }} />}
           {blocks.map((b) => (
@@ -315,19 +320,14 @@ export function Work() {
               {!lift.lifted && b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
-          {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
+          {settled && beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => useList.setState({ past: true })}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
       {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={alienOf({ sessions, you }, carded)} at={card} />}
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
-      {/* сессия вот-вот откроется — место разговора уже занято: список не встаёт на миг посреди экрана */}
-      {(callsign || pick) && (
-        <section className="pane detail">
-          {callsign && <Talk callsign={callsign} onBack={on.back} />}
-        </section>
-      )}
+      {callsign && <section className="pane detail"><Talk callsign={callsign} onBack={on.back} /></section>}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
       <Place c={placing} onClose={() => setPlacing(undefined)} />
       <NamePage of={naming} onClose={() => setNaming(null)} />
