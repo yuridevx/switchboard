@@ -39,6 +39,15 @@ function answersOf(id: string, qs: Q[], given: unknown): Record<string, string> 
   return answers;
 }
 
+/** Все слова ответа: он — строка, список выбранного или запись по вопросам. Ключи записи — слова самих вопросов, их не трогают. */
+export async function inside(answer: unknown, over: (text: string) => Promise<string>): Promise<unknown> {
+  if (typeof answer === "string") return over(answer);
+  if (!answer || typeof answer !== "object") return answer;
+  const out: Record<string, unknown> | unknown[] = Array.isArray(answer) ? [...answer] : { ...answer };
+  for (const [k, v] of Object.entries(answer)) (out as Record<string, unknown>)[k] = await inside(v, over);
+  return out;
+}
+
 const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
 
 /** Вопрос словами: всё, о чём спросили, и варианты. */
@@ -193,6 +202,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         return { action: a.action, ...(a.content !== undefined ? { content: a.content } : {}) };
       }, { action: "cancel" });
     },
+    /** Ответ на вопрос — поля формы сервера, а не слова сессии. */
+    fields: (cs: string, id: string): boolean => open.get(cs)?.get(id)?.ask.kind === "form",
     /** Запрос answer: первый ответ выигрывает. */
     answer(cs: string, id: string, answer: unknown, from: string, via?: "push"): void {
       const p = open.get(cs)?.get(id);
