@@ -47,8 +47,28 @@ export function spotter(feats: Held[], links: Pick<Ref, "from" | "to">[], root: 
   };
 }
 
-/** Адрес области на карте проекта. */
-export const areaPath = (project: string, area: string) => `${shopPath(project)}?${new URLSearchParams({ at: area })}`;
+/** Листы карты от корня: место, запись, «~лист» — «system/sessions.archive~keep». Пусто — корень. */
+export const stepsOf = (chain: string): string[] => [/^[^.~]*/.exec(chain)![0], ...(chain.match(/[.~][^.~]+/g) ?? [])];
+/** Последний лист цепочки: чья страница и который на ней; без имени — главный. */
+export const leafOf = (chain: string): { place: string; page?: string; sheet?: string } => {
+  const steps = stepsOf(chain), last = steps.at(-1)!;
+  return { place: steps[0], page: steps.findLast((s) => s[0] === ".")?.slice(1), sheet: last[0] === "~" ? last.slice(1) : undefined };
+};
+/** Куда ведёт лист: место начинает цепочку заново, запись и лист встают в её конец, стоят в ней уже — цепочка кончается ими; up — на лист выше. top — корень карты. */
+export function stepTo(chain: string, to: string, top: string): string {
+  const [addr, sheet] = to.split("#"), steps = stepsOf(chain), root = (place: string) => (place === top ? "" : place);
+  if (to === "up") return steps.length > 1 ? steps.slice(0, -1).join("") : root(chain.slice(0, Math.max(0, chain.lastIndexOf("/"))));
+  const on = addr.startsWith("at/") ? [root(addr.slice(3))] : steps, put = (step: string, from: number) => { const i = on.indexOf(step, from); on.splice(i < 0 ? on.length : i, on.length, step); };
+  if (addr.startsWith("page/")) put(`.${addr.slice(5)}`, 1);
+  if (sheet) put(`~${sheet}`, on.findLastIndex((s) => s[0] !== "~") + 1);
+  return on.join("");
+}
+/** Стоит ли лист chain над листом from: к нему возвращаются. */
+export const isAbove = (chain: string, from: string) => from !== chain && from.startsWith(chain) && (!chain || /[/.~]/.test(from[chain.length]));
+/** Адрес листа на карте проекта. */
+export const mapPath = (project: string, chain = "") => shopPath(project) + (chain && `?${new URLSearchParams({ at: chain })}`);
+/** Главный лист записи — на карте под своей областью; запись о самом месте — его лист. */
+export const chainOf = (row: { id: string; place: string }, root: string): string => (isPlace(row) ? (row.place === root ? "" : row.place) : `${areaOf(row.place, root) ?? ""}.${row.id}`);
 /** Запись о самом месте: её имя — путь места через дефис. Она о нём, а не часть в нём. */
 export const isPlace = ({ id, place }: { id: string; place: string }) => id === place.replaceAll("/", "-");
 const NONE: MemoryAim[] = [];

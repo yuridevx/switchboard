@@ -16,6 +16,8 @@ const archiveAfter = (frames) => async (p) => {
 const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-block]:visible").first().waitFor());
 
 /** У «Арены» есть корневая сессия: ей уходит слово о записи. */
+/** Лист карты в рамке. */
+const sheet = (p) => p.frameLocator('iframe[name="sb-map"]');
 const led = (p) => p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "arena@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-33333333-3333-4333-8333-333333333333", title: "Арена", state: "idle", spec: { ...docs.spec, name: "arena", project: "arena" } }); void m.transport.call({ type: "project.set", id: "led", project: "arena", root: c }); });
 
 /** Процесс сессии умирает с вопросом человеку. */
@@ -205,11 +207,10 @@ export const SCREENS = [
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
-  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".star-say").first().waitFor(); }],
-  ["workshop-area", "/workshop/arena?at=fight", async (p) => { await led(p); await p.locator(".at-thing").first().waitFor(); }],
-  ["workshop-area-bare", "/workshop/arena?at=farm", (p) => p.locator(".at-dot").first().waitFor()],
-  ["workshop-picked", "/workshop/arena", async (p) => { await led(p); await p.locator('.star[data-place="fight"] .at-name').click(); await p.locator(".star.on .star-pic").waitFor(); }],
-  ["workshop-flow", "/workshop/arena?at=fight&in=rewind", async (p) => { await led(p); await p.locator(".fl-step").first().waitFor(); }],
+  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".mv-none").waitFor(); }],
+  ["workshop-area", "/workshop/arena?at=fight", async (p) => { await led(p); await sheet(p).locator("html[data-still]").waitFor({ state: "attached" }); }],
+  ["workshop-picked", "/workshop/arena?at=fight", async (p) => { await led(p); await sheet(p).locator("#shield").click(); await sheet(p).getByText("Открыть", { exact: true }).waitFor(); }],
+  ["workshop-deep", "/workshop/arena?at=fight~side~wall", async (p) => { await led(p); await sheet(p).locator("html[data-still]").waitFor({ state: "attached" }); }],
   ["workshop-deeds", "/workshop/arena/deeds"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],

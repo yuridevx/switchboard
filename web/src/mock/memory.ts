@@ -6,7 +6,7 @@
 import { hasWords, type LogEntry, type MemoryDoc, Refusal, signsOf } from "@sb/protocol";
 import { done, reply, say as told, text } from "./convo.ts";
 import type { Shelf } from "./docs.ts";
-import { arenaAims, ARENA_SCENE } from "./registry.ts";
+import { arenaAims } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -128,10 +128,9 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
     setDown: (v) => void (down = v),
     /** Текст файла записи по адресу её страницы с .md: имя записи — в адресе. */
     text: (url) => {
-      const q = new URL(url, "http://mock/").searchParams;
-      if (q.has("scene")) return ARENA_SCENE;
-      const g = repos[q.get("site") ?? ""], r = g?.records.find((x) => x.name === q.get("page") && !x.shared) ?? g?.records.find((x) => x.name === q.get("page"));
-      const text = r ? md(r) : o.shelf(q.get("site") ?? "")?.md(q.get("page") ?? "");
+      const { searchParams: q, pathname } = new URL(url, "http://mock/"), at = /mock-site\/([\w-]+)\/([\w-]+)\./.exec(pathname), site = q.get("site") ?? at?.[1] ?? "", page = q.get("page") ?? at?.[2] ?? "";
+      const g = repos[site], r = g?.records.find((x) => x.name === page && !x.shared) ?? g?.records.find((x) => x.name === page);
+      const text = r ? md(r) : o.shelf(site)?.md(page);
       if (!text) throw new Error("сайт ответил 404");
       return text;
     },

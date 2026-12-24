@@ -12,7 +12,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from "react-route
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
-import { aimAt, areaOf, areaPath } from "../lib/map.ts";
+import { aimAt, areaOf, chainOf, mapPath, stepTo } from "../lib/map.ts";
 import { usePages } from "../lib/thumb.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
@@ -75,6 +75,7 @@ export function Docs() {
   const talks = useSame(Object.keys(sessions));
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
+  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), map = onDef.data?.def.map;
   const ctx = useMemo<DocsCtx>(() => {
     const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
     // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
@@ -86,18 +87,18 @@ export function Docs() {
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id) => go(`${base}/page/${id}`),
+      toSheet: (row, to) => go(mapPath(pick ?? "", stepTo(chainOf(row, map ?? ""), to, map ?? ""))),
       toTag: (x) => { setFind(`#${x}`); setTree(true); },
       toTalk: (session) => go(`/work/${session}`),
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf,
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, aims, words, talks, name, urlOf, base, go, setTree]);
+  }, [pick, rows, refs, aims, words, talks, name, urlOf, base, go, setTree, map]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), map = onDef.data?.def.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
@@ -113,7 +114,7 @@ export function Docs() {
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
   // область — место прямо под корнем карты: её страница — на карте
-  if (!pageId && map !== undefined && at && areaOf(at, map) === at && words?.places.some((p) => p.path === at)) return <Navigate to={areaPath(pick, at)} replace />;
+  if (!pageId && map !== undefined && at && areaOf(at, map) === at && words?.places.some((p) => p.path === at)) return <Navigate to={mapPath(pick, at)} replace />;
   // колонка «О ней» — у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = !!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map))), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = known && <>{wide && aim}<About row={row} /></>;
   const say = known && <Say key={addr} project={onDef.data && pick} to={root} at={`${pick}/${addr}`} ask={`Сказать о «${row.title}»`} head={head} about={addr} />;

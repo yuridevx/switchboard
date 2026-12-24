@@ -54,7 +54,7 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
     if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} map={map.atlas} />;
     if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
     if (tab === "setup") return <Setup project={project} root={root} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
-    if (onMap) return map.atlas ? <MapView map={map.atlas} project={project} root={root} name={own.name} /> : map.error ? <Failed error={map.error} retry={map.retry} /> : <div className="sh-wait" />;
+    if (onMap) return map.atlas ? <MapView map={map.atlas} def={def} project={project} root={root} name={own.name} /> : map.error ? <Failed error={map.error} retry={map.retry} /> : <div className="sh-wait" />;
     if (deeds) return (
       <>
         <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own.name} /></div>

@@ -34,7 +34,10 @@ export function SessionPick({ value, project, onPick }: { value: string; project
 }
 
 /** Комментарии человека к элементам страниц, которые он ещё не отправил сессии: строки базы сайта. */
-const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id";
+const NOTES_SQL = "SELECT id, page, block, el, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id";
+
+/** Где на странице стоит элемент: блок и путь в нём — по ним сессия находит его в файле. */
+const seat = ({ block, el }: Note) => { const at = [block && `#${block}`, el].filter(Boolean).join(" "); return at && ` (${at})`; };
 
 /** Комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
  *  сайта её именем. Шлёт его один экран — тот, где он написан (wrote): на другом устройстве сессия выбрана другая. Оставшееся с прошлого раза
@@ -57,7 +60,7 @@ export function useNotes(site: string | null, chat: string | undefined, rows: Me
       let sent = true;
       for (const id of new Set(mine.map((n) => n.page))) {
         const r = rows.find((x) => x.id === id);
-        sent = !!(await act(message, { to: chat, text: `[${r ? `${pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${mine.filter((n) => n.page === id).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }));
+        sent = !!(await act(message, { to: chat, text: `[${r ? `${pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${mine.filter((n) => n.page === id).map((n) => `«${n.label}»${seat(n)}: ${n.text}`).join("\n")}` }));
         if (!sent) break;
       }
       if (sent) await act(siteDb, { name: site, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
