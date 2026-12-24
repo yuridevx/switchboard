@@ -98,9 +98,9 @@ function ours({ sh, sessions, me, id, was, mine, errand, spoke }: Case): void {
 const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
 const reason = (i: Input, act: string): string => need(i.line, `${act} — со строкой line: кто решил и почему`);
 /** Строка службы о действии; пояснение вызвавшего — в ней же. */
+const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
 /** Слова того, кто действует, — своей строкой, отдельно от слов службы. */
 const own = (i: Input): Line[] => (i.line ? [{ text: i.line, sys: LINE.words }] : []);
-const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
 const linksOf = (t: Pick<Stored, "links">): string[] => JSON.parse(t.links) as string[];
 /** Кого записать спросившей: сессию, которая кладёт тикет на доску человека. */
 const askerOf = ({ sh, me }: Call, board: string): string | undefined => (ownerOf(sh, board) === HUMAN && kindOf(me.addr) === "session" ? me.holder ?? me.addr : undefined);

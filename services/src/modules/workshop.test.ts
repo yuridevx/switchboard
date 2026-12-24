@@ -592,7 +592,7 @@ describe("мастерская: доски и тикет", () => {
     });
 
     // чьё: первые слова владельца в 9 возвращениях из 14 за 10–23 дек. — «какой успех за ночь»; приёмка code-triage 24 дек. — слово только вместе с закрытием, служебное не отдаётся
-    it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём, у обычного тикета и у закрытого службой слов нет", async () => {
+    it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём слова пусты, а кто закрыл — сказано; у закрытого молча и у обычного тикета их нет", async () => {
       const { s } = await shop();
       await apply(s);
       const deed = async (line?: string) => { const id = await post(s, "Вход на арену", { links: [await post(s, "Дверь арены")] }); await act(s, "coder@laptop", { do: "add", ticket: id, line: "на приёмке" }); await s.ask("board.do", { do: "close", ticket: id, outcome: "done", ...(line ? { line } : {}) }); return id; };
@@ -601,8 +601,8 @@ describe("мастерская: доски и тикет", () => {
       await act(s, "coder@laptop", { do: "close", ticket: asked, outcome: "dropped", line: "хватило первого" });
       await s.ask("board.do", { do: "close", ticket: plain, outcome: "done", line: "звенит" });
       const all = await read(s, { full: true }), said = (id: string) => row(all, id)!.said?.text;
-      expect([said(over), said(asked)]).toEqual(["Герой входит с первого раза: 50 заходов из 50", "хватило первого"]);
-      expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+      expect([said(over), row(all, asked)!.said]).toEqual(["Герой входит с первого раза: 50 заходов из 50", { at: expect.any(Number), by: "coder@laptop", text: "хватило первого" }]);
+      expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, "", "", ""]);
       // слова — своей строкой, служебная о закрытии их не повторяет
       expect((await ticket(s, over)).lines.slice(-2).map((l) => l.text)).toEqual(["Герой входит с первого раза: 50 заходов из 50", "закрыл: сделано"]);
     });

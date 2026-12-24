@@ -5,7 +5,7 @@ import { back, count, dayWord } from "../../lib/time.ts";
 import { docsPath, ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useCut } from "./Grid.tsx";
-import { isOut, type Shop } from "./model.ts";
+import { liveWord, type Shop } from "./model.ts";
 import type { Atlas, Feat } from "./useMap.ts";
 import { nameParts } from "./words.ts";
 
@@ -23,7 +23,7 @@ export const Over = memo(function Over({ s, home, whole }: { s: Shop; home: stri
   const { over, gone } = s, [seen, rest] = useCut(over, whole ? Infinity : 5, whole ? Infinity : 3);
   if (!over.length && !gone.length) return null;
   return (
-    <Rows title="Готово за сутки" n={over.length} list={seen.map((x) => ({ to: ticketPath(x.t.id), ticket: x.t.id, name: nameParts(x.t.title)[0], words: x.t.said?.text, where: s.prod === undefined ? back(x.at!, s.now) : isOut(x, s) ? "в проде" : "ещё не в проде" }))}>
+    <Rows title="Готово за сутки" n={over.length} list={seen.map((x) => ({ to: ticketPath(x.t.id), ticket: x.t.id, name: nameParts(x.t.title)[0], words: x.t.said?.text, where: liveWord(x, s) || back(x.at!, s.now) }))}>
       {rest.length > 0 && <p><Link to={`${home}/boards?p=over`}>ещё {count(rest.length, "дело", "дела", "дел")}</Link></p>}
       {gone.length > 0 && <p>сняли вопросы к вам: {gone.map((x) => <Link key={x.t.id} to={ticketPath(x.t.id)} data-ticket={x.t.id}>{nameParts(x.t.title)[0]}</Link>)}</p>}
     </Rows>

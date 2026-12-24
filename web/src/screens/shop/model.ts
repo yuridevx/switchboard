@@ -1,6 +1,6 @@
 // Модель «Мастерской»: из чтения досок — дела и доски строками одной сетки, у каждого тикета — что с ним и когда он кончится.
 // Срок, корень цепочки и «стоит» называют службы: здесь их только раскладывают.
-import { atWork, forHuman, pileOf, roleSessions, standsNow, type WorkshopDef, type WsBoard, type WsPause, type WsRow } from "@sb/protocol";
+import { atWork, forHuman, isHuman, pileOf, roleSessions, standsNow, type WorkshopDef, type WsBoard, type WsPause, type WsRow } from "@sb/protocol";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { DOWN, titlesOf, waitHuman, waitWord } from "../../lib/tickets.ts";
 import { lasts } from "../../lib/time.ts";
@@ -22,7 +22,7 @@ export type Hold = Down["hold"] | "free" | "silent" | "ticket" | "hour";
 export type Cause = { key: string; hold: Hold; list: Item[]; n: number; machine?: string; x?: Item; at?: number; since?: number; hot: boolean };
 export type Shop = {
   now: number; items: Map<string, Item>; open: Item[]; deeds: Line[]; boards: Line[]; you: Item[]; causes: Cause[];
-  /** кончилось за сутки: дела — крупные первыми — и вопросы человеку, снятые без его ответа */ over: Item[]; gone: Item[];
+  /** кончилось за сутки: дела — крупные первыми — и вопросы человеку, снятые не им самим */ over: Item[]; gone: Item[];
   /** слитое до этого часа уже в проде; проект прода не назвал — нет */ prod?: number;
   /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
@@ -32,6 +32,9 @@ export type Shop = {
 export const workOf = (s: Shop): Item[] => { const ours = new Set(s.boards.map((b) => b.id)); return [...s.items.values()].filter((x) => ours.has(x.t.board)); };
 /** Сделанное уже в проде: слитое — после выкладки, сделанное без кода — сразу; дело — когда там все его части. */
 export const isOut = ({ t }: Item, { prod = 0, items }: Pick<Shop, "prod" | "items">): boolean => [t, ...(t.pieces?.all ?? []).flatMap((p) => items.get(p)?.t ?? [])].every((x) => x.merged === undefined || x.merged <= prod);
+
+/** То же словом. Части, которой страница не знает, двое суток как нет: прод новее — она в нём, старше — сказать нечего. */
+export const liveWord = (x: Item, s: Pick<Shop, "prod" | "items" | "now">): string => (s.prod === undefined ? "" : !isOut(x, s) ? "ещё не в проде" : s.prod < s.now - 2 * DAY && x.t.pieces?.all?.some((p) => !s.items.has(p)) ? "" : "в проде");
 
 type Fleet = Pick<Picture, "sessions" | "machines" | "you">;
 /** Чьё состояние меняет картину: держатели открытых тикетов и работники ролей. */
@@ -109,7 +112,7 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
     }
   };
   const all: Shop = {
-    now, prod, why, items, open, deeds, over: ended.filter((x) => x.fate === "done" && x.t.pieces?.all), gone: ended.filter((x) => x.fate === "cut" && human.has(x.t.id)), boards: boardLines, you: asks, causes: causesOf(open, true),
+    now, prod, why, items, open, deeds, over: ended.filter((x) => x.fate === "done" && x.t.pieces?.all), gone: ended.filter((x) => x.fate === "cut" && human.has(x.t.id) && x.t.said && !isHuman(x.t.said.by)), boards: boardLines, you: asks, causes: causesOf(open, true),
     of: (board) => { const l = open.filter((x) => x.t.board === board); return { ...all, items: new Map([...items].filter(([, x]) => x.t.board === board)), open: l, over: all.over.filter((x) => x.t.board === board), gone: [], deeds: deeds.filter((d) => d.deed!.t.board === board), boards: boardLines.filter((x) => x.id === board), you: l.filter((x) => x.fate === "you"), causes: causesOf(l) }; },
   };
   return all;

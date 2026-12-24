@@ -53,7 +53,7 @@ async function pageOf({ d, env }: Place, def: WorkshopDef, rows: Linked[], sessi
     ["SELECT n, machine FROM tickets WHERE n IN (SELECT value FROM json_each(?))", ns(rows)],
   ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[]];
   const refsOf = new Map(machines.map((m) => [m.n, [...namesIn(m.machine), ...sitesIn(m.machine, env.SITES_HOST)]]));
-  const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.flatMap(({ n, ...said }) => (askOf.has(n) || !SERVICE.test(said.text) ? [[n, said] as const] : [])));
+  const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, askOf.has(n) || !SERVICE.test(said.text) ? said : { ...said, text: "" }]));
   return (s) => {
     const a = askOf.get(s.n), refs = refsOf.get(s.n) ?? [], at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
     return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.length ? { refs } : {}) };

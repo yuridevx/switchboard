@@ -12,7 +12,7 @@ import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../lib/Page.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { Act } from "./Act.tsx";
-import { downWord, FATE_WORD, isOut, type Item, type Shop } from "./model.ts";
+import { downWord, FATE_WORD, type Item, liveWord, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { Say } from "./Say.tsx";
@@ -65,7 +65,7 @@ export function WorkshopTicket() {
           <div className="tp-state">
             <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
             {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
-            {t.outcome === "done" && (t.merged !== undefined || t.pieces?.all) && s.prod !== undefined && <span>{isOut({ ...me, t }, s) ? "в проде" : "ещё не в проде"}</span>}
+            {t.outcome === "done" && (t.merged !== undefined || t.pieces?.all) && <span>{liveWord({ ...me, t }, s)}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
