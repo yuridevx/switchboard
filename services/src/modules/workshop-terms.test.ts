@@ -1,5 +1,5 @@
 // Эталоны ожиданий мастерской, 1–5 и 16–18 договора «Работа не встаёт молча» (page/d-deadlock): ждать можно только того, кто
-// кончит, а вопрос человеку никого не держит (слово владельца 22 дек. — слова не ждём, идём по рекомендации). чьё: дизайн, принятый по умолчанию 22 дек. (у владельца вето); 6 — повтор по ключу — в workshop-wake.test.ts.
+// кончит, а вопрос человеку никого не держит (слово владельца 22 дек. — слова не ждём, идём по рекомендации). чьё: дизайн, принятый по умолчанию 22 дек. (у владельца вето); 6 — повтор по ключу — в workshop-facts.test.ts.
 import { describe, expect, it } from "vitest";
 import { pileOf, utcWord, type WsBoard } from "@sb/protocol";
 import { act, apply, as, busy, github, HUMAN, MIN, notes, NUMBERED, phones, post, refused, serial, session, shop, ticket, trail, wakes, WORKERS } from "../../test/coders.ts";
