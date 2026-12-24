@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { type Frame, type hireGet, type MachineRow, ok, type OutputOf, fail, type Reply, type SessionRow } from "@sb/protocol";
 import { act, apply, serial, shop, ticket } from "../../test/coders.ts";
+import { records } from "../records.ts";
 import { fire, stand } from "../../test/stand.ts";
 import { watchFleet } from "./obs/obs.ts";
 
@@ -44,7 +45,8 @@ async function world(def: object = {}, limit: number | null = 100, s = stand(und
     if (a.do === "list") return Response.json({ machines: [...computers].map(([name, c]) => ({ name, ...c })) });
     if (a.do === "destroy" && w.stuck) return new Response("занят", { status: 500 });
     if (a.do === "create" && w.refuse) return new Response(w.refuse, { status: 400 });
-    if (a.do === "create") computers.set(a.name!, { alive: true, born: now });
+    // договор драйвера: повтор create второго компьютера не даёт — прежний остаётся
+    if (a.do === "create") computers.has(a.name!) || computers.set(a.name!, { alive: true, born: now });
     else computers.delete(a.name!);
     return Response.json({});
   };
@@ -602,6 +604,7 @@ describe("сверка с провайдером", () => {
     expect(w.got.map((f) => [f.type, f.to])).toEqual([["notice", "boss@laptop"], ["notice", "boss@laptop"]]);
     expect(await w.s.ask("session.open", { to: "@box", spec: { name: "site", cwd: "~" } })).toMatchObject({ error: "asleep", why: expect.stringContaining("не встал") });
     expect(await w.order({ name: "box" })).toMatchObject({ ok: true });
+    await w.tick();
     expect(w.did().at(-1)).toBe("create box");
     // размер и срок не названы — прежние
     expect((await w.get()).orders).toMatchObject([{ name: "box", size: "big", keep: "sessions", state: "rising" }]);
@@ -678,6 +681,233 @@ describe("соседи", () => {
     expect(await token("team/base", "kboxed")).toMatchObject({ ok: true });
     expect(await token("team/other", "kboxed")).toMatchObject({ error: "forbidden" });
     expect(await token("team/site", "klaptop")).toMatchObject({ error: "forbidden" });
+  });
+});
+
+describe("ничего не теряется и не стоит молча", () => {
+  const boss = (w: Awaited<ReturnType<typeof world>>, text: string, more: object = {}) => w.s.ask("message", { to: "site@box", text, ...more }, "klaptop", "boss@laptop");
+  const told = (w: Awaited<ReturnType<typeof world>>) => w.got.filter((f) => f.type === "notice" && f.to === "boss@laptop").map((f) => String(f.text));
+
+  // чьё: проба think/look-k 24 дек.
+  it("прежний компьютер ещё стоит у провайдера, а его заказали снова — встаёт новый, а не прежний уснувший", async () => {
+    const w = await world();
+    await up(w);
+    const { born } = w.computers.get("box")!;
+    w.stuck = true;
+    await w.tick(56 * MIN);
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep" }]);
+    expect(await w.order({ name: "box", keep: "always" })).toMatchObject({ ok: true });
+    w.stuck = false;
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(w.computers.get("box")!.born).toBeGreaterThan(born);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("заказали снова, провайдер отказал — кто написал, пока он создавал, узнаёт", async () => {
+    const w = await world(), net = w.s.state.net;
+    w.row("boss@laptop");
+    await up(w, { keep: "sessions" });
+    w.leave("box");
+    w.computers.clear();
+    w.refuse = "региона нет";
+    await w.tick(3 * MIN);
+    await w.tick();
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep", why: expect.stringContaining("региона нет") }]);
+    let said: Reply | undefined;
+    w.s.state.net = async (url, init) => { if (url === CLOUD && !said && JSON.parse(String(init!.body)).do === "create") said = await boss(w, "ау"); return net(url, init); };
+    await w.order({ name: "box" });
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(said).toMatchObject({ ok: true, result: { queued: true } });
+    expect(told(w)).toMatchObject([expect.stringContaining("региона нет")]);
+    expect((await w.get()).orders[0]).not.toHaveProperty("waits");
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("письмо отдано, ответа нет, и компьютер умер — отправитель узнаёт, что исход неизвестен", async () => {
+    const w = await world(), { platform } = w.s, deliver = platform.deliver.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    await w.tick(56 * MIN);
+    await boss(w, "ау");
+    await w.tick();
+    w.join("box");
+    let came!: () => void;
+    const given = new Promise<void>((r) => (came = r));
+    platform.deliver = async (fleet, f) => (f.type === "message" ? (came(), new Promise<never>(() => {})) : deliver(fleet, f));
+    void w.tick();
+    await given;
+    platform.deliver = deliver;
+    w.leave("box");
+    w.computers.clear();
+    for (const min of [3, 1, 6, 1, 60]) await w.tick(min * MIN);
+    expect(told(w)).toMatchObject([expect.stringContaining("исход неизвестен")]);
+    expect((await w.get()).orders[0]).not.toHaveProperty("waits");
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("написали, пока он засыпал, — новый ставится через 10 секунд, а не через минуту", async () => {
+    const w = await world(), { platform } = w.s, deliver = platform.deliver.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    let dozing = false;
+    platform.deliver = async (fleet, f) => {
+      if (f.type === "message" && dozing) return fail(f.id!, "offline", "компьютер засыпает");
+      if (f.type !== "machine.sleep") return deliver(fleet, f);
+      dozing = true;
+      expect(await boss(w, "ау")).toMatchObject({ ok: true, result: { queued: true } });
+      await w.tick(0);
+      return deliver(fleet, f);
+    };
+    await w.tick(56 * MIN);
+    await w.tick(11_000);
+    expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпустили, пока письмо ложилось в ожидание, — отправителю не говорят «ждёт»", async () => {
+    const w = await world(), { platform } = w.s, sessions = platform.sessions.bind(platform);
+    w.row("boss@laptop");
+    await up(w);
+    await w.tick(56 * MIN);
+    platform.sessions = async (fleet) => { const got = await sessions(fleet); platform.sessions = sessions; expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true }); return got; };
+    const r = await boss(w, "ау");
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(r.ok && !told(w).length).toBe(false);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию убрали и сразу открыли другую — она не стёрта вместе с компьютером", async () => {
+    const w = await world(), answer = w.s.state.answer;
+    await up(w, { keep: "sessions" });
+    w.s.state.sessions = [];
+    w.s.state.answer = (f) => { if (f.type === "machine.sleep") w.row("new@box"); return answer(f); };
+    await w.tick();
+    expect(w.s.state.sessions.map((s) => s.callsign)).toEqual(["new@box"]);
+    expect((await w.get()).orders).toMatchObject([{ name: "box" }]);
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it("письмо отдано, ответа нет, а в такт списания не ответил объект флота — отправитель узнаёт", async () => {
+    const w = await world(), { platform } = w.s, sessions = platform.sessions.bind(platform);
+    w.row("boss@laptop");
+    await up(w, { keep: "always" });
+    await w.tick(56 * MIN);
+    await records(w.s.env, w.s.fleet, "hire", []).run("INSERT INTO waiting (name, frame, sent) VALUES ('box', ?, ?)", JSON.stringify({ type: "message", id: "m1", to: "site@box", from: "boss@laptop", text: "раз" }), w.now - 10 * MIN);
+    platform.sessions = async () => { throw new Error("объект флота не ответил"); };
+    await w.tick().catch(() => {});
+    platform.sessions = sessions;
+    await w.tick();
+    expect(told(w)).toMatchObject([expect.stringContaining("исход неизвестен")]);
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it.each(["list", "destroy"])("отпускают «навсегда», а такт приходит посреди (%s) — нового компьютера нет", async (at) => {
+    const w = await world({}, 1000), { platform } = w.s, call = platform.fleetCall.bind(platform), net = w.s.state.net;
+    await up(w, { keep: "always" });
+    let ticked = false;
+    const tick = async () => { if (!ticked) { ticked = true; await w.tick(); } };
+    if (at === "list") platform.fleetCall = async (...a) => { if (a[2].type === "passes") await tick(); return call(...a); };
+    else w.s.state.net = async (url, init) => { const r = await net(url, init); if (url === CLOUD && JSON.parse(String(init!.body)).do === "destroy") await tick(); return r; };
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    expect(ticked).toBe(true);
+    expect(w.did()).toEqual(["create box", "destroy box"]);
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it("отпустить не вышло, объект флота не ответил, — до повтора просьбы компьютер не поднимают, повтор доводит", async () => {
+    const w = await world({}, 1000), { platform } = w.s, call = platform.fleetCall.bind(platform);
+    await up(w, { keep: "always" });
+    platform.fleetCall = async (...a) => { if (a[2].type === "passes") throw new Error("объект флота не ответил"); return call(...a); };
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: false });
+    platform.fleetCall = call;
+    for (let n = 0; n < 2; n++) await w.tick();
+    expect(w.did()).toEqual(["create box", "destroy box"]);
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    expect((await w.get()).orders).toEqual([]);
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it("настройку провайдера меняют, а прежние компьютеры новая не видит — отказ; видит или прежняя молчит — принята", async () => {
+    const w = await world(), net = w.s.state.net, other = { ...DEF, url: "https://other.test/" };
+    await up(w, { keep: "sessions" });
+    let there: object[] = [], silent = false;
+    w.s.state.net = (url, init) => {
+      if (url === other.url) return Response.json({ machines: there });
+      if (url === CLOUD && silent) return new Response("ключ отозван", { status: 401 });
+      return net(url, init);
+    };
+    const swap = (def: object | null) => w.s.ask("hire.set", { driver: { name: "cloud", def } });
+    expect(await swap(other)).toMatchObject({ ok: false, error: "in_use", why: expect.stringContaining("box") });
+    there = [{ name: "box", alive: true, born: w.now }];
+    expect(await swap(other)).toMatchObject({ ok: true });
+    there = [];
+    expect(await swap(DEF)).toMatchObject({ ok: true });
+    silent = true;
+    expect(await swap(other)).toMatchObject({ ok: true });
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it("провайдер молчит — убрать его нельзя, отказ называет выход", async () => {
+    const w = await world();
+    w.silent = true;
+    expect(await w.s.ask("hire.set", { driver: { name: "cloud", def: null } })).toMatchObject({ ok: false, error: "in_use", why: expect.stringContaining("которая отвечает") });
+  });
+
+  // чьё: взгляд code@sbdev-1, 24 дек. (w1386)
+  it("своя машина без связи, первый заказ не прошёл предел, а ей в этот миг написали — отправитель узнаёт, такт не крутится", async () => {
+    const w = await world({}, 1), { platform } = w.s;
+    w.row("boss@laptop");
+    w.s.machines.push({ name: "box", owner: YURI, online: false, since: 1 } as MachineRow);
+    for (const p of w.s.whos.values()) p.machines.push("box");
+    w.row("site@box");
+    await records(w.s.env, w.s.fleet, "hire", []).run("CREATE TRIGGER letter AFTER INSERT ON orders BEGIN INSERT INTO waiting (name, frame) VALUES ('box', '{\"type\":\"message\",\"id\":\"m1\",\"to\":\"site@box\",\"from\":\"boss@laptop\",\"text\":\"ау\"}'); END");
+    expect(await w.order({ name: "box", keep: "always" })).toMatchObject({ ok: false, error: "over_limit" });
+    expect(told(w)).toMatchObject([expect.stringContaining("заказ не вышел")]);
+    void platform;
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпустили, провайдер не уничтожил, и провайдера убрали — платный компьютер не забыт", async () => {
+    const w = await world();
+    await up(w);
+    w.stuck = true;
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    await w.s.ask("hire.set", { driver: { name: "cloud", def: null } });
+    w.stuck = false;
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect([...w.computers.keys()]).toEqual([]);
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию спящего убирают, а ей лежит письмо «к сведению», — убрана", async () => {
+    const w = await world();
+    await up(w);
+    await w.tick(56 * MIN);
+    expect(await boss(w, "слито", { priority: "quiet" })).toMatchObject({ ok: true });
+    expect(await w.s.ask("session.remove", { to: "site@box" })).toMatchObject({ ok: true });
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("последнюю сессию невставшего компьютера убирают — убрана, а не «закажите его снова»", async () => {
+    const w = await world();
+    await up(w, { keep: "sessions" });
+    w.leave("box");
+    w.computers.clear();
+    w.refuse = "региона нет";
+    await w.tick(3 * MIN);
+    await w.tick();
+    expect(await w.s.ask("session.remove", { to: "site@box" })).toMatchObject({ ok: true });
+  });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпускают, а объект флота не ответил, — повтор доводит: строки машины и пропуска не остаётся", async () => {
+    const w = await world(), fleet = w.s.state.fleetAnswer!;
+    await up(w);
+    w.s.state.fleetAnswer = (f, who) => (f.type === "passes" ? fail(f.id!, "timeout", "молчит") : fleet(f, who));
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: false });
+    w.s.state.fleetAnswer = fleet;
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    expect(w.machine("box")).toBeUndefined();
   });
 });
 
