@@ -52,7 +52,7 @@ export function Fleetwide() {
       <div className="card">
         <Text fw={600}>Оповещения о сбоях</Text>
         <Switch label="Звать людей, когда сбоит часть флота или отказов много" checked={!a.off} disabled={!admin} onChange={(e) => setAlerts({ ...a, off: !e.currentTarget.checked })} />
-        <NumberInput label="Отказов за 5 минут" w={190} min={1} disabled={!admin || a.off} value={a.min ?? defaults.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
+        <NumberInput label="Сбоев за 5 минут" w={190} min={1} disabled={!admin || a.off} value={a.min ?? defaults.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
         <Group align="end" gap="lg">
           <Switch label="Машина без связи" checked={a.offline !== 0} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, offline: e.currentTarget.checked ? defaults.offline : 0 })} />
           <NumberInput label="Дольше, минут" w={150} min={1} disabled={!admin || a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? defaults.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />

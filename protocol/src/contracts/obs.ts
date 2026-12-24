@@ -3,7 +3,7 @@ import { Done, Empty, Name, Person, request, z } from "../define.ts";
 import { LedgerEvent } from "./ledger.ts";
 import { HostMetrics } from "./machine.ts";
 
-/** Оповещения флота о сбоях: off — не звать; min — с какого числа отказов за окно звать; to — кого звать (не названы — админы);
+/** Оповещения флота о сбоях: off — не звать; min — с какого числа сбоев за окно звать; to — кого звать (не названы — админы);
  *  offline — машина без связи дольше стольких минут — звать, 0 — не звать; failed: false — о сессии со сбоем не звать. */
 export const AlertPrefs = z.object({ off: z.boolean().optional(), min: z.number().int().min(1).optional(), to: z.array(Person).optional(), offline: z.number().min(0).optional(), failed: z.boolean().optional() });
 export type AlertPrefs = z.infer<typeof AlertPrefs>;
@@ -17,7 +17,7 @@ export const alertsGet = request("alerts.get", {
 /** Запись заменяет оповещения целиком. */
 export const alertsSet = request("alerts.set", {
   owner: "obs", target: "service", admin: true,
-  tool: "Поменять, когда флот зовёт людей о сбоях, — по просьбе админа. Запись заменяет прежнюю целиком: возьми set из alerts_get, поправь своё и пошли всё. min — сколько отказов за 5 минут; offline — сколько минут машина без связи, 0 — не звать; failed: false — не звать о сессии со сбоем; to — кого звать (~почта; без него — админов); off: true — не звать никого.",
+  tool: "Поменять, когда флот зовёт людей о сбоях, — по просьбе админа. Запись заменяет прежнюю целиком: возьми set из alerts_get, поправь своё и пошли всё. min — сколько сбоев за 5 минут; offline — сколько минут машина без связи, 0 — не звать; failed: false — не звать о сессии со сбоем; to — кого звать (~почта; без него — админов); off: true — не звать никого.",
   example: { min: 80, offline: 15 },
   input: AlertPrefs, output: Done,
 });
