@@ -63,12 +63,12 @@ export const memoryUnsent = request("memory.unsent", {
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
  *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста.
- *  code — что из кода держит запись, строками её шапки (holds); news — последнее, что в ней стало иначе: день и слова.
+ *  code — что из кода держит запись, строками её шапки (holds); news — последнее, что в ней стало иначе: день и слова; fresh — запись о совсем новом.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
   page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
-  code: z.array(z.string()).optional(), news: z.object({ at: z.number(), text: z.string() }).optional(),
+  code: z.array(z.string()).optional(), news: z.object({ at: z.number(), text: z.string(), fresh: z.literal(true).optional() }).optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
 /** «Направление» проекта — запись memory/direction.md его папки: vision — фраза, куда он идёт; to — куда идёт место. */
