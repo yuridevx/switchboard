@@ -99,17 +99,18 @@ export async function change(sh: Shop, t: Pick<Stored, "n" | "board" | "title" |
 export async function linked(sh: Shop, o: { links: string[]; text: string; /** чем кончился запрос из ссылки; null — открыт снова */ end?: PrEnd | null; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** закрыт «сделано» тикет из ссылок */ done?: boolean; /** номер сессии, спросившей человека закрытым тикетом: исход говорят и ей */ asker?: string }): Promise<string[]> {
   const { d, project, def } = sh, now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
+  // исход — раньше чтения: он есть и у ссылки, которая ляжет позже, а из двух событий рядом позднее видит оба
+  if (o.end !== undefined) await d.batch([...refs].map((l) => decide(l, o.end!)));
   let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { errand: number }>(`SELECT n, board, title, state, holder, links, rev, urgent, n IN (SELECT n FROM errands) AS errand FROM tickets WHERE ${OPEN} AND links <> '[]'`))
     .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
   const row = bySerial(o.asker ? await sh.sessions() : [], o.asker), asked = row && row.callsign !== by ? row : undefined;
   // спросившая держит ссылающийся тикет — исход придёт ей его строкой
   if (asked && !hit.some((t) => t.holder === asked.serial)) await toHolder(sh, asked.serial, o.source ?? "ticket", { text: `— твой ${o.text}` });
   if (!hit.length) return [];
-  // чего тикету не хватает помимо этой ссылки: её исход ложится следом
-  const ref = new Map(hit.map((t) => [t.n, t.link])), left = o.end?.word === "merged" || o.done ? await lacks(sh, hit, (l, n) => (prOf(l) ?? l) === ref.get(n)) : null;
-  if (o.end !== undefined) await d.batch([...refs].map((l) => decide(l, o.end!)));
+  // чего тикету не хватает теперь
+  const left = o.end?.word === "merged" || o.done ? await lacks(sh, hit, () => false) : null;
   const closed = new Set<number>();
-  // тикет сменился с чтения — строка ляжет в него, как в прочие
+  // тикет сменился с чтения — строка ляжет в него, как в прочие; закрыт — ни строки, ни побудки
   if (o.end?.word === "merged") for (const t of hit) if (!t.errand && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
   const all = hit.map((t) => idOf(project, t.n));
   hit = hit.filter((t) => !closed.has(t.n));
@@ -120,10 +121,12 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
     const rest = lack.filter((x) => x.kind === "wait" || def.checks[linkOf(x.link).name]?.every);
     return `${o.text} — ${number ? `тикет числа ${number.link} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.map((x) => x.text).join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
-  if (hit.length) await d.batch(hit.flatMap((t): Op[] => [
-    lineOp({ text: textOf(t), sys: LINE.service }, by, now, ["n = ?", t.n]),
-    ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
-  ]));
+  // метка тикета прежняя: строка его полей не меняет, и чужую правку рядом она не отменяет
+  const laid = hit.length ? await d.batch(hit.flatMap((t): Op[] => [
+    lineOp({ text: textOf(t), sys: LINE.service }, by, now, [`n = ? AND ${OPEN}`, t.n]),
+    [`UPDATE tickets SET moved = ? WHERE n = ? AND ${OPEN} RETURNING n`, now, t.n],
+  ])) : [];
+  hit = hit.filter((_, i) => laid[2 * i + 1]!.length);
   for (const t of hit)
     await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.end ? { word: o.end.word } : {}), ...hot(t) } });
   // строка в тикете остаётся при любом ответе

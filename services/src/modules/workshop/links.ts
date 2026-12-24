@@ -65,13 +65,13 @@ export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platfor
 export type Lack = { kind: "number" | "wait" | "check"; link: string; text: string };
 /** Условие «сделано» — одно держателю, книге, проверке и строке о ссылке: у каждого из тикетов названо, чего не хватает. met — что зовущий уже
  *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
-export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
+export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string) => boolean): Promise<Map<number, Lack[]>> {
   const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
   return new Map(tickets.map((t) => {
     const { waits: held, answer } = waits.get(t.n)!, of = new Map(held.map((text) => [text.split(" ")[0]!, text]));
     return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
       const { kind, name } = linkOf(link), a = answer(name), wait = of.get(link);
-      if (met(link, t.n)) return [];
+      if (met(link)) return [];
       if (wait) return [{ kind: "wait", link, text: wait }];
       if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
       return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];
