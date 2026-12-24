@@ -24,6 +24,7 @@ export * from "./contracts/archive.ts";
 export * from "./contracts/reach.ts";
 export * from "./contracts/prefs.ts";
 export * from "./contracts/keys.ts";
+export * from "./contracts/secrets.ts";
 export * from "./contracts/models.ts";
 export * from "./contracts/ladder.ts";
 export * from "./contracts/strategy.ts";
