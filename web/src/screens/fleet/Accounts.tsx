@@ -3,7 +3,7 @@
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
 import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type FleetLine, type Pool } from "@sb/protocol";
-import { ActionIcon, Button, CopyButton, Group, JsonInput, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, CopyButton, Group, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
@@ -109,28 +109,17 @@ const hostOf = (base: string) => { try { return new URL(base).host; } catch { re
 
 /** Виды API провайдера — из договора ключей; аккаунт Claude заводится своей формой. */
 const KEY_PROTOCOLS = PROTOCOLS.filter(isProvider);
-type KeyForm = { name: string; protocol: string; value: string; base: string; settings: string; env: string; /** срок кэша разговора у провайдера, минуты */ cache: string; isNew: boolean };
-const formOf = (k?: KeyRow): KeyForm => ({ name: k?.name ?? "", protocol: k?.protocol ?? KEY_PROTOCOLS[0], value: "", base: k?.base ?? "", cache: k?.cache ? String(k.cache) : "", settings: k?.settings ? JSON.stringify(k.settings, null, 2) : "", env: pairsText(k?.env), isNew: !k });
+type KeyForm = { name: string; protocol: string; value: string; base: string; env: string; isNew: boolean };
+const formOf = (k?: KeyRow): KeyForm => ({ name: k?.name ?? "", protocol: k?.protocol ?? KEY_PROTOCOLS[0], value: "", base: k?.base ?? "", env: pairsText(k?.env), isNew: !k });
 
 /** Поля формы провайдера → ввод keys.set. Значение не задано — правятся только свойства записанного ключа. */
 export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.call<typeof keysSet>>[1] } | { ok: false; why: string } {
-  let settings: Record<string, unknown> | undefined;
-  if (f.settings.trim()) {
-    try {
-      settings = JSON.parse(f.settings);
-    } catch {
-      return { ok: false, why: "Настройки сессии — не JSON" };
-    }
-    if (!settings || typeof settings !== "object" || Array.isArray(settings)) return { ok: false, why: "Настройки сессии — объект JSON" };
-  }
   if (!f.name.trim()) return { ok: false, why: "Нужно имя ключа" };
   if (f.name.trim() === CLAUDE) return { ok: false, why: "Имя claude занято аккаунтами Claude" };
   if (f.isNew && !f.value) return { ok: false, why: "Нужно значение ключа" };
   const env = parsePairs(f.env);
-  const cache = f.cache.trim() ? Number(f.cache) : 0;
-  if (!Number.isFinite(cache) || cache < 0) return { ok: false, why: "Срок кэша — число минут" };
-  // форма записанного ключа показывает его свойства целиком: пустое поле — снять; у нового снимать нечего
-  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(cache || !f.isNew ? { cache } : {}), ...(f.value ? { value: f.value } : {}), ...(f.base || !f.isNew ? { base: f.base.trim() } : {}), ...(settings || !f.isNew ? { settings: settings ?? {} } : {}), ...(Object.keys(env).length || !f.isNew ? { env } : {}) } };
+  // пустое поле записанного ключа — снять; у нового снимать нечего
+  return { ok: true, input: { name: f.name.trim(), protocol: f.protocol as never, ...(f.value ? { value: f.value } : {}), ...(f.base || !f.isNew ? { base: f.base.trim() } : {}), ...(Object.keys(env).length || !f.isNew ? { env } : {}) } };
 }
 
 /** Провайдеры: ключ флота открывает весь каталог моделей провайдера; модель выбирают в списке моделей сессии. */
@@ -172,8 +161,6 @@ function Providers() {
             <TextInput label="Имя" className="mono" disabled={!f.isNew} value={f.name} onChange={(e) => setF({ ...f, name: e.currentTarget.value })} />
             <Select label="Протокол" data={[...new Set([...KEY_PROTOCOLS, f.protocol])]} value={f.protocol} onChange={(v) => setF({ ...f, protocol: v ?? f.protocol })} allowDeselect={false} />
             <TextInput label="Адрес API" value={f.base} onChange={(e) => setF({ ...f, base: e.currentTarget.value })} />
-            <TextInput label="Срок кэша, минут" inputMode="numeric" value={f.cache} onChange={(e) => setF({ ...f, cache: e.currentTarget.value })} />
-            <JsonInput label="Настройки сессии" autosize minRows={2} value={f.settings} onChange={(v) => setF({ ...f, settings: v })} />
             <Textarea label="Окружение сессии" placeholder="ИМЯ = значение" autosize minRows={2} className="mono" value={f.env} onChange={(e) => setF({ ...f, env: e.currentTarget.value })} />
             <PasswordInput label={f.isNew ? "Ключ" : "Новый ключ"} value={f.value} onChange={(e) => setF({ ...f, value: e.currentTarget.value })} />
             {made && !made.ok && <Text size="sm" c="red">{made.why}</Text>}
