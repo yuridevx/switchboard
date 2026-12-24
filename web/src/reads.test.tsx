@@ -59,6 +59,22 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect((await screen.findAllByText("Анна Сергеевна")).length).toBeGreaterThan(0);
   });
 
+  // чьё: код — счёт 24 дек.: три открытые страницы шли за досками 75 тысяч раз в сутки, и модели ждали их в очереди к базе
+  it("вкладка скрыта — кадры её чтения только помечают; открыли снова — помеченное перечитано один раз, непомеченное — нет", async () => {
+    show(<Reads />);
+    await waitFor(() => expect(screen.getByTestId("got").textContent).toBe("все"));
+    await settled();
+    const calls = spyCalls(), view = vi.spyOn(document, "visibilityState", "get"), turn = (to: "hidden" | "visible") => { view.mockReturnValue(to); document.dispatchEvent(new Event("visibilitychange")); };
+    turn("hidden");
+    for (let i = 0; i < 3; i++) staleBy({ type: "changed", from: ".memory" }, false);
+    await waitFor(() => expect(reads.getQueryState([memoryBook.name, { project: "bot" }])?.isInvalidated).toBe(true));
+    await settled();
+    expect(calls.names()).toEqual([]);
+    turn("visible");
+    await waitFor(() => expect(calls.names()).toEqual([memoryBook.name]));
+    await settled();
+  });
+
   // чьё: дизайн «Единый API», вторая пачка — на каждый вход чужой страницы все открытые перечитывали людей и проекты
   it("вошла чужая страница или сменила связь машина — перечитаны только пропуска: список людей и проектов прежний", async () => {
     show(<People />);
