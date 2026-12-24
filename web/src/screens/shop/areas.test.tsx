@@ -80,6 +80,17 @@ describe("карта", () => {
     await waitFor(() => expect(all(".bd .tr[data-ticket]").length).toBeGreaterThan(n));
     expect(screen.queryByRole("button", { name: "Убрать отбор: Бой" })).toBeNull();
   });
+  it("в адресе досок область, а память не ответила — причина и «Повторить», а не ноль тикетов", async () => {
+    let down = true;
+    served((def, r) => { if (def === "memory.book" && down) throw new CallError("timeout", "память молчит"); return r; });
+    open("/workshop/arena/boards?a=fight");
+    await screen.findByText(/память молчит/);
+    expect(all(".bd").length).toBe(0);
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
+    await seen(".bd .tr");
+    expect(screen.getByRole("button", { name: "Убрать отбор: Бой" })).toBeTruthy();
+  });
   // чьё: свежий взгляд 24 дек. — листал новое, открыл запись, «Назад» — и снова верх карты
   it("«Назад» из записи возвращает к тому же месту карты, хотя карта читается заново", async () => {
     open("/workshop/arena");

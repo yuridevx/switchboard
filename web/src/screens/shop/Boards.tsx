@@ -46,7 +46,7 @@ function Post({ text, boards, project }: { text: string; boards: WsBoard[]; proj
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string; /** карта проекта: с неё приходят к тикетам одной области */ map?: Atlas };
 export function Boards({ s, boards, def, hands, numbers, points, home, project, map }: Given) {
-  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", area = q.get("a") ?? "", col = q.get("d") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
+  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", area = map ? q.get("a") ?? "" : "", col = q.get("d") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
   // набранное живёт в поле, а в адрес уходит, когда рука остановилась: адрес догоняет не сразу, и поле, привязанное к нему, теряло буквы.
   // Адрес сменили мимо поля — «Назад», «Все доски», отбор — поле берёт его
   if (said !== seen) (see(said), said !== find && type(said));
