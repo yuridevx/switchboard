@@ -5,6 +5,7 @@ import { NONE } from "../../common.tsx";
 import { AT_WORK, ST_WORD, type St, stIn } from "../../lib/state.tsx";
 import { type Picture, useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
+import { moving } from "./useBrief.ts";
 
 /** Работник: в деле или нет; held — тикеты в руках. */
 export type Hand = { s: SessionRow; role?: string; held: Item[]; st: St; live: boolean };
@@ -14,7 +15,7 @@ export function handsIn(project: string, def: WorkshopDef, s: Shop): (f: Pick<Pi
   for (const x of s.open) if (x.t.holder) held.set(x.t.holder, [...(held.get(x.t.holder) ?? []), x]);
   let was: Hand[] = [];
   return (f) => {
-    const now = crewOf(project, def.roles, Object.values(f.sessions), (r) => held.has(r.callsign)).flatMap(({ role, s: r }): Hand[] => { if (!r) return []; const st = stIn(f, r); return [{ s: r, role, held: held.get(r.callsign) ?? [], st, live: AT_WORK.has(st) }]; });
+    const live = moving(f, project, held), now = crewOf(project, def.roles, Object.values(f.sessions), (r) => held.has(r.callsign) || live(r)).flatMap(({ role, s: r }): Hand[] => { if (!r) return []; const st = stIn(f, r); return [{ s: r, role, held: held.get(r.callsign) ?? [], st, live: AT_WORK.has(st) }]; });
     return now.length === was.length && now.every((h, i) => h.s === was[i].s && h.st === was[i].st && h.role === was[i].role) ? was : (was = now);
   };
 }

@@ -93,15 +93,13 @@ describe("список стоит, занятость — знаком", () => {
     expect(top().querySelector(".tm")!.textContent).toBe("");
     fireEvent.click(top().querySelector(".chev")!);
     expect([rows().length, top().querySelector(".tm")!.textContent]).toEqual([0, String(total)]);
-    // чьё: решение хозяйки страницы и дизайна списка 23 дек. — вопрос с доски висит днями и нового не закрывает: сначала зовут сессии, никто не зовёт — тикет
     expect(signs(top())).toEqual(["ждёт вас", "работает"]);
     everyone({ unread: [me()], result: "Готово" });
     expect(signs(top())[0]).toBe("закончила — не прочитано");
     change(kid, { state: "failed", error: "второй сбой" });
     expect(signs(top())[0]).toBe("сбой");
     everyone();
-    expect(signs(top())).toEqual([expect.stringContaining("Вопросы вам"), ""]);
-    expect(top().querySelectorAll(".end .tk")).toHaveLength(1);
+    expect(signs(top())).toEqual(["", ""]);
   });
   it("вставший тикет под свёрнутой веткой светит в первой клетке — после тех, кто зовёт человека", async () => {
     work();
@@ -141,23 +139,28 @@ describe("доски на списке", () => {
     const asked = spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, i]) => (i as { project: string }).project);
     expect(asked.sort()).toEqual([...new Set(Object.values(useFleet.getState().sessions).flatMap((s) => s.spec.project ?? []))].sort());
     expect(asked).toContain("site");
-    expect(project("site").querySelector(".asks")).toBeNull();
     expect(failedReads(qc, [])).toEqual([]);
   });
-  it("вопросы человеку — знаком тикета в шапке проекта, и у свёрнутого, пока никто не зовёт: один открывает его, несколько — доски", async () => {
-    const sign = () => waitFor(() => { const x = project().querySelector<HTMLAnchorElement>(".grp .asks"); expect(x).toBeTruthy(); return x!; });
-    setLocal("work.closed", ["stock"] as never);
+  // чьё: слово владельца 24 дек. — вопросы его не встречают: он идёт к ним сам
+  it("вопрос человеку знаком в шапке проекта не горит — ни у раскрытого, ни у свёрнутого; он в меню проекта: один открывает его, несколько — доски", async () => {
+    boarded(() => ({ stands: undefined }));
     work();
+    await ready();
     everyone();
-    expect((await sign()).title).toContain("Закрыть старые ворота на время ремонта?");
-    fireEvent.click(await sign());
+    const head = () => project().querySelector(".grp")!, menu = async (n: number) => { fireEvent.click(head().querySelector('[aria-label^="Действия с проектом"]')!); fireEvent.click(await screen.findByText(`Вопросы вам: ${n}`)); };
+    expect(head().querySelector(".tk")).toBeNull();
+    fireEvent.click(head().querySelector(".chev")!);
+    expect(head().querySelector(".tk")).toBeNull();
+    await menu(1);
     await waitFor(() => expect(at()).toBe("/workshop/stock/t/stock-w40"));
     cleanup();
+    vi.restoreAllMocks();
     const q = (n: number) => ({ id: `stock-w${n}`, board: "human", title: `Вопрос ${n}`, state: "free", since: 1, moved: 1 });
     boarded(() => ({}), [q(901), q(902)]);
     setLocal("work.closed", []);
     work();
-    fireEvent.click(await sign());
+    await ready();
+    await menu(2);
     await waitFor(() => expect(at()).toBe("/workshop/stock/boards"));
   });
 });

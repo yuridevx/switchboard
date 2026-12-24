@@ -201,7 +201,7 @@ export type WsTerm = z.infer<typeof WsTerm>;
 export const WsPieces = z.object({
   done: z.number().optional(), dropped: z.number().optional(), dup: z.number().optional(), false: z.number().optional(),
   ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
-  /** номера всех кусков — только у дела: два куска и больше, и сам не кусок другого дела */
+  /** номера всех кусков — только у дела: два куска и больше, сам не кусок другого дела и заведён не службой по ключу */
   all: z.array(z.string()).optional(),
 });
 export type WsPieces = z.infer<typeof WsPieces>;
@@ -290,13 +290,16 @@ export const workshopPause = request("workshop.pause", {
   output: z.object({ paused: z.boolean(), till: z.number().optional() }),
 });
 
+/** Кончившееся дело и миг, когда его закрыли: по нему страница сама отбросит то, чьи сутки вышли. */
+export const WsOver = z.object({ id: z.string(), at: z.number() });
+export type WsOver = z.infer<typeof WsOver>;
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", atHand: true, reads: true,
   tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. Ожидания других сессий — только по номеру. find — слова: и закрытые тоже. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   /** full — ответ для страницы: ещё ended у досок, gist и by у ждущих человека. find — слова: на тех же досках только подошедшее, открытое и закрытое за всё время */
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), full: z.literal(true).optional(), find: z.string().min(1).optional() }),
-  output: z.object({ boards: z.array(WsBoard).optional(), /** проект на паузе: чем занят сосед, меню проектов знает по его доскам */ paused: WsPause.optional(), ticket: WsTicket.optional() }),
+  output: z.object({ boards: z.array(WsBoard).optional(), /** проект на паузе: чем занят сосед, меню проектов знает по его доскам */ paused: WsPause.optional(), /** человеку на страницу, у чтения всех досок: дела, что кончились за сутки, крупные первыми, и когда на досках ролей сделан последний тикет — за двое суток */ over: z.array(WsOver).optional(), made: z.number().optional(), ticket: WsTicket.optional() }),
 });
 
 export const boardDo = request("board.do", {

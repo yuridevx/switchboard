@@ -40,7 +40,7 @@ function usePlace(at: string, /** содержимое на экране: ран
 }
 
 function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
-  const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
+  const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home, root } = shop, hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), sites = fresh.isPending ? undefined : fresh.data?.sites ?? [], paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
@@ -68,7 +68,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
     <div className="scroll" {...place}>
       <Peek s={s} map={map.atlas}>
         <div className="page shop">
-          <ProjectHead project={project} tab={tab} shop={shop} working={working} />
+          <ProjectHead project={project} tab={tab} shop={shop} />
           {body()}
         </div>
       </Peek>
