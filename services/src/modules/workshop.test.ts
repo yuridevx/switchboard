@@ -204,6 +204,17 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+    // карта проекта: корень областей и место доски — из словаря мест
+    const places = [{ path: "system", title: "Система" }, { path: "system/page", title: "Страница" }];
+    put({ ...DEF, places, map: "sistem", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/links" } } }, "c6");
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "map: места sistem нет в словаре places; boards.problems.place: места system/links нет в словаре places" });
+    put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
+    expect((await apply(s)).ok).toBe(true);
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
+    // пустая строка — области — верхние места: словаря для неё не нужно
+    put({ ...DEF, map: "" }, "c8");
+    expect((await apply(s)).ok).toBe(true);
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "" } });
   });
 
   // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
@@ -533,6 +544,20 @@ describe("мастерская: доски и тикет", () => {
       await close(s, b);
       await close(s, deed);
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
+    });
+
+    // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
+    it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, каждое один раз; адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д. Бот: Target.cs, src/Ui/Target.xaml; зовёт keys.set и board.do." });
+      const none = await post(s, "Проверить связь", { gist: "Смотри web/src/a.ts" });
+      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork", "Target.cs", "src/Ui/Target.xaml"];
+      expect([row(await read(s, { full: true }), id)!.refs, row(await read(s, { full: true }), none)!.refs]).toEqual([names, undefined]);
+      expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: names } });
+      expect(row(await read(s), id)).not.toHaveProperty("refs");
+      await close(s, id);
+      expect(row(await read(s, { full: true }), id)).toMatchObject({ state: "closed", refs: names });
     });
 
     it("full: у вопроса человеку — о чём, кто завёл и кто спросил; у своего дела человека спросившей нет; срок — числом, без full — прежние поля", async () => {

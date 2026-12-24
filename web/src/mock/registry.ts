@@ -23,6 +23,18 @@ export const rulesRow = (site: string, place: string, title: string, at: number,
   const id = rulesId(place), name = place ? `Правила: ${title}` : "Правила проекта";
   return { id, place, kind: RULES, title: name, about: "Как принято в этом месте", rev: 1, at, page: `../doc.html?${new URLSearchParams({ site, page: id, title: name, ...(pic ? { pic } : {}) })}` };
 };
+/** Что есть в «Арене»: записи под областями карты — с кодом, который держат, нарисованной страницей и новым за неделю. Слова придуманы, имена — из таблицы
+ *  «действие → фича»: счёт пользования есть только у них. */
+export const arenaFeats = (T: number): Entity[] => ([
+  ["work-list", "move/doors", "Проход через двери", "Дверь арены входит в путь, когда она открыта", ["bot/Falcon.Move/Doors.cs"], "дверь на Валах поместья бот больше не ждёт"],
+  ["chest", "move", "Сундуки по дороге", "Открывает сундук и дожидается добычи", ["bot/Falcon.Move/Chest.cs"]],
+  ["fork", "fight", "Выбор цели", "Кого бить первым и куда стрелять", ["bot/Falcon.Fight/Target.cs", "fight/*.sql"]],
+  ["rewind", "fight", "Карточки боссов", "Что умеет босс и как от этого уйти", ["bot/Falcon.Fight/Hazards.cs"], "у Лахланна кувырок больше не ведёт в стену"],
+  ["questions", "farm", "Окна фермы", "Сколько окон играет и почему остальные стоят", ["tools/windows.mjs"]],
+  ["frames", "farm", "Кадры боя", "Запись боя для разбора", ["bot/Falcon.Record/"]],
+] as Array<[id: string, place: string, title: string, about: string, code: string[], news?: string]>).map(([id, place, title, about, code, news], i) => ({
+  id, place, kind: "feature", title, about, rev: 1, at: T - (i + 2) * DAY, code, ...(i < 4 ? { drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` } : {}), ...(news ? { news: { at: T - 2 * DAY, text: news } } : {}),
+}));
 /** Что это за документ — одной строкой: из имён и описаний складывается оглавление для агента. У сотен документов строка складывается по виду. */
 const aboutOf = (e: Entity): string =>
   e.kind === "etalon" ? `Запись игры и «должно» знатока: ${shouldOf(e.place)}`

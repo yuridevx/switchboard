@@ -54,7 +54,7 @@ const FOLDER: Entry[] = [
 const SKILLS: Entry[] = [{ path: "skills/test-report/SKILL.md", text: "---\nname: test-report\ndescription: Отчёт о прогоне тестов\n---\n\n1. Первая строка.\n" }];
 
 test("шапка: name, description, type и tags читаются из шапки файла; файл без шапки — head: null", () => {
-  expect(parse(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"] });
+  expect(parse(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"], code: [] });
   expect(parse(CHARTER).lead.body.startsWith("# Устав")).toBe(true);
   expect(parse("Файл без шапки.")).toMatchObject({ head: null, lead: { body: "Файл без шапки." }, sections: [] });
 });

@@ -22,7 +22,7 @@ export function shownOf(book: OutputOf<typeof memoryBook> | undefined): { rows: 
 export function useBook(project: string | null) {
   const q = useCall(memoryBook, project ? { project } : null);
   const book = useMemo(() => shownOf(q.data), [q.data]);
-  return { ...book, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
+  return { ...book, /** куда идут места: строки «Направления» */ aims: q.data?.direction?.to, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
 }
 
 /** Журнал записи (row), места и ниже (place) или всего проекта, новое сверху. */

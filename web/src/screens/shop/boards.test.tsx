@@ -16,11 +16,15 @@ const picks = () => screen.getAllByRole("radio").map((x) => x.textContent), pick
 const find = (value: string) => fireEvent.change(screen.getByLabelText("Найти или завести"), { target: { value } });
 
 describe("«Доски»", () => {
-  it("доска человека — первой, на ней первым то, что его ждёт; на доске ролей: свободное и вставшее, в работе, ждущее; у доски — сколько открыто и чья", async () => {
+  // чьё: слово владельца 24 дек. — «перестань задавать мне вопросы … задавай только когда я спрашивай»
+  it("вопросы владельцу его не встречают: их открывает счёт в шапке; на досках — вставшее и свободное, в работе, ждущее; у доски — сколько открыто и чья", async () => {
     open("/workshop/arena/boards");
-    await line("w41");
-    expect(text(".bd h3")).toEqual(["Вопросы владельцу1", "Проблемы8Хозяин движения", "Перформанс3Хозяин боя с толпой"]);
-    expect(["Вопросы владельцу", "Проблемы", "Перформанс"].map((x) => ids(`section[aria-label="${x}"]`))).toEqual([["w41", "w67"], ["w58", "w62", "w57", "w65", "w63", "w52", "w64", "w59"], ["w66", "w61", "w60"]]);
+    await line("w57");
+    expect(text(".bd h3")).toEqual(["Проблемы8Хозяин движения", "Перформанс3Хозяин боя с толпой", "Вопросы владельцу1"]);
+    // на его доске остаётся только то, что взяла сессия
+    expect(["Проблемы", "Перформанс", "Вопросы владельцу"].map((x) => ids(`section[aria-label="${x}"]`))).toEqual([["w58", "w62", "w57", "w65", "w63", "w52", "w64", "w59"], ["w66", "w61", "w60"], ["w67"]]);
+    fireEvent.click(screen.getByRole("link", { name: "1 вопрос вам" }));
+    await waitFor(() => expect(ids()).toEqual(["w41", "w67"]));
   });
   // чьё: дизайн ожиданий, принят 22 дек.: у ждущего назван корень цепочки, у корня — сколько за ним; вопрос говорит, что сделают без ответа
   it("строка говорит, чего тикет ждёт: корень цепочки, запрос, меру с её словами; за корнем — сколько ждёт; вопрос — что будет без ответа и когда", async () => {
@@ -28,12 +32,13 @@ describe("«Доски»", () => {
     const why = async (id: string) => (await line(id)).querySelector(".tr-why")!.textContent;
     for (const id of ["w63", "w64"]) expect(await why(id)).toContain("ждёт: Таблицы опасностей собраны на прошлой версии игры");
     expect([await why("w62"), await why("w52"), await why("w60")]).toEqual(["за ним 2 · никто не берёт 17 ч", "ждёт запрос на слияние #612", "круг 2: ждёт меру: 12 минут из 30"]);
+    pick(/вопросы вам/);
     expect([await why("w41"), (await line("w41")).querySelector(".tr-when")!.textContent]).toEqual(["без ответа — добор оставлен: акт длиннее, но бой живее", "завтра 14:00"]);
   });
   // чьё: свежий взгляд 23 дек. — 16 вопросов из 50 уже решены строкой ниже
   it("после вопроса сказано ещё — строка говорит, кто и что, раньше срока", async () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w41" ? { ...t, said: { at: Date.now() - 20 * 60_000, by: "vizmem-lead@server", text: "решили сами: второй" } } : t)) })) } : r));
-    open("/workshop/arena/boards");
+    open("/workshop/arena/boards?p=you");
     expect((await line("w41")).querySelector(".tr-why")!.textContent).toBe("vizmem-lead: решили сами: второй · без ответа — добор оставлен: акт длиннее, но бой живее");
   });
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим, ссылок у такого тикета нет
@@ -72,31 +77,32 @@ describe("«Доски»", () => {
 describe("отбор и поиск", () => {
   it("отбор показывает столько, сколько обещал, и каждый открытый тикет — под одним словом", async () => {
     open("/workshop/arena/boards");
-    await line("w41");
-    expect(picks()).toEqual(["Все13", "ждёт вас1", "стоит1", "в работе4", "никто не взял2", "ждёт5", "сделано за сутки2", "снято3"]);
+    await line("w57");
+    expect(picks()).toEqual(["Все12", "стоит1", "в работе4", "никто не взял2", "ждёт5", "вопросы вам1", "сделано за сутки2", "снято3"]);
     for (const [name, want] of [[/никто не взял/, ["w58", "w61"]], [/стоит/, ["w62"]], [/сделано/, ["w49", "w48"]]] as const) { pick(name); expect(ids()).toEqual(want); }
     pick(/Все/);
-    expect(ids()).toHaveLength(13);
+    expect(ids()).toHaveLength(12);
   });
   it("поиск — по всем тикетам, и по закрытым; нажали отбор — поиск снят", async () => {
     open("/workshop/arena/boards");
-    await line("w41");
+    await line("w57");
     find("кувырок");
     await waitFor(() => expect(ids()).toEqual(["w49"]));
     expect(document.querySelector(".tr")!.className).toBe("tr done");
     pick(/в работе/);
-    await waitFor(() => expect(ids()).toEqual(["w67", "w57", "w65", "w66"]));
+    await waitFor(() => expect(ids()).toEqual(["w57", "w65", "w66", "w67"]));
     expect(screen.getByLabelText<HTMLInputElement>("Найти или завести").value).toBe("");
   });
   // чьё: свежий взгляд 23 дек. — «Назад» из тикета терял и поиск, и место в списке
   it("поиск и отбор — в адресе: «Назад» из тикета возвращает к тому же списку и месту; другой раздел открывается сверху", async () => {
     open("/workshop/arena/boards?p=work");
-    fireEvent.scroll(Object.assign(await seen(".scroll"), { scrollTop: 300 }));
-    fireEvent.click(await line("w57"));
+    const w57 = await line("w57");
+    fireEvent.scroll(Object.assign(document.querySelector(".scroll")!, { scrollTop: 300 }));
+    fireEvent.click(w57);
     await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w57"));
     fireEvent.click(screen.getByText("назад"));
     await line("w57");
-    expect([ids(), document.querySelector(".scroll")!.scrollTop]).toEqual([["w67", "w57", "w65", "w66"], 300]);
+    expect([ids(), document.querySelector(".scroll")!.scrollTop]).toEqual([["w57", "w65", "w66", "w67"], 300]);
     fireEvent.click(screen.getByRole("tab", { name: "Сессии" }));
     await seen(".men");
     expect(document.querySelector(".scroll")!.scrollTop).toBe(0);
@@ -108,7 +114,7 @@ describe("отбор и поиск", () => {
   });
   it("Enter: нашлось — открывает первый; не нашлось — встаёт на кнопку доски, ничего не заводя; ответа ещё нет — ничего", async () => {
     open("/workshop/arena/boards");
-    await line("w41");
+    await line("w57");
     const spy = vi.spyOn(apiModule.api, "call"), field = screen.getByLabelText("Найти или завести");
     find("такого нет нигде");
     fireEvent.keyDown(field, { key: "Enter" });
@@ -129,7 +135,7 @@ describe("отбор и поиск", () => {
     for (const v of ["кув", "кувыр", "кувырок"]) { find(v); expect(field.value).toBe(v); }
     await waitFor(() => expect(ids()).toEqual(["w49"]));
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
-    await waitFor(() => expect([field.value, ids().length]).toEqual(["", 13]));
+    await waitFor(() => expect([field.value, ids().length]).toEqual(["", 12]));
   });
   it("«Задача» в шапке — с любого раздела к доскам с курсором в поле; нажали ещё раз — курсор снова там", async () => {
     open("/workshop/arena/numbers");
@@ -150,7 +156,7 @@ describe("отбор и поиск", () => {
     let down = false;
     served((def, r) => { if (def === "board.get" && down) throw new CallError("records_failed", "записи не ответили"); return r; });
     open("/workshop/arena/boards");
-    await line("w41");
+    await line("w57");
     find("такого нет нигде");
     await screen.findByText("Такого нет");
     down = true;
@@ -162,7 +168,7 @@ describe("отбор и поиск", () => {
   });
   it("новая задача: первая фраза — заголовок, остальное — суть; доска выбрана нажатием, открылся её тикет", async () => {
     open("/workshop/arena/boards");
-    await line("w41");
+    await line("w57");
     const spy = vi.spyOn(apiModule.api, "call");
     find("Поправить цвет паузы. В тёмной теме она сливается с фоном");
     fireEvent.click(await screen.findByRole("button", { name: "Проблемы" }));
@@ -180,6 +186,6 @@ describe("страница доски", () => {
     expect([ids(), text(".bd h3")]).toEqual([["w58", "w62", "w57", "w65", "w63", "w52", "w64", "w59"], []]);
     expect(all(".bd .nm-list a").map((x) => x.getAttribute("href"))[0]).toBe("/workshop/arena/numbers?n=door-stuck");
     fireEvent.click(screen.getByRole("link", { name: "Все доски" }));
-    await waitFor(() => expect(ids()).toHaveLength(13));
+    await waitFor(() => expect(ids()).toHaveLength(12));
   });
 });
