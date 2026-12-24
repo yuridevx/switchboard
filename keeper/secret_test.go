@@ -118,6 +118,15 @@ func TestSecretRun(t *testing.T) {
 	if _, _, err := sbSecret(t, "", "run", "cf", "--", "bash", "-c", "node measure.mjs || true", "x", "https://example.com/?k=1"); err != nil || (*asked)[len(*asked)-1]["run"] != "node measure.mjs" {
 		t.Errorf("подпись: %v %v", (*asked)[len(*asked)-1]["run"], err)
 	}
+	// ведущие set, cd и export — не команда: подпись о том, что идёт после них
+	if _, _, err := sbSecret(t, "", "run", "cf", "--", "bash", "-c", "set -o pipefail; cd . && export A=1\nnode measure.mjs 2>&1 | cat; true"); err != nil || (*asked)[len(*asked)-1]["run"] != "node measure.mjs" {
+		t.Errorf("подпись после set и cd: %v %v", (*asked)[len(*asked)-1]["run"], err)
+	}
+	for _, line := range []string{`export P='ab;Secret12 x'; node measure.mjs; true`, `export P="a\";Secret12 x"; node measure.mjs; true`, "export P='line\nSecret12\n'; node measure.mjs; true"} { // кусок значения в кавычках подписью не станет
+		if _, _, err := sbSecret(t, "", "run", "cf", "--", "bash", "-c", line); err != nil || (*asked)[len(*asked)-1]["run"] != "node" {
+			t.Errorf("подпись «%s»: %v %v", line, (*asked)[len(*asked)-1]["run"], err)
+		}
+	}
 	// чего нет — отказ со словом, что делать
 	if _, _, err := sbSecret(t, "", "run", "нет", "--", "true"); err == nil || !strings.Contains(err.Error(), "secret_ask") {
 		t.Errorf("отказ: %v", err)

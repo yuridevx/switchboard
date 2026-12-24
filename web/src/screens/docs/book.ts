@@ -41,7 +41,7 @@ export function useFound(t: Pick<DocsCtx, "project" | "rows">, pattern: string):
 }
 
 /** Адрес файла записи: её страница с .md вместо .html. */
-const fileOf = (page: string) => { const u = new URL(page); u.pathname = u.pathname.replace(/\.html$/, ".md"); return u.href; };
+export const fileOf = (page: string) => { const u = new URL(page); u.pathname = u.pathname.replace(/\.html$/, ".md"); return u.href; };
 
 /** Текст записи для агента — сам её файл с сайта записей проекта. Ключ несёт коммит файла: новый коммит читается заново. */
 export function useText(t: Pick<DocsCtx, "urlOf">, row: MemoryDoc) {
