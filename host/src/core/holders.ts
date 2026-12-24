@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { HOLD, HOLD_WORDS, HoldExit, HoldGreet, PROC_FILES, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor } from "@sb/protocol";
+import { HOLD, HOLD_WORDS, HoldExit, HoldGreet, PROC_FILES, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor, type Known } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
 /** Запись о процессе procs/<id>.json; id — постоянный номер сессии. */
@@ -129,7 +129,7 @@ export class Hold extends EventEmitter {
   }
 
   /** Отказ словом: процесс у держателя больше не ведётся этим хозяином. kill — снять его: состояние неизвестно, сессия начнёт начисто. */
-  private refuse(word: string, why: string, kill = false): void {
+  private refuse<W extends string>(word: Known<W>, why: string, kill = false): void {
     if (kill) this.sock?.write(holdFrame(F.kill));
     this.finish({ code: null, signal: null, stderr: `держатель: ${word} — ${why}`, word, lost: true });
     this.sock?.end();
