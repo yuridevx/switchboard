@@ -12,11 +12,12 @@ const CODE = [".", ":!*.test.ts", ":!*.test.tsx", ":!*.test.mjs", ":!*_test.go",
 /** Признак немелкого поезда: files — путь изменённого файла; lines — изменённая строка в файлах in. Известный перебор оставлен: .github меняет
  *  и поезд без кода, store.ts — и одно необязательное поле. */
 const WHY = [
-  { name: "данные", files: /^host\/src\/core\/store\.ts$/, in: /^(host|services|platform)\/src\//, lines: /CREATE (TABLE|INDEX)|ALTER TABLE|DROP |schema:|erasing/ },
+  { name: "данные", files: /^(host\/src\/core\/store|services\/src\/(records|r2))\.ts$/, in: /^(host|services|platform)\/src\//, lines: /CREATE (TABLE|INDEX)|ALTER TABLE|DROP |DELETE FROM|schema:|erasing/ },
   { name: "договор", files: /^protocol\/src\/(contracts\/|frame|define|transcript)/ },
   { name: "инструменты и инструкции", files: /^services\/src\/modules\/mcp\//, in: /^protocol\/src\/contracts\//, lines: /tool: / },
   { name: "служба машины", files: /^keeper\// },
   { name: "платформа", files: /^platform\/src\// },
+  { name: "вход во флот", files: /^services\/src\/(entrance|oauth)\.ts$/ },
   { name: "вход аккаунтов", files: /^services\/src\/modules\/keys\// },
   { name: "память проекта", files: /^(memory\/|host\/src\/modules\/memory\/)/ },
   { name: "выкладка", files: /^(tools\/deploy\/|tools\/build\/|\.github\/)/ },

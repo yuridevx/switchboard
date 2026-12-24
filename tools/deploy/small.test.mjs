@@ -16,13 +16,17 @@ test("пять выкладок 23 дек.: страничная — мелка�
     "ea07a75cd 6dca29a57": ["данные", "договор", "выкладка"],
     "6dca29a57 211e1d4c": ["выкладка"],
     "211e1d4c e9fe42f53": ["данные", "договор", "служба машины", "память проекта", "выкладка"],
-    "e9fe42f53 e21c48ee2": ["данные", "договор", "инструменты и инструкции", "платформа", "вход аккаунтов", "память проекта", "выкладка"],
+    "e9fe42f53 e21c48ee2": ["данные", "договор", "инструменты и инструкции", "платформа", "вход во флот", "вход аккаунтов", "память проекта", "выкладка"],
   });
 });
 
 test("каждый признак задевает свой файл", () => {
   const by = {
     "host/src/core/store.ts": "данные",
+    "services/src/records.ts": "данные",
+    "services/src/r2.ts": "данные",
+    "services/src/entrance.ts": "вход во флот",
+    "services/src/oauth.ts": "вход во флот",
     "protocol/src/contracts/session.ts": "договор",
     "protocol/src/frame.ts": "договор",
     "protocol/src/define.ts": "договор",
@@ -43,10 +47,10 @@ test("каждый признак задевает свой файл", () => {
   assert.deepEqual(names(["tools/build/programs.mjs"]), ["выкладка", "программы"]);
 });
 
-test("файл сам по себе не признак, а изменённая строка в нём — признак: таблица, схема, стирание, описание инструмента", () => {
+test("файл сам по себе не признак, а изменённая строка в нём — признак: таблица, схема, стирание строк и файлов, описание инструмента", () => {
   const file = "services/src/modules/archive/archive.ts";
   assert.deepEqual(names([file], ["+  const n = 1;"]), []);
-  for (const line of ['+  "CREATE TABLE IF NOT EXISTS swaps (name TEXT)",', '-  "CREATE INDEX i ON t (a)",', "+ALTER TABLE points ADD x", "-  DROP TABLE refs", "+  schema: 7,", "+const erasing = true;"]) assert.deepEqual(names([file], [line]), ["данные"], line);
+  for (const line of ['+  "CREATE TABLE IF NOT EXISTS swaps (name TEXT)",', '-  "CREATE INDEX i ON t (a)",', "+ALTER TABLE points ADD x", "-  DROP TABLE refs", '-  "DELETE FROM refs WHERE sid = ?",', "+  schema: 7,", "+const erasing = true;"]) assert.deepEqual(names([file], [line]), ["данные"], line);
   assert.deepEqual(names(["protocol/src/contracts/fleet.ts"], ['+  tool: "Картина флота",']), ["договор", "инструменты и инструкции"]);
 });
 
