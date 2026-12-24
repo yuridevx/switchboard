@@ -95,7 +95,9 @@ export function Docs() {
     };
   }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked]);
 
-  const unsent = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  const { unsent, wrote, take } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
+  /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
+  const choose = (callsign: string) => { setPicked(callsign); take(); };
   useDrawn(pick, journal, rows, chat, ctx.toPage);
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
@@ -115,8 +117,8 @@ export function Docs() {
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <Place key={at} at={at} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : <Place key={at} at={at} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -136,7 +138,7 @@ export function Docs() {
           {chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
-              title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
+              title: <SessionPick value={chat} project={pick} onPick={choose} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
               top: <div className="tabout" data-about={addr}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: words.asks,
@@ -144,7 +146,7 @@ export function Docs() {
           ) : (
             // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
             <div className="hole tnochat">
-              <SessionPick value="" project={pick} onPick={setPicked} />
+              <SessionPick value="" project={pick} onPick={choose} />
               <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>
             </div>
           )}

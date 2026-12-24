@@ -5,7 +5,8 @@
 // пишутся так же — у самого элемента; пульт сразу отправляет их сессии, которую выбрал человек. Своей панели у страницы в рамке нет:
 // комментарий включает клавиша C или долгое нажатие пальцем на элемент — на самой странице или в пульте, который её передаёт
 // ({sb: "c"}); меток «просмотрено» у страницы документа нет — они только у сайтов. Что комментарий пишут или кончили, страница говорит
-// пульту ({sb: "write"}), что отправлены — узнаёт от него ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь: нажатие
+// пульту ({sb: "write"}), а написав — его номер ({sb: "note", id}): отправляет его тот пульт, где он написан; что отправлены — узнаёт от
+// него ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь: нажатие
 // просит пульт открыть это место или документ ({sb: "to"}); ссылку на другую страницу того же сайта в рамке тоже открывает пульт
 // ({sb: "to", href}).
 // Пояснение узла или стрелки — атрибут data-tip: нажатие открывает его пузырём над узлом; так на документе и на сайте, и своего
@@ -166,7 +167,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     // у документа комментарий называет и секцию — ближайший заголовок над местом: сессия узнаёт, о какой сказано, и когда человек говорил у
     // строки внутри неё
     const name = nameOf(e), near = DOC && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = near && nameOf(near);
-    await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
+    const rows = await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
+    if (rows?.[0]) tell({ sb: "note", id: rows[0].id });
     await load();
   };
   const ask = (b, e, quote) => {

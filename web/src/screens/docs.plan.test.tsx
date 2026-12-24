@@ -29,6 +29,15 @@ const links = (root: Element | null) => [...(root?.querySelectorAll("a") ?? [])]
 /** Сообщения рабочей сессии мока «Бота». */
 const toChat = (spy: { mock: { calls: unknown[][] } }) => called(spy, message).filter((m) => m.to === "show@server").map((m) => m.text as string);
 
+const LEFT = { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" };
+/** Человек пишет комментарий на странице записи: здесь — в рамке этого экрана, тем же путём, что панель сайта: строка базы, за ней номер
+ *  написанного экрану; нет — на другом устройстве, и экран узнаёт о строке кадром «изменилось». */
+async function write(file: string, text: string, here = true): Promise<void> {
+  dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: file, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
+  const { rows } = await waitFor(() => apiModule.api.call(siteDb, LEFT));
+  if (here) dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: rows.at(-1)!.id }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow }));
+}
+
 beforeEach(async () => void (mock = await fleetUp("sample")));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
@@ -189,7 +198,7 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(selects().length).toBeGreaterThan(0));
     expect(toChat(spy)).toHaveLength(0);
     // страница пишет комментарий в базу сайта — тем же путём, что панель сайта; о записи экран узнаёт от службы сайтов кадром «изменилось»
-    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "добавь шаг дедупа", 1] } } }));
+    await write(charter.page!, "добавь шаг дедупа");
     const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]; });
     const [head, ...body] = sent.split("\n");
     expect(head).toBe(`[Бот / ${charter.title} · page/charter]`);
@@ -197,7 +206,7 @@ describe("эталоны «Скилы из документов» — экран
     // отправленное помечено именем рабочей сессии: неотправленных в базе нет
     await waitFor(() => expect(called(spy, siteDb).filter((x) => /^UPDATE sb_comments SET ticket = \? WHERE ticket IS NULL AND id IN \(\?\)$/.test(x.sql))).toHaveLength(1));
     expect(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params).toEqual(["show@server", expect.any(Number)]);
-    expect((await waitFor(() => apiModule.api.call(siteDb, { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" }))).rows).toEqual([]);
+    expect((await waitFor(() => apiModule.api.call(siteDb, LEFT))).rows).toEqual([]);
     // пометка — запись базы сайта: служба сказала «изменилось», экран перечитал базу, второго сообщения нет
     const isSelect = (c: unknown[]) => c[0] === siteDb && /^SELECT .* FROM sb_comments WHERE ticket IS NULL/.test((c[1] as { sql: string }).sql);
     const n = spy.mock.calls.findIndex((c) => c[0] === siteDb && (c[1] as { sql: string }).sql.startsWith("UPDATE"));
@@ -216,10 +225,24 @@ describe("эталоны «Скилы из документов» — экран
     docs("/docs/bot/page/charter");
     const page = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!.page;
     await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("СТО"));
-    const note = (text: string) => dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
-    note("короче");
+    await write(page!, "короче");
     await waitFor(() => expect(to()).toEqual(["cto@server"]));
     expect(one(".tunsent")).toBeNull();
+  });
+  // чьё: дев-флот 24 дек. 2026, поезд 54 (pmx6r0757-w1280) — комментарий выбранной сессии увела вторая открытая страница: у неё рабочей стояла корневая
+  it("написан на другом устройстве — эта страница его не шлёт, а говорит «не отправлен»; выбрали сессию рукой — ушёл ей, один раз", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to);
+    docs("/docs/bot/page/charter");
+    const row = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    await write(row.page!, "короче", false);
+    const says = await waitFor(() => { const el = one(".tunsent"); expect(el).toBeTruthy(); return el!; });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(to()).toEqual([]);
+    fireEvent.click(within(says).getByRole("button", { name: "Рабочая сессия" }));
+    fireEvent.click(await waitFor(() => { const el = one('[data-session="cto@server"]'); expect(el).toBeTruthy(); return el!; }));
+    await waitFor(() => expect(one(".tunsent")).toBeNull());
+    expect(to()).toEqual(["cto@server"]);
   });
   it("рабочей сессии нет — запись говорит, что комментарий не отправлен, и даёт выбрать кому; выбрали — ушёл, слова больше нет", async () => {
     const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { const r = await (real as any)(def, input); return def === siteGet ? { ...r, by: undefined } : r; }) as never);
@@ -227,7 +250,7 @@ describe("эталоны «Скилы из документов» — экран
     const row = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
     await waitFor(() => expect(one(".siteframe")).toBeTruthy());
     expect(one(".tunsent")).toBeNull();
-    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: row.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "короче", 1] } } }));
+    await write(row.page!, "короче");
     const says = await waitFor(() => { const el = one(".tunsent"); expect(el).toBeTruthy(); return el!; });
     expect([says.textContent, toChat(spy)]).toEqual(["Комментарий не отправлен Выбрать сессию", []]);
     fireEvent.click(within(says).getByRole("button", { name: "Рабочая сессия" }));

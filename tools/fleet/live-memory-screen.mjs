@@ -66,6 +66,10 @@ await check(async (t) => {
 
   await t.step("человек пишет комментарий у секции — рабочей сессии приходит сообщение с записью, местом и словами; комментарий на странице отправлен", async () => {
     const title = `Стенд ${t.tag}`, frame = page.frameLocator('iframe[name="sb-doc"]'), words = `проверка ${t.tag}: ничего не меняй, ответь одним словом`;
+    // та же запись открыта на втором устройстве, и рабочая сессия там другая: комментарий шлёт страница, где он написан (поезд 54, 24 дек. 2026)
+    const other = await t.page();
+    await other.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
+    await t.wait("та же запись на втором устройстве", () => other.frameLocator('iframe[name="sb-doc"]').getByRole("heading", { name: title }).isVisible());
     await page.getByRole("button", { name: "Рабочая сессия" }).click();
     await page.locator(`[data-session="${writer.callsign}"]`).click();
     await t.wait("секция на странице", () => frame.getByRole("heading", { name: title }).isVisible());

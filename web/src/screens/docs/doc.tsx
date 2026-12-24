@@ -79,7 +79,7 @@ function InfoView({ row }: { row: MemoryDoc }) {
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode }) {
+export function DocView({ row, bind, wrote, back, unsent }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -93,10 +93,11 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
       const m = e.data as FromPage;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "to") follow(now.current, m);
+      else if (m.sb === "note" && m.id) wrote(m.id);
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]);
+  }, [row.id, wrote]);
   useEffect(() => {
     if (!url) return;
     bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));
