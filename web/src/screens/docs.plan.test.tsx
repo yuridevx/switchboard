@@ -59,17 +59,17 @@ describe("эталон «Расход Cloudflare и список докумен�
 });
 
 describe("эталоны «Скилы из документов» — экран «Документы»", () => {
-  it("эталон 26 · обзоры — значками: в структуре обзоров нет, три значка в шапке с именами, открытый нажат", async () => {
+  it("эталон 26 · обзоры — значками: в структуре обзоров нет, два значка в шапке с именами, открытый нажат", async () => {
     // чьё: код — обзоры проекта значками в шапке структуры, в структуре только места и документы
     docs("/docs/bot/page/log");
-    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(3); return el; });
-    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["map", "Карта проекта"], ["session", "Сессия"]]);
-    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(2); return el; });
+    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["session", "Сессия"]]);
+    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     // в структуре — документы, обзоров нет
     await waitFor(() => expect(one('nav.ttree [data-page="charter"]')).toBeTruthy());
-    for (const id of ["log", "map", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
+    for (const id of ["log", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
     // значок открывает свой обзор и встаёт нажатым
-    fireEvent.click(views[2]);
+    fireEvent.click(views[1]);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
     await waitFor(() => expect(one('nav.tviews [data-page="session"]')!.getAttribute("aria-pressed")).toBe("true"));
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
@@ -115,7 +115,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(one(".tray")).toBeNull();
   });
 
-  it("эталон 39 · Markdown отрисован: у версии для агента заголовки — элементы, знаков разметки в тексте нет, строки не склеены", async () => {
+  it("эталон 39 · Markdown отрисован: у версии для агента заголовки — элементы, знаков разметки и шапки файла в тексте нет", async () => {
     // чьё: код — MdText показывает текст службы компонентом ленты; forShow держит перенос строки жёстким
     const md = mdOf("charter");
     const title = md.split("\n").find((l) => l.startsWith("# "))!;
@@ -126,9 +126,9 @@ describe("эталоны «Скилы из документов» — экран
     expect(shown.querySelector("h1")!.textContent).toBe(title.slice(2));
     expect(shown.querySelector("h2")).toBeTruthy();
     expect(shown.textContent).not.toMatch(/(^|\n)#{1,2} /);
-    // строки шапки файла идут подряд: в отрисованном между ними перенос, а не пробел
-    const p = [...shown.querySelectorAll("p, h2")].find((x) => x.textContent.includes("type: "))!;
-    expect(p.innerHTML).toMatch(/<br\s*\/?>\s*type: /);
+    // шапки файла в отрисованном нет: ключи и пути — не текст для человека
+    expect(md).toMatch(/^---\n[\s\S]*\ntype: /);
+    expect(shown.textContent).not.toContain("type: ");
   });
 
   it("эталон 40 · исходник как в редакторе: кнопка — строки текста по одной, выбор один на экран и действует в обзоре «Сессия», второе нажатие возвращает отрисованный", async () => {
@@ -306,10 +306,10 @@ describe("словарь проекта — общим запросом рабо
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
-    // вид документа назван словом словаря мастерской
-    expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
+    // вид документа назван словом словаря мастерской; место на карте — виды стоят заголовками, в порядке словаря
+    expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 1", "Правила 1"]);
   });
 
   it("экран и чат его сессии просят словарь один раз", async () => {
@@ -323,7 +323,7 @@ describe("словарь проекта — общим запросом рабо
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
     expect(all(".vkind").map((x) => x.textContent)).not.toContain("rules");
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();
   });
@@ -333,6 +333,11 @@ describe("forShow — текст службы для отрисовки", () => 
   it("соседние строки — жёстким переносом, пустая строка остаётся границей абзаца", () => {
     // чьё: код — перенос строки в тексте службы значим
     expect(forShow("первая\nвторая\n\nабзац")).toBe("первая  \nвторая\n\nабзац");
+    // рисунок — на странице записи: подписи без разметки склеились бы; в блоке кода он — текст
+    expect(forShow('до\n\n<svg viewBox="0 0 9 9">\n<text>да</text>\n</svg>\n\nпосле')).toBe("до\n\nпосле");
+    expect(forShow("```\n<svg><text>да</text></svg>\n```")).toBe("```\n<svg><text>да</text></svg>\n```");
+    // шапка — только в начале файла: черта посреди текста остаётся
+    expect(forShow("---\nname: а\n---\n\nтекст\n\n---\n\nещё")).toBe("текст\n\n---\n\nещё");
   });
   it("внутри блока кода текст не меняется", () => {
     // чьё: код — блок кода между ``` не трогается

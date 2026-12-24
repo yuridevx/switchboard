@@ -15,34 +15,41 @@ shopTests();
 const book = (edit: (r: any) => any) => served((def, r) => (def === "book.get" ? edit(r) : r));
 
 describe("каркас", () => {
-  it("проект — в шапке, вкладки — адресами; проект из меню открывается на той же вкладке", async () => {
+  it("проект — в шапке, разделы — адресами; проект из меню открывается на том же разделе", async () => {
     open("/workshop/arena/numbers");
-    const nav = await screen.findByRole("tablist", { name: "Разделы мастерской" });
+    const nav = await screen.findByRole("tablist", { name: "Разделы проекта" });
+    await within(nav).findByRole("tab", { name: "Карта" });
     expect(within(nav).getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("href"), x.getAttribute("aria-selected")])).toEqual([
-      ["Роадмап", "/workshop/arena", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
+      ["Карта", "/workshop/arena", "false"], ["Документы", "/docs/arena", "false"], ["Дела", "/workshop/arena/deeds", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Сайт/ }));
     expect(path()).toBe("/workshop/site/numbers");
   });
   it("без проекта в адресе — последний открытый, без него — первый, у которого своя папка в git", async () => {
-    setLocal("workshop.project", "");
+    setLocal("project.last", "");
     const first = open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/bot"));
     first.unmount();
-    setLocal("workshop.project", "arena");
+    setLocal("project.last", "arena");
     open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
   });
+  // чьё: page/d-project-map, 24 дек. — карта у проекта, который назвал её корень; у остальных на первом адресе — дела
+  it("определение корня карты не назвало — «Карты» в шапке нет, дела — на адресе проекта", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r));
+    open("/workshop/arena/boards");
+    await waitFor(() => expect(all(".sh-head nav a").slice(0, 2).map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Документы", "/docs/arena"], ["Дела", "/workshop/arena"]]));
+  });
   // чьё: свежий взгляд 23 дек. — число без слова у проекта не прочёл никто
-  it("меню проектов говорит о каждом: идёт, стоит, сколько ждёт вас; о нынешнем — то же, что шапка", async () => {
+  it("меню проектов говорит о каждом: идёт или стоит; о нынешнем — то же, что шапка", async () => {
     seat("coder-2", { state: "busy" });
     open("/workshop/arena");
     await waitFor(() => expect(text(".sh-word")).toEqual(["идёт"]));
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     const arena = await screen.findByRole("menuitem", { name: /^Арена/ });
-    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт1"));
+    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт"));
     seat("coder-2");
-    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}1`));
+    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}`));
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
@@ -73,7 +80,7 @@ describe("каркас", () => {
     await waitFor(() => expect(names()).toEqual(usual));
     expect(all(".sh-pick[data-bare]")).toEqual([]);
     free();
-    await waitFor(() => expect(all(".sh-pick b").map((x) => x.textContent)).toEqual(["1"]));
+    await waitFor(() => expect(all(".sh-pick[data-bare]").length).toBeGreaterThan(0));
     expect(names()).toEqual(usual);
   });
   // чьё: слово владельца 15 дек. — пауза мастерской

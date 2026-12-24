@@ -1,11 +1,11 @@
-// «Чем пользуются люди»: обзор по фичам проекта и та же строка в самой записи фичи. Считает служба, экран только показывает.
+// «Чем пользуются люди»: обзор по фичам проекта и раздел у самой записи фичи. Считает служба, экран только показывает.
 import { useGet, type UseRow } from "@sb/protocol";
 import { IconDeviceMobile } from "@tabler/icons-react";
 import type { CSSProperties } from "react";
 import { Failed, personWord, useCall } from "../../common.tsx";
 import { ago, num, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { useDocs } from "./shared.tsx";
+import { Part, useDocs } from "./shared.tsx";
 
 const who = (p: string) => personWord(p).split("@")[0];
 const many = (n: number, one: string, few: string, lot: string) => `${num(n)} ${plural(n, one, few, lot)}`;
@@ -19,16 +19,19 @@ const stumbles = (r: UseRow) => [
 const useAll = () => useFleet((f) => !!f.you?.admin);
 const Phone = () => <IconDeviceMobile size={13} stroke={1.7} role="img" aria-label="с телефона" />;
 
-/** Строка в записи фичи: кто, сколько раз и в скольких днях, где споткнулись. Счёта ещё нет — нет и строки. */
-export function UseLine({ id }: { id: string }) {
-  const { data } = useCall(useGet, {}), all = useAll(), r = data?.rows.find((x) => x.page === id);
+/** Раздел записи фичи: кто, сколько раз и в скольких днях, где споткнулись. Счёта ещё нет или запись не о фиче — нет и раздела. */
+export function Used({ id }: { id: string }) {
+  // без счёта строки просто нет: полосе отказов о нём говорить на каждой записи незачем
+  const { data } = useCall(useGet, {}, { quiet: true }), all = useAll(), r = data?.rows.find((x) => x.page === id);
   if (!data?.of || !r) return null;
   return (
-    <div className="tuse" data-use-line={id}>
-      {r.people.map((p) => <span key={p.person}><b>{who(p.person)}</b> {times(p.n)}, {daysWord(p.days)} из {data.of}{p.phone > 0 && <> <Phone />{num(p.phone)}</>}</span>)}
-      {!r.people.length && <span>{all ? "никто" : "вы — ни разу"} за {daysWord(data.of)}</span>}
-      {r.stuck > 0 && <span className={r.sign === "stuck" ? "bad" : undefined}>{stumbles(r)}{r.stuckAt !== undefined && ` · последний раз ${ago(r.stuckAt)}`}</span>}
-    </div>
+    <Part title="Кто пользуется">
+      <ul data-use-line={id}>
+        {r.people.map((p) => <li key={p.person}><b>{who(p.person)}</b> {times(p.n)}, {daysWord(p.days)} из {data.of}{p.phone > 0 && <> <Phone />{num(p.phone)}</>}</li>)}
+        {!r.people.length && <li>{all ? "никто" : "вы — ни разу"} за {daysWord(data.of)}</li>}
+        {r.stuck > 0 && <li className={r.sign === "stuck" ? "bad" : undefined}>{stumbles(r)}{r.stuckAt !== undefined && ` · последний раз ${ago(r.stuckAt)}`}</li>}
+      </ul>
+    </Part>
   );
 }
 

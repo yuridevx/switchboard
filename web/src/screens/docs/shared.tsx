@@ -1,3 +1,4 @@
+import { thumbOf } from "../../lib/thumb.ts";
 // «Документы» — общее для экрана и его страниц: контекст экрана, строка документа в списке, обзоры и разговор со страницей в рамке.
 import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
 import { IconPhoto } from "@tabler/icons-react";
@@ -10,21 +11,18 @@ export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === 
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
-/** Обзор — страница, которую пульт собирает сам: журнал, карта мест, счёт действий, память сессии. В реестре документов её нет. */
-export type Overview = { id: "log" | "map" | "use" | "session"; title: string; about: string };
+/** Обзор — страница, которую пульт собирает сам: журнал, счёт действий, память сессии. В реестре документов её нет. */
+export type Overview = { id: "log" | "use" | "session"; title: string; about: string };
 /** Вид записи о фиче системы: у проекта, где они есть, — обзор «Чем пользуются люди» и строка счёта в самой записи. */
 export const FEATURE = "feature";
 export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
-  { id: "log", title: "Журнал", about: "Кто и когда нарисовал или убрал документ" },
-  { id: "map", title: "Карта проекта", about: "Места проекта на два уровня с погружением" },
+  { id: "log", title: "Журнал", about: "Кто и когда записал или убрал документ" },
   ...(rows.some((r) => r.kind === FEATURE) ? [{ id: "use" as const, title: "Чем пользуются люди", about: "Кто какой фичей пользуется и где спотыкается" }] : []),
   { id: "session", title: "Сессия", about: "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель" },
 ];
 /** Значок документа в структуре. */
 export const Glyph = () => <IconPhoto size={15} stroke={1.6} className="tglyph" />;
 
-/** Адрес миниатюры страницы: та же страница с thumb=1 — панель сайта показывает её без кнопок. */
-export const thumbOf = (url: string | undefined) => { if (!url) return undefined; const u = new URL(url); u.searchParams.set("thumb", "1"); return u.href; };
 
 /** Документ в любом списке — строкой с превью своей страницы: слева превью (грузится, когда строка на виду; новая версия записи — новое), имя и
  *  одна строка «что это», справа — что о нём важно. Так стоят документы места и найденные по тегу. */
@@ -70,7 +68,7 @@ export type DocsCtx = {
 const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
-export type FromPage = { sb?: string; to?: string; href?: string; /** комментарий пишут — или кончили */ on?: boolean } | null;
+export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком */ h?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили */ on?: boolean } | null;
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
@@ -99,6 +97,8 @@ export function useStill<T>(frame: React.RefObject<HTMLIFrameElement | null>, of
   }, [frame, of]);
   return shown;
 }
+/** Телефон: строка над записью и местом — вверх, структура, возврат в работу. На большом экране её нет. */
+export const PhoneBar = createContext<React.ReactNode>(null);
 export const DocsProvider = Ctx.Provider;
 export const useDocs = (): DocsCtx => useContext(Ctx)!;
 
@@ -116,3 +116,5 @@ export function Crumbs({ up }: { up: string[] }) {
   const t = useDocs();
   return <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>;
 }
+/** Раздел колонки «О ней»: имя и то, что под ним. Пустого раздела нет — его не рисует тот, кому сказать нечего. */
+export const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="ab-part"><h3>{title}</h3>{children}</section>;
