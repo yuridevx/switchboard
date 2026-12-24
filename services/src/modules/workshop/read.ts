@@ -3,7 +3,7 @@ import { SERVICE } from "@memory/core";
 import { boardGet, crewOf, forHuman, hasWords, HUMAN, kindOf, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, AWAITS, bare, boardIn, CLOSED_OF, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, AWAITS, bare, boardIn, CITED, CLOSED_OF, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import { type Errand, own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
@@ -45,18 +45,22 @@ const sitesIn = (machine: string, host?: string): string[] => (host ? [...new Se
 async function pageOf({ d, env }: Place, def: WorkshopDef, rows: Linked[], sessions: SessionRow[], deeds?: ReadonlyMap<number, Deed>): Promise<(s: Linked) => Partial<WsRow>> {
   const prs = (s: Linked) => (JSON.parse(s.links) as string[]).flatMap((l) => prOf(l) ?? []), human = rows.filter((s) => forHuman({ owner: def.boards[s.board]?.owner ?? "" }, s));
   const ns = (l: Linked[]) => JSON.stringify(l.map((s) => s.n)), mine = human.filter((s) => s.state !== "closed");
-  const [asks, facts, words, machines] = await d.batch([
+  const [asks, facts, words, machines, wishes] = await d.batch([
     ["SELECT t.n, t.by, q.asker FROM tickets t LEFT JOIN questions q ON q.n = t.n WHERE t.n IN (SELECT value FROM json_each(?))", ns(mine)],
     ["SELECT link, min(at) AS at FROM facts WHERE word = 'merged' AND link IN (SELECT value FROM json_each(?)) GROUP BY link", JSON.stringify(rows.filter((s) => s.state === "closed").flatMap(prs))],
     // у закрытого — только сказанное вместе с закрытием: закрыла служба — слов нет, и прежняя рабочая строка была бы неправдой
     [`SELECT n, at, by, text FROM lines WHERE rowid IN (SELECT max(l.rowid) FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by NOT LIKE '.%' AND CASE t.state WHEN 'closed' THEN l.at = t.moved ELSE l.at > t.since END GROUP BY l.n)`, ns([...human, ...rows.filter((s) => s.state === "closed" && deeds?.has(s.n))])],
     ["SELECT n, machine FROM tickets WHERE n IN (SELECT value FROM json_each(?))", ns(rows)],
-  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[]];
+    // словами человека тикет начался — он это просил; сказанное позже — ответ, а не просьба. tail — чем закрыли: ответ на его вопрос стоит там
+    [`SELECT l.n, min(l.at) AS at, l.by, l.text, CASE t.state WHEN 'closed' THEN (SELECT json_object('at', e.at, 'by', e.by, 'text', e.text) FROM lines e WHERE e.n = l.n AND e.at = t.moved AND e.sys = ${LINE.words} AND e.by NOT LIKE '.%' ORDER BY e.rowid DESC LIMIT 1) END AS tail
+      FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by LIKE '~%' AND l.at < t.since + 60000 GROUP BY l.n`, ns(rows)],
+  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[], (WsLine & { n: number; tail: string | null })[]];
+  const inner = new Set([...deeds?.values() ?? []].flatMap((x) => x.all ?? [])), wishOf = new Map(wishes.filter((x) => !inner.has(x.n)).map(({ n, tail: _, ...said }) => [n, { ...said, text: said.text.replace(CITED, "") }]));
   const refsOf = new Map(machines.map((m) => [m.n, [...namesIn(m.machine), ...sitesIn(m.machine, env.SITES_HOST)]]));
-  const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, askOf.has(n) || !SERVICE.test(said.text) ? said : { ...said, text: "" }]));
+  const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map([...words, ...wishes.flatMap(({ n, tail }) => (tail ? { n, ...(JSON.parse(tail) as WsLine) } : []))].map(({ n, ...said }) => [n, askOf.has(n) || !SERVICE.test(said.text) ? said : { ...said, text: "" }]));
   return (s) => {
     const a = askOf.get(s.n), refs = refsOf.get(s.n) ?? [], at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
-    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.length ? { refs } : {}) };
+    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.length ? { refs } : {}), ...(wishOf.has(s.n) ? { asked: wishOf.get(s.n)! } : {}) };
   };
 }
 

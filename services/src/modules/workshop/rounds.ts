@@ -60,7 +60,7 @@ on(TICK, async (env, fleet, input, w) => {
 /** Срок тикета пришёл — в час или раньше, по команде: строка в тикет, срок снят, держатель разбужен. self — тикет себе: о нём говорят и на паузе. Ответ — прошла ли правка. */
 async function came(sh: Shop, t: Stored, text: string, self: boolean): Promise<boolean> {
   if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: self ? LINE.told : LINE.service }], term: null, mine: self }))) return false;
-  if (self) await awoke(sh, t.holder, `— твой ${idOf(sh.project, t.n)} «${t.title}»: ${WORKSHOP} — ${text}`);
+  if (self) await awoke(sh, t, WORKSHOP, text);
   return true;
 }
 // проход мастерской: сроки, чей час пришёл, потом — о стоящих. Мастерская на паузе — тишина: накопленное скажет первый проход после неё. Кроме
@@ -75,8 +75,8 @@ on(STAND, async (env, fleet, input, w) => {
   for (const { due: or, till, asker, ...t } of due) {
     // час вопроса вышел: человек не возразил — так и сделано
     if (asking(def, t, { asker, term: till })) {
-      const end = closing("dropped", `возражений нет до ${utcWord(till)}`), so = `так и сделано: ${or}`;
-      await change(sh, t, { ...end, lines: [{ text: so, sys: LINE.words, by: holderName(asker!, sessions) }, ...end.lines], closed: `${end.closed} — ${so}`, by: WORKSHOP, source: "term" });
+      const end = closing("dropped", `возражений нет до ${utcWord(till)}`), who = bySerial(sessions, asker), so = who ? `так и сделано: ${or}` : `спросившей уже нет, делать некому: ${or}`;
+      await change(sh, t, { ...end, lines: [{ text: so, ...(who ? { sys: LINE.words, by: who.callsign } : { sys: LINE.service }) }, ...end.lines], closed: `${end.closed} — ${so}`, by: WORKSHOP, source: "term" });
       continue;
     }
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
@@ -145,7 +145,8 @@ on(WHEN, async (env, fleet, input, w) => {
   if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, ticket: idOf(project, n), why: r.why });
   if (r.word === "early") return;
   const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
-  await came(sh, t, `условие ${r.word === "pass" ? "выполнено" : "сломано"}: ${due}${out ? ` — ${out}` : ""}`, !!self);
+  // or сказан на случай «не дождалась»: итогом команды он не звучит
+  await came(sh, t, `условие ${r.word === "pass" ? "выполнено раньше срока" : "сломано"} (на срок было: ${due})${out ? ` — ${out}` : ""}`, !!self);
 });
 
 // отложенный стук дождался срока; роли уже нет или машина отказала — строка журнала

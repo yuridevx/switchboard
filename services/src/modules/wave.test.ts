@@ -90,7 +90,7 @@ describe("сервер MCP: внешний клиент", () => {
     const call = (name: string, args: object, as = "kyura1") => mcp(s, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, as);
     expect((await call("keys_set", { name: "deepseek", protocol: "anthropic", value: "sk-secret-1234" }, "kanya1")).body.result.isError).toBe(true);
     expect((await call("keys_set", { name: "deepseek", protocol: "anthropic", value: "sk-secret-1234" })).body.result.isError).toBe(false);
-    const text = (await call("keys_list", {}, "kanya1")).body.result.content[0].text as string;
+    const text = (await call("keys_list", {})).body.result.content[0].text as string;
     expect(JSON.parse(text).keys).toMatchObject([{ name: "deepseek", tail: "1234" }]);
     expect(text).not.toContain("sk-secret");
   });
@@ -104,7 +104,7 @@ const catalogNet = (s: Stand, lists: Record<string, () => Response>) => {
 };
 
 describe("ключи флота: каталог моделей", () => {
-  const models = async (s: Stand, name: string, as = "kanya1") => s.ask("keys.models", { name }, as);
+  const models = async (s: Stand, name: string, as = "kyura1") => s.ask("keys.models", { name }, as);
 
   // чьё: дизайн «Проверка всех систем» — адрес Claude — поле аккаунта, как адрес любого ключа флота; без адреса — нынешнее поведение (чьё: код)
   it("адрес Claude — поле аккаунта: каталог спрашивается по нему и машине он отдаётся вместе с токеном; не назван — api.anthropic.com", async () => {
@@ -230,7 +230,7 @@ describe("ключи флота: каталог моделей", () => {
     expect((await models(s, "oai")).result).toEqual({ models: [{ id: "gpt-x", window: 400_000, protocol: "openai" }] });
     // ключ OpenAI-вида спрашивает каталог списком OpenAI: заголовка версии Anthropic в запросе нет
     expect((s.seen.net.at(-1)!.init!.headers as Record<string, string>)["anthropic-version"]).toBeUndefined();
-    expect((await s.ask("keys.list", {}, "kanya1")).result).toMatchObject({ keys: [{ name: "oai", protocol: "openai" }] });
+    expect((await s.ask("keys.list", {})).result).toMatchObject({ keys: [{ name: "oai", protocol: "openai" }] });
     // вид ключа вне списка договора — отказ словом
     expect(await s.ask("keys.set", { name: "x", protocol: "soap", value: "v" })).toMatchObject({ ok: false });
   });
@@ -347,10 +347,10 @@ describe("ключи флота: свойства и сессии", () => {
     await s.ask("keys.set", { name: "claude/b@example.com", protocol: "claude", value: "sk-ant-oat01-b", channels: { fable: { mode: "off" } } });
     s.state.net = () => Response.json({ data: [{ id: "claude-haiku-5-5", max_input_tokens: 200_000 }] });
     const asked = () => s.seen.net.filter((n) => n.url.includes("/v1/models")).map((n) => (n.init!.headers as Record<string, string>).authorization);
-    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).ok).toBe(true);
+    expect((await s.ask("keys.models", { name: "claude" })).ok).toBe(true);
     expect(asked()).toEqual(["Bearer sk-ant-oat01-b"]);
     await s.ask("keys.set", { name: "claude/b@example.com", protocol: "claude", channels: { other: { mode: "off" } } });
-    expect(await s.ask("keys.models", { name: "claude" }, "kanya1")).toMatchObject({ ok: false, error: "no_account", why: expect.stringContaining("выключены") });
+    expect(await s.ask("keys.models", { name: "claude" })).toMatchObject({ ok: false, error: "no_account", why: expect.stringContaining("выключены") });
     expect(asked()).toEqual(["Bearer sk-ant-oat01-b"]);
   });
 
@@ -362,7 +362,7 @@ describe("ключи флота: свойства и сессии", () => {
     s.state.net = () => Response.json({ data: [{ id: "claude-haiku-5-5", max_input_tokens: 200_000 }] });
     const asked = async () => {
       s.seen.net.length = 0;
-      expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).ok).toBe(true);
+      expect((await s.ask("keys.models", { name: "claude" })).ok).toBe(true);
       return s.seen.net.filter((n) => n.url.includes("/v1/models")).map((n) => (n.init!.headers as Record<string, string>).authorization);
     };
     expect(await asked()).toEqual(["Bearer sk-ant-oat01-aaaa"]);
@@ -550,7 +550,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
       : new Response("нет", { status: 404 });
     expect(await s.ask("keys.set", { name: "chatgpt/box@example.com", protocol: "chatgpt", value: "rt-0", base: `${BOX}/backend-api/codex` })).toMatchObject({ ok: true });
     expect((await s.ask("keys.value", { name: "chatgpt/box@example.com" }, "klaptop")).result).toMatchObject({ value: access(exp, "a1"), base: `${BOX}/backend-api/codex` });
-    expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [{ id: "gpt-box", window: 272_000, protocol: "chatgpt" }] });
+    expect((await s.ask("keys.models", { name: "chatgpt" })).result).toEqual({ models: [{ id: "gpt-box", window: 272_000, protocol: "chatgpt" }] });
     expect(s.seen.net.map((n) => n.url)).toEqual([`${BOX}/oauth/token`, `${BOX}/codex-models.json`]);
   });
 
@@ -574,7 +574,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   it("4 · вход по refresh-токену: запись ключа меняет его у OpenAI на вход; в списке — хвост токена доступа и адрес бэкенда; OpenAI отказал — ключ не записан", async () => {
     const { s, exp } = await logged(240);
     expect(asked(s)).toEqual([{ client_id: "app_EMoamEEZ73f0CkXaXp7hrann", grant_type: "refresh_token", refresh_token: "rt-0", scope: "openid profile email" }]);
-    const list = (await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] };
+    const list = (await s.ask("keys.list", {})).result as { keys: KeyRow[] };
     expect(list.keys).toMatchObject([{ name: "chatgpt/gpt@example.com", protocol: "chatgpt", base: "https://chatgpt.com/backend-api/codex", tail: access(exp, "a1").slice(-4) }]);
     // ни один из токенов входа в список не попадает
     expect(JSON.stringify(list)).not.toContain("rt-");
@@ -665,7 +665,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
       { slug: "gpt-6-luna", context_window: 8000, visibility: "list", default_reasoning_level: "medium" },
       { slug: "gpt-5.5", context_window: 8000, visibility: "list", default_reasoning_level: "ultra", supported_reasoning_levels: [{ effort: "low" }] },
     ] }) : new Response("нет", { status: 404 }));
-    expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [
+    expect((await s.ask("keys.models", { name: "chatgpt" })).result).toEqual({ models: [
       { id: "gpt-6.3-astra", window: 272_000, protocol: "chatgpt", efforts: levels, effortDefault: "low" }, { id: "gpt-6-luna", window: 8000, protocol: "chatgpt" }, { id: "gpt-5.5", window: 8000, protocol: "chatgpt", efforts: ["low"] },
     ] });
   });
@@ -678,14 +678,14 @@ describe("ключи флота: аккаунт ChatGPT", () => {
       { slug: "gpt-6.2-astra", display_name: "gpt-6.2-astra", context_window: 272_000, visibility: "list" },
       { slug: "codex-auto-review", display_name: "Codex Auto Review", context_window: 272_000, visibility: "hide" },
     ] }) : new Response("нет", { status: 404 }));
-    expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [
+    expect((await s.ask("keys.models", { name: "chatgpt" })).result).toEqual({ models: [
       { id: "gpt-6.2-sol", name: "GPT-6.2-Sol", window: 500_000, protocol: "chatgpt" }, { id: "gpt-6.2-astra", window: 272_000, protocol: "chatgpt" },
     ] });
     const got = s.seen.net.at(-1)!;
     expect(got.url).toBe(REPO);
     expect(JSON.stringify(got.init?.headers ?? {})).not.toMatch(/authorization|a1/i);
     s.state.net = () => new Response("нет", { status: 404 });
-    expect(await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("404") });
+    expect(await s.ask("keys.models", { name: "chatgpt" })).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("404") });
   });
 });
 
@@ -705,7 +705,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
       : Response.json({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }, { status: 403 });
   };
   const exchanges = (s: Stand) => s.seen.net.filter((n) => n.url === GOOGLE).map((n) => Object.fromEntries(new URLSearchParams(String(n.init!.body))));
-  const names = async (s: Stand) => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] }).keys.map((k) => k.name);
+  const names = async (s: Stand) => ((await s.ask("keys.list", {})).result as { keys: KeyRow[] }).keys.map((k) => k.name);
 
   // эталон 22 «Вход Google» — чьё: код — так устроен вход ChatGPT; факт 2 дек. — токен доступа Google живёт 60 минут
   it("22 · вход Google: запись меняет вход ровно один раз; негодный вход — bad_token, ключа нет; до срока — без обмена, until = срок − 5 минут; после — один обмен и новый токен", async () => {
@@ -754,7 +754,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const spy = vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void logged.push(a.join(" ")));
     google(s, (refresh) => granted(`tok-${refresh}`), () => Response.json(answer));
     await s.ask("keys.set", { name: "gemini/a@example.com", protocol: "gemini", value: agy("rt-a") });
-    const got = ((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result as { models: Model[] }).models;
+    const got = ((await s.ask("keys.models", { name: "gemini" })).result as { models: Model[] }).models;
     expect(got.map((m) => [m.id, m.line])).toEqual([
       ["gemini-4-neon-low", { name: "Gemini 4 Neon", level: "low" }], ["gemini-4-neon-medium", { name: "Gemini 4 Neon", level: "medium" }],
       ["gemini-4-neon-high", { name: "Gemini 4 Neon", level: "high", main: true }], ["gemini-4-neon-xhigh", { name: "Gemini 4 Neon", level: "xhigh" }],
@@ -770,7 +770,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
   // эталон «Каталог Antigravity» — чьё: факт 2 дек. — agy показывает 20 моделей агента из agentModelSorts
   it("каталог Antigravity: модели агента в порядке ответа с именем, семейством и окном; непринятый токен — следующим аккаунтом; аккаунтов нет — no_account; по имени аккаунта — no_key", async () => {
     const s = stand();
-    expect(await s.ask("keys.models", { name: "gemini" }, "kanya1")).toMatchObject({ ok: false, error: "no_account" });
+    expect(await s.ask("keys.models", { name: "gemini" })).toMatchObject({ ok: false, error: "no_account" });
     const answer = {
       models: {
         "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1_048_576, modelProvider: "MODEL_PROVIDER_GOOGLE" },
@@ -782,7 +782,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
     google(s, (refresh) => granted(`tok-${refresh}`), (auth) => (auth === "Bearer tok-rt-b" ? Response.json(answer) : new Response("unauthorized", { status: 401 })));
     await s.ask("keys.set", { name: "gemini/a@example.com", protocol: "gemini", value: agy("rt-a") });
     await s.ask("keys.set", { name: "gemini/b@example.com", protocol: "gemini", value: agy("rt-b") });
-    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toEqual({ models: [
+    expect((await s.ask("keys.models", { name: "gemini" })).result).toEqual({ models: [
       { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", window: 200_000, protocol: "gemini" },
       { id: "gemini-3-pro", name: "Gemini 3 Pro", window: 1_048_576, protocol: "gemini" },
     ] });
@@ -791,7 +791,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
     // чьё: факт — опыт 2 дек. 2026: модели каталога Google отбирает по версии и номеру сборки agy в имени клиента
     expect((s.seen.net.find((n) => n.url === CATALOG)!.init!.headers as Record<string, string>)["user-agent"]).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client; .*\bcl=\d+;/);
     // аккаунт Antigravity — не провайдер со своим каталогом
-    expect(await s.ask("keys.models", { name: "gemini/a@example.com" }, "kanya1")).toMatchObject({ ok: false, error: "no_key" });
+    expect(await s.ask("keys.models", { name: "gemini/a@example.com" })).toMatchObject({ ok: false, error: "no_key" });
   });
 
   // чьё: дизайн «Gemini во флоте» — «вид — это таблица: каналы и их окна»
@@ -800,7 +800,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const s = stand();
     google(s, () => granted("ya29.a1"));
     const A = "gemini/g@example.com";
-    const row = async () => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] }).keys.find((k) => k.name === A)!;
+    const row = async () => ((await s.ask("keys.list", {})).result as { keys: KeyRow[] }).keys.find((k) => k.name === A)!;
     await s.ask("keys.set", { name: A, protocol: "gemini", value: agy("rt-0") });
     expect(await row()).toMatchObject({ protocol: "gemini", channels: { gemini: { mode: "auto" }, "3p": { mode: "auto" } } });
     expect(Object.keys((await row()).channels!).sort()).toEqual(["3p", "gemini"]);

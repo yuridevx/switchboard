@@ -10,7 +10,7 @@ import { day } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
 import { type FromPage, Part, useDocs } from "./shared.tsx";
 
-/** Главный рисунок дизайна, под ним — куда идём, кто одобрил, его слова и день. of — о чём схема, где место само этого не говорит. */
+/** Главный рисунок дизайна, под ним — куда идём и с какого дня. of — о чём схема, где место само этого не говорит. */
 export function Scheme({ aim, of }: { aim: MemoryAim; of?: string }) {
   const t = useDocs(), frame = useRef<HTMLIFrameElement>(null), [h, setH] = useState(220), page = t.rows.find((r) => r.id === aim.doc)?.page;
   // рост рисунка называет его страница
@@ -23,7 +23,7 @@ export function Scheme({ aim, of }: { aim: MemoryAim; of?: string }) {
     <Link to={docsPath(t.project, `page/${aim.doc}`)} className="scheme" data-aim={aim.doc}>
       {of && <b className="scheme-of">{of}</b>}
       <span className="scheme-pic"><iframe ref={frame} src={thumbOf(page ? t.urlOf(page) : undefined, "scheme")} title="" tabIndex={-1} aria-hidden="true" loading="lazy" style={{ height: h }} /></span>
-      <span className="scheme-say"><b>{aim.say}</b><small><IconCheck size={14} stroke={2.2} role="img" aria-label="одобрена" />{aim.by}: «{aim.text}» · {day(aim.at)}</small></span>
+      <span className="scheme-say"><b>{aim.say}</b><small><IconCheck size={14} stroke={2.2} role="img" aria-label="одобрена" />{day(aim.at)}</small></span>
     </Link>
   );
 }

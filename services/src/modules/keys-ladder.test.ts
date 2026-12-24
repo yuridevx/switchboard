@@ -79,6 +79,15 @@ describe("лестница аккаунтов — служба ключей", ()
     expect((await ticket(s, open[0]!.id)).machine).toBe(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
   });
 
+  it("«вход умер» от машины участника: событие — только проекту, где её владелец участник", async () => {
+    const { s } = await appliedShop();
+    s.state.projects = [...s.state.projects, { id: "app", name: "Приложение", members: ["~oleg@example.com"] }];
+    await accounts(s, [A]);
+    expect(await s.ask("keys.route", { project: "app", all: true })).toMatchObject({ ok: true });
+    good(await s.ask("keys.limits", { name: A, limits: [], dead: { tail: "aaaa", project: "site" } }, "kolegm"));
+    expect(await board(s)).toEqual([]);
+  });
+
   // чьё: факт — прод, 5 дек.: Anthropic отказывает аккаунту с кончившейся подпиской 403 «OAuth authentication is currently not allowed for this organization.»;
   // совет «замените токен» для него неверен (тикет «причина словами провайдера», дизайн «Ресурсы и план»)
   it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в keys.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
@@ -658,6 +667,7 @@ describe("аккаунты флота для страницы — служба �
       await dead(s, "tok1");
       await hours(s, T + 2 * HOUR);
       const n = spent.length;
+      expect(await s.ask("keys.fresh", {}, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
       expect((await s.ask("keys.fresh", {})).ok).toBe(true);
       expect([spent.length - n, (await timers(s.env, s.fleet, "keys.cure")).map((x) => (x.at - Date.now()) / 60_000)]).toEqual([1, [1]]);
       expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } })).toMatchObject({ ok: true });

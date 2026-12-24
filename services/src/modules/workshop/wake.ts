@@ -14,7 +14,7 @@ import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
-import { cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
+import { AWAITS, cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -88,7 +88,7 @@ const stopped = (x: Worker) => x.row?.state === "stopped";
 const alive = (x: Worker) => !!x.row && x.row.state !== "failed" && x.row.state !== "stopped";
 /** Работники роли от держащего меньше тикетов: побудку получает менее занятый; при равенстве порядок прежний — по именам. */
 async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
-  const held = new Map((await sh.d.all<{ holder: string; c: number }>("SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' GROUP BY holder")).map((x) => [x.holder, x.c]));
+  const held = new Map((await sh.d.all<{ holder: string; c: number }>(`SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' AND NOT ${AWAITS} GROUP BY holder`)).map((x) => [x.holder, x.c]));
   const load = (x: Worker) => held.get(x.row?.serial ?? "") ?? 0;
   return workersOf(sh.project, role, sh.def.roles[role]!, await sh.sessions()).sort((a, b) => load(a) - load(b));
 }
@@ -222,11 +222,11 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
  *  свободному работнику роли. Сессии нет — её откроет машина, и ждавшее роль придёт ей. */
 export const poke = (sh: Shop, me: Worker, source: string, aside = NONE): Promise<Woken> => wake(sh, me, source, free(me) || !me.row, aside);
 /** Событие роли: text — строка, которой нет в тикете, — ложится в её ящик, и будят одного работника: свободного, из свободных — держащего
- *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама». */
-export async function rouse(sh: Shop, role: string, source: string, text?: string): Promise<Woken> {
+ *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама»; said — это и сказал человек: ждать нечего. */
+export async function rouse(sh: Shop, role: string, source: string, text?: string, said = false): Promise<Woken> {
   if (text !== undefined) await put(sh, role, text);
   const me = pick(await byLoad(sh, role));
-  return withHuman(me) ? { to: me.callsign } : wake(sh, me, source, true);
+  return withHuman(me) && !said ? { to: me.callsign } : wake(sh, me, source, true);
 }
 /** Дольше этого слово соседа такта не ждёт: у ролей с редким тактом оно лежало бы до шести часов. */
 const WORD_MS = 3_600_000;
@@ -274,10 +274,11 @@ async function word(sh: Shop, to: string, source: string, text: string): Promise
   await history(sh, { msg: "wake", kind: r.ok ? source : "failed", who: to, text: r.ok ? text : r.why, data: { worker: to, source, lines: 1 } });
   return r.ok;
 }
-/** Дождался тикет себе: ожидание поставила сессия, а не мастерская, и пауза его не держит. Сессия стоит или машина не взяла — придёт со сводкой. */
-export async function awoke(sh: Shop, holder: string | null, text: string): Promise<void> {
-  const me = workerOf(sh, bySerial(await sh.sessions(), holder));
-  if (me && !(await word(sh, me.callsign, "term", text))) await put(sh, boxOf(me), text);
+/** Дождался тикет себе: ожидание поставила сессия, а не мастерская, и пауза его не держит. Сессия стоит или машина не взяла — придёт со сводкой.
+ *  Своё (by) ей не пересказывается. */
+export async function awoke(sh: Shop, t: { n: number; title: string; holder: string | null }, by: string, said: string): Promise<void> {
+  const me = workerOf(sh, bySerial(await sh.sessions(), t.holder)), text = `— твой ${idOf(sh.project, t.n)} «${t.title}»: ${by} — ${cut(said)}`;
+  if (me && me.callsign !== by && !(await word(sh, me.callsign, "term", text))) await put(sh, boxOf(me), text);
 }
 
 /** Срок паузы: час, что тогда сделают и кого разбудить — номер сессии или адрес человека. */

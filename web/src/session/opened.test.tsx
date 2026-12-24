@@ -36,7 +36,7 @@ const app = (to: string) => {
 const at = () => screen.getByTestId("at").textContent;
 const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
 const feed = (...events: Ev[]) => fold(seated(events, CTO));
-const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /><Running callsign={CTO} view={v} /></QueryClientProvider></MantineProvider>);
+const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} /><Running callsign={CTO} view={v} /></QueryClientProvider></MantineProvider>);
 const md = (t: string, open: ((a: string) => void) | null) => render(<MantineProvider><AddrOpen value={open}><Md text={t} /></AddrOpen></MantineProvider>);
 const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].map((a) => a.dataset.addr);
 const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;

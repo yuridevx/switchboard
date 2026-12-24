@@ -116,10 +116,10 @@ describe("новый компьютер под прежним именем", () 
     await send(was, "второе из очереди");
     await snapshot(c, was);
     proc.send(answer("a2", "сделано после снимка"));
-    proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: [first] });
+    proc.play("tool", (m) => m.type === "result", { result: "первое сделано", user_message_uuids: [first] });
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     await until(() => s.state === "idle", "ход кончен");
-    await shipped(c, was, "первое из очереди");
+    await shipped(c, was, "первое сделано");
     const { serial, sessionId, talk } = s.rec, last = Math.max(...c.told.map((r) => r.seq));
     await c.dead(was);
 
@@ -473,6 +473,24 @@ describe("перенос занятой сессии", () => {
     // чьё: красное поезда 72 — уборка у прежней машины клала переехавшее отметкой «сессию убрали» на место отметки переноса: у места в истории одна запись
     const seqs = [was, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk).map((r) => r.seq));
     expect([was.talk().filter((r) => r.kind === "mark" && r.what === "dropped"), seqs.length]).toEqual([[], new Set(seqs).size]);
+  });
+
+  // чьё: совет о выкладке 24 дек. (Neon, место 2) — что сессию отпустили, помнил только процесс Host, а её запись это знает
+  it("прежнюю машину обновили между «отпустить» и «убрать»: очередь она не объявляет потерянной, место отметки переноса не занимает", async () => {
+    const { c, was, now, s, move } = await busy();
+    let next: Stand | undefined;
+    now.services.handlers["session.remove"] = async (f: any) => {
+      await was.kernel.shutdown("подмена");
+      next = await c.computer({ home: was.home });
+      const r = await next.request("session.remove", { to: f.to }, PULT);
+      if (!r.ok) throw { word: r.error, message: r.why };
+      return r.result;
+    };
+    expect(await move()).toMatchObject({ ok: true });
+    await until(() => next && !next.kernel.sessions.has(CS), "убрана новым Host");
+    const said = [next!, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk)), seqs = new Set(said.map((r) => `${r.session} ${r.seq}`));
+    expect(said.filter((r) => r.kind === "mark" && r.what === "dropped")).toEqual([]);
+    expect(new Set([...seqs].map((x) => x.split(" ")[1])).size).toBe(seqs.size);
   });
 
   // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется

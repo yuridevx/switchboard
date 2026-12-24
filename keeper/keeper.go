@@ -181,7 +181,7 @@ type Keeper struct {
 	shed      map[string]bool  // части, снятые этим Keeper по плану: в их папках чистка ещё убирает сборки
 	stopped   bool
 	rev       int64  // ревизия последнего плана, все части которого встали
-	selfWaits bool   // файл Keeper плана не встал не сбоем: его ждут от плана флота
+	selfWaits bool   // файл Keeper плана не встал не сбоем: сеть его не отдала
 	applied   bool   // план k.plan пройден до конца: его ревизию называет сверка settle; со сменой плана сбрасывается тем же захватом
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
@@ -190,7 +190,7 @@ type Keeper struct {
 
 	partsMu sync.Mutex // parts.json
 	asking  bool       // вопрос о плане в пути
-	missed  bool       // последний вопрос остался без ответа: спросить со следующим сигналом связи
+	missed  bool       // последний вопрос остался без ответа или сеть не отдала файл плана: спросить со следующим сигналом связи
 	again   bool       // пока он в пути, пришла весть об изменении: ответ устарел, спросить ещё раз
 }
 
@@ -614,13 +614,14 @@ func (k *Keeper) chain(by, name string, t target) bool {
 		word = "перезапуск: "
 	}
 	dir, progs, err := k.install(name, t)
-	if err == errNoLink && by == byPlan { // сборки или программы нет на диске, ссылку взять неоткуда — это не сбой: её принесёт план флота
+	if errors.Is(err, errNoFile) && by == byPlan { // это не сбой: файл принесёт план флота, взятый снова
 		k.locked(func() {
-			if x := k.at(name); x.h == nil {
+			x := k.at(name)
+			if x.why = err.Error(); x.h == nil {
 				x.move(stNone)
 			}
 		})
-		k.note("plan_waits", "name", name, "build", build, "why", "сборки или программы нет на диске, ссылку взять неоткуда — жду план флота")
+		k.note("plan_waits", "name", name, "build", build, "why", err.Error())
 		return false
 	}
 	if err == nil {

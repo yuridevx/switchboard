@@ -16,29 +16,29 @@ export async function rootOf(w: Pick<Outside, "platform">, fleet: string, projec
   return root && bySerial(await sessionsOf(w, fleet), root)?.callsign;
 }
 
-/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
+/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. Сессии отказ называет, из чего выбрать, — только её проекты; человеку перечень не нужен. */
 export async function member(ctx: Pick<Ctx, "platform" | "fleet" | "who">, project: string): Promise<Project> {
-  const all = await projects(ctx, ctx.fleet);
+  const all = await projects(ctx, ctx.fleet), own = (x: Project) => ctx.who.admin || x.members.includes(ctx.who.person);
   const p = all.find((x) => x.id === project);
-  if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
-  if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
+  if (!p) throw new Refusal("no_project", `проекта ${project} нет${kindOf(ctx.who.addr) === "session" ? `; ваши: ${all.filter(own).map((x) => `${x.id} — ${x.name}`).join(", ") || "ни одного"}` : ""}`);
+  if (!own(p)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
   return p;
 }
 
-/** Машина, которая ответит о проекте: текст его она читает из своего клона. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
-export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
+/** Машина, которая ответит о проекте, — его участника или админа: текст его она читает из своего клона. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
+export async function machineFor(w: Pick<Outside, "platform">, fleet: string, { id, members }: Project): Promise<string> {
   const sessions = await sessionsOf(w, fleet);
-  const warm = new Set(sessions.filter((s) => s.spec.project === project).map((s) => machineOf(s.callsign)));
-  return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
+  const warm = new Set(sessions.filter((s) => s.spec.project === id).map((s) => machineOf(s.callsign)));
+  return standing(w, fleet, members, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
-/** Проект сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. */
+/** Проект другой сессии — из картины флота в момент запроса; сессии нет или она вне проекта — undefined. Проект самой пришедшей несёт who. */
 export const projectOf = async (w: Pick<Outside, "platform">, fleet: string, callsign: string): Promise<string | undefined> =>
   (await sessionsOf(w, fleet)).find((s) => s.callsign === callsign)?.spec.project;
 
 /** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. */
 export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
-  const project = named || (kindOf(ctx.who.addr) === "session" ? await projectOf(ctx, ctx.fleet, ctx.who.addr) : undefined);
+  const project = named || ctx.who.project;
   if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   return member(ctx, project);
 }

@@ -168,8 +168,8 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
             <FeedEnvProvider value={env}>
             {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div>
               : runsOfRecord(view.rows, found?.hit ? [found.hit.seq] : undefined).map((run, j) => (run.hit
-                ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} view={view} /></div>
-                : <Rows key={j} rows={run.rows as never} view={view} />))}
+                ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} /></div>
+                : <Rows key={j} rows={run.rows as never} />))}
             </FeedEnvProvider>
           </div>
         </div>

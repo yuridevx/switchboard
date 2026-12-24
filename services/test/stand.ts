@@ -87,7 +87,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       if (!as) return me;
       // машина говорит за свои сессии
       if (machineOf(as) !== machineOf(w.addr) || !w.addr.startsWith("@")) return { error: "forbidden", why: "чужой позывной" };
-      return { ...me, addr: as };
+      const project = state.sessions.find((s) => s.callsign === as)?.spec.project;
+      return { ...me, addr: as, ...(project ? { project } : {}) };
     },
     async fleetCall(f, who, frame) {
       // неопознанный называет флот приглашением: платформа сверяет имя со списком

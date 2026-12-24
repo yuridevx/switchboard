@@ -4,7 +4,7 @@
 import { bySerial, type InputOf, kindOf, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { member, projectOf, projects, rootOf, sessionsOf } from "../../project.ts";
+import { member, projects, rootOf, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { drop, on, set } from "../clock/contract.ts";
 
@@ -48,7 +48,7 @@ const none = (...names: (string | undefined)[]) => new Refusal("not_found", `в 
 async function safeOf(ctx: Ctx, named?: string): Promise<string | undefined> {
   const { addr } = ctx.who;
   if (kindOf(addr) === "session") {
-    const own = await projectOf(ctx, ctx.fleet, addr);
+    const own = ctx.who.project;
     if (!own) throw new Refusal("no_project", `${addr} вне проекта: сейф есть только у проекта`);
     return named === undefined || named === own ? (await member(ctx, own)).id : undefined;
   }
@@ -151,6 +151,13 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   return name;
 }
 
+/** Положить и сказать страницам: запрос человека и сосед по службам — о ключе, пришедшем словами. Ответ — имя секрета. */
+export async function keep(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
+  const name = await put(ctx, i);
+  await changed(ctx, NAME);
+  return name;
+}
+
 /* ===== Значение — единственные два места, где его читают наружу ===== */
 /** Значения секретов проекта по именам: у ссылки — источника. Нет такого или он ещё не положен — отказ словом. */
 async function valuesOf(d: Db, project: string, names: string[]): Promise<{ name: string; values: Record<string, string> }[]> {
@@ -198,11 +205,7 @@ export const secrets: Module = {
       return { secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })))) };
     }),
 
-    handle(secretPut, async (i, ctx) => {
-      const name = await put(ctx, i);
-      await changed(ctx, NAME);
-      return { name };
-    }),
+    handle(secretPut, async (i, ctx) => ({ name: await keep(ctx, i) })),
 
     handle(secretDeny, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet), project = (await safeOf(ctx, i.project))!, was = await find(d, project, i.name);

@@ -39,7 +39,7 @@ describe("прошлое копии", () => {
     expect(v.rows.slice(-2)).toEqual(own.rows);
     expect(new Set(v.rows.map((r) => r.key)).size).toBe(v.rows.length);
     // карточка вызова из прошлого открывается со своим результатом
-    expect(v.tools.c1.result!.text).toBe("a.ts");
+    expect(past.flatMap((r) => (r.k === "reply" ? r.parts : [])).find((p) => p.k === "tool")!.tool.result!.text).toBe("a.ts");
   });
   it("прошлого нет — свой разговор как есть", () => {
     const own = feed(say("Раз", T));

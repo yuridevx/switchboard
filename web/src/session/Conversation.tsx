@@ -5,7 +5,7 @@ import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, St
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
-import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
@@ -379,8 +379,8 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     canAct: isUp(s.state) && !link, me, [s.ask?.gone ? "gone" : "waiting"]: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
-    cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend, drop: forget,
-    edit: (text) => composer.current?.setText(text),
+    cancel: (id) => void cancel(id).then((text) => text && composer.current?.put(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
+    edit: (text) => composer.current?.put(text),
     rewind: setRewindAt,
     fork: (o) => void fork(o),
   }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork]);
@@ -409,7 +409,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
               {talk.loading ? <Loader size="sm" className="late" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && !talk.more && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
-              {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
+              {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
             <StateCards s={s} onWhy={onWhy} />
@@ -419,7 +419,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
         {!stuck && <Button className="to-last" size="compact-sm" variant="default" leftSection={<IconArrowDown size={14} />} onClick={toLast}>К последнему</Button>}
       </div>
       <Page name="rewind" opened={!!rewindAt} onClose={() => setRewindAt(null)} title={`Откатить ${s.callsign}`}>
-        {rewindAt && <Rewind s={s} upto={rewindAt} onDone={(text) => (setRewindAt(null), text && composer.current?.setText(text))} />}
+        {rewindAt && <Rewind s={s} upto={rewindAt} onDone={(text) => (setRewindAt(null), text && composer.current?.put(text))} />}
       </Page>
       <div className="dock">
         <div className="dock-in">
@@ -433,7 +433,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             <div className="qasks" role="group" aria-label="Готовые просьбы">
               {slot.asks.map((a) => (
                 <span key={a} className="qask" data-ask={a}>
-                  <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.setText(a)}>{a}</button>
+                  <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.put(a)}>{a}</button>
                   <button type="button" className="qask-go" aria-label={`Отправить: ${a}`} title="Отправить сразу" onClick={() => void saying.send(a)}><IconArrowUp size={14} /></button>
                 </span>
               ))}
@@ -467,9 +467,12 @@ function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBac
   );
 }
 
+/** Сюда пришли из формы «Новая сессия», и набранное в ней лежит у этого места истории. */
+const typedOf = (state: unknown): boolean => !!(state as { form?: unknown } | null)?.form;
+
 /** Строки сессии нет: компьютер, где её открывают, не встал или ещё поднимается, — либо такой сессии нет вовсе. */
 function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
-  const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), slept = useFleet((f) => Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o?.name)), power = powerOf(o, false, slept), go = useNavigate(), { state } = useLocation(), typed = !!(state as { form?: unknown } | null)?.form;
+  const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), slept = useFleet((f) => Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o?.name)), power = powerOf(o, false, slept), go = useNavigate(), { state } = useLocation(), typed = typedOf(state);
   // сессию убрали, пока ей писали: набранное не пропадает — его видно, и оно едет в новую
   const left = typed ? "" : draft.get(callsign).trim();
   // место брали под эту сессию: не открылась — держать его некому, кроме нас, и в списке оно лежало бы красным. Чужие сессии на нём целы;
@@ -514,6 +517,9 @@ export function Conversation({ callsign, onBack }: { callsign: string; onBack?: 
   if (insp.of !== callsign) setInsp({ of: callsign, tab: "doc", sheet: false });
   const inspOn = wide && ui.inspector;
   const split = useSplit({ key: "insp.w", initial: 336, min: 280, rest: 420, right: true, cssVar: "--insp", label: "Ширина инспектора" }, inspOn);
+  // сессия есть — вернуться к форме незачем: набранное в ней, а в первом сообщении бывает и ключ, в истории вкладки не лежит
+  const here = useLocation(), go = useNavigate(), spent = !!s && typedOf(here.state);
+  useEffect(() => void (spent && go(here, { replace: true, state: null })), [spent, here, go]);
   if (!s) return <NoSession callsign={callsign} onBack={onBack} />;
   const toggle = () => (wide ? ui.set({ inspector: !ui.inspector }) : setInsp({ ...insp, sheet: true }));
   const why = () => (setInsp({ ...insp, tab: "log", sheet: !wide }), wide && ui.set({ inspector: true }));

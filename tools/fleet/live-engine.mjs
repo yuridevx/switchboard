@@ -170,7 +170,6 @@ await check(async (t) => {
     if (end.stop !== "interrupted") throw new Failed(`конец прерванного хода: ${short(end)}`);
     // ворота закрыты: кончить команду может только прерывание
     await t.wait("команды прерванного хода среди работ нет", async () => !(await works(q)).length);
-    await t.must("session.unwatch", { to: q.callsign });
     const next = await q.turn(script(say("дальше-" + tag)));
     if (next.end.stop !== "done") throw new Failed(`следующий ход: ${short(next.end)}`);
     next.named();
@@ -193,7 +192,6 @@ await check(async (t) => {
     if (!left.agent || !left.command) throw new Failed(`после прерывания нет ${left.agent ? "фоновой команды" : "субагента"}: ${short(await works(s))}`);
     await t.must("session.call", { to: s.callsign, method: "taskStop", args: [left.command.id] });
     await t.wait("команды среди работ нет, субагент идёт", async () => { const w = await mine(); return !w.command && w.agent?.id === left.agent.id; });
-    await t.must("session.unwatch", { to: s.callsign });
     await t.must("session.stop", { to: s.callsign });
     const late = (await t.journal({ session: s.callsign, level: "warn", limit: 50 })).find((l) => l.msg === "stop_late");
     if (late) throw new Failed(`остановка с живым субагентом: ${late.why}`);
@@ -659,7 +657,6 @@ await check(async (t) => {
     const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
     if (!r.ok) throw new Failed(`остановка работы ${work.id}: ${r.error} ${short(r.why ?? "")}`);
     await t.wait("работы у сессии больше нет", async () => !(await works(act)).some((l) => l.id === work.id));
-    await t.must("session.unwatch", { to: act.callsign });
     return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
   });
 

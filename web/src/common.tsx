@@ -37,9 +37,14 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   notifications.show({ id, autoClose: false, withCloseButton: false, message: <Undo label={o.label} onUndo={() => (clearTimeout(timer), done())} /> });
 }
 /** Уведомление с отменой: что сделано и кнопка. */
-export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
+const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
   <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
 );
+/** Сделано, и шесть секунд это можно вернуть; прежнее уведомление о том же уходит. Возвращать нечего — одни слова. */
+export function undoable(id: string, label: string, back?: () => unknown) {
+  notifications.hide(id);
+  notifications.show({ id, autoClose: 6000, message: back ? <Undo label={label} onUndo={() => (notifications.hide(id), void back())} /> : label });
+}
 
 /** Чья сессия, если не моя: имя человека. */
 export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): string | undefined => {

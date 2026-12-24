@@ -78,9 +78,9 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
   }
 
-  /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал. Годных нет — место «ждёт» и отказ no_account.
+  /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал; paused — те из них, кто просил подождать. Годных нет — место «ждёт» и отказ no_account.
    *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, сменился только час ожидания. */
-  function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false): Decision | undefined {
+  function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false, paused?: Set<string>): Decision | undefined {
     const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
     const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
     const stays = !!bound && warm(seat, t);
@@ -98,6 +98,9 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         if (seat && seat.wait !== pick.wait) all.set(s.serial, { ...seat, wait: pick.wait }), say({ serial: s.serial, wait: pick.wait ?? 0 });
         return undefined;
       }
+      // отказал один вызов, а не аккаунт (провайдер дважды просил подождать): место прежнее, сбросов ждать нечего — программа модели повторит сама
+      const open = [...(paused ?? [])].filter((n) => openTo(rungs, n));
+      if (open.length) throw new Refusal("busy", `${s.callsign}: ${open.join(", ")} — открыт, но провайдер просит подождать: повторите вызов`);
       const why = none(s, ladder, rungs, pick);
       // кадр — на перемену: программа модели повторяет отказанный вызов сама, и каждый повтор то же место не шлёт заново
       if (!seat?.waiting || seat.wait !== pick.wait) {
@@ -144,7 +147,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         return { serial: s.serial, ...(seat?.waiting ? (seat.wait ? { wait: seat.wait } : {}) : seat?.account ? { account: seat.account } : {}) };
       });
     },
-    decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
+    decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder, paused: Set<string>) => decide(s, skipped, ladder, false, paused)!,
     /** Аккаунт служебного запроса харнеса — не вызова модели: окна он не тратит, и закрытый до сброса аккаунт его ведёт, а с отвергнутым входом — нет. Место сессии и её
      *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет либо все отказали
      *  этому запросу — отказ словами вызова, без записи места. */
