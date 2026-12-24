@@ -1,0 +1,107 @@
+// Глаза сессии: что получает браузер и что ему отвечают. Сам браузер — подделка с договором puppeteer; настоящий снимок — живая проверка карты.
+import { contract, type Frame, ok, type SessionRow } from "@sb/protocol";
+import { beforeEach, expect, it, vi } from "vitest";
+import { stand } from "../../test/stand.ts";
+
+/** Чего просят страница и рамка в ней и что им ответили; before — скрипт до первого своего, url — что открыто, leads — куда увело нажатие; stuck — браузер не поднимается. */
+let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; before: string; closed: number; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean;
+vi.mock("@cloudflare/puppeteer", () => ({
+  launch: async () => {
+    if (stuck) { seen.url = "поднимается"; await new Promise(() => {}); }
+    return {
+      newPage: async () => {
+        const main = { evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
+        let on!: (r: object) => void;
+        const go = async (how: string) => { seen.pressed.push(how); if (leads) seen.url = new URL(leads, seen.url).href; for (const r of after) await send(r.url, r.method, inner); };
+        const send = (url: string, method: string, frame: object, f?: Frame) => new Promise<void>((done) => {
+          const end = (x: any) => async (a?: any) => { if (f) got[f.type] = a ? JSON.parse(a.body) : x; else seen.past.push(`${method} ${x}`); done(); };
+          on({ url: () => url, method: () => method, frame: () => frame, fetchPostData: async () => JSON.stringify(f), respond: end("ответ"), continue: end("ушёл"), abort: end("оборван") });
+        });
+        return {
+          setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, inner], url: () => seen.url,
+          setViewport: async () => {}, emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
+          goto: async (url: string) => { seen.url = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
+          evaluate: async () => 3, screenshot: async () => new Uint8Array([137, 80, 78, 71]),
+        };
+      },
+      close: async () => void seen.closed++,
+    };
+  },
+}));
+beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = false; seen = { url: "", before: "", closed: 0, pressed: [], past: [] }; });
+
+const row = (callsign: string, project?: string) => ({ callsign, state: "idle", since: 1, spec: { name: callsign.split("@")[0], cwd: "~", ...(project ? { project } : {}) } }) as unknown as SessionRow;
+const yard = (env: object = { BROWSER: {} }) => {
+  const s = stand(undefined, { env });
+  s.state.projects = [{ id: "arena", name: "Арена", members: ["~yuri@example.com"] }, { id: "olegs", name: "Чужой", members: ["~oleg@example.com"] }] as never;
+  s.state.sessions = [row("site@laptop", "arena"), row("his@oleg-mac", "olegs"), row("free@laptop")];
+  s.state.fleetAnswer = (f, who) => ok(f.id!, f.type === "fleet.list" ? { machines: [{ name: who!.person }], sessions: [], people: [] } : {});
+  return s;
+};
+const roster = () => JSON.parse(JSON.parse(/"pong" : (".*")/.exec(seen.before)![1]!)) as { machines: { name: string }[]; sessions: { callsign: string }[] };
+
+// чьё: слово владельца 24 дек. (w1480) — дать сессии глаза; границы: только чтение, только свой проект, пропуска она не видит
+it("картинка страницы своего проекта: путь — внутри него; пропуска в браузере нет; экранов — сколько насчитала страница", async () => {
+  const s = yard();
+  for (const [path, url] of [[undefined, "/#/workshop/arena"], ["?at=system/a", "/#/workshop/arena?at=system/a"], ["deeds", "/#/workshop/arena/deeds"], ["docs/page/x", "/#/docs/arena/page/x"]] as const) {
+    const r = await s.ask("page.look", { project: "arena", ...(path ? { path } : {}) });
+    expect([r.ok, r.result, new URL(seen.url).href.slice(new URL(seen.url).origin.length)]).toEqual([true, { files: [{ name: "page.png", base64: "iVBORw==" }], screens: 3 }, url]);
+  }
+  expect([seen.before.includes("s".repeat(20)), seen.before.includes(`${s.fleet}:look0000:`)]).toEqual([false, true]);
+  await vi.waitFor(() => expect(seen.closed).toBe(4));
+});
+it("страница читает с правами просящего, а писать не может ничего; свой вид человека ей не отдают", async () => {
+  const s = yard();
+  asks = [{ type: "board.do", id: "1", do: "post", project: "arena", board: "x", title: "нет" }, { type: "whoami", id: "2" }, { type: "prefs.get", id: "3" }, { type: "session.stop", id: "4", to: "site@laptop" }, { type: "session.watch", id: "5", to: "site@laptop" }];
+  expect((await s.ask("page.look", { project: "arena" })).ok).toBe(true);
+  expect(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v.ok ? "ок" : v.error]))).toEqual({ "board.do": "forbidden", whoami: "ок", "prefs.get": "ок", "session.stop": "forbidden", "session.watch": "ок" });
+  expect([got["prefs.get"].result, s.seen.delivered, s.seen.fleetCalls.map((c) => c.frame.type)]).toEqual([{ values: {} }, [], ["fleet.list", "whoami"]]);
+  expect(contract.request("session.watch")!.reads).toBeUndefined();
+});
+it("картина — та, что объект флота отдал просящему; чужой проект — отказ, и браузер не поднят", async () => {
+  const s = yard();
+  await s.ask("page.look", { project: "olegs" }, "koleg1");
+  expect([roster().machines, s.seen.fleetCalls[0]]).toMatchObject([[{ name: "~oleg@example.com" }], { who: { person: "~oleg@example.com" }, frame: { type: "fleet.list", full: true } }]);
+  seen.url = "";
+  expect([(await s.ask("page.look", { project: "arena" }, "koleg1")).error, seen.url]).toEqual(["forbidden", ""]);
+});
+// чьё: проход архитектора 24 дек. — в рамке стоит страница записи, у неё свой код
+it("рамке в странице не отвечают и картины в ней нет; после нажатия мимо служб не уходит ничего, кроме чтений", async () => {
+  const s = yard();
+  framed = [{ type: "whoami", id: "1" }];
+  after = [{ url: "https://site.example/_sb/db", method: "POST" }, { url: "https://site.example/page.html", method: "GET" }];
+  expect((await s.ask("page.look", { project: "arena", press: "Склад" })).ok).toBe(true);
+  expect([got.whoami.error, seen.past, seen.before.startsWith("if (window === top)")]).toEqual(["forbidden", ["POST оборван", "GET ушёл"], true]);
+});
+it("нажатие увело со страниц проекта — отказ вместо снимка; внутри проекта — снимок", async () => {
+  const s = yard(), at = async (to: string) => { leads = to; return (await s.ask("page.look", { project: "arena", press: "Склад" })).error; };
+  expect([await at("/#/work/his@oleg-mac"), await at("/#/workshop/arena2"), await at("/#/fleet"), await at("/#/docs/arena/page/x"), await at("/#/workshop/arena?at=a")]).toEqual(["forbidden", "forbidden", "forbidden", undefined, undefined]);
+});
+it("браузер не поднялся за минуту — отказ, а не вечное ожидание", async () => {
+  stuck = true;
+  const s = yard();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const r = s.ask("page.look", { project: "arena" });
+    await vi.waitFor(() => expect(seen.url).toBe("поднимается"), { interval: 1 });
+    // минута на снимок и десять секунд на закрытие
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(await r).toMatchObject({ ok: false, error: "timeout" });
+  } finally { vi.useRealTimers(); }
+});
+it("нажимает мышью, на телефоне — пальцем", async () => {
+  const s = yard();
+  for (const phone of [false, true]) expect((await s.ask("page.look", { project: "arena", press: "Склад", phone })).ok).toBe(true);
+  expect(seen.pressed).toEqual(["мышью", "пальцем"]);
+});
+it("нажать негде — отказ называет слова; «..» в пути и флот без браузера — отказ", async () => {
+  found = false;
+  const s = yard();
+  expect(await s.ask("page.look", { project: "arena", press: "Склад" })).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("«Склад»") });
+  await vi.waitFor(() => expect(seen.closed).toBe(1));
+  expect((await s.ask("page.look", { project: "arena", path: "../olegs" })).error).toBe("bad_input");
+  // сессия — только в своём, даже когда человек участник и другого
+  expect([(await s.ask("page.look", { project: "olegs" }, "klaptop", "site@laptop")).error, (await s.ask("page.look", {}, "klaptop", "site@laptop")).error, (await s.ask("page.look", { project: "arena" }, "klaptop", "free@laptop")).error]).toEqual(["forbidden", undefined, "forbidden"]);
+  expect((await yard({}).ask("page.look", { project: "arena" })).error).toBe("no_browser");
+  expect(contract.request("page.look")!.reads).toBe(true);
+});

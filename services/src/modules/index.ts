@@ -20,4 +20,5 @@ export { rewrite } from "./rewrite/rewrite.ts";
 export { secrets } from "./secrets/secrets.ts";
 export { site, sites } from "./sites/sites.ts";
 export { strategy } from "./strategy/strategy.ts";
+export { look } from "./look/look.ts";
 export { workshop } from "./workshop/workshop.ts";

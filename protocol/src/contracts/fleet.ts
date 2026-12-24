@@ -61,7 +61,7 @@ export const revoke = request("revoke", {
   input: z.object({ kid: z.string() }), output: Done,
 });
 export const whoami = request("whoami", {
-  owner: "fleet", target: "fleet",
+  owner: "fleet", target: "fleet", reads: true,
   input: Empty,
   output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()) }),
 });
