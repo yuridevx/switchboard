@@ -31,6 +31,8 @@ const BRANCH = "main";
 const MARKED = "метки";
 /** Правка другого автора свежая, пока моложе суток. */
 const FRESH_MS = 86_400_000;
+/** Сколько полученная ветка служит экрану без нового похода в сеть, если сигнала о правке не было: сигнал шлёт флот, а коммит мимо него — нет. */
+const CALM_MS = 60_000;
 /** То же о записи, которая не ушла из-за сбоя. */
 const FAILED = "сбой";
 /** Имя вложения памяти в очереди ввода. */
@@ -129,14 +131,26 @@ export function make(o: { /** адрес репозитория для git; те
   const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.tail)));
 
   /** Получение ветки в клон — одно на всех, кто его ждёт. Клона нет — он создаётся. */
-  const fetched = (repo: string): Promise<Branch> => quietly(inLine(cloneOf(repo), async () => {
+  const fetched = (repo: string): Promise<Branch> => quietly(inLine(cloneOf(repo), () => {
     const cost = { git: 0 }, from = host.clock.now();
-    const r = { ...local(repo, cost), env: await auth(repo) };
-    // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
-    const cold = await online(repo, clone(r, host.signal));
-    if (!cold) await online(repo, fetch(r, host.signal));
-    return { cold, git: cost.git, ms: host.clock.now() - from };
+    const done = (async () => {
+      const r = { ...local(repo, cost), env: await auth(repo) };
+      // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
+      const cold = await online(repo, clone(r, host.signal));
+      if (!cold) await online(repo, fetch(r, host.signal));
+      return { cold, git: cost.git, ms: host.clock.now() - from };
+    })(), got = { from, done };
+    taken.set(repo, got);
+    done.catch(() => void (taken.get(repo) === got && taken.delete(repo)));
+    return done;
   }, "fetch"));
+  /** Последнее получение ветки, начатое после последнего сигнала о правке: сигнал и новая связь его забывают. */
+  const taken = new Map<string, { from: number; done: Promise<Branch> }>();
+  /** Нынешняя ветка в клоне: получение, начатое после последнего сигнала, — общее, второй раз в сеть за тем же не ходят. */
+  const current = (repo: string): Promise<Branch> => {
+    const got = taken.get(repo);
+    return got && host.clock.now() - got.from < CALM_MS ? got.done : fetched(repo);
+  };
 
   /** Токены приложения GitHub флота по репозиториям: токен служит до своего срока, новый берётся, когда до срока осталось меньше предела
    *  одной команды git. */
@@ -563,7 +577,7 @@ export function make(o: { /** адрес репозитория для git; те
    *  спрашивает снова; ответ не старше последнего вопроса и весь — об одном коммите. Участие спросившего в проекте сверил вход служб: другой дороги у запроса о проекте нет. */
   async function read<T>(project: string, what: unknown[], fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     const p = await placeFor(project);
-    await fetched(p.repo);
+    await current(p.repo);
     return inLine(`screen/${p.repo}`, async () => fn(p, { ...local(p.repo), at: await tipOf(local(p.repo), host.signal) }), JSON.stringify([p, what]));
   }
   /** Папка — общая папка флота, а не папка проекта. */
@@ -713,10 +727,13 @@ export function make(o: { /** адрес репозитория для git; те
         else seen(s, r);
       },
       changed(c) {
-        if (c.kind === "memory") refresh(c.name);
+        if (c.kind !== "memory") return;
+        taken.delete(c.name!);
+        refresh(c.name);
       },
       // связь принята заново: кадры за время обрыва не догоняются — правки получают все
       linked() {
+        taken.clear();
         refresh();
       },
       removed(callsign, serial, own) {

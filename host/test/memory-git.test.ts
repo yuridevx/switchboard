@@ -403,6 +403,7 @@ describe("после сжатия и когда ветка ушла вперёд
     await until(() => vi.mocked(git.history).mock.calls.length === 1, "первое чтение идёт");
     const early = Array.from({ length: 10 }, book);
     push({ "site/memory/late.md": record("late", ["ui"], "Пришла посреди чтений.") });
+    changed();
     const late = Array.from({ length: 10 }, book);
     await first;
     for (const r of await Promise.all([...early, ...late])) expect(r).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "late" })]) } });
@@ -412,7 +413,8 @@ describe("после сжатия и когда ветка ушла вперёд
   // чьё: проба приёмки 23 дек. 2026 — вопрос, пришедший между выбором операции из очереди и её началом, подменял ей получение ветки тем, что
   // стоит за ней: операция ждала его, оно — её, и память машины вставала до перезапуска Host. Сдвиг — в тактах между вопросом и концом получения, в обе стороны
   it.each([
-    ["чтение экрана", () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")],
+    // минута без сигнала — чтение идёт в сеть само
+    ["чтение экрана", () => (st!.clock.advance(60_000), st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory"))],
     ["раздача правок", async () => void changed()],
   ])("%s: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async (_what, ask) => {
     await fleet();
