@@ -190,7 +190,7 @@ async function dropKey(name: string, w: { title: string; on: string; none: strin
 /** Ресурсы флота: записи ключей и числа аккаунтов — у «Ресурсов» и «Плана» одни. Ресурсы всех видов — одним списком: вид задаёт только каналы
  *  и полосы строки; порядок строк — от службы. Числа аккаунта общие для флота: их отдаёт служба ключей. */
 function useShelf() {
-  const qc = useQueryClient(), keys = useCall(keysList, {});
+  const qc = useQueryClient(), keys = useCall(keysList, {}, { refetch: 60_000 });
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
   const refresh = () => qc.invalidateQueries({ queryKey: [keysList.name] });
   return { keys, cols: columns(keys.data?.keys ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: [logQuery.name] })) };
