@@ -1,6 +1,6 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, within } from "@sb/protocol";
-import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi, unkeyed } from "../../core/contract.ts";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, unkeyed, within } from "@sb/protocol";
+import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 

@@ -1,8 +1,8 @@
 // Разговор с сессией: ввод человека и других сессий, лента зрителям — записи разговора и живые куски, — «прочитано» и вопросы человеку.
 // Историю разговора отдаёт служба истории флота; модуль ведёт подписку зрителей, очередь ввода и то, что видно, только пока идёт.
 import { randomUUID } from "node:crypto";
-import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, sealed, type SessionApi } from "../../core/contract.ts";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { askWords, questions } from "./ask.ts";

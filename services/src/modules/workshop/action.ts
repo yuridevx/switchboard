@@ -1,17 +1,18 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
 import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, sealed, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
+import { keep } from "../secrets/contract.ts";
 import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vain, vetted } from "./links.ts";
 import { rowOf } from "./read.ts";
 import { asked, change, closing, COLS, type Fresh, fresh, keyed, spread } from "./ticket.ts";
-import { handsIn, toHolder } from "./wake.ts";
+import { handsIn, rouse, toHolder } from "./wake.ts";
 
 type Input = InputOf<typeof boardDo>;
 type Answer = OutputOf<typeof boardDo>;
@@ -152,7 +153,7 @@ async function post(c: Call): Promise<Answer> {
   if (given && (i.key !== undefined || (term && !self))) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
   if (self && !term && !i.links?.length) throw bad("тикет себе — для ожидания: назови час (in, or) или то, чего ждёшь (links); дело берут с доски — take");
   if (given && !self) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
-  const board = boardIn(sh, need(i.board ?? (given ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
+  const board = boardIn(sh, need(i.board ?? (given || me.human ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
   await vetted(ctx, sh, null, i.links ?? []);
@@ -185,6 +186,9 @@ async function post(c: Call): Promise<Answer> {
     missed(taking.callsign, why);
   }
   ctx.after(said(sh));
+  // слово человека такта не ждёт: хозяйку доски зовут сразу — одну и одним путём. Доску она не смотрит — новое на ней назовёт строка
+  const { owner, title: desk } = def.boards[board]!, role = def.roles[owner];
+  if (me.human && role) ctx.after(rouse(sh, owner, "said", role.boards.includes(board) ? undefined : `— новый на доске «${desk}»: ${id} «${title}» — от ${me.addr}`, true));
   ctx.after(history(sh, { msg: "ticket", kind: "post", who: me.addr, text: title, data: { ticket: id, board, state, by: me.addr, ...(taking ? { holder: taking.serial, to: taking.callsign } : {}), ...hot(f) } }));
   ctx.after(asked(sh, { n, ...f, holder: taking?.serial }, term));
   return { id, state, board, ...(like.length ? { similar: like } : {}), ...notes };
@@ -358,9 +362,12 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   return { id, state: is.state, board: is.board, ...(to ? {} : noted(what === "edit" ? i : { line: i.line, or: i.or })) };
 }
 
+/** Слова человека — без ключей, как в разговоре: ключ — в сейф проекта, на его месте имя. Слова сессий полны хэшей и номеров, их не смотрят. */
+const keyless = (ctx: Ctx, project: string, words: Input): Promise<Input> => sealed(words, ({ value, about, name }) => keep(ctx, { project, values: { [name]: value }, vars: { [name]: "Ключ" }, about: `${about}: из слов человека на доске` }));
+
 export const actionHandlers: Bound[] = [
-  handle(boardDo, async (said, ctx) => {
-    const project = await shopOfTicket(ctx, said.project, said.ticket), named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
+  handle(boardDo, async (raw, ctx) => {
+    const project = await shopOfTicket(ctx, raw.project, raw.ticket), said = ["person", "device"].includes(kindOf(ctx.who.addr) ?? "") ? await keyless(ctx, project, raw) : raw, named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
     const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
     const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
     const c: Call = { i, ctx, sh, sessions, now, me: callerOf({ i, ctx, sh, sessions }), spoke: await spokenIn(i, ctx, sh, sessions), term: termIn(i, now) };
