@@ -98,8 +98,8 @@ const BOT_SKILLS: Array<[id: string, place: string, title: string, about: string
 
 /** Словарь тегов «Бота» из его устава. */
 export const BOT_TAG_DEFS: TagDef[] = [
-  { name: "процесс", title: "Процесс", about: "Как идёт работа: роли, передачи, сроки" },
-  { name: "зависимости", title: "Зависимости", about: "Кто на кого может опираться" },
+  { name: "процесс", title: "Процесс", about: "Как идёт работа: роли, передачи, сроки", index: true },
+  { name: "зависимости", title: "Зависимости", about: "Кто на кого может опираться", index: true },
   { name: "бой", title: "Бой", about: "Цель, умения, уклонение, фляги" },
   { name: "боссы", title: "Боссы", about: "Карточки боссов и ударов, арены" },
   { name: "движение", title: "Движение", about: "Путь, местность, застревание" },
@@ -108,7 +108,7 @@ export const BOT_TAG_DEFS: TagDef[] = [
 ];
 const BOT_PLACE_TAG: Record<string, string> = { fight: "бой", bosses: "боссы", move: "движение", campaign: "кампания" };
 /** Словарь тегов Switchboard: один общий. */
-export const SB_TAG_DEFS: TagDef[] = [{ name: "проект", title: "Проект", about: "Устав, дизайны и срезы Switchboard" }];
+export const SB_TAG_DEFS: TagDef[] = [{ name: "проект", title: "Проект", about: "Устав, дизайны и срезы Switchboard", index: true }];
 
 /* ===== Бот ===== */
 const BOT_TREE: Array<[place: string, id: string, title: string, note?: string]> = [
@@ -127,14 +127,14 @@ const BOT_TREE: Array<[place: string, id: string, title: string, note?: string]>
   ["loot", "pickup", "Подбор"], ["loot", "filter", "Фильтр"], ["loot", "stash", "Тайник"],
 ];
 export const BOT_KINDS: KindDef[] = [
-  { name: "charter", title: "Устав", one: "устав", about: "Роли проекта и передачи между ними" },
+  { name: "charter", title: "Устав", one: "устав", about: "Роли проекта и передачи между ними", must: [{ name: "flow", title: "Роли и передачи" }] },
   { name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте, которое не легло в другой документ" },
-  { name: "source", title: "Источники", one: "источник", about: "Слова человека как сказаны: закреплены целиком" },
-  { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "принят", ask: "ждёт слова", work: "в срезах", none: "черновик" } },
-  { name: "etalon", title: "Эталоны", one: "эталон", about: "Запись игры и то, как в ней должно быть", many: true, states: { ok: "держит", bad: "не держит", ask: "ждёт слова", none: "без подписи" } },
-  { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека" },
-  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу" },
-  { name: "case", title: "Случаи", one: "случай", about: "Что бот сделал не так в заходе", many: true, states: { ok: "закрыт", bad: "повторился", work: "в разборе", none: "без класса" } },
+  { name: "source", title: "Источники", one: "источник", about: "Слова человека как сказаны: закреплены целиком", must: [{ name: "said", title: "Слова" }] },
+  { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "принят", ask: "ждёт слова", work: "в срезах", none: "черновик" }, must: [{ name: "scene", title: "Картинка решения" }, { name: "words", title: "Как надо и как есть" }] },
+  { name: "etalon", title: "Эталоны", one: "эталон", about: "Запись игры и то, как в ней должно быть", many: true, states: { ok: "держит", bad: "не держит", ask: "ждёт слова", none: "без подписи" }, must: [{ name: "scene", title: "Запись" }, { name: "words", title: "Должно и есть" }] },
+  { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека", once: true },
+  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу", skill: true, must: [{ name: "steps", title: "Шаги" }] },
+  { name: "case", title: "Случаи", one: "случай", about: "Что бот сделал не так в заходе", many: true, states: { ok: "закрыт", bad: "повторился", work: "в разборе", none: "без класса" }, must: [{ name: "scene", title: "Запись" }] },
   { name: "leg", title: "Отрезки", one: "отрезок", about: "Время бота на отрезке пути", many: true, states: { ok: "в эталоне", bad: "вдвое медленнее", none: "без эталона" } },
 ];
 const WORDS = ["стена", "мост", "дверь", "угол", "стая", "удар", "сундук", "портал", "лестница", "ловушка", "огонь", "лёд", "рычаг", "берег", "склеп", "башня"];
@@ -343,11 +343,11 @@ export const BOT_REDRAW: Record<string, { page: string; add: (T: number) => Seed
 
 /* ===== Switchboard ===== */
 export const SB_KINDS: KindDef[] = [
-  { name: "charter", title: "Устав", one: "устав", about: "Правила репозитория и путь изменения до прода" },
+  { name: "charter", title: "Устав", one: "устав", about: "Правила репозитория и путь изменения до прода", must: [{ name: "flow", title: "Путь изменения" }] },
   { name: "rules", title: "Правила", one: "правила", about: "Закреплённое о части системы" },
-  { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "на проде", work: "в работе", ask: "ждёт «делай»", none: "черновик" } },
-  { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека" },
-  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу" },
+  { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "на проде", work: "в работе", ask: "ждёт «делай»", none: "черновик" }, must: [{ name: "scene", title: "Картинка решения" }, { name: "words", title: "Как надо и как есть" }] },
+  { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека", once: true },
+  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу", skill: true, must: [{ name: "steps", title: "Шаги" }] },
   { name: "feature", title: "Фичи", one: "фича", about: "Что человек может сделать или увидеть" },
   { name: "test", title: "Эталоны", one: "эталон", about: "Свойство части на зафиксированном входе", many: true, states: { ok: "зелёный", bad: "красный", none: "чьё: код" } },
 ];

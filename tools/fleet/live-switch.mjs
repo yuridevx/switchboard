@@ -41,7 +41,7 @@ await check(async (t) => {
   });
 
   for (let i = 1, n = 2; i < pairs.length; i++, n++) await t.step(`${pairs[i - 1]} → ${pairs[i]}`, async () => {
-    const u = await t.must("session.update", { to: s.callsign, patch: doc(pairs[i]) });
+    const u = await t.must("session.update", { to: s.callsign, patch: { ...doc(pairs[i]), effort: null } });
     const reply = await s.turn(task(n));
     // ход на новой модели принят и кончен, его команда исполнена
     const out = echoed(reply, String(n * 11));
@@ -58,7 +58,7 @@ await check(async (t) => {
   await t.step(`посреди хода ${pairs.at(-1)} → ${target}`, async () => {
     // ход стоит на команде, пока проверка его не отпустит: смена приходит именно посреди хода
     const hold = await s.hold(say(mark("mid")));
-    await t.must("session.update", { to: s.callsign, patch: doc(target) });
+    await t.must("session.update", { to: s.callsign, patch: { ...doc(target), effort: null } });
     const reply = await hold.release();
     await settled(mark("mid"));
     // итог — у той команды, что стояла на воротах: настоящая модель, принявшая ход посреди него, может позвать команду ещё раз своими

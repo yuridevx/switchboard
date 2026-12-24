@@ -16,11 +16,13 @@ describe("ключи", () => {
     expect((await reply(s, 1)).req.headers.authorization).toBe(`Bearer tok:${A}:BBBB`);
     await fresh;
     flying.res.writeHead(401, { "content-type": "application/json" }).end('{"type":"error","error":{"type":"authentication_error","message":"invalid bearer token"}}');
-    await old;
+    // отказанный вызов доходит сам — новой версией того же аккаунта
+    expect((await reply(s, 2)).req.headers.authorization).toBe(`Bearer tok:${A}:BBBB`);
+    expect((await old).status).toBe(200);
     expect(asked(s, "keys.limits").at(-1)!.input).toEqual({ name: A, limits: [], dead: { tail: "AAAA", project: "site", why: "invalid bearer token" } });
     // новая версия осталась в памяти: следующий вызов идёт ею, службу о значении никто не спрашивал
     const next = ask(s, secret);
-    expect((await reply(s, 2)).req.headers.authorization).toBe(`Bearer tok:${A}:BBBB`);
+    expect((await reply(s, 3)).req.headers.authorization).toBe(`Bearer tok:${A}:BBBB`);
     expect((await next).status).toBe(200);
     expect(asked(s, "keys.value")).toHaveLength(2);
   });

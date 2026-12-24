@@ -33,6 +33,9 @@ export type ModelApi = {
   move(spec: { effort?: string }, key: string, model: string): Promise<{ key: string; model: string; effort?: string | null }>;
 };
 
+/** Уровень новой сессии, когда его не назвал никто: ни открывший, ни каталог провайдера. Слово code-chief 24 дек.: уровень, на котором модель идёт сама,
+ *  меняется с выпуском программы и нигде не виден. */
+const EFFORT = "high";
 const CONTINUE = "Продолжай";
 /** Сколько последних записей разговора читается, чтобы узнать аккаунт и кэш его последнего ответа. */
 const CARRY = 20;
@@ -61,6 +64,8 @@ export function make(): Module {
   const squeezed = new Set<string>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
+  /** каталог, прочитанный ради уровня открываемой сессии, — по её имени: проверка документа берёт его, второй раз он не читается */
+  const read = new Map<string, Model[]>();
   /** идущие пробы аккаунтов: на аккаунт — одна */
   const probing = new Set<string>();
 
@@ -97,8 +102,8 @@ export function make(): Module {
 
   /** Пара по каталогу и настройкам ключа провайдера: одно чтение каталога. Модели в каталоге нет — отказ словом с похожими именами.
    *  effort назван — он сверяется с уровнями модели по правилу договора: чужой уровень — отказ bad_effort со списком; свой уровень машина не подбирает. */
-  async function learn(key: string, model: string, effort?: string): Promise<Pair> {
-    const [models, opts] = await Promise.all([catalog(key), isAccount(key) ? undefined : keyConfig(key)]);
+  async function learn(key: string, model: string, effort?: string, have?: Model[]): Promise<Pair> {
+    const [models, opts] = await Promise.all([have ?? catalog(key), isAccount(key) ? undefined : keyConfig(key)]);
     const m = models.find((x) => x.id === model);
     if (!m) {
       const near = findModels(model.split(/[-./]/).filter((w) => w.length > 2 && w !== CLAUDE)[0] ?? model, models.map((x) => ({ key, model: x.id }))).slice(0, 6).map((o) => o.model);
@@ -106,8 +111,8 @@ export function make(): Module {
     }
     if (effort !== undefined && !(effortPick(models, model, effort) as { effort?: string } | undefined)?.effort) {
       const levels = effortsOf(models, model);
-      throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")})`
-        : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся`);
+      throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")}); снять уровень — effort: null`
+        : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся: снять уровень — effort: null`);
     }
     return {
       key, model, protocol: m.protocol ?? (isAccount(key) ? key : ((opts?.protocol as Protocol | undefined) ?? "anthropic")), ...(m.window ? { window: m.window } : {}),
@@ -329,6 +334,13 @@ export function make(): Module {
       key() {
         throw new Refusal("key_required", "назовите провайдера и модель: key — claude или имя ключа флота (keys.list), model — точное имя из его каталога (keys.models)");
       },
+      /** Высокий — у модели, у которой он есть и чей провайдер своего уровня не называет: он виден на странице и меняется рукой. */
+      async effort({ name, key, model }) {
+        if (!key || !model) return undefined;
+        const models = await catalog(key), m = models.find((x) => x.id === model);
+        read.set(name, models);
+        return m && !m.effortDefault && m.efforts?.includes(EFFORT) ? EFFORT : undefined;
+      },
     },
     /** Провайдер, модель и усилие согласованы: модель есть в каталоге провайдера, усилие — среди её уровней. Нет — отказ словом, документ не меняется.
      *  Смена модели без effort: null при уровне, которого у новой нет, — тоже отказ: уровень снимает тот, кто меняет модель. */
@@ -337,7 +349,9 @@ export function make(): Module {
       if (!pair && !(keys.includes("effort") && spec.effort !== undefined)) return;
       if (!spec.key) throw new Refusal("key_required", "назовите провайдера: key — claude или имя ключа флота (keys.list)");
       if (!spec.model) throw new Refusal("model_required", `назовите модель: model — точное имя из каталога провайдера ${spec.key} (keys.models)`);
-      const learned = await learn(spec.key, spec.model, spec.effort);
+      const have = read.get(spec.name);
+      read.delete(spec.name);
+      const learned = await learn(spec.key, spec.model, spec.effort, have);
       if (!pair) return;
       fresh.set(`${spec.key}/${spec.model}`, learned);
     },
