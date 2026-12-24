@@ -9,7 +9,6 @@
     "host",
     "proxy",
     "web",
-    "web2",
     "memory/core",
     "memory/git"
   ],

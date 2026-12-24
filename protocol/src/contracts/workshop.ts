@@ -225,7 +225,7 @@ export const WsRow = z.object({
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
  *  «в работе» (work); иначе — «можно брать» (ready). */
-export type WsPile = "ready" | "work" | "wait";
+type WsPile = "ready" | "work" | "wait";
 export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t.waits?.length || t.term ? "wait" : t.state === "taken" ? "work" : "ready");
 /** С какого часа тикет стоит, если стоит и сейчас. Доска прочитана раньше, а row, строка сессии держателя, живая: он взялся за дело — тикет уже не
  *  стоит. Держатель ждёт ответа или лимита либо его в картине нет — верно то, что сказала служба. */

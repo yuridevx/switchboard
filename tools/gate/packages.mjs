@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** Папки пакетов; memory/<имя> — пакеты проекта памяти. */
-export const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory/core", "memory/git"];
+export const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "memory/core", "memory/git"];
 /** Части проверки по порядку запуска: пакеты (проект памяти — одна часть), инструменты и Keeper. */
 export const PARTS = [...new Set(PACKAGES.map((p) => p.split("/")[0])), "tools", "keeper"];
 /** Пакет по имени импорта: `@sb/web` → web, `@memory/core/x` → memory/core; не наш — null. */

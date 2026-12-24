@@ -20,8 +20,7 @@ test("правка части: она сама, все, кто её берёт �
   assert.deepEqual(of("protocol/golden/wire.json"), { parts: PARTS.filter((p) => p !== "memory"), box: true, macos: true });
 });
 
-test("вторая страница, документы и правило импортов коробку не поднимают; часть tools идёт всегда", () => {
-  assert.deepEqual(of("web2/src/app.tsx"), { parts: ["web2", "tools"], box: false, macos: false });
+test("документы и правило импортов коробку не поднимают; часть tools идёт всегда", () => {
   assert.deepEqual(of("docs/a/index.html", ".claude/skills/design/SKILL.md", "STATUS.md", "CLAUDE.md", ".gitignore", "tools/gate/gate.mjs"), { parts: ["tools"], box: false, macos: false });
   assert.deepEqual(of(), { parts: ["tools"], box: false, macos: false });
 });
@@ -45,12 +44,12 @@ test("общее для пакетов, запуск проверки, ci.yml и
 
 test("матрица: часть на Linux, зависящая от системы — ещё и на Windows", () => {
   assert.deepEqual(matrix(["host", "tools"]), [{ part: "host", os: "ubuntu-latest" }, { part: "tools", os: "ubuntu-latest" }, { part: "host", os: "windows-latest" }]);
-  assert.equal(matrix(PARTS).length, 14);
+  assert.equal(matrix(PARTS).length, 13);
 });
 
 test("каждый файл репозитория правилам известен: «всё целиком» — только у названного общим", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
   const whole = files.filter((f) => selected([f]).parts.length === PARTS.length && !f.startsWith("protocol/"));
-  assert.deepEqual([...new Set(whole.map((f) => (f.startsWith("tools/test/") ? "tools/test" : f)))].sort(), [".gitattributes", ".github/workflows/ci.yml", ".github/workflows/deploy-web2.yml", ".github/workflows/deploy.yml", "package-lock.json", "package.json", "tools/test", "tsconfig.base.json"]);
+  assert.deepEqual([...new Set(whole.map((f) => (f.startsWith("tools/test/") ? "tools/test" : f)))].sort(), [".gitattributes", ".github/workflows/ci.yml", ".github/workflows/deploy.yml", "package-lock.json", "package.json", "tools/test", "tsconfig.base.json"]);
 });

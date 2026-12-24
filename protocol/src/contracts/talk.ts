@@ -50,7 +50,7 @@ const Base = {
 
 /** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. Записью входящее становится,
  *  когда ход его взял: до того оно в очереди ввода. */
-export const InRecord = z.object({
+const InRecord = z.object({
   ...Base, kind: z.literal("in"), id: z.string().optional(), from: z.string().optional(), text: z.string(),
   /** тег входящего от флота; файлы сообщения; сказано голосом */
   tag: Tag.optional(), files: z.array(FileNote).optional(), voice: Voice.optional(),
@@ -116,7 +116,6 @@ export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, C
 
 export const TalkRecord = z.discriminatedUnion("kind", [InRecord, OutRecord, ToolRecord, EndRecord, MarkRecord]);
 export type TalkRecord = z.infer<typeof TalkRecord>;
-export type InRecord = z.infer<typeof InRecord>;
 export type OutRecord = z.infer<typeof OutRecord>;
 export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
