@@ -95,6 +95,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
+  // ключи случайные на прогон; вопрос человеку есть только у Claude, а место, где слова ложатся в разговор, у трёх программ одно — Host
+  ["ключ в сообщении", "live-secret-words.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
   ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],

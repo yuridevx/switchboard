@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { Refusal } from "@sb/protocol";
 import { sealed, unkeyed } from "../src/core/keyish.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
@@ -119,6 +120,12 @@ describe("слова человека сессии", () => {
     expect(JSON.stringify(r)).not.toContain(key);
     await proc.settle();
     expect([proc.inputs, leaked(key)]).toEqual([[], []]);
+  });
+
+  it("сессия вне проекта: сейфа у неё нет — человеку сказано, что сделать", async () => {
+    await begin();
+    st.services.handlers["secret.put"] = () => { throw new Refusal("no_project", `${CS} вне проекта: сейф есть только у проекта`); };
+    expect(await st.request("message", { to: CS, text: `держи ${rnd(44)}` }, PULT)).toMatchObject({ ok: false, error: "no_project", why: expect.stringContaining("поставьте сессию в проект или уберите ключ") });
   });
 
   it("без ключа сейф не спрашивают; слова другой сессии не смотрят", async () => {

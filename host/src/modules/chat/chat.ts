@@ -126,7 +126,8 @@ export function make(): Module {
       try {
         return (await host.call(secretPut, { values: { [name]: value }, vars: { [name]: "Ключ" }, about: `${about}: из сообщения человека` }, { from: s.callsign, trace })).name;
       } catch (e) {
-        throw new Refusal((e as Refusal).word ?? "secrets_failed", `в сообщении ключ, а сейф его не принял — ${say(e)}. Сообщение не отправлено`);
+        const { word = "secrets_failed" } = e as Refusal;
+        throw new Refusal(word, `в сообщении ключ, а сейф его не принял — ${say(e)}. Сообщение не отправлено${word === "no_project" ? ": поставьте сессию в проект или уберите ключ" : ""}`);
       }
     });
 
