@@ -52,10 +52,10 @@ export type Written<V> =
   /** отправлять нечего: правок в копии нет (сети запись не трогала), это та же правка, которой судья уже отказал, — либо она уже есть в
    *  ветке: тогда base — ветка, на которой копия теперь стоит */
   | { state: "clean"; base?: string }
-  /** принято и отправлено: commit — новый коммит ветки, base — ветка до него */
-  | { state: "sent"; commit: string; base: string; verdict: V }
-  /** судья не принял: правка лежит в копии поверх ветки base; held — её снимок */
-  | { state: "refused"; held: string; base: string; verdict: V }
+  /** принято и отправлено: commit — новый коммит ветки, base — ветка до него; нет — файлы копии на него не встали: автор правит их прямо сейчас */
+  | { state: "sent"; commit: string; base?: string; verdict: V }
+  /** судья не принял: правка лежит в копии поверх ветки base, нет — поверх прежней; held — её снимок */
+  | { state: "refused"; held: string; base?: string; verdict: V }
   /** правки не свелись, стоит копия уже на ветке base. held — в файлах метки git: снимок того, что в копии лежит; метки судит проверка записи — как
    *  любой текст файла. Меток нет — одна сторона файл убрала, другая поправила: оставленный автором файл уходит следующей записью */
   | { state: "conflict"; held?: string; base: string; why: string }
@@ -153,6 +153,12 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
   await g.ok(["fetch", END, "origin", r.branch]);
   return rev(g, tip(r));
 }
+
+/** Коммит ветки, какой её знает клон. */
+export const tipOf = (r: Repo, signal?: AbortSignal): Promise<string> => rev(git(r, r.clone, signal), tip(r));
+/** Папки на двух коммитах те же. */
+export const alike = async (r: Repo, roots: string[], from: string, to: string, signal?: AbortSignal): Promise<boolean> =>
+  from === to || (await git(r, r.clone, signal)(["diff", "--quiet", "--no-ext-diff", END, from, to, ...only(roots)])).code === 0;
 
 /** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
  *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
@@ -444,8 +450,9 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   // правка в ветке: копия несёт её своим HEAD
   if (landed) await stand(after, mine);
   const laid = await lay(c, after, mine, out.tree, out.state === "sent" ? out.commit : out.base);
-  if (landed) return out;
-  if (out.state === "refused") return { ...out, held: laid ? out.tree : held };
+  const base = laid ? out.base : undefined;
+  if (landed) return { ...out, base };
+  if (out.state === "refused") return { ...out, base, held: laid ? out.tree : held };
   // автор правит спорный файл прямо сейчас — сведёт запись той правки
   if (!laid) return { state: "clean" };
   const { marked, why } = await apart(after, out.tree, out.files, changed.map((l) => l.slice(3)).filter((f) => !out.files.includes(f)));
@@ -453,9 +460,11 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 }
 
 /** Получить чужие правки в копию из клона, который ветку уже получил (fetch): копий у клона много, ветка одна. at — коммит ветки, на котором копия
- *  теперь стоит; нет — правка читателя спорит с веткой: сведёт её запись. tree — неотправленная правка поверх ветки, held — она та же, что held на входе. */
-export async function receive(c: Copy, signal?: AbortSignal, o: { held?: string } = {}): Promise<{ at?: string; unsent?: { tree: string; held: boolean } }> {
-  const g = git(c, c.dir, signal, who(c.author)), at = await rev(g, tip(c)), changed = await dirty(g, c.roots);
+ *  теперь стоит; нет — правка читателя спорит с веткой: сведёт её запись. tree — неотправленная правка поверх ветки, held — она та же, что held на входе.
+ *  to — этот коммит, когда вызывающий его уже знает; still — папок копии он не меняет: копия без правок остаётся на своём, и at нет. */
+export async function receive(c: Copy, signal?: AbortSignal, o: { held?: string; to?: string; still?: boolean } = {}): Promise<{ at?: string; unsent?: { tree: string; held: boolean } }> {
+  const g = git(c, c.dir, signal, who(c.author)), at = o.to ?? (await rev(g, tip(c))), changed = await dirty(g, c.roots);
+  if (!changed.length && o.still) return {};
   // правок нет — переход вплотную за проверкой: файл, который читатель заведёт между ними, git затёр бы одноимённым из ветки
   if (!changed.length) return (await move(g, ["checkout", "-q", "--detach", at])) ? { at } : {};
   await stage(g, c.roots, changed);
