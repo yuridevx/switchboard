@@ -96,7 +96,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // подменяет Host на всех машинах флота — идёт до всех; на живой флот сборку доводит CI
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
-  ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
+  ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", WAITING],
   // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
   ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],
