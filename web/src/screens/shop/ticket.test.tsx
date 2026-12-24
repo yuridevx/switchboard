@@ -11,6 +11,7 @@ import { reads } from "../../reads.ts";
 import { FailedBar } from "../../shell/FailedBar.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
+import { seat } from "./test-shop.tsx";
 import { WorkshopTicket } from "./Ticket.tsx";
 import { Words } from "./Words.tsx";
 
@@ -57,6 +58,13 @@ describe("что видно", () => {
     expect(at("details.tp-machine")!.hasAttribute("open")).toBe(false);
   });
 
+  // чьё: свежий взгляд 24 дек. — дизайн и прототип названы в данных у двенадцати дел из семнадцати, а на странице дела их не было
+  it("что посмотреть — под последним словом: запись по имени, страница сайта — заголовком, а неизвестный — именем без секрета; адрес, названный дважды, стоит один раз", async () => {
+    const show = "https://doors-a1b2c3d4e5f6g7h8-s.example.app", old = "https://doors-old-a1b2c3d4e5f6g7h8-s.example.app";
+    served((def, r) => (def === "sites.fresh" ? { sites: [{ name: "doors", title: "Двери: прототип", url: `${show}/`, by: "coder@server", at: Date.now() }] } : asked({ refs: ["bot/doors.ts", "page/rewind", "page/no-such", show, old], lines: [{ at: Date.now(), by: "coder@server", text: `вот: ${show}/` }] })(def, r)));
+    open(41);
+    await waitFor(() => expect([...document.querySelectorAll(".tp-links a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Карточки боссов", "/docs/arena/page/rewind"], ["Двери: прототип", show], ["doors-old", old]]));
+  });
   // чьё: page/d-shop — у дела видны его части: что сделано и что осталось
   it("у дела — его части строками, сделанные ниже; у обычного тикета их нет", async () => {
     open(52);
@@ -142,6 +150,19 @@ describe("что видно", () => {
     open(49);
     await read();
     expect([text(".tp-fate"), text(".tp blockquote"), at(".act")]).toEqual(["сделано 2 ч назад", "число: попаданий при кувырке 38 → 9 из 44", null]);
+  });
+  // чьё: приёмка 24 дек. — чем кончилось, говорит закрывшая, а вето должно быть куда сказать; прежняя рабочая строка итогом не становится
+  it("закрытый словами: сверху они, а не факт машине; возразить — тут же, той, кто закрыла, а нет её — корневой сессии проекта", async () => {
+    const m = apiModule.mock!;
+    seat("arena");
+    seat("judge-boss");
+    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
+    const line = (by: string, words: string) => served((def, r) => (def === "board.get" && r.ticket ? { ticket: { ...r.ticket, lines: [{ at: r.ticket.moved - 1, by, text: "на приёмке" }, ...(words ? [{ at: r.ticket.moved, by, text: words }] : []), { at: r.ticket.moved, by, text: "закрыл: сделано", sys: true }] } } : r));
+    const say = async (by: string, words: string) => { line(by, words); const page = open(49); await read(); const f = await screen.findByRole("textbox"), said = vi.spyOn(apiModule.api, "call"); fireEvent.change(f, { target: { value: "верните" } }); fireEvent.keyDown(f, { key: "Enter" }); await waitFor(() => expect(said.mock.calls.some(([d]) => (d as { name: string }).name === "message")).toBe(true)); const got = [text(".tp blockquote"), f.getAttribute("aria-label"), said.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])]; page.unmount(); vi.restoreAllMocks(); reads.clear(); return got; };
+    const head = "[arena-w49 «Кувырок в стену у Лахланна»]\nверните";
+    expect(await say("judge-boss@server", "Попаданий вчетверо меньше")).toEqual(["Попаданий вчетверо меньшеjudge-boss, 2 ч", "Сказать judge-boss", [{ to: "judge-boss@server", text: head }]]);
+    expect(await say("ушла@server", "Попаданий вчетверо меньше")).toEqual(["Попаданий вчетверо меньшеушла, 2 ч", "Сказать об этом деле", [{ to: "arena@server", text: head }]]);
+    expect((await say("judge-boss@server", ""))[0]).toBe("число: попаданий при кувырке 38 → 9 из 44");
   });
 
   // чьё: приёмка code-front 23 дек. (w979) — пока доски или определение читались, страница говорила неправду о том, чего ждёт тикет

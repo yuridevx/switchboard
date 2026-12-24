@@ -1,0 +1,115 @@
+// Дела рядом с картой. чьё: свежий взгляд 24 дек. — из 273 вопросов владельца 48 % об одном деле, а на первом экране дел не было; условия — приёмка code-front.
+import { fireEvent, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { reads } from "../../reads.ts";
+import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+shopTests();
+
+const HOUR = 3_600_000, PAGE = "https://shield-a1b2c3d4e5f6g7h8-s.example.app";
+/** Доски «Арены» — только эти тикеты; сайты — эти. */
+const boards = (tickets: object[], ended: object[], sites: object[] = []) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets, ended } : { ...b, tickets: [], ended: [] })) } : def === "sites.fresh" ? { sites } : r));
+const t = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "problems", title: `Кусок ${n}`, state: "taken", holder: "coder-2@server", since: Date.now() - HOUR, moved: Date.now() - HOUR, ...more }), id = (n: number) => `arena-w${n}`;
+const done = (n: number) => t(n, { state: "closed", outcome: "done", holder: undefined }), deed = (n: number, title: string, pieces: number[], more: object = {}) => t(n, { title, pieces: { all: pieces.map(id) }, ...more });
+/** Строка дела: имя, сколько прибавилось за сутки и счёт, когда. */
+const rows = () => all(".deed").map((x) => [x.querySelector("b")!.textContent, ...[...x.querySelectorAll(":scope > span")].map((y) => [y.querySelector("em")?.textContent, [...y.childNodes].flatMap((n) => (n.nodeName === "EM" ? [] : [n.textContent])).join("")].filter(Boolean).join(" "))]);
+
+describe("дела рядом с картой", () => {
+  it("строка — что с делом: в работе, стоит, раньше какого дня не кончится, готово; сколько частей и сколько из них за сутки; своя мера дела — его остаток; порядок — как у раздела «Дела»", async () => {
+    seat("coder", { state: "busy" });
+    seat("coder-2");
+    const T = Date.now();
+    boards([
+      deed(900, "Готовое дело", [1, 2]), deed(901, "Дело с мерой: части кончились", [3, 4], { waits: ["check:after"], due: T + 24 * HOUR, term: { at: T + 24 * HOUR, or: "проверить" } }),
+      deed(902, "Стоячее дело", [5, 6], { holder: undefined, state: "free" }), t(6, { holder: undefined, state: "free", stands: T - 2 * HOUR }),
+      deed(903, "Дизайн «Щит»: держит удар", [7, 8, 9]), t(8, { holder: "coder@server" }), t(9, { holder: undefined, state: "free" }),
+    ], [...[1, 2, 3, 4, 7].map(done), { ...done(5), moved: T - 30 * HOUR }]);
+    open("/workshop/arena");
+    await seen(".deed");
+    expect(rows()).toEqual([["Щит", "+1 1/3", "сейчас"], ["Стоячее дело", "1/2", "стоит"], ["Дело с мерой", "+2 2/3", "завтра"], ["Готовое дело", "+2 2/2", "готово"]]);
+    expect(all(".deed > a:first-child > .tmk").map((x) => x.className)).toEqual(["tmk work", "tmk stuck", "tmk wait", "tmk done"]);
+    expect(all(".deeds h2 b").map((x) => x.textContent)).toEqual(["4 дела"]);
+    fireEvent.click(all(".deed > a:first-child")[0]);
+    await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w903"));
+  });
+  // чьё: приёмка code-front 24 дек. — одна сессия ведёт несколько дел и выкладывает страницы не о них: связь — адрес в самом деле, а не «кто выложил»
+  it("«посмотреть» — страница, которую назвало само дело; не названная ни одним стоит под списком, хотя выложил её тот же, кто ведёт дело", async () => {
+    boards([deed(903, "Дизайн «Щит»: держит удар", [7, 9], { refs: ["page/rewind", PAGE] }), t(9), deed(904, "Без страницы", [7, 10]), t(10)], [done(7)], [{ name: "shield", title: "Щит: прототип", url: `${PAGE}/`, by: "coder-2@server", at: Date.now() }, { name: "loose", title: "Другое", url: "https://loose-a1b2c3d4e5f6g7h8-s.example.app/", by: "coder-2@server", at: Date.now() }]);
+    open("/workshop/arena");
+    await waitFor(() => expect(text(".look a > .trunc")).toEqual(["Другое"]));
+    expect(all(".deed").map((x) => x.querySelector<HTMLAnchorElement>("a + a")?.href)).toEqual([`${PAGE}/`, undefined]);
+    expect(document.querySelector(".deed a + a")!.getAttribute("aria-label")).toBe("Посмотреть: Щит");
+  });
+  it("дел много — шестнадцать и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), said = () => [all(".deed").length, text(".deed-more"), document.querySelector(".deed-more")?.getAttribute("href")];
+    boards([...many(60), t(9)], [done(7)]);
+    const first = open("/workshop/arena");
+    await seen(".deed");
+    expect(said()).toEqual([16, ["ещё 44"], "/workshop/arena/deeds"]);
+    first.unmount();
+    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
+    const phone = open("/workshop/arena");
+    await seen(".deed");
+    expect(said()).toEqual([5, ["ещё 55"], "/workshop/arena/deeds"]);
+    phone.unmount();
+    vi.restoreAllMocks();
+    reads.clear();
+    boards([...many(17), t(9)], [done(7)]);
+    open("/workshop/arena");
+    await waitFor(() => expect([all(".deed").length, all(".deed-more").length]).toEqual([17, 0]));
+  });
+});
+
+// чьё: первые слова владельца в девяти возвращениях из четырнадцати, 10–23 дек. — «какой успех за ночь, все тикеты закрыты?»; пределы и состав — приёмка code-front 24 дек.
+describe("готово за сутки", () => {
+  const over = (n: number, title: string, pieces: number[], more: object = {}) => deed(n, title, pieces, { state: "closed", outcome: "done", holder: undefined, ...more }), said = (text: string) => ({ said: { at: Date.now() - HOUR, by: "coder@server", text } });
+  /** Доски: закрытое на «Проблемах» и на доске человека; out — сколько часов назад была выкладка. */
+  const night = (ended: object[], asks: object[] = [], out = 2) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [t(9)] : [], ended: b.name === "problems" ? ended : b.name === "human" ? asks : [] })) } : def === "book.get" ? { ...r, prod: Date.now() - out * HOUR } : r));
+  const asked = (n: number, title: string, outcome: string, by: string) => t(n, { board: "human", title, state: "closed", outcome, holder: undefined, said: { at: Date.now() - HOUR, by, text: "не нужно" } });
+  const strip = '[aria-label="Готово за сутки"]', lines = () => all(`${strip} > a`).map((x) => [...x.children].map((y) => y.textContent));
+
+  it("дело — чем кончилось и дошло ли до прода: крупное первым; часть другого дела, одиночный тикет и позавчерашнее — не строки; снятый сессией вопрос человеку назван отдельно, отвеченный и снятый им самим — нет", async () => {
+    const T = Date.now(), merged = (n: number, h: number) => ({ ...done(n), merged: T - h * HOUR });
+    night([
+      over(910, "Дизайн «форк»: копия с любого места", [11, 12], said("Копия открывается сразу")), merged(11, 5), merged(12, 3),
+      over(920, "Дверь арены: бот входит с первого раза", [21, 22, 930], said("50 заходов из 50")), merged(21, 5), merged(22, 1), over(930, "Засов", [31, 32]), done(31), done(32),
+      done(40), over(950, "Позавчерашнее", [51, 52], { moved: T - 30 * HOUR }),
+    ], [asked(940, "Модели Meta: ключ или убрать?", "dropped", "coder@server"), asked(941, "Отвеченный", "done", "coder@server"), asked(942, "Снял сам", "dropped", "~yuri@example.com")]);
+    open("/workshop/arena");
+    await seen(strip);
+    expect(lines()).toEqual([["Дверь арены", "50 заходов из 50", "ещё не в проде"], ["Форк", "Копия открывается сразу", "в проде"]]);
+    expect(all(`${strip} p a`).map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Модели Meta", "/workshop/arena/t/arena-w940"]]);
+    const count = document.querySelector('.pulse [aria-label="Скорость"] a')!;
+    expect([count.textContent, count.getAttribute("href")]).toEqual(["2 дела готовы за сутки", "/workshop/arena/boards?p=over"]);
+  });
+  it("дел много — пять, на телефоне три, прочие счётом; счёт ведёт к списку, там все", async () => {
+    const many = Array.from({ length: 8 }, (_, i) => over(1000 + i, `Дело номер ${i}`, [7, 8])), shown = () => [lines().length, text(`${strip} p`)];
+    night([...many, done(7), done(8)]);
+    const first = open("/workshop/arena");
+    await seen(strip);
+    expect(shown()).toEqual([5, ["ещё 3 дела"]]);
+    fireEvent.click(document.querySelector(`${strip} p a`)!);
+    await waitFor(() => expect([path(), ...shown()]).toEqual(["/workshop/arena/boards", 8, []]));
+    expect(all(".bd-picks [role=radio]").filter((x) => x.getAttribute("aria-checked") === "true").map((x) => x.textContent)).toEqual(["дела готовы8"]);
+    first.unmount();
+    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
+    open("/workshop/arena");
+    await seen(strip);
+    expect(shown()).toEqual([3, ["ещё 5 дел"]]);
+  });
+  // чьё: приёмка code-front 24 дек. — доски отдают закрытое за двое суток: старой части дела страница не знает
+  it("часть дела закрыта раньше, чем помнит страница: прод новее двух суток — «в проде», старше — когда кончилось, а не догадка", async () => {
+    const where = async (out: number) => { night([over(910, "Форк", [11, 12]), done(11)], [], out); const page = open("/workshop/arena"); await seen(strip); await waitFor(() => expect(lines()[0][2]).toBeTruthy()); const [[, , said]] = lines(); page.unmount(); vi.restoreAllMocks(); reads.clear(); return said; };
+    expect([await where(2), await where(72)]).toEqual(["в проде", "1 ч назад"]);
+  });
+  it("за сутки ни дела, ни снятого вопроса — полосы нет, над картой счёт тикетов", async () => {
+    night([done(7)]);
+    open("/workshop/arena");
+    await seen(".deeds");
+    expect([document.querySelector(strip), text('.pulse [aria-label="Скорость"] h2')]).toEqual([null, ["1 сделано за сутки"]]);
+  });
+});

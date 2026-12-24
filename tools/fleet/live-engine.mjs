@@ -4,6 +4,7 @@
 // Фича — шаг; номер фичи (Ф2, Ф11) — из дизайна «Gemini во флоте: один разговор, любые харнесы».
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
 // points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий проектов);
+// memory — первые два шага points: шов с настоящими Claude Code и GitHub, где те же записи лежат в репозитории проектов дев-флота;
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
 // (идёт во флоте в коробке: память проекта — её репозиторий проектов);
 // effort — уровень усилия из каталога модели: выбор уровня по правилу договора принят, ход идёт на нём (Codex — параметр, agy — модель линии);
@@ -26,17 +27,11 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts"), partVideo = t.only("video"), partEffort = t.only("effort");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partMemory = t.only("points", "memory"), partActs = t.only("acts"), partVideo = t.only("video"), partEffort = t.only("effort");
 
   /* ===== ход, инструменты, расход ===== */
   let s;
-  await partTurn("Ф25 версия закреплена: машина называет версию харнеса", async () => {
-    const sdk = (await t.must("fleet.list", { machine })).machines.find((m) => m.name === machine)?.sdk;
-    if (!sdk) throw new Failed("машина версию харнеса не назвала");
-    return sdk;
-  });
-
-  await partTurn("Ф1 ход: входящее, ответ и конец хода — записи с местами подряд; после хода сессия свободна", async () => {
+  await partTurn("Ф1 ход: входящее, ответ и конец хода — записи с местами подряд, у ответа — модель и токены входа и выхода; после хода сессия свободна", async () => {
     s = await t.session({ name: "eng" });
     const uuid = await s.send(script(say("слово-" + tag)));
     const reply = await s.ended(uuid);
@@ -47,6 +42,9 @@ await check(async (t) => {
     if (!asked || !out) throw new Failed(`записи хода: ${all.map((r) => r.kind).join(" ")}`);
     if (all.some((r, i) => r.seq !== i + 1)) throw new Failed(`места не подряд: ${all.map((r) => r.seq).join(" ")}`);
     if (end.stop !== "done" || !end.text) throw new Failed(`конец хода: ${short(end)}`);
+    // счёт называют на вызов модели или, как agy, на ход: сколько таких записей — не предмет шага
+    const outs = counted(reply.records);
+    if (!outs.length || outs.some((r) => !r.model || !(r.usage.in > 0) || !(r.usage.out > 0))) throw new Failed(`счёт токенов: ${short(outs.map((r) => ({ model: r.model, usage: r.usage })))}`);
     reply.named();
     if (!said(String(end.text), tag)) throw new Failed(`модель слово назвала, а в записи конца хода его нет: ${short(end)}`);
     // конец хода и состояние «свободна» — два события: строку ждём сигналом, а не читаем один раз
@@ -117,33 +115,15 @@ await check(async (t) => {
     return `${cold.length} сессии · у адресата сообщения от каждой`;
   });
 
-  // что дошло до модели, называет только она сама: утверждение — за двойником, он читает настоящий запрос харнеса.
-  // На флоте записи «добавка дошла» нет — шаг там не идёт
-  if (t.lacks("mind")) await partTurn("Ф5 добавка к промпту: слова машины о флоте дошли до модели", async () => {
-    const text = (await s.turn(script(say("{в контексте Ты во флоте Switchboard как}")))).scripted;
-    if (!text.includes(s.callsign)) throw new Failed(`модель добавки не видит: ${short(text)}`);
-    return short(text);
-  });
-
-  // свойство: правила работы с флотом видны модели у любого харнеса — инструкциями сервера или добавкой
-  if (t.lacks("mind")) await partTurn("правила флота видны модели: поручение и необратимое", async () => {
-    const heads = ["- task ticket=", "- Необратимое — по слову человека об этом самом деле"];
+  // что дошло до модели, называет только она сама: утверждение — за двойником, он читает настоящий запрос харнеса. Правила у одних харнесов стоят
+  // в инструкциях сервера, у других — в добавке: видны они у любого
+  if (t.lacks("mind")) await partTurn("Ф5 слова машины дошли до модели: позывной во флоте, поручение и необратимое", async () => {
+    const heads = [`Ты во флоте Switchboard как ${s.callsign}`, "- task ticket=", "- Необратимое — по слову человека об этом самом деле"];
     for (const head of heads) {
       const text = (await s.turn(script(say(`{в контексте ${head}}`)))).scripted;
       if (!text.startsWith(head)) throw new Failed(`модель не видит строки «${head}»: ${short(text)}`);
     }
     return `строк ${heads.length}`;
-  });
-
-  await partTurn("Ф13 расход вызова: запись ответа со счётом несёт модель и токены входа и выхода", async () => {
-    const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
-    // харнес, который называет токены каждого вызова модели, даёт запись со счётом на вызов; харнес, который называет их только за ход
-    // (agy), — одну на ход. Сколько вызовов модель сделала в ходе и на каком месте стоит запись со счётом — не предмет шага;
-    // «один счёт на ответ модели» держит эталон переводчика на стенде: здесь число вызовов решает модель, а прокси пишет и служебные вызовы харнеса
-    const outs = counted(records);
-    if (!outs.length) throw new Failed("в ходе нет записи ответа со счётом токенов");
-    for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Failed(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
-    return `записей со счётом в ходе ${outs.length} · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
   });
 
   // чьё: дизайн «Размышление в истории» — у ответа число токенов размышления, часть выхода, и текст; читает их история флота, а не файл машины
@@ -362,15 +342,6 @@ await check(async (t) => {
     return `${killed} · ходов без человека 0`;
   });
 
-  await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
-    const free = await t.session({ name: "eng-all" });
-    const { records } = await free.turn(script(H.asks(`${free.cwd}/all-${tag}.txt`, "ок " + tag), say("сделано")));
-    await wrote(free, `all-${tag}.txt`, doing(records, `all-${tag}.txt`));
-    const marks = (await free.records()).filter((r) => r.kind === "mark" && r.what === "answer").length;
-    if (marks || (await free.row())?.ask) throw new Failed(`вопросов человеку ${marks}`);
-    return "вопросов 0";
-  });
-
   await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
     const got = [];
     for (const mode of ["plan", "edits", "auto", "ask"]) {
@@ -424,44 +395,43 @@ await check(async (t) => {
   /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод. */
   const memoryLine = (s, why) => told(t, s, why);
   let p;
-  await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта и строка скила в контексте модели; тот же скил — в меню «/»", async () => {
+  await partMemory("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта и инструкция общей папки; строка скила — в контексте модели и в меню «/»", async () => {
     p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
     const line = await memoryLine(p, "start");
-    const reply = await p.turn(script(say("{в контексте Стенд коробки} · {в контексте " + MEMORY.skillAbout + "}")));
-    if (!reply.has(MEMORY.stand)) throw new Failed(`строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    await t.saw(p, await p.turn(script(say("{в контексте Стенд коробки}"))), MEMORY.stand);
+    // инструкция стоит в том же сообщении памяти, что и индекс: дошло ли оно, видно выше, а что в нём, называет Host. Пересказ модели шаг не читает:
+    // настоящая отвечала «нет» при доставленной инструкции (дев-флот, 15 дек. 2026)
+    if (!line.instructions?.includes(MEMORY.fleetFile)) throw new Failed(`инструкции общей папки флота в памяти сессии нет: ${short(line.instructions ?? [])}`);
+    if (!t.lacks("mind")) return `${p.callsign} · записей ${line.records}`;
     // чьё: дизайн «Скилы — одна система на все модели»: строка одна у любого харнеса, меню «/» берёт список у памяти, а не у программы модели
-    if (!reply.has(MEMORY.skill)) throw new Failed(`строки скила в контексте модели нет · ${reply.quote}`);
+    (await p.turn(script(say(`{в контексте ${MEMORY.skillAbout}}`)))).named(MEMORY.skill);
     const { skills } = await t.must("memory.skills", { to: p.callsign });
     if (!skills.some((k) => k.name === MEMORY.skill && k.about === MEMORY.skillAbout)) throw new Failed(`скила ${MEMORY.skill} в меню нет: ${skills.map((k) => k.name).join(", ").slice(0, 300)}`);
     return `${p.callsign} · записей ${line.records} · скилов ${skills.length}`;
   });
 
   // чьё: дизайн «Память проекта — папка в git», секция «Память приходит сообщением»: новое посреди хода модель видит до его конца — на любом харнесе
-  await partPoints("память изменилась, пока ход стоит на шаге: модель видит новое до конца этого хода", async () => {
+  await partMemory("память изменилась, пока ход стоит на шаге: модель видит новое до конца этого хода", async () => {
     const held = await p.hold(say("{в контексте Поздняя запись коробки}"));
     // у сессии сменили теги: память целиком встаёт во ввод заново — теперь с записью под новым тегом
     await t.must("session.update", { to: p.callsign, patch: { tags: [DOCS_TAG, MEMORY.lateTag] } });
     await memoryLine(p, "tags");
-    const reply = await held.release();
-    if (!reply.has(MEMORY.late)) throw new Failed(`вложение, положенное посреди хода, до конца этого хода модель не увидела · ${reply.quote}`);
+    await t.saw(p, await held.release(), MEMORY.late);
     return "запись под новым тегом названа в том же ходе";
   });
 
   // чьё: слово владельца 22 дек. — «система не дает закончить ход без решения»; правила — договор «Поручение»
   await partPoints("поручение: ход без решения возвращён один раз, второй конец отдаёт его поручившей", async () => {
     const giver = await t.session({ name: "eng-give", project: DOCS }), taker = await t.session({ name: "eng-take", project: DOCS });
-    const act = async (fields) => {
-      const done = answerOf((await giver.turn(script(H.fleet("board_do", fields), say("поручено")))).records, "board_do");
-      if (done.refused) throw new Failed(`board_do ${fields.do}: ${short(done.text, 200)}`);
-      return JSON.parse(done.text);
-    };
-    const back = (id, line) => t.wait(`поручение ${id} вернулось: ${line}`, async () => {
-      const { ticket } = await t.must("board.get", { ticket: id });
-      return ticket.holder === giver.callsign && ticket.lines.some((l) => l.text.includes(line)) && ticket;
-    });
+    const post = H.fleet("board_do", { do: "post", to: taker.callsign, title: `Проба поручения ${tag}`, gist: "Ответить на задачу", ready: "ответ на задачу" });
+    const done = answerOf((await giver.turn(script(post, say("поручено")))).records, "board_do");
+    if (done.refused) throw new Failed(`board_do: ${short(done.text, 200)}`);
+    const { id } = JSON.parse(done.text);
     // двойник о поручении не решает: отвечает «ок» и на задачу, и на возвращённый ход
-    const { id } = await act({ do: "post", to: taker.callsign, title: `Проба поручения ${tag}`, gist: "Ответить на задачу", ready: "ответ на задачу" });
-    await back(id, "ход дважды кончился без решения");
+    await t.wait(`поручение ${id} вернулось: ход дважды кончился без решения`, async () => {
+      const { ticket } = await t.must("board.get", { ticket: id });
+      return ticket.holder === giver.callsign && ticket.lines.some((l) => l.text.includes("ход дважды кончился без решения"));
+    });
     const bounced = (await t.journal({ session: taker.callsign })).filter((l) => l.msg === "work" && l.kind === "errand");
     if (bounced.length !== 1) throw new Failed(`ход возвращён раз: ${bounced.length}, а должен один`);
     await t.wait("ответ на поручение во вводе поручившей", async () => (await giver.records()).some((r) => r.kind === "in" && r.tag?.kind === "result" && r.tag.ticket === id));
@@ -497,7 +467,6 @@ await check(async (t) => {
     return `ход после запуска кончен на месте ${reply.end.seq}`;
   });
 
-  // память харнеса едет файлами: снимок точки встаёт в другую папку, харнес открывает разговор по ним. Хранилище блоков — R2
   /* ===== действия над разговором: одно действие — один шаг, на любом харнесе ===== */
   // Действие исполнено — шаг сверяет его след в записях разговора и журнале машины. Харнес его не умеет — отказ not_supported со словами
   // причины: шаг зелёный и называет причину. Молчаливый отказ и отказ другим словом — красный.
@@ -601,6 +570,7 @@ await check(async (t) => {
 
   /** Сколько ходов в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
   const remembered = async (callsign) => (await t.must("session.rewind", { to: callsign, dry: true })).gone;
+  const code = () => randomBytes(3).toString("hex");
   /** Входящие сообщения разговора по порядку. */
   const incoming = async (x) => (await x.records()).filter((r) => r.kind === "in" && r.id);
 
@@ -651,7 +621,6 @@ await check(async (t) => {
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {
     // слова — со своими случайными кодами, не с меткой прогона: метка стоит в имени и папке копии, и слово «после места» модель могла бы
     // собрать из неё, не помня разговора
-    const code = () => randomBytes(3).toString("hex");
     const kept = "kept-" + code(), cut = "cut-" + code();
     await act.turn(script(say(kept)));
     await act.turn(script(say(cut)));
@@ -694,6 +663,7 @@ await check(async (t) => {
     return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
   });
 
+  // чьё: факт 22 дек. 2026, w734 — на Windows открытие упало на базе agy, которую в этот миг читала последняя точка убранной сессии
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem" });

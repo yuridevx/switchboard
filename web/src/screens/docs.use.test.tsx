@@ -30,18 +30,18 @@ describe("обзор «Чем пользуются люди»", () => {
     expect([names("none"), names("keep")]).toEqual([["Копия разговора", "Голос", "Расход"], ["Telegram"]]);
     expect(names("ok")).toEqual(["Список сессий", "Сообщение сессии", "Ответ на вопрос", "Смена модели"]);
     const row = one('[data-page="rewind"]')!;
-    expect([...row.querySelectorAll(".ucell")].map((x) => x.textContent)).toEqual(["6", "1"]);
+    // полоска меряет дни — рядом с ней дни, разы мельче: «45» с полоской как у «5» читали ошибкой
+    expect([...row.querySelectorAll(".ucell")].map((x) => x.textContent)).toEqual(["3 дня6 раз", "1 день1 раз"]);
     expect([...row.querySelectorAll(".ucell")].map((x) => !!x.querySelector("svg"))).toEqual([false, true]);
     expect(row.querySelectorAll(".ucell")[1].getAttribute("title")).toBe("1 раз, 1 день из 30, с телефона 1")
     expect(row.querySelector(".ustuck")!.textContent).toBe("1 отказ · 2 долгих ожидания");
     expect(one('[data-page="session-open"] .ucell.no')!.textContent).toBe("—");
   });
-  it("нажали на фичу — открылась её запись, листать можно по той же группе", async () => {
+  it("нажали на фичу — открылась её запись", async () => {
     docs("/docs/sb/page/use");
     await waitFor(() => expect(names("none")).toHaveLength(3));
     fireEvent.click(one('[data-page="voice"]')!);
     await waitFor(() => expect(at().textContent).toBe("/docs/sb/page/voice"));
-    expect(one(".tpager")!.textContent).toContain("2 из 3");
   });
   it("есть только там, где есть записи фич", async () => {
     docs("/docs/bot/page/log");

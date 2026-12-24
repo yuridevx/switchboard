@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate } from "@sb/protocol";
+import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -175,12 +175,30 @@ function save(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
+/** Убрать сессию — вопросом. Работника роли мастерская откроет снова: окно говорит это и предлагает остановить — остановленный стоит, пока его не
+ *  запустят; уже остановленного остаётся убрать. Определение спрашивают по нажатию; его нет — у проекта и ролей нет. */
+async function dropSession({ callsign: to, state, spec: { project } }: SessionRow) {
+  const roles = project ? (await act(workshopGet, { project }, undefined, (e) => e instanceof CallError && e.word === "no_workshop"))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
+  const worker = role && `Это работник роли «${roles[role].title}». Убранного мастерская откроет снова, когда придёт работа или поправят роли.`;
+  if (worker && state !== "stopped") return confirmDanger({
+    title: `Остановить ${to}?`, body: `${worker} Остановленный стоит, пока вы его не запустите.${turn ? " Идущий ход прервётся." : ""}`,
+    confirm: "Остановить", onConfirm: () => act(sessionStop, { to }),
+  });
+  const leaves = turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Память останется в архиве." : "Сессия уйдёт с машины. Память останется в архиве.";
+  confirmDanger({
+    title: `Убрать ${to}?`, body: worker ? `${worker} Сейчас он остановлен и стоит, пока вы его не запустите.` : leaves,
+    confirm: turn ? "Убрать после хода" : "Убрать",
+    // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
+    onConfirm: () => act(sessionRemove, { to, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
+  });
+}
+
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
   // корневая стоит в заголовке проекта: места в списке у неё нет
   const [placing, setPlacing] = useState(false), crown = useCrown(s);
   // убрать можно и на спящем: последнюю сессию снимает сама служба заказов
-  const able = useAble(s)(), off = useLink(s.callsign) === "off", turn = inTurn(s.state);
+  const able = useAble(s)(), off = useLink(s.callsign) === "off";
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
   const wide = useWide();
   return (
@@ -194,12 +212,7 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
           {!crown && <Menu.Item {...able} onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>}
           {isUp(s.state) && onFork && <Menu.Item {...able} onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item data-use="tap:export" onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
-          {isFolder(s) ? <Menu.Item color="red" disabled={off} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={off} onClick={() => confirmDanger({
-            title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Память останется в архиве." : "Сессия уйдёт с машины. Память останется в архиве.",
-            confirm: turn ? "Убрать после хода" : "Убрать",
-            // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
-            onConfirm: () => act(sessionRemove, { to: s.callsign, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
-          })}>Убрать сессию</Menu.Item>}
+          {isFolder(s) ? <Menu.Item color="red" disabled={off} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={off} onClick={() => void dropSession(s)}>Убрать сессию</Menu.Item>}
         </Menu.Dropdown>
       </Menu>
       <SessionActs s={s} />

@@ -547,12 +547,12 @@ describe("мастерская: доски и тикет", () => {
     });
 
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
-    it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, каждое один раз; адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
+    it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, страницы сайтов флота адресом до пути, каждое один раз; прочие адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
       const { s } = await shop();
       await apply(s);
-      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д. Бот: Target.cs, src/Ui/Target.xaml; зовёт keys.set и board.do." });
+      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д. Бот: Target.cs, src/Ui/Target.xaml; зовёт keys.set и board.do. Страницы: https://bare-a1b2-t.sites.test https://slash-a1b2-t.sites.test/ https://path-a1b2-t.sites.test/#/work, [вид](https://mark-a1b2-t.sites.test/a/b.html) и https://dot-a1b2-t.sites.test. Чужие: https://docs-t.example.com/ и https://evil-t.sites.test.evil.com/." });
       const none = await post(s, "Проверить связь", { gist: "Смотри web/src/a.ts" });
-      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork", "Target.cs", "src/Ui/Target.xaml"];
+      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork", "Target.cs", "src/Ui/Target.xaml", ...["bare", "slash", "path", "mark", "dot"].map((x) => `https://${x}-a1b2-t.sites.test`)];
       expect([row(await read(s, { full: true }), id)!.refs, row(await read(s, { full: true }), none)!.refs]).toEqual([names, undefined]);
       expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: names } });
       expect(row(await read(s), id)).not.toHaveProperty("refs");
@@ -589,6 +589,22 @@ describe("мастерская: доски и тикет", () => {
       await as(s, "coder@laptop", "board.do", { do: "add", ticket: own, line: "смотрю" });
       expect(await said(own)).toBeUndefined();
       expect(row(await read(s), q)).not.toHaveProperty("said");
+    });
+
+    // чьё: первые слова владельца в 9 возвращениях из 14 за 10–23 дек. — «какой успех за ночь»; приёмка code-triage 24 дек. — слово только вместе с закрытием, служебное не отдаётся
+    it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём слова пусты, а кто закрыл — сказано; у закрытого молча и у обычного тикета их нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const deed = async (line?: string) => { const id = await post(s, "Вход на арену", { links: [await post(s, "Дверь арены")] }); await act(s, "coder@laptop", { do: "add", ticket: id, line: "на приёмке" }); await s.ask("board.do", { do: "close", ticket: id, outcome: "done", ...(line ? { line } : {}) }); return id; };
+      const over = await deed("Герой входит с первого раза: 50 заходов из 50"), mute = await deed(), coded = [await deed("Ведёт w983"), await deed("В main до b7eace6e8"), await deed("Правка в web/src/a.ts")];
+      const asked = ((await act(s, "coder@laptop", { do: "post", board: "human", title: "Брать второй сервер?", ...TERM })).result as { id: string }).id, plain = await post(s, "Звонок");
+      await act(s, "coder@laptop", { do: "close", ticket: asked, outcome: "dropped", line: "хватило первого" });
+      await s.ask("board.do", { do: "close", ticket: plain, outcome: "done", line: "звенит" });
+      const all = await read(s, { full: true }), said = (id: string) => row(all, id)!.said?.text;
+      expect([said(over), row(all, asked)!.said]).toEqual(["Герой входит с первого раза: 50 заходов из 50", { at: expect.any(Number), by: "coder@laptop", text: "хватило первого" }]);
+      expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, "", "", ""]);
+      // слова — своей строкой, служебная о закрытии их не повторяет
+      expect((await ticket(s, over)).lines.slice(-2).map((l) => l.text)).toEqual(["Герой входит с первого раза: 50 заходов из 50", "закрыл: сделано"]);
     });
 
     // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»

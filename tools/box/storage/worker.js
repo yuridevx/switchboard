@@ -1,11 +1,11 @@
 // Вход хранилища по подписанным ссылкам для флота в коробке. Бакет настоящий — локальный R2, тот же, что у служб: вход и службы идут в одном процессе.
 // Вход стоит первым: запрос по подписанной ссылке к бакету принимает сам, заведение флота (/boot) отдаёт платформе, любой другой — службам как есть.
 // Не хватает коробке только этого входа: на флоте файлы, архив и сборки идут по ссылке мимо наших серверов прямо в R2.
-// Понимает то, чем пользуются наши части: PUT, GET (диапазон, имя вложения) и HEAD по адресу /<бакет>/<ключ> с подписью SigV4 в запросе.
+// Понимает то, чем пользуются наши части: PUT и GET (диапазон, имя вложения) по адресу /<бакет>/<ключ> с подписью SigV4 в запросе.
 // Подпись сверяется по-настоящему: ссылка подписывается заново теми же ключами и тем же временем — подписи должны совпасть.
 import { AwsV4Signer } from "aws4fetch";
 
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, HEAD", "access-control-allow-headers": "*", "access-control-expose-headers": "etag, content-length, content-range", "access-control-max-age": "3600" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT", "access-control-allow-headers": "*", "access-control-expose-headers": "etag, content-length, content-range", "access-control-max-age": "3600" };
 const refuse = (status, code, why) => new Response(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${why}</Message></Error>`, { status, headers: { ...CORS, "content-type": "application/xml" } });
 
 /** Чем подпись ссылки не годится; годится — пусто. */
@@ -36,18 +36,16 @@ export default {
       const put = await env.FILES.put(key, request.body);
       return new Response(null, { headers: { ...CORS, etag: put.httpEtag } });
     }
-    if (request.method !== "GET" && request.method !== "HEAD") return refuse(405, "MethodNotAllowed", request.method);
     const ranged = request.headers.has("range");
     const o = await env.FILES.get(key, ranged ? { range: request.headers } : {});
     if (!o) return refuse(404, "NoSuchKey", `ключа ${key} нет`);
     const headers = new Headers(CORS);
     o.writeHttpMetadata(headers);
     headers.set("etag", o.httpEtag);
-    headers.set("accept-ranges", "bytes");
     const attach = url.searchParams.get("response-content-disposition");
     if (attach) headers.set("content-disposition", attach);
     if (ranged && o.range) headers.set("content-range", `bytes ${o.range.offset}-${o.range.offset + o.range.length - 1}/${o.size}`);
     else headers.set("content-length", String(o.size));
-    return new Response(request.method === "HEAD" ? null : o.body, { status: ranged && o.range ? 206 : 200, headers });
+    return new Response(o.body, { status: ranged && o.range ? 206 : 200, headers });
   },
 };

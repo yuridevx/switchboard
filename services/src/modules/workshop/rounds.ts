@@ -67,7 +67,8 @@ on(STAND, async (env, fleet, input, w) => {
   for (const { due: or, till, asker, ...t } of due) {
     // час вопроса вышел: человек не возразил — так и сделано
     if (asking(def, t, { asker, term: till })) {
-      await change(sh, t, { ...closing("dropped", `возражений нет до ${utcWord(till)} — так и сделано: ${or}`), by: WORKSHOP, source: "term" });
+      const end = closing("dropped", `возражений нет до ${utcWord(till)}`), so = `так и сделано: ${or}`;
+      await change(sh, t, { ...end, lines: [{ text: so, sys: LINE.words, by: holderName(asker!, sessions) }, ...end.lines], closed: `${end.closed} — ${so}`, by: WORKSHOP, source: "term" });
       continue;
     }
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски

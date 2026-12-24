@@ -74,8 +74,9 @@ const ALL = ["claude", "agy", "codex"] as const;
 
 /** Флот с архивом: answer — принимает он точки, отказывает или молчит; saved — принятые, новые последними. */
 class Fleet {
-  /** файлы с диска удаляются: код удаления держат эти эталоны, а в сборке оно выключено — группа «файлы не удаляются» */
-  erasing = true;
+  /** файлы с диска удаляются: код удаления держат эти эталоны, а в сборке оно выключено — группа «файлы не удаляются».
+   *  Не названо — как в сборке. */
+  erasing: boolean | undefined = true;
   /** сколько байт несёт пачка отправки журнала */
   batch: number | undefined;
   answer: "принимает" | "отказывает" | "молчит" = "принимает";
@@ -108,7 +109,7 @@ class Fleet {
   }
   wire(st: Stand): Stand {
     stands.push(st);
-    st.kernel.removed.erasing = this.erasing;
+    if (this.erasing !== undefined) st.kernel.removed.erasing = this.erasing;
     const on = st.services.handlers;
     on["log.write"] = (f: any) => { for (const l of f.lines ?? f.files.flatMap((x: any) => x.lines)) { const r = JSON.parse(l); if (r.talk && r.seq) (this.talks.get(r.talk) ?? this.talks.set(r.talk, new Map()).get(r.talk)!).set(r.seq, r); } return {}; };
     on["session.history"] = (f: any) => {
@@ -802,19 +803,21 @@ it.each(ALL)("сессия молчала пять суток, её записе
   expect(existsSync(file)).toBe(false);
 });
 
-// чьё: решение code-chief и находки совета (Gemini Neon, code-dev), 23 дек. 2026 — первая выкладка память с диска не удаляет, а сверки и последняя точка идут
+// чьё: решение code-chief и находки совета (Gemini Neon, code-dev), 23 и 24 дек. 2026 — сборка память с диска не удаляет, а сверки и последняя точка
+// идут; включает удаление отдельная правка по слову владельца
 describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
   const M = HARNESS[h];
   const open = async (said: string) => {
     const f = new Fleet();
-    f.erasing = false;
+    // выключатель — тот, что в сборке: включат его — эти эталоны краснеют
+    f.erasing = undefined;
     const st = await f.up(), { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
     M.add(file, said);
     return { f, st, id, file };
   };
 
-  it("сессию убрали, архив принял: последняя точка дописана, строк убранной нет, а файлы и её, и субагента лежат", async () => {
+  it("сессию убрали, архив принял, срок прошёл: последняя точка дописана, строк убранной нет, а файлы и её, и субагента целы", async () => {
     const { f, st, id, file } = await open("последние слова"), kid = M.kid(st, id);
     f.answer = "отказывает";
     await remove(f, st);
@@ -825,7 +828,8 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     await remove(f, st, near.callsign);
     await pass(st, () => st.kernel.disk.removedAll().length === 0, "строк убранных нет");
     aged(st);
-    for (let n = 0; n < 5; n++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
+    // обход, чей час пришёл, прошёл до конца: он назначает себе следующий
+    await pass(st, () => (st.kernel.removed as any).next > 0 && !(st.kernel.removed as any).cleaning, "обход прошёл");
     expect([file, ...kid].map(existsSync)).toEqual([file, ...kid].map(() => true));
     expect(words(file)).toContain("последние слова");
     expect(f.saved.filter((p) => p.sid === id)).toHaveLength(2);

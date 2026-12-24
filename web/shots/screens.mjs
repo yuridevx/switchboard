@@ -256,6 +256,8 @@ export const SCREENS = [
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByLabel("Система машины").getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-again", "/machine/base2", click("Поставить заново")],
   ["machine-again-invite", "/machine/base2", async (p) => { await p.getByText("Поставить заново").click(); await p.getByText("Выдать приглашение").click(); await p.getByText("Скопировать команду").waitFor(); }],
+  // работника роли мастерская откроет снова: окно говорит это и предлагает остановить
+  ["remove-worker", "/work", async (p) => { await p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "coder-2@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-44444444-4444-4444-8444-444444444444", title: "Кодер", spec: { ...docs.spec, name: "coder-2", project: "arena" } }); location.hash = "#/work/" + c; }); await p.getByLabel("Ещё", { exact: true }).last().click(); await p.getByText("Убрать сессию").click(); await p.getByRole("button", { name: "Остановить", exact: true }).waitFor(); }],
   ["archive-raise-refused", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); await p.evaluate(() => { const t = window.__mock.transport, was = t.call.bind(t); t.call = (f, ...a) => (f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "name_taken", why: "имя billing занято: сессия billing@server открыта — назовите другое" }) : was(f, ...a)); }); await p.getByRole("button", { name: "Поднять", exact: true }).click(); await p.getByText("имя billing занято").waitFor(); }],
   ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); }],
   ["archive-move", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Перенести на машину…").click(); }, "wide"],
@@ -282,7 +284,7 @@ export const SCREENS = [
   ["docs-about", "/docs/arena/page/rewind", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); }],
   ["docs-about-talk", "/docs/arena/page/rewind", async (p) => { await led(p); await p.getByRole("tab", { name: "Разговор" }).click(); }, "wide"],
   // телефон: раздел открывается записями
-  ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
+  ["docs-phone", "/docs", async (p) => void (await p.locator(".fc").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
   ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],

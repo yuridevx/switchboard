@@ -53,6 +53,14 @@ describe("каркас", () => {
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
+  // чьё: свежий взгляд 24 дек. — «POE2 стоит 11 дн», а проект на паузе с 23-го
+  it("соседний проект на паузе — меню так и говорит, а не «стоит»", async () => {
+    seat("coder-2");
+    await waitFor(() => apiModule.api.call(workshopPause, { project: "arena", on: true }));
+    open("/workshop/sb");
+    fireEvent.click(await screen.findByRole("button", { name: "Проект" }));
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Арена/ }).textContent).toBe("Аренана паузе"));
+  });
   const names = () => text(".sh-pick .mantine-Menu-itemLabel > span"), menu = () => fireEvent.click(screen.getByRole("button", { name: "Проект" }));
   // чьё: page/d-shop, 23 дек. — у владельца 17 проектов: те, где идёт работа, стояли под пустыми, за краем экрана; порядок рукой — слово code-front
   it("в меню проекты с тикетами — первыми; внутри обеих половин — порядок, поставленный рукой на «Работе»", async () => {

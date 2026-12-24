@@ -179,16 +179,14 @@ describe("пульс", () => {
     expect(speed.querySelector("h2 a")!.getAttribute("href")).toBe("/workshop/arena/boards?p=done");
     expect([speed.querySelector("h2")!.textContent, speed.querySelector("p")!.textContent, speed.querySelector("svg")!.getAttribute("aria-label")]).toEqual(["2 сделано за сутки", "было 0 · пришло 15 ↑", "За сутки сделано 2, пришло 15"]);
   });
-  it("главное число — только у проекта, где его назвали: значение, знак, цель; не назвали — дела счётом. Сколько чисел вне цели, сказано в обоих", async () => {
+  it("главное число — только у проекта, где его назвали: значение, знак, цель; сколько чисел вне цели, сказано и без него", async () => {
     const named = open("/workshop/arena/deeds"), main = await tile("Главное число");
     expect([main.querySelector("h2")!.textContent, main.querySelector(".ps-off")!.textContent]).toEqual(["9 %✓ цель ≤ 10", "5 чисел вне цели"]);
     named.unmount();
     served((def, r) => (def === "book.get" ? { ...r, numbers: r.numbers.map(({ main: _m, ...n }: any) => n) } : r));
     reads.clear();
     open("/workshop/arena/deeds");
-    const deeds = await tile("Дела");
-    await waitFor(() => expect(deeds.querySelector(".ps-off")?.textContent).toBe("5 чисел вне цели"));
-    expect([deeds.querySelector("h2")!.textContent, deeds.querySelector("p")!.textContent, screen.queryByRole("region", { name: "Главное число" })]).toEqual(["1 дело осталось 4 части", "осталось 4 из 6 частей", null]);
+    expect([(await tile("Числа")).textContent, screen.queryByRole("region", { name: "Главное число" })]).toEqual(["5 чисел вне цели", null]);
   });
   // чьё: слово владельца 12 дек. («Обзор отвечает на вопросы владельца») и дизайн ожиданий 22 дек. — корень назван, видно, кто ведёт и чего ждёт
   it("что держит работу: сколько ждёт, чего, кто сдвинет; дальше — следующая причина", async () => {

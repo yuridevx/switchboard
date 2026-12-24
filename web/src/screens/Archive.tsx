@@ -11,6 +11,7 @@ import { create } from "zustand";
 import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
 import { Failed, useCall, useWide } from "../common.tsx";
+import { Hit } from "../lib/Hit.tsx";
 import { useModelWord } from "../lib/ModelPicker.tsx";
 import { ago, bytesWord, day, hhmm, kilo, nSessions } from "../lib/time.ts";
 import { usePages } from "../lib/pages.ts";
@@ -25,13 +26,6 @@ import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx"
 /** Запрос и фильтр архива живут, пока открыта страница: уход в другой раздел их не стирает. */
 type Ui = { q: string; project: string | null };
 const useArchiveUi = create<Ui & { set(p: Partial<Ui>): void }>((set) => ({ q: "", project: null, set: (p) => set(p) }));
-
-/** Найденное слово — подсветкой в строке. */
-export function Hit({ text, q }: { text: string; q: string }) {
-  const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
-  if (at < 0) return <>{text}</>;
-  return <>{text.slice(0, at)}<mark>{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>;
-}
 
 /** Строки ленты, сложенные из найденных записей разговора, — отдельным куском: ключ строки начинается с места её записи. */
 export function runsOfRecord<R extends { key: string }>(rows: R[], places: readonly number[] = []): Array<{ hit: boolean; rows: R[] }> {

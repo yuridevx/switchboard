@@ -57,10 +57,10 @@ export function UsePage() {
       {/* в первые дни «никто» значит немногое: за сколько счёт — раньше всего остального */}
       <p className="uspan">за {daysWord(of)}</p>
       {GROUPS.map(([group, word, own]) => {
-        const list = rows.filter((r) => r.group === group).sort((a, b) => (group === "stuck" ? b.stuck - a.stuck : b.days - a.days)), among = list.filter((r) => r.here).map((r) => r.page);
+        const list = rows.filter((r) => r.group === group).sort((a, b) => (group === "stuck" ? b.stuck - a.stuck : b.days - a.days));
         if (!list.length) return null;
         // записи фичи в проекте нет — имя видно, а открыть нечего
-        const open = (r: (typeof list)[number]) => ({ type: "button" as const, "data-page": r.page, disabled: !r.here, onClick: () => t.toPage(r.page, among) });
+        const open = (r: (typeof list)[number]) => ({ type: "button" as const, "data-page": r.page, disabled: !r.here, onClick: () => t.toPage(r.page) });
         return (
           <section key={group} data-sign={group}>
             <h3>{all ? word : own} <span>{list.length}</span></h3>
@@ -72,7 +72,7 @@ export function UsePage() {
                     <b>{r.title}</b>
                     {people.map((p) => {
                       const u = r.people.find((x) => x.person === p);
-                      return u ? <span key={p} className="ucell" data-who={shortPerson(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{num(u.n)}{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
+                      return u ? <span key={p} className="ucell" data-who={shortPerson(p)} title={`${times(u.n)}, ${daysWord(u.days)} из ${of}${u.phone ? `, с телефона ${num(u.phone)}` : ""}`}><i><i style={{ width: `${(u.days / of) * 100}%` }} /></i>{daysWord(u.days)}<small>{times(u.n)}</small>{u.phone > 0 && <Phone />}</span> : <span key={p} className="ucell no">—</span>;
                     })}
                     <span className={`ustuck${group === "stuck" ? " bad" : ""}`}>{stumbles(r)}</span>
                   </button>

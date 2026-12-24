@@ -4,9 +4,9 @@
 // делали. Экран — три колонки одной работы.
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
-// с тем, кто рисует страницы.
-import { bySerial, docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary, workshopGet } from "@sb/protocol";
-import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
+// с корневой проекта или с той, кого выбрал человек.
+import { bySerial, docsSite, type KindDef, peopleList, sessionName, siteGet, workDictionary, workshopGet } from "@sb/protocol";
+import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconSearch, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
@@ -17,10 +17,9 @@ import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { About, AboutArea } from "./docs/about.tsx";
-import { useBook, useLog } from "./docs/book.ts";
-import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
-import { DocView, OverviewPage, PageHead, usePage } from "./docs/doc.tsx";
-import { TagPage } from "./docs/pages.tsx";
+import { useBook } from "./docs/book.ts";
+import { SessionPick, useNotes } from "./docs/chat.tsx";
+import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
 import { Place } from "./docs/place.tsx";
 import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
@@ -28,7 +27,7 @@ import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
 import { Say } from "./shop/Say.tsx";
 
 export function Docs() {
-  const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
+  const { project, page: pageId, "*": splat } = useParams() as { project?: string; page?: string; "*"?: string };
   const go = useNavigate();
   // телефон — одна колонка: место или документ
   const wide = useWide();
@@ -48,20 +47,18 @@ export function Docs() {
   const mem = pick && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
   const { rows, refs } = book, has = rows.length > 0;
-  const site = useCall(siteGet, has ? { name: siteName } : null);
-  // рабочая сессия: какую выбрал человек; не выбрал — та, что ведёт сайт документов, а не работает она — корневая проекта: она всегда живая.
-  // Ей идут сообщения и комментарии
+  // адрес страниц спрашивают вместе с реестром, а не после него: реестр читает git две секунды, и страница записи ждала бы дважды
+  const site = useCall(siteGet, mem ? { name: siteName } : null);
+  // рабочая сессия: какую выбрал человек; не выбрал — корневая проекта: она всегда живая. Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
-  // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии или она рисует сама — на виду разговор
+  // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии — на виду разговор
   const [side, setSide] = useLocal<"about" | "talk">("docs.side", "about");
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from) (setPicked(from), setSide("talk")); }, [from, setPicked, setSide]);
   const root = bySerial(Object.values(sessions), people.data?.projects.find((x) => x.id === pick)?.root)?.callsign;
-  const lead = site.data?.by ? sessions[site.data.by] : undefined, asked = !!site.data || !!site.error;
-  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? root : undefined;
-  const journal = useLog(mem, { place: "" });
+  const chat = picked && sessions[picked] ? picked : root;
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
   const [menu, setMenu] = useState(false);
@@ -88,25 +85,26 @@ export function Docs() {
       project: pick ?? "", rows, places, views: overviewsOf(rows), refs, kinds, tagDefs: words?.tags ?? [], talks,
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
-      toPage: (id, among) => go(`${base}/page/${id}`, among ? { state: { among } } : undefined),
-      toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
-      toTalk: (session) => { setSide("talk"); if (session !== chat) setPicked(session); },
+      toPage: (id) => go(`${base}/page/${id}`),
+      toTag: (x) => { setFind(`#${x}`); setTree(true); },
+      toTalk: (session) => go(`/work/${session}`),
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide]);
+  }, [pick, rows, refs, words, talks, name, site.data, base, go, setTree]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  useDrawn(pick, journal, rows, chat, (id) => { setSide("talk"); ctx.toPage(id); });
   const map = useCall(workshopGet, pick ? { project: pick } : null, { quiet: true }).data?.def.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
-  // есть ли у проекта папка памяти, говорит список проектов, что ждёт слова — реестр записей: без них экран молчит
-  if (!people.data || !pick || !words || (mem && !book.loaded)) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит. Словарь и реестр ещё идут — шапка проекта и его места уже стоят, молчит
+  // только то, что говорит о записях
+  if (!people.data || !pick) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  const wait = !words || (!!mem && !book.loaded);
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) : undefined;
@@ -115,28 +113,28 @@ export function Docs() {
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
   // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
-  const spot = map !== undefined && !pageId && !tag ? areaOf(at, map) : undefined, area = !!spot && spot === at;
+  const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
-  const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
-  // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
-  const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
+  // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
+  const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
+  // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
+  const deep = !!pageId || !!at, over = (row ? row.place : pathUp(at).at(-2)) ?? "";
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
   const bar = !wide && deep && (
     <>
-      <Up project={pick} name={name} over={over ? [over, ctx.titleOf(over)] : undefined} />
+      <Up project={pick} name={name} over={[over, over ? ctx.titleOf(over) : "Документы"]} />
       <button type="button" className="ttoggle" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>
       {row && from && chat && sessions[chat] && <Link to={`/work/${chat}`} className="tback" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link>}
     </>
   );
   // реестр не перечитался, а записи на экране есть: они остаются, отказ стоит вверху структуры; показывать нечего — отказ в середине
-  const main = book.error && !has ? <Failed error={book.error} retry={book.refetch} />
+  const main = wait ? <>{bar && <header className="tphead">{bar}</header>}<div className="thub"><div className="sh-wait" /></div></> : book.error && !has ? <Failed error={book.error} retry={book.refetch} />
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
-    : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
-    : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
+    : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -146,20 +144,21 @@ export function Docs() {
       <div ref={space} className={`tspace${tree ? "" : " notree"}${!wide && tree ? " menu" : ""}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
         {left.edge}
         {right.edge}
-        {!tree && !bar && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>}
+        {/* на телефоне это поле поиска: структура встаёт на весь экран, и слово набирают сразу */}
+        {!tree && !bar && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}>{wide ? <IconLayoutSidebarLeftExpand size={18} stroke={1.6} /> : <><IconSearch size={16} stroke={1.8} />Найти запись</>}</button>}
         {tree && (
-          <Side at={at} sel={row ? "page:" + row.id : tag || view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
+          <Side at={at} sel={row ? "page:" + row.id : view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} ready={!wide && !deep} hide={() => setTree(false)}
             failed={book.error && has && <Failed error={book.error} retry={book.refetch} />} />
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
         {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
         {wide && <aside className="pane tchat" aria-label={known && side === "about" ? `О «${named}»` : "Рабочая сессия"}>
-          {known && (
+          {!wait && known && (
             <nav className="ab-tabs" role="tablist" aria-label={`Рядом с «${named}»`}>
               {([["about", "О ней"], ["talk", "Разговор"]] as const).map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}>{word}</button>)}
             </nav>
           )}
-          {known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
+          {wait ? null : known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={choose} />,
@@ -168,7 +167,7 @@ export function Docs() {
               asks: words.asks,
             }} />
           ) : (
-            // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
+            // рабочей сессии нет: корневой у проекта ещё нет — выбрать другую или открыть новую в этом проекте
             <div className="hole tnochat">
               <SessionPick value="" project={pick} onPick={choose} />
               <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>

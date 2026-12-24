@@ -267,7 +267,7 @@ test("первый красный останавливает: из пяти ша
 });
 
 // чьё: факт кода — смена состава проекта рвёт соединения страниц соседних проверок (эталон «Общее — только по объявлению»)
-test("общее — только по объявлению: тихая проверка запрос о составе проекта не отправляет; с дорожкой «одна» он уходит", async () => {
+test("общее — только по объявлению: состав проекта и перезапуск Host без дорожки «одна» не уходят; с ней — уходят", async () => {
   const quiet = stand();
   assert.equal(await quiet.finish(quiet.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 1);
   assert.equal(quiet.sent("project.set").length, 0);
@@ -275,6 +275,10 @@ test("общее — только по объявлению: тихая пров
   const alone = stand({ kit: { lane: ALONE } });
   assert.equal(await alone.finish(alone.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 0);
   assert.equal(alone.sent("project.set").length, 1);
+  // чьё: факт — коробка поезда 63, 24 дек. 2026: шумная строка сменила Host второй машины, а служба читала ею каталог моделей для страницы соседа
+  const noisy = stand({ kit: { lane: "шумная" } });
+  assert.equal(await noisy.finish(noisy.t.run((t) => t.step("сменить Host", () => t.must("part.restart", { to: ".keeper@m2", part: "host" })))), 1);
+  assert.equal(noisy.sent("part.restart").length, 0);
   // чьё: факт кода — платформа рвёт соединения только при смене состава; папка проекта его не меняет
   const repo = stand();
   assert.equal(await repo.finish(repo.t.run((t) => t.step("назвать папку", () => t.must("project.set", { project: "tk", repo: "team/roles/tk" })))), 0);

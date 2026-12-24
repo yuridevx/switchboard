@@ -213,7 +213,8 @@ export const WsRow = z.object({
   due: z.number().optional(),
   /** ждёт человека — о чём и кто завёл: ответить можно, не открывая тикет */
   gist: z.string().optional(), by: z.string().optional(),
-  /** последнее слово сессии или человека после постановки: вопрос мог уже решиться */
+  /** последнее, что о тикете сказали сессия или человек: у ждущего человека — после постановки, вопрос мог уже решиться; у закрытого дела и у
+   *  закрытого с доски человека — чем кончилось и чьими словами. Слова закрытия с путём, номером или хэшем не отдаются: text пуст — слов для человека нет */
   said: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
@@ -285,7 +286,7 @@ export const boardGet = request("board.get", {
   example: { board: "problems" },
   /** full — ответ для страницы: ещё ended у досок, gist и by у ждущих человека. find — слова: на тех же досках только подошедшее, открытое и закрытое за всё время */
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), full: z.literal(true).optional(), find: z.string().min(1).optional() }),
-  output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
+  output: z.object({ boards: z.array(WsBoard).optional(), /** проект на паузе: чем занят сосед, меню проектов знает по его доскам */ paused: WsPause.optional(), ticket: WsTicket.optional() }),
 });
 
 export const boardDo = request("board.do", {

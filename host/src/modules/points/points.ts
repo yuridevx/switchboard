@@ -394,7 +394,7 @@ export function make(): Module {
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
-    // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть
+    // Такая сессия поднимается без проекта, и это названо в журнале; проект назвал сам просивший — отказ, как и прочие отказы открытия
     const open = (doc: Spec) => host.open(doc, {
       by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}),
       ...(bare
@@ -402,7 +402,7 @@ export function make(): Module {
         : { memory: { id: memory!, copy: !same, upto }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
-      if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;
+      if (!(e instanceof Refusal) || e.word !== "no_project" || given.project) throw e;
       ctx.log.warn("raise_project", { sid, point: got.session.point, word: "no_project", why: `проекта точки ${spec.project} во флоте нет — сессия поднята без проекта` });
       const { project: _gone, ...rest } = spec;
       return open(rest);

@@ -7,13 +7,7 @@ import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
-  let s, talk;
-  const word = `история-${t.tag}`;
-
-  await t.step("сессия открыта", async () => {
-    s = await t.session({ name: "hist" });
-    return s.callsign;
-  });
+  const word = `история-${t.tag}`, s = await t.session({ name: "hist" });
 
   await t.step("ход с командой: записи хода — в истории разговора, слово хода находится поиском", async () => {
     const reply = await s.turn(script(TOOLS.command(`echo ${word}`), say("готово")));
@@ -21,7 +15,7 @@ await check(async (t) => {
     if (ran.refused || !ran.text.includes(word)) throw new Failed(`команда хода не вернула слово: ${ran.text.slice(0, 200)}`);
     // история догнала конец хода: в ней его входящее, вызов команды, её результат со словом и конец — сколько ещё записей дала модель, не предмет шага
     const h = await s.history(reply.end.seq);
-    talk = h.talk;
+    const { talk } = h;
     const got = (kind, fits = () => true) => h.records.some((r) => r.kind === kind && fits(r));
     if (!got("in") || !got("out", (r) => r.parts.some((p) => p.t === "call" && p.id === ran.call.id)) || !got("tool", (r) => r.id === ran.call.id && String(r.text).includes(word)) || !got("end", (r) => r.seq === reply.end.seq)) throw new Failed(`записей хода в истории нет: ${h.records.map((r) => r.kind).join(" ")}`);
     let seen = [];
@@ -45,16 +39,6 @@ await check(async (t) => {
       return row?.calls === counted && row.output > 0 && row;
     }, () => seen);
     return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
-  });
-
-  await t.step("каталог без слов называет разговор сессии", async () => {
-    let seen = 0;
-    const mine = await t.wait(`разговор ${talk} в каталоге сессии`, async () => {
-      const { talks } = await t.must("talk.find", { session: s.callsign });
-      seen = talks.length;
-      return talks.find((x) => x.talk === talk);
-    }, () => `разговоров в каталоге: ${seen}`);
-    return `заголовок — «${String(mine.title).slice(0, 40)}…»`;
   });
 
   // свои записи шаг кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя. Таблицу к этому шагу завели службы

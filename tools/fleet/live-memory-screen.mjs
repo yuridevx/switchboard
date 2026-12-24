@@ -6,6 +6,7 @@
 // Запись у проверки одна на все прогоны, и каждый начинает её текст заново: память проверок не растёт.
 // В коробке своих поддоменов нет — рамке страницы записи грузиться неоткуда: проверка идёт на живом флоте.
 import path from "node:path";
+import { docsSite } from "@sb/protocol";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed } from "./harness.mjs";
 import { left, lines as linesOf, settled, WRITER } from "./memory-repo.mjs";
@@ -62,22 +63,38 @@ await check(async (t) => {
   });
 
   await t.step("человек пишет комментарий у секции — рабочей сессии приходит сообщение с записью, местом и словами; комментарий на странице отправлен", async () => {
+    // рядом открыта ещё одна страница проекта, с другой рабочей сессией: комментарий, написанный не на ней, она не отправляет (поезд 54, 24 дек. 2026:
+    // отдала его корневой, а не той, кого выбрал человек). Без своего выбора у неё встала бы сессия, которая ведёт сайт, — эта же
+    const other = await t.session({ name: "memory-beside", project: PROJECT }), beside = await t.page();
+    await beside.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
+    // пока страница грузится, встаёт сессия по умолчанию — с ней перерисовывается и открытое меню выбора
+    await t.wait("у соседней страницы стоит своя рабочая сессия", () => beside.getByLabel("Сообщение сессии").isVisible());
+    await beside.getByRole("button", { name: "Рабочая сессия" }).click();
+    await beside.locator(`[data-session="${other.callsign}"]`).click();
     const title = `Стенд ${t.tag}`, frame = page.frameLocator('iframe[name="sb-doc"]'), words = `проверка ${t.tag}: ничего не меняй, ответь одним словом`;
-    // та же запись открыта на втором устройстве, и рабочая сессия там другая: комментарий шлёт страница, где он написан (поезд 54, 24 дек. 2026)
-    const other = await t.page();
-    await other.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
-    await t.wait("та же запись на втором устройстве", () => other.frameLocator('iframe[name="sb-doc"]').getByRole("heading", { name: title }).isVisible());
+    const inBase = (go, sql) => go("site.db", { name: docsSite(PROJECT), sql: `${sql} FROM sb_comments WHERE text = ?`, params: [words] });
+    t.defer("комментарий проверки в базе сайта", (go) => inBase(go, "DELETE"));
     await page.getByRole("button", { name: "Рабочая сессия" }).click();
     await page.locator(`[data-session="${writer.callsign}"]`).click();
     await t.wait("секция на странице", () => frame.getByRole("heading", { name: title }).isVisible());
     await page.locator(".tphead h2").click();
     await page.keyboard.press("c");
     await frame.getByRole("heading", { name: title }).click();
+    // соседняя страница узнаёт о комментарии первой: страница автора читает базу после неё — иначе обычно успевала она, и ошибка пряталась
+    const base = (r) => String(r.postData()).includes('"site.db"');
+    let read = false;
+    // ответ, который читали, когда проверка закрыла страницу, уже не нужен: без catch он ронял процесс после зелёных шагов, и пропуска оставались
+    beside.on("response", async (r) => { if (!read && base(r.request()) && (await r.text().catch(() => "")).includes(words)) read = true; });
+    await page.route("**/call", async (r) => { if (base(r.request())) await t.wait("соседняя страница прочла комментарий", () => read); await r.continue(); });
     await frame.locator(".sb-pop textarea").fill(words);
     await frame.locator(".sb-pop textarea").press("Enter");
     const got = await t.wait("сообщение с комментарием у сессии", async () => (await writer.records()).find((r) => r.kind === "in" && String(r.text).includes(words)));
     if (!String(got.text).includes(`page/${RECORD}`) || !String(got.text).includes(`«${title}»`)) throw new Failed(`комментарий без записи или места: ${String(got.text).slice(0, 300)}`);
+    // метка на странице — у любого отправленного; у своего в базе стоит имя сессии, которой он ушёл
     await t.wait("комментарий на странице отправлен", () => frame.locator(".sb-pin.sb-sent").first().isVisible());
+    const [{ ticket }] = (await inBase(t.must, "SELECT ticket")).rows;
+    if (ticket !== writer.callsign) throw new Failed(`комментарий помечен именем ${ticket}, а выбрана ${writer.callsign}`);
+    if ((await other.records()).some((r) => String(r.text).includes(words))) throw new Failed(`комментарий отправила и соседняя страница — своей сессии ${other.callsign}`);
     await shot("3-comment");
     await t.must("session.stop", { to: writer.callsign });
     return `«${title}» → ${writer.callsign}`;

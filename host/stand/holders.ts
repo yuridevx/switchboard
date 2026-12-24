@@ -39,6 +39,8 @@ export class FakeProc extends FakeHeld {
   private halted = false;
   /** сообщения, о которых процесс уже сказал «взято» */
   private started = new Set<string>();
+  /** ввод, взятый прежними ходами */
+  private past = 0;
   /** не отвечать на initialize: процесс выйдет до готовности */
   failInit = false;
   /** состояние хода, как его показал тест: на interrupt процесс сам отдаёт result и idle */
@@ -139,6 +141,13 @@ export class FakeProc extends FakeHeld {
     // ход кончен: прерывать нечего, и прерывание итога не даёт
     if (msg.type === "result") this.busy = false;
     this.write(msg);
+  }
+
+  /** Ход берёт всё, что процесс принял с прошлого раза, — номера этих сообщений. */
+  take(): { user_message_uuids?: string[] } {
+    const uuids = this.inputs.slice(this.past).map((i) => i.uuid).filter((u): u is string => typeof u === "string");
+    this.past = this.inputs.length;
+    return uuids.length ? { user_message_uuids: uuids } : {};
   }
 
   /** Барьер: метка тем же путём, что сообщения процесса; пришла — ядро взяло всё, что процесс написал до неё. */

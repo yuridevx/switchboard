@@ -395,6 +395,21 @@ describe("доставка", () => {
     expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true });
   });
 
+  // чьё: факт 24 дек. 2026 — две меры книги спросили одну машину под одним номером, и одна получила ответ другой
+  it("два запроса с одним номером к одной машине получают каждый свой ответ — и при уходе Host тоже", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    const h = await connect("/m/" + fleet + "/laptop", laptop, "host");
+    const both = () => ["memory.book", "memory.log"].map((type) => api.deliver(fleet, { type, id: "r-1", to: "@laptop" }));
+    const asked = async () => [await h.next((f) => f.type === "memory.book"), await h.next((f) => f.type === "memory.log")];
+    const calm = both(), got = await asked();
+    for (const f of got.reverse()) h.send({ type: "reply", id: f.id!, ok: true, result: { got: f.type } });
+    expect(await Promise.all(calm)).toMatchObject(["memory.book", "memory.log"].map((type) => ({ id: "r-1", ok: true, result: { got: type } })));
+    const cut = both();
+    await asked();
+    h.ws.close(1000, "bye");
+    expect(await Promise.all(cut)).toMatchObject([1, 2].map(() => ({ id: "r-1", ok: false, error: "offline", sent: true })));
+  });
+
   it("соединение Host переживает усыпление объекта машины: доставка и ответ работают", async () => {
     // опыт: объект усыплён с открытым соединением, карточка соединения восстановлена, ответ возвращён
     testClock();

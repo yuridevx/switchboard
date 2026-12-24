@@ -3,15 +3,14 @@ import { type BookNumber, HUMAN, type WorkshopDef, type WsPause } from "@sb/prot
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ST_WORD, STATES, type St, StateMark } from "../../lib/state.tsx";
-import { count, day, daysTo, dueDay, hhmm, lasts, plural, resetWord } from "../../lib/time.ts";
+import { count, day, daysTo, lasts, plural, resetWord } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useNear } from "./Grid.tsx";
 import { type Hand, restOf } from "./hands.ts";
 import { type Cause, downWord, type Item, type Shop, workOf } from "./model.ts";
-import { Sum, sumOf } from "./Road.tsx";
 import { goalWord, type Points, quiet, Sign, Spark, valueWord } from "./Spark.tsx";
-import { afterWord, DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
+import { DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
 
 const HOUR = 3_600_000;
 /** Кто над чем: у занятой сессии — одно дело: тикет в её руках, а он часть — то дело, чья он часть. Сперва те, где сессий больше, дальше — по одному с доски;
@@ -53,7 +52,7 @@ export function verdict(s: Shop, busy: boolean, paused?: WsPause): Verdict {
 const HOLD_WORD: Partial<Record<Cause["hold"], string>> = { off: "нет связи", stopped: "сессии остановлены" };
 
 /** Скорость: сколько закрыто (вверх) и сколько пришло (вниз) по часам двух суток. */
-export function Speed({ s, to, deeds }: { s: Shop; /** список сделанного */ to: string; /** главное число названо, и дела счётом стоят здесь */ deeds?: boolean }) {
+export function Speed({ s, home, board, short }: { s: Shop; home: string; board?: string; /** над картой — делами, а не тикетами: о ночи спрашивают ими */ short?: boolean }) {
   const N = 48, W = 6, end = Math.ceil(s.now / HOUR) * HOUR, bins = Array.from({ length: N }, () => [0, 0] as [number, number]);
   const put = (t: number, k: 0 | 1) => { const i = N - 1 - Math.floor((end - t) / HOUR); if (i >= 0 && t <= s.now) bins[i][k]++; };
   let made = 0, was = 0, came = 0;
@@ -62,25 +61,19 @@ export function Speed({ s, to, deeds }: { s: Shop; /** список сделан
   const top = Math.max(1, ...bins.flat()), zero = new Date(s.now).setHours(0, 0, 0, 0);
   return (
     <section className="ps" aria-label="Скорость">
-      <h2><Link to={to}><b>{made}</b> {made ? "сделано за сутки" : "за сутки"}</Link></h2>
+      <h2>{short && s.over.length ? <Link to={`${home}/boards?p=over`}><b>{s.over.length}</b> {plural(s.over.length, "дело готово", "дела готовы", "дел готово")} за сутки</Link> : <Link to={`${home}/boards?${board ? `b=${board}&` : ""}p=done`}><b>{made}</b> {made ? "сделано за сутки" : "за сутки"}</Link>}</h2>
       {bins.some(([d, n]) => d || n) && <svg className="ps-chart" viewBox={`0 0 ${N * W} 46`} preserveAspectRatio="none" role="img" aria-label={`За сутки сделано ${made}, пришло ${came}`}>
         {[zero, zero - DAY].map((t) => { const x = (N - (end - t) / HOUR) * W; return <line key={t} x1={x} x2={x} y1={0} y2={46} />; })}
         {bins.map(([d, n], i) => <g key={i}>{d > 0 && <rect x={i * W + 0.7} y={30 - (d / top) * 29} width={W - 1.4} height={(d / top) * 29} className="b-done" />}{n > 0 && <rect x={i * W + 0.7} y={31.5} width={W - 1.4} height={(n / top) * 14} className="b-came" />}</g>)}
       </svg>}
       <p>{made + was + came ? <>было {was} · пришло {came}{came > made * 1.15 && came - made > 4 && " ↑"}</> : last > 0 && `последнее — ${day(last)}`}</p>
-      {deeds && s.deeds.length > 0 && <><p><Sum s={s} short /></p><First s={s} /></>}
     </section>
   );
 }
 
-/** Дело, которое кончится раньше всех: имя и час. */
-function First({ s }: { s: Shop }) {
-  const d = [...s.deeds].filter((x) => x.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0];
-  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b className="trunc">{nameParts(d.title)[0]}</b>кончится {afterWord(d.deed!.at!, s.now)}</Link></p> : null;
-}
-/** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
-export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
-  const n = list.find((x) => x.main), old = n && quiet(n, s.now), bad = list.filter((x) => x.out && !quiet(x, s.now)).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left, last } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
+/** Главное число проекта; его владелец не назвал — сколько чисел вне цели. */
+export function Main({ list, points, now, home }: { list: BookNumber[]; points: Points; now: number; home: string }) {
+  const n = list.find((x) => x.main), old = n && quiet(n, now), bad = list.filter((x) => x.out && !quiet(x, now)).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>;
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={old ? "past" : n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}{!old && <Sign n={n} />}</b> <span>{old && n.at ? `снято ${day(n.at)}` : `цель ${goalWord(n)}`}</span></Link></h2>
@@ -89,16 +82,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
       {off}
     </section>
   );
-  if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
-  return (
-    <section className="ps" aria-label="Дела">
-      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}{last > 0 && ` · не раньше ${dueDay(last, s.now) || hhmm(last)}`}</span></Link></h2>
-      <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
-      <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && <span className="again-n"> · {again} на новом круге</span>}</p>
-      <First s={s} />
-      {off}
-    </section>
-  );
+  return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
 }
 
 /** Имена счётом: кто или где чаще — первым. */

@@ -1,13 +1,7 @@
-import { thumbOf } from "../../lib/thumb.ts";
-// «Документы» — общее для экрана и его страниц: контекст экрана, строка документа в списке, обзоры и разговор со страницей в рамке.
+// «Документы» — общее для экрана и его страниц: контекст экрана, обзоры и разговор со страницей в рамке.
 import type { KindDef, MemoryDoc, PlaceDef, Ref, TagDef } from "@sb/protocol";
-import { IconPhoto } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-/** Слово человека из строки поиска — шаблоном для службы: знаки шаблона в нём — просто знаки. */
-export const asPattern = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.target === e.currentTarget && run();
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
@@ -20,22 +14,6 @@ export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
   ...(rows.some((r) => r.kind === FEATURE) ? [{ id: "use" as const, title: "Чем пользуются люди", about: "Кто какой фичей пользуется и где спотыкается" }] : []),
   { id: "session", title: "Сессия", about: "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель" },
 ];
-/** Значок документа в структуре. */
-export const Glyph = () => <IconPhoto size={15} stroke={1.6} className="tglyph" />;
-
-
-/** Документ в любом списке — строкой с превью своей страницы: слева превью (грузится, когда строка на виду; новая версия записи — новое), имя и
- *  одна строка «что это», справа — что о нём важно. Так стоят документы места и найденные по тегу. */
-export function DocRow({ doc, cls = "", open, sub, attrs, children }: { doc: MemoryDoc; cls?: string; open: () => void; sub?: React.ReactNode; attrs?: Record<string, string | undefined>; children?: React.ReactNode }) {
-  const t = useDocs();
-  return (
-    <div className={`drow${cls ? ` ${cls}` : ""}`} role="button" tabIndex={0} {...attrs} onClick={open} onKeyDown={onKey(open)}>
-      <div className="vthumb">{doc.page && <iframe key={doc.hash} className="vframe" src={thumbOf(t.urlOf(doc.page))} tabIndex={-1} aria-hidden="true" title="" loading="lazy" />}</div>
-      <div className="drow-b"><b>{doc.title}</b>{sub != null && sub !== "" && <span className="vabout">{sub}</span>}</div>
-      <div className="vmeta">{children}</div>
-    </div>
-  );
-}
 
 /** Комментарий человека к элементу страницы, который он ещё не отправил сессии: строка базы сайта. */
 export type Note = { id: number; page: string; label: string; text: string };
@@ -52,9 +30,8 @@ export type DocsCtx = {
   toPlace: (place: string) => void;
   /** открыть адрес документа («page/имя») или места («at/путь») */
   toAddr: (addr: string) => void;
-  /** among — список, из которого открыт документ: по нему его листают */
-  toPage: (id: string, among?: string[]) => void;
-  /** все документы проекта с этим тегом */
+  toPage: (id: string) => void;
+  /** все документы проекта с этим тегом — поиском слева */
   toTag: (tag: string) => void;
   /** разговор, в котором сессия положила документ; talks — разговоры, которые можно открыть */
   toTalk: (session: string) => void; talks: string[];

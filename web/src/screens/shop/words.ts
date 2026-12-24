@@ -21,7 +21,7 @@ export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "
 /** Имя дела — до двоеточия, пояснение — после: имя видно целиком, пояснение сжимается. */
 export function nameParts(title: string): [string, string] {
   const [, quoted, tail] = /^Дизайн «([^»]{3,64})»:? ?(.*)$/.exec(title) ?? [], plain = /^Дизайн: (.)(.+)$/.exec(title);
-  if (quoted) return [quoted, tail];
+  if (quoted) return [quoted[0].toUpperCase() + quoted.slice(1), tail];
   if (plain) return nameParts(plain[1].toUpperCase() + plain[2]);
   const i = title.search(/: | — /);
   return i > 7 && i < 44 ? [title.slice(0, i), title.slice(i + (title[i] === ":" ? 2 : 3))] : [title, ""];

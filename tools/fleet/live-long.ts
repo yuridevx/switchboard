@@ -21,6 +21,8 @@ await check(async (t: any) => {
     };
     const part = read(text);
     if (!part.cut || part.records.at(-1)!.seq !== last || text.length > ANSWER_MAX) throw new Failed(`cut ${part.cut}, последняя запись ${part.records.at(-1)!.seq} из ${last}, знаков ${text.length}`);
+    // запись, где кроме счёта вызова ничего нет, сессии не отдаётся: читать в ней нечего
+    if (part.records.some((r) => r.kind === "out" && !r.parts.length)) throw new Failed("модели отданы записи без единого слова");
     return `модели — ${text.length} знаков, ${part.records.length} записей`;
   });
 });

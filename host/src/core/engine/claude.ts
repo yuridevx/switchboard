@@ -10,7 +10,7 @@ import { waitOr, type Clock } from "../clock.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace, subagentCounts } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Held, type Kept as Translated, type Open } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Call, type Kept as Translated } from "./translate.ts";
 import { troubles, unfit, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -21,8 +21,8 @@ export type ClaudeSdk = {
   bin?: string;
 };
 
-/** Шаг до дочитанного счёта: open — ответы субагентов без него. */
-type Raw = Step & { open?: Open[] };
+/** Шаг до дочитанного счёта: open — кончившиеся вызовы субагентов без него. */
+type Raw = Step & { open?: Call[] };
 
 /** Предел чтения разговора субагента, мс: файл свой, на той же машине. */
 const READ_MS = 5_000;
@@ -134,21 +134,23 @@ const sdkAnswer = (r: PermissionResult): unknown =>
   r.behavior === "allow" ? r : { behavior: "deny", message: "cancelled" in r ? "cancelled" : "by" in r ? (r.why ? `${REFUSAL} Reason: ${r.why}` : REFUSAL) : r.message };
 
 /** Память движка между кусками вывода: память переводчика и отказы человека, ждущие записи результата. v — номер формы. */
-type Kept = { v: 1; t: Translated; denied: Array<[string, { why?: string }]>; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
-const EMPTY: Translated = { v: 1, kinds: [], compacted: null, refused: null };
+type Kept = { v: 1; t: Translated & { /** прежняя сборка: сжатие, ждавшее сводки */ compacted?: { size?: number } | null }; denied: Array<[string, { why?: string }]>; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
+const EMPTY: Translated = { v: 1, kinds: [], refused: null };
+/** Вызов из памяти прежней сборки, на одну сборку: она держала и его слова (rec), и пришедшее за ними (after, n — порядок потоков). */
+type Held = Call & { after?: EngineRecord[]; n?: number };
 
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
  *  denied — отказ человека по номеру вызова. */
-function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept: Translated | undefined, filed: (r: EngineRecord) => EngineRecord) {
-  const t = translate(sent, now, denied, kept, filed);
+function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept: Translated | undefined, calls: Array<[string, Call]>) {
+  const t = translate(sent, now, denied, kept, calls);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
   /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
   const strange = new Set<string>();
   return {
     keep: t.keep,
-    held: t.held,
-    step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[]; open?: Open[] } {
+    calls: t.calls,
+    step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[]; open?: Call[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
       const lines = !m || typeof m !== "object" || (init && inited) ? [] : troubles(m);
@@ -226,6 +228,9 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
+/** О своей фоновой работе — строкой промпта, и только у Claude Code: он сам начинает ход, когда она кончилась. Codex так не будит, а Antigravity ход
+ *  до её конца не кончает. Без строки давние сессии сторожат её циклом: 24 дек. 2026 из 1000 писем 29 ждали его дольше двух минут. */
+const OWN_WORK = "Следующему шагу нужен итог твоей фоновой работы (Bash с run_in_background, субагент) — кончи ход: её конец разбудит тебя сам, и ты продолжишь с того же места. Циклом со sleep её не сторожи: пока он идёт, письма сессий и слова человека до тебя не доходят. Долгое запускай сразу с run_in_background: о конце nohup и «&» тебе никто не скажет.";
 /** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
@@ -244,7 +249,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
     ...(o.model ? { model: procModel(o.model, o.window) } : {}),
-    systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
+    systemPrompt: { type: "preset", preset: "claude_code", append: [o.append, OWN_WORK].filter(Boolean).join("\n\n") },
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
@@ -289,15 +294,15 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         if (id) deciding.set(id, answer), void answer.catch(() => {}).then(() => deciding.delete(id));
         return answer;
       };
-      // Придержанное одной строкой пишет только сборка 135. Есть и части — новую сборку откатывали на 135 при живом процессе: части старше
-      // строки, и у потока, который есть в строке, верна строка.
-      const row = kept?.t.held ?? [], parts = (o.parts ?? []) as Array<[string, Held]>;
-      const held = [...parts.filter(([key]) => !row.some(([k]) => k === key)), ...row];
+      const parts = (o.parts ?? []) as Array<[string, Held]>;
+      const calls = parts.map(([key, { after: _after, n: _n, ...call }]): [string, Call] => [key, { ...call, rec: { ...call.rec, parts: [] } }]);
+      /** Вызовы — как их хранит ядро. first и after — для прежней сборки: вернули её — счёт этих вызовов она дочитает. */
+      const rows = (list: Array<[string, Call | null]>): Step["parts"] => list.map(([key, call]) => [key, call && { first: {}, ...call, after: [] }]);
       const t = translator(o.sent, o.now, (id) => {
         const no = denied.get(id);
         denied.delete(id);
         return no;
-      }, { ...(kept?.t ?? EMPTY), held }, o.filed);
+      }, kept?.t, calls);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = kept?.summary ?? "";
@@ -305,8 +310,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       let stored = kept ? JSON.stringify(kept) : "";
       /** Что изменилось в памяти движка: поле шага, которого нет, — прежнее, null — хранить больше нечего. */
       const remembered = (): Pick<Step, "keep" | "parts"> => {
-        const small = keep(), parts = t.held();
-        return { ...(small !== undefined ? { keep: small } : {}), ...(parts.length ? { parts } : {}) };
+        const small = keep(), changed = t.calls();
+        return { ...(small !== undefined ? { keep: small } : {}), ...(changed.length ? { parts: rows(changed) } : {}) };
       };
       const keep = (): Kept | null | undefined => {
         const translated = t.keep();
@@ -336,6 +341,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       // ───── куски вывода держателя: какой кусок дал какое сообщение SDK ─────
       /** шаги без сообщения SDK: служебные куски и строки журнала движка */
       const queue: Step[] = [];
+      /** слова прежней сборки, ещё не отданные ядру */
+      let owed: (() => Step) | undefined;
       /** хук отдал сводку: память движка ждёт отдачи ядру своим куском */
       let keepDue = false;
       let wake = () => {};
@@ -351,6 +358,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** запросы программы, на которые Host ещё не ответил: номер запроса → кусок вывода с ним */
       const asks = new Map<string, number>();
       const tap = (seq: number, bytes: Uint8Array): void | false => {
+        if (owed) emit(owed()), (owed = undefined);
         let m: { type?: unknown; uuid?: unknown; request_id?: unknown } | undefined;
         try {
           m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
@@ -433,14 +441,13 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         return out;
       }
 
-      /** Отметка сжатия без текста получает сводку, которую отдал хук «после сжатия». Хука не было — отметка идёт без текста, причина —
+      /** Отметка сжатия получает сводку, которую отдал хук «после сжатия». Хука не было — отметка идёт без текста, причина —
        *  строкой журнала. */
       function summarized(st: Raw): Raw {
         const at = st.records.findIndex((r) => r.kind === "mark" && r.what === "compact");
         if (at < 0) return st;
         const text = summary;
         summary = "";
-        if ((st.records[at] as { text?: string }).text) return st;
         return text
           ? { ...st, records: st.records.map((r, i) => (i === at ? { ...r, text } : r)) }
           : { ...st, lines: [...st.lines, { level: "warn", msg: "compact_summary", why: "сводки сжатия нет: хук «после сжатия» её не отдал" }] };
@@ -463,22 +470,28 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** о ненайденном счёте строка журнала уже есть: одна на процесс */
       let uncounted = false;
       const kids = subagentCounts();
-      /** Шаг с дочитанным счётом ответов субагентов. Итог их вызовов SDK сообщением не шлёт, а кладёт в файл разговора субагента — раньше, чем
-       *  тот отвечает снова. Итога нет (вызов оборван, файла нет) — запись идёт без счёта. */
+      /** Шаг с дочитанным счётом кончившихся вызовов субагентов — первыми записями. Итог их вызовов SDK сообщением не шлёт, а кладёт в файл разговора субагента
+       *  — раньше, чем тот отвечает снова. Итога нет (вызов оборван, файла нет) — нет и счёта. */
       async function settled({ open, ...st }: Raw): Promise<Step> {
         if (!open) return st;
-        const full = new Map<EngineRecord, EngineRecord>();
-        const all = Promise.all(open.map(async ({ agent, id, rec, first }) => {
-          const final = agent && (await kids(current, agent, id).catch(() => undefined));
-          if (final) full.set(rec, counted(rec, first, final));
+        const spent = open.map((): EngineRecord[] => []);
+        const all = Promise.all(open.map(async (call, i) => {
+          const final = call.agent && (await kids(current, call.agent, call.id).catch(() => undefined));
+          if (final) spent[i] = counted(call, final);
         }));
         await waitOr<unknown>(clock, all, READ_MS, () => undefined);
-        if (full.size < open.length && !uncounted) {
+        const records = spent.flat();
+        if (records.length < open.length && !uncounted) {
           uncounted = true;
-          st.lines.push({ level: "warn", msg: "subagent_usage", why: "в разговоре субагента нет итога его вызова: ответ записан без счёта токенов" });
+          st.lines.push({ level: "warn", msg: "subagent_usage", why: "в разговоре субагента нет итога его вызова: его токены в расход не вошли" });
         }
-        return { ...st, records: st.records.map((r) => full.get(r) ?? r) };
+        return { ...st, records: [...records, ...st.records] };
       }
+
+      // слова, которые держала прежняя сборка, — в разговор перед первым куском: до него держатель не назван, и память с ними не сохранилась бы
+      const words = parts.toSorted(([, a], [, b]) => (a.n ?? 0) - (b.n ?? 0)).flatMap(([, { rec, after = [] }]) => [...(rec.parts.length ? [rec] : []), ...after]);
+      const cut = kept?.t.compacted;
+      if (words.length || cut) owed = () => ({ ...summarized({ records: [...words, ...(cut ? [{ kind: "mark", what: "compact", ...(cut.size ? { size: cut.size } : {}) } as const] : [])], live: [], lines: [] }), ...remembered(), parts: rows(calls) });
 
       return {
         // сообщение SDK берётся, только когда ядро разобрало прежний шаг; служебные куски идут между ними, не дожидаясь сообщения

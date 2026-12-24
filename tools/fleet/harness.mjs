@@ -135,28 +135,21 @@ const PAGE_EDGE_MS = 1000;
 /** Предел сбора дела красного шага: он идёт после бюджета, до жёсткого выхода списка, и оставляет время уборке. */
 const CASE_MS = 10_000;
 
-export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
-/** Запросы, которые задевают общее. fleet — общее для флота: такой проверке нужна дорожка «одна»; machine — программу машины: «шумная» или «одна». */
-const SHAKES = {
-  "project.set": "fleet", "project.remove": "fleet", "people.set": "fleet", "people.remove": "fleet", "keys.set": "fleet", "keys.remove": "fleet", "strategy.set": "fleet", "strategy.bill": "fleet",
-  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "part.restart": "machine",
-};
+export const QUIET = "тихая", ALONE = "одна";
+/** Запросы, которые задевают общее для флота: такой проверке нужна дорожка «одна». Программа машины — тоже общее: каталог моделей и память проекта
+ *  служба читает машиной по своему выбору, и перезапуск Host любой из них рвёт чтение соседней проверке (коробка поезда 63, 24 дек. 2026). */
+const SHAKES = new Set(["project.set", "project.remove", "people.set", "people.remove", "keys.set", "keys.remove", "strategy.set", "strategy.bill", "github.setup", "reach.bot", "builds.deploy", "part.restart"]);
 
 /** Отказ флота: слово и причина — как в ответе. */
 export class Refused extends Error {
   constructor(type, word, why) {
     super(`${type}: ${word}${why ? " " + why : ""}`);
-    this.type = type;
-    this.word = word;
-    this.why = why;
   }
 }
 /** Ожидание упёрлось в бюджет: чего ждали и что видели последним. */
 export class Waited extends Error {
   constructor(what, seen) {
     super(`ждал: ${what} · видел: ${seen ?? "ничего"}`);
-    this.what = what;
-    this.seen = seen;
   }
 }
 /** Ход кончился не ответом: модель отказалась (refused) или ход оборвала ошибка (error) — причина словами записи конца хода. */
@@ -309,9 +302,8 @@ export function kit(o) {
     // имя запроса — словом или определением договора (@sb/protocol)
     if (typeof type !== "string") type = type.name;
     // папка проекта в git — поле записи проекта: состав не меняется, соединений страниц она не рвёт
-    const shakes = type === "project.set" && Object.keys(fields ?? {}).every((k) => k === "project" || k === "repo") ? undefined : SHAKES[type];
-    if (shakes === "fleet" && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
-    if (shakes === "machine" && lane !== NOISY && lane !== ALONE) throw new Error(`запрос ${type} трясёт машину: объявите проверке дорожку «${NOISY}» в списке`);
+    const folder = type === "project.set" && Object.keys(fields ?? {}).every((k) => k === "project" || k === "repo");
+    if (SHAKES.has(type) && !folder && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
     // запрос записан до ответа: в деле виден и тот, что не ответил
     const c = { type, trace: newId("t"), at: clock.now() };
     calls.push(c);

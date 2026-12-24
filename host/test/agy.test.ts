@@ -90,6 +90,7 @@ describe("движок agy", () => {
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     // чьё: факт опыта 23 дек. — инструкций сервера agy модели не показывает: правила флота несёт добавка
     expect(opened._meta.antigravity.systemPrompt.append.split(RULES)).toHaveLength(2);
+    expect(opened._meta.antigravity.systemPrompt.append).not.toContain("её конец разбудит тебя");
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);
@@ -635,7 +636,7 @@ describe("движок agy", () => {
 
   // чьё: дизайн «Паритет харнесов», кусок 3 и пробы 16 дек. 2026 (agy 1.5.31): своих номеров сообщениям человека agy не даёт — номер флота
   // идёт ссылкой на ресурс первым блоком хода, agy возвращает её при перечитывании; откат — ветка от ответа перед сообщением
-  it("откат к сообщению у agy: место — из памяти agy по ссылке-номеру сообщения; показ ничего не меняет; откат — новый процесс на ветке от ответа перед сообщением, записей за местом у agy нет", async () => {
+  it.each(["этой сборкой", "прежней сборкой"])("откат к сообщению у agy, разговор начат %s: место — из памяти agy по ссылке-номеру сообщения; показ ничего не меняет; откат — новый процесс на ветке от ответа перед сообщением, записей за местом у agy нет", async (began) => {
     await fleet();
     await st!.open("site", GEMINI);
     let agy = st!.agy(CS);
@@ -647,8 +648,9 @@ describe("движок agy", () => {
     }
     const ins = st!.talk().filter((r) => r.kind === "in");
     // каждое сообщение ушло agy со своим номером флота
-    expect(agy.links).toEqual(ins.map((r) => `fleet://message/${r.id}`));
+    expect(agy.links).toEqual(ins.map((r) => `message id (mid:${r.id})`));
     const was = agy.sid, second = ins[1]!.id!;
+    if (began === "прежней сборкой") agy.links[1] = `message (fleet://message/${second})`;
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
     expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
     // файлов харнес не возвращает: причина — о файлах, в ответе показа и отката; разговор откатывается
