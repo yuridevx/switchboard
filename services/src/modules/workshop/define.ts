@@ -153,7 +153,8 @@ export const defineHandlers: Bound[] = [
     const toMachine = (frame: Record<string, unknown> & { type: string; to: string }) => ask(ctx, ctx.fleet, ctx.trace, WORKSHOP, frame);
     const closed: string[] = [], opened: string[] = [], failed: { worker: string; why: string }[] = [];
     const left = new Map<string, string>();
-    for (const { callsign, role } of was ? all(was.def) : []) {
+    const before = was ? all(was.def) : [];
+    for (const { callsign, role } of before) {
       if (!have.has(callsign) || want.some((x) => x.callsign === callsign)) continue;
       left.set(have.get(callsign)!, def.roles[role] ? "держатель ушёл: работник лишний по числу роли" : "держатель ушёл: роль убрана из определения");
       const r = await toMachine({ type: "session.stop", to: callsign });
@@ -165,12 +166,14 @@ export const defineHandlers: Bound[] = [
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
-    const renamed: string[] = [];
+    const renamed: string[] = [], stands: string[] = [];
     for (const { callsign, role, r } of want) {
       if (have.has(callsign)) {
         const row = sessions.find((s) => s.callsign === callsign)!;
-        // роль вернули, а её работник стоит с тех пор, как её убирали: побудки остановленного обходят, и доска ждала бы его молча
-        if (row.state === "stopped") {
+        // работник стоит, а его роль в прежнем определении была — его остановил человек: применение не трогает его, а называет в ответе.
+        // Роль вернули — он стоит с тех пор, как её убирали: побудки остановленного обходят, и доска ждала бы его молча
+        if (row.state === "stopped" && before.some((x) => x.callsign === callsign)) stands.push(callsign);
+        else if (row.state === "stopped") {
           const up = await toMachine({ type: "session.start", to: callsign });
           if (up.ok) opened.push(callsign);
           else failed.push({ worker: callsign, why: `остановлен и не запустился: ${up.why}` });
@@ -199,6 +202,7 @@ export const defineHandlers: Bound[] = [
     const notes: Note[] = [
       ...(same ? [{ sign: "повтор" as const, text: `определение то же, что уже применено (коммит ${got.commit.slice(0, 7)}). Правила файл только что — машина его ещё не отправила: повтори workshop_apply следующим шагом` }] : []),
       ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
+      ...(stands.length ? [{ sign: "стоит" as const, text: `стоит остановленным: ${stands.join(", ")}. Побудки его обходят; нужен — session_start {to}` }] : []),
       ...(renamed.length ? [{ sign: "имя" as const, text: `заменила отдельные имена: ${renamed.join(", ")}. Нужно прежнее — session_update {to, patch: {title}}` }] : []),
     ];
     return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed, ...(notes.length ? { notes } : {}) };
