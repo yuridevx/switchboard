@@ -59,12 +59,13 @@ describe("сетка", () => {
   describe("когда дело обычно кончается", () => {
     const PARTS = ["arena-w48", "arena-w49", "arena-w57", "arena-w58", "arena-w59", "arena-w65"];
     /** Строка дела w52 под тем, что осталось: открыты части left, последняя закрыта в closed; root — чего они ждут, due — раньше какого часа дело не кончится. */
-    let is: { left: string[]; closed: number; usual?: number[]; root?: string; due?: number };
+    let is: { left: string[]; closed: number; usual?: number[]; root?: string; due?: number; /** часть — вопрос человеку */ asks?: boolean };
     const said = async (next: typeof is) => { is = next; reads.clear(); open("/workshop/arena/deeds"); const said = (await row("arena-w52")).querySelector(".rr-when > small")!.textContent.replace(/( · )?coder.*/, ""); cleanup(); return said; };
     beforeEach(() => served((def, r) => (def !== "board.get" || !r.boards ? r : {
       ...r, usual: is.usual, boards: r.boards.map((b: any) => {
         const l = [...b.tickets, ...(b.ended ?? [])].map((t: any) => (t.id === "arena-w52" ? { ...t, due: is.due, term: undefined } : !PARTS.includes(t.id) ? t : is.left.includes(t.id) ? { ...t, state: "taken", outcome: undefined, root: is.root } : { ...t, state: "closed", outcome: "done", moved: is.closed - (t.id === "arena-w49" ? 0 : H) }));
-        return { ...b, tickets: l.filter((t: any) => t.state !== "closed"), ended: l.filter((t: any) => t.state === "closed") };
+        const asked = is.asks ? { id: one[0], board: b.name, title: "Вопрос", state: "free", since: now() - H, moved: now() - H } : undefined;
+        return { ...b, tickets: [...l.filter((t: any) => t.state !== "closed" && !(asked && t.id === asked.id)), ...(asked && b.owner === "human" ? [asked] : [])], ended: l.filter((t: any) => t.state === "closed") };
       }),
     })));
     const usual = [6 * H, 26 * H], one = ["arena-w57"], now = () => Date.now();
@@ -73,9 +74,10 @@ describe("сетка", () => {
       expect(await said({ left: one, closed: now() - 27 * H, usual })).toBe("дольше обычного");
       expect(await said({ left: one, closed: now() - 2 * H, usual, due: now() + 25 * H })).toBe("дольше обычного");
     });
-    it("истории мало или осталось много — «сказать рано», без числа; стоит за чужим тикетом или службы прежние — прогноза нет", async () => {
+    it("истории мало или осталось много — «сказать рано», без числа; стоит за чужим тикетом, ждёт ответа человека или службы прежние — прогноза нет", async () => {
       expect(await said({ left: [...one, "arena-w58"], closed: now() - 2 * H, usual })).toBe("срок — сказать рано");
       expect(await said({ left: one, closed: now() - 2 * H, usual, root: "arena-w62" })).toBe("");
+      expect(await said({ left: one, closed: now() - 2 * H, usual, asks: true })).toBe("move-owner");
       expect(await said({ left: one, closed: now() - 2 * H, due: now() + 2 * H })).toMatch(/^проверят /);
     });
   });

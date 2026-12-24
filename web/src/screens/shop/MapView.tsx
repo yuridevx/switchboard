@@ -36,6 +36,8 @@ export function MapView({ map, project, root, name }: { map: Atlas; project: str
   const deeper = (to?: string) => (!to || !area ? undefined : to.startsWith("#") ? pathTo(area, [...path, `~${to.slice(1)}`]) : map.feats.has(to.replace(/^page\//, "")) ? pathTo(area, [...path, `.${to.replace(/^page\//, "")}`]) : undefined);
   const leaf = useMemo((): Leaf | undefined => (rec && (drawn || (drawn === null && runs)) ? { key: path.join(""), scene: drawn ?? undefined, runs: drawn ? undefined : runs, hrefOf: deeper } : undefined), [rec, drawn, runs, path.join("")]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameOf = useCallback((t: Thing): Named | undefined => { const own = !leaf ? names?.get(t.id) : undefined, f = map.feats.get(t.id); return own ?? (leaf ? { title: f?.doc.title ?? t.title ?? t.id, href: deeper(t.to) } : f && { title: f.doc.title }); }, [leaf, names, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Части, которых на рисунке области нет: по нему к ним не попасть. */
+  const pic = useScene(area && urlOf(area.page)), bare = pic && !feat ? area!.feats.filter((f) => !pic.things.some((t) => t.id === f.id)) : [];
   const title = section ? drawn?.title ?? runs?.[0]?.title : undefined, up = path.slice(0, -1), back = area && path.length ? pathTo(area, up) : home;
   const here = [area?.title, ...path.slice(0, last + 1).filter((t) => !t.startsWith("~")).map((t) => map.feats.get(t.replace(".", ""))?.doc.title), title].filter(Boolean) as string[], marks: Marks | undefined = section ? undefined : rec ? names?.get(rec.id)?.marks : area ? marksOf(area) : countOf([...areas.flatMap((a) => a.open), ...map.rest]);
   const words = [...(here.length || sel ? here : [name]), ...(sel ? [sel.title] : [])], addr = rec ? `page/${rec.id}${section ? `#${section}` : ""}` : area ? `at/${area.path}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
@@ -50,8 +52,9 @@ export function MapView({ map, project, root, name }: { map: Atlas; project: str
       <section className="mv-map" aria-label="Карта проекта">
         <Field places={places} open={area?.path} part={feat?.id} leaf={leaf} wide={wide} nameOf={nameOf} order={area?.feats.map((f) => f.id) ?? []} sel={sel} onPick={pick} back={back} />
         {(wide || area) && <header className={`mv-top${area ? "" : " mv-low"}`}>{area && <Link to={back} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}{here.length > 0 && <h2>{here.at(-1)}</h2>}{marks && <Signs m={marks} />}{rec && <Link to={docsPath(project, `page/${rec.id}`)} className="mv-doc" aria-label="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}</header>}
+        {bare.length > 0 && <p className="mv-bare">ещё не нарисовано: {bare.map((f) => <Link key={f.id} to={pathTo(area!, [f.id])}>{f.doc.title}</Link>)}</p>}
         {drawn === null && text.error && <Failed error={text.error} retry={() => void text.refetch()} />}
-        {leaf?.runs?.length === 0 && <p className="mv-none">Здесь ещё ничего не нарисовано</p>}
+        {(!areas.length || area?.feats.length === 0 || leaf?.runs?.length === 0) && <p className="mv-none">Здесь ещё ничего не нарисовано</p>}
       </section>
       {wide ? chat && <aside className="mv-chat" aria-label="Разговор о карте">{chat}</aside> : <><div className="mv-foot"><p>{sel?.say}</p>{!area && !sel && marks && <Signs m={marks} />}{live && <button type="button" className="mv-say" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /><span className="trunc">{words.at(-1)}</span></button>}</div>{talk && <aside className="mv-chat up" aria-label="Разговор о карте">{chat}</aside>}</>}
     </div>
