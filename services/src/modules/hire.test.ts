@@ -784,6 +784,18 @@ describe("ничего не теряется и не стоит молча", () 
     expect(w.s.state.sessions.map((s) => s.callsign)).toEqual(["new@box"]);
     expect((await w.get()).orders).toMatchObject([{ name: "box" }]);
   });
+
+  // чьё: проба think/look-k 24 дек.
+  it("отпустили, провайдер не уничтожил, и провайдера убрали — платный компьютер не забыт", async () => {
+    const w = await world();
+    await up(w);
+    w.stuck = true;
+    expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
+    await w.s.ask("hire.set", { driver: { name: "cloud", def: null } });
+    w.stuck = false;
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect([...w.computers.keys()]).toEqual([]);
+  });
 });
 
 describe("драйвер container: место на своей машине", () => {

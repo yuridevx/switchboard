@@ -414,8 +414,9 @@ export const hire: Module = {
         const { name, def } = i.driver, used = await d.all<{ name: string; size: string }>("SELECT name, size FROM orders WHERE driver = ?", name), lost = used.filter((o) => !def?.sizes[o.size]);
         if (lost.length) throw new Refusal("in_use", `провайдером ${name} держатся компьютеры: ${lost.map((o) => `${o.name} (${o.size})`).join(", ")} — сначала отпустите их`);
         for (const x of Object.values(def?.sizes ?? {})) allowed(ctx.env, x.price);
-        // провайдер отвечает и пускает — видно сразу, а не на первом заказе
-        if (def) await driver.list(world(ctx), def);
+        // провайдер отвечает и пускает — видно сразу, а не на первом заказе; убирают — его компьютеров уже нет: добивать их стало бы некому
+        const old = (await driversOf(ctx)).get(name), left = def ?? old ? await driver.list(world(ctx), (def ?? old)!) : [];
+        if (!def && left.length) throw new Refusal("in_use", `провайдер ${name} ещё не снял компьютеры: ${left.map((x) => x.name).join(", ")} — служба просит его раз в минуту, повторите позже`);
         ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
       }
       if (i.limit && (i.limit.month !== null || !i.limit.project)) {
