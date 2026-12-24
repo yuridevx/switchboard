@@ -2,7 +2,7 @@
 // Схема не разобралась — показывается её текст; пока ответ пишется, на месте остаётся последний разобранный рисунок.
 import mermaid from "mermaid";
 import { useEffect, useId, useState } from "react";
-import { svgUrl } from "./html.tsx";
+import { svgUrl } from "../lib/files.ts";
 
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", htmlLabels: false });
 

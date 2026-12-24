@@ -27,9 +27,10 @@ export function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
 }
 
 export type Run = { id: string; task?: Task; tool?: Tool };
-/** Что идёт сейчас у сессии: незаконченные задачи (субагенты и фоновые команды) и субагенты, о которых харнес ещё не прислал задачу. */
+/** Что идёт сейчас у сессии: субагенты и команды в фоне. Команду хода уже показывает её строка в ленте: в полосе она вставала бы и уходила на каждой, и лента прыгала бы. */
 export function runningOf(v: View): Run[] {
-  const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined }));
+  const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined })).filter((r) => r.task.bg || agentOf(r));
+  // харнес ещё не прислал задачу
   const bare: Run[] = Object.values(v.tools).filter((t) => isAgent(t) && !t.result && !t.cut && !t.task).map((t) => ({ id: t.id, tool: t }));
   // субагенты — раньше команд; внутри — по времени запуска
   return [...tasks, ...bare].sort((x, y) => Number(agentOf(y)) - Number(agentOf(x)) || (startedOf(x) ?? 0) - (startedOf(y) ?? 0));

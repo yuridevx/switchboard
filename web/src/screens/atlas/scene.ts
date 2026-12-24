@@ -1,8 +1,8 @@
 // Рисунок листа: svg страницы записи с меткой data-sheet — пустая у главного, имя раздела у вложенных; у области метки может не быть — это первый svg с предметами. Страницы пишут сессии, а в адресе приложения лежит пропуск человека: чужой svg
-// в документ не вставляют. Отсюда выходят картинка и места предметов — числа и слова. Картинка — адресом data:, а не blob: — в <img> браузер скриптов не исполняет и наружу не ходит, а открытая своей вкладкой
-// она страницей приложения не становится: пропуска ей не прочесть.
+// в документ не вставляют. Отсюда выходят картинка и места предметов — числа и слова. Картинку строит svgUrl.
 import { useEffect, useState } from "react";
 import { getText } from "../../api.ts";
+import { svgUrl } from "../../lib/files.ts";
 
 /** Предмет рисунка: id — его имя, запись — без приставки «page/»; title — слово под ним, когда записи нет; x, y, r — где стоит, tip — что он значит. Стоят по порядку обхода. */
 export type Thing = { id: string; x: number; y: number; r: number; title?: string; tip?: string; /** свой лист: «page/имя» — другая запись, «#имя» — раздел этой; нет — только слова */ to?: string };
@@ -27,7 +27,7 @@ export function sceneOf(page: string, inks: string, section = ""): Scene | undef
       const one = svg.cloneNode(true) as SVGSVGElement, style = one.ownerDocument.createElementNS(one.namespaceURI, "style");
       one.style.colorScheme = dark ? "dark" : "light"; style.textContent = `${inks} ${css}`; one.prepend(style);
       if (crop) { one.setAttribute("viewBox", crop); one.removeAttribute("width"); one.removeAttribute("height"); }
-      made.set(key, `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(one))}`);
+      made.set(key, svgUrl(new XMLSerializer().serializeToString(one)));
     }
     return made.get(key)!;
   };
@@ -48,7 +48,7 @@ export function useScene(url?: string, section = ""): Scene | null | undefined {
     if (!url || !key) return;
     let on = true;
     inks ??= getText(new URL("_sb/art.css", document.baseURI).href);
-    if (!read.has(key)) read.set(key, Promise.all([getText(url), inks]).then(([page, css]) => sceneOf(page, css, section), () => (read.delete(key), undefined)));
+    if (!read.has(key)) read.set(key, Promise.all([getText(url), inks]).then(([page, css]) => sceneOf(page, css, section), () => { read.delete(key); inks = undefined; return undefined; }));
     void read.get(key)!.then((scene) => on && set({ key, scene: scene ?? null }));
     return () => { on = false; };
   }, [url, key, section]);

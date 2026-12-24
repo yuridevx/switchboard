@@ -1,5 +1,6 @@
 // HTML и SVG в песочнице и узнавание HTML-документа: общее для блока кода в ответе и для просмотра записанного файла. Лёгкий файл: Markdown грузится отдельным куском.
 import { isValidElement, useState, type ReactNode } from "react";
+import { svgUrl } from "../lib/files.ts";
 
 /** Текст узлов React: код блока после подсветки — дерево, а копируется текст. */
 export function textOf(node: ReactNode): string {
@@ -58,8 +59,6 @@ export function textKind(ext: string, code: string): ShowKind | null {
   return kind === "image" && ext.toLowerCase() !== "svg" && !svgText(code) ? null : kind;
 }
 
-/** SVG — картинкой из данных: как картинка он не исполняет скриптов и не ходит в сеть. */
-export const svgUrl = (code: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(code);
 export function SvgView({ code, title = "Просмотр SVG" }: { code: string; title?: string }) {
   return <img className="svgview" src={svgUrl(code)} alt={title} />;
 }

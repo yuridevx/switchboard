@@ -3,6 +3,7 @@ import { CallError, pointsList, sessionOpen, sessionRemove, sessionUpdate, type 
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { svgUrl } from "../lib/files.ts";
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
@@ -40,10 +41,11 @@ describe("ввод: вложения и возврат текста", () => {
   it("картинка до отправки видна превью, документ — именем; крестик убирает вложение", async () => {
     page(<Composer s={session("docs@laptop")} talk={fakeTalk()} />);
     const box = screen.getByLabelText("Сообщение сессии");
-    const pic = new File([new Uint8Array([137, 80, 78, 71])], "снимок.png", { type: "image/png" });
+    const pic = new File([new Uint8Array([137, 80, 78, 71])], "снимок.png", { type: "image/png" }), svg = new File(["<svg/>"], "схема.svg", { type: "image/svg+xml" });
     const doc = new File(["текст"], "заметки.txt", { type: "text/plain" });
-    fireEvent.paste(box, { clipboardData: { files: [pic, doc] } });
+    fireEvent.paste(box, { clipboardData: { files: [pic, doc, svg] } });
     await waitFor(() => expect(screen.getByAltText("снимок.png")).toBeTruthy());
+    await waitFor(() => expect(screen.getByAltText<HTMLImageElement>("схема.svg").src).toBe(svgUrl("<svg/>")));
     expect(screen.getByAltText<HTMLImageElement>("снимок.png").src).toMatch(/^blob:/);
     expect(screen.getByText("заметки.txt")).toBeTruthy();
     expect(screen.queryByAltText("заметки.txt")).toBeNull();

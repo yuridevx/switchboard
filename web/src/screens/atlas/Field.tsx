@@ -131,7 +131,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
   useLayoutEffect(() => {
     if (!size) return;
     const fly = shown.current === size; shown.current = size; goal.current = undefined;
-    const t = part && placed[things.findIndex((q) => q.id === part)], w = world.current!; w.classList.toggle("deep", !!t);
+    const t = part && into && (placed.find((q) => q.id === part) ?? /* на рисунке её нет — лист открывается из середины */ into), w = world.current!; w.classList.toggle("deep", !!t);
     if (t) { const k = base * 4; for (const [n, q] of [["--x", `${size.w / 2 - t.x * k}px`], ["--y", `${size.h / 2 - t.y * k}px`], ["--k", `${k}`]]) w.style.setProperty(n, q); w.classList.toggle("fly", fly); setNear(true); } else if (into) put(whole(into), fly); else put({ x: 0, y: 0, k: 1 }, fly);
   }, [open, part, size, !!into, things.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { if (laid) put({ x: 40, y: size!.h, k: fit }, false); }, [laid, fit]); // eslint-disable-line react-hooks/exhaustive-deps

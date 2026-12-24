@@ -10,6 +10,7 @@ vi.hoisted(() => {
 });
 
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { all, at, called, crown, docs, go, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -193,6 +194,16 @@ it("адрес области открывает её на карте — и п�
   const { unmount } = docs("/docs/arena/at/fight");
   await waitFor(() => expect(at().textContent).toBe("/workshop/arena?at=fight"));
   unmount();
+  // чьё: совет о поезде 83 (w1464) — у места под корнем, которого словарь не назвал, области на карте нет: показывают его записи
+  const real = apiModule.api.call.bind(apiModule.api), late = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "memory.book" ? { ...r, docs: [...r.docs, { ...r.docs.find((d: any) => d.id === "chest"), id: "stray", place: "zzz", title: "Ничья" }] } : r; }) as never);
+  reads.clear();
+  const own = docs("/docs/arena/at/zzz");
+  await waitFor(() => expect(one('.thub[data-at="zzz"]')).toBeTruthy());
+  await waitFor(() => expect(one('.thub [data-page="stray"]')).toBeTruthy());
+  expect(at().textContent).toBe("/docs/arena/at/zzz");
+  own.unmount();
+  late.mockRestore();
+  reads.clear();
   docs("/docs/arena/page/chest");
   const fold = await waitFor(() => { const x = one('nav.ttree [data-place="farm"] button.tchev'); expect(x).toBeTruthy(); return x!; });
   fireEvent.click(fold);

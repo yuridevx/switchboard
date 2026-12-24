@@ -240,10 +240,10 @@ describe("карта", () => {
     await waitFor(() => expect([all(".fd-near .in a").length, all(".fd-near .out a").length]).toEqual([8, 8]));
   });
   // чьё: page/d-atlas, «Сцена» — страницы пишут сессии, а в адресе приложения лежит пропуск человека
-  it("вошли в область: рисунок стоит картинками data:, а не кодом и не blob: — тот открывается вкладкой с пропуском; часть с записью ведёт на свой лист, в шапке — что над ней делается", async () => {
+  it("вошли в область: рисунок стоит картинками data:, а не кодом; часть с записью ведёт на свой лист, в шапке — что над ней делается", async () => {
     open("/workshop/arena?at=fight");
     const things = await waitFor(() => { const l = all(".at-thing"); expect(l).toHaveLength(2); return l; });
-    expect([all<HTMLImageElement>(".star.open img").every((x) => x.src.startsWith("data:image/svg+xml,")), document.querySelector(".mv [data-part] svg [data-part]")]).toEqual([true, null]);
+    expect([all<HTMLImageElement>(".star.open img").every((x) => x.src.startsWith("data:image/svg+xml")), document.querySelector(".mv [data-part] svg [data-part]")]).toEqual([true, null]);
     expect(things.map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent])).toEqual([["/workshop/arena?at=fight&in=rewind", "Карточки боссов"], ["/workshop/arena?at=fight&in=fork", "Выбор цели"]]);
     expect(things.flatMap((x) => [...x.querySelectorAll(".sg.bad")].map((y) => y.getAttribute("aria-label")))).toEqual([expect.stringMatching(/^люди спотыкаются: \d+$/)]);
     expect([text(".mv-top h2"), document.querySelector(".mv-back")!.getAttribute("href")]).toEqual([["Бой"], "/workshop/arena"]);
@@ -277,6 +277,21 @@ describe("карта", () => {
     for (let i = 0; i < 2; i++) press(all(".lf .at-thing > span")[0]);
     await waitFor(() => expect(at()).toBe("?at=move&in=chest%7Eside"));
   });
+  // чьё: совет о поезде 83 (w1464) — запись новее рисунка области: с карты к ней было не попасть, а по ссылке ход ложился на рисунок
+  it("части нет на рисунке области — она названа словом и открывается; рисунок под её листом гаснет", async () => {
+    served((def, r) => (def === "memory.book" ? { ...r, docs: [...r.docs, { ...r.docs.find((d: any) => d.id === "chest"), id: "late", place: "fight", title: "Запоздалая", drawn: undefined, page: "../doc.html?site=arena&page=rewind&late=1" }] } : r));
+    open("/workshop/arena?at=fight");
+    const late = await waitFor(() => { const l = all(".mv-bare a").find((x) => x.textContent === "Запоздалая"); expect(l).toBeTruthy(); return l!; });
+    expect(all(".at-thing > span > b").map((x) => x.textContent)).not.toContain("Запоздалая");
+    press(late);
+    await seen(".fl-step");
+    expect([at(), all(".mv-bare").length, document.querySelector(".fd-world")!.classList.contains("deep")]).toEqual(["?at=fight&in=late", 0, true]);
+  });
+  it("карта названа, а областей в словаре нет — так и сказано", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, places: [] } } : r));
+    open("/workshop/arena");
+    await waitFor(() => expect(text(".mv-none")).toEqual(["Здесь ещё ничего не нарисовано"]));
+  });
   // чьё: слово владельца 24 дек. — «справа сессия чата, которая знает, где я сейчас»
   it("слово в разговоре уходит корневой сессии с местом первой строкой; команда — как есть", async () => {
     root();
@@ -296,7 +311,7 @@ describe("карта", () => {
     reads.clear();
     drop("fight");
     const bare = open("/workshop/arena?at=fight");
-    await waitFor(() => expect([text(".mv-top h2"), all(".at-thing").length]).toEqual([["Бой"], 0]));
+    await waitFor(() => expect([text(".mv-top h2"), all(".at-thing").length, text(".mv-none")]).toEqual([["Бой"], 0, ["Здесь ещё ничего не нарисовано"]]));
     bare.unmount();
     vi.restoreAllMocks();
     reads.clear();

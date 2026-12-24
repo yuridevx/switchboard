@@ -53,9 +53,9 @@ function heldBy(d: Line): Item[] {
   return d.open.every((x) => x.root) ? [...new Set(held)] : [];
 }
 /** Когда такие дела обычно кончаются — по истории проекта, с часа, когда осталось столько частей. Известно, что раньше дело не кончится, — считается от того часа, а не от нынешнего.
- *  Стоит за чужим тикетом — конец у того, и здесь ничего. */
+ *  Стоит за чужим тикетом или ждёт ответа человека — конец у них, и здесь ничего. */
 function usualWord(d: Line, s: Shop): string {
-  if (!s.usual || heldBy(d).length) return "";
+  if (!s.usual || heldBy(d).length || d.open.some((x) => x.fate === "you")) return "";
   // вверх до целого часа: минуты обещали бы точность, которой у оценки нет
   const at = Math.ceil((Math.max(...(d.deed!.t.pieces?.all ?? []).flatMap((p) => { const x = s.items.get(p); return x?.t.state === "closed" ? x.at! : []; })) + (s.usual[d.open.length] ?? NaN)) / HOUR) * HOUR;
   return !Number.isFinite(at) ? "срок — сказать рано" : at > Math.max(s.now, d.deed!.at ?? 0) ? `обычно до ${dueWord(at, s.now)}` : "дольше обычного";

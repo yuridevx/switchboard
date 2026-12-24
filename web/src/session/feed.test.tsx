@@ -7,7 +7,8 @@ import { fold } from "../chat/fold.ts";
 import { type Ev, seated } from "../mock/convo.ts";
 import { returned } from "./Composer.tsx";
 import { diffLines } from "./diff.ts";
-import { fenceHtml, showKind, svgUrl, textKind } from "./html.tsx";
+import { svgUrl } from "../lib/files.ts";
+import { fenceHtml, showKind, textKind } from "./html.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
