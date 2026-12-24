@@ -12,6 +12,7 @@ import { ago, daysTo, dueDay, duration, hhmm, kilo, resetWord } from "../lib/tim
 import { stateOf, wordOf } from "../lib/state.tsx";
 import { askWord } from "../lib/work.ts";
 import { patchDoc } from "./doc.ts";
+import { Linked, Opener } from "./Linked.tsx";
 import { Md } from "./Md.tsx";
 
 /** Сроки режима: без срока он не включается. */
@@ -59,7 +60,7 @@ export function Persisting({ s }: { s: SessionRow }) {
   return (
     <div className="runs" role="group" aria-label="Непрерывный режим">
       <div className="run-row">
-        <button type="button" className="run-main" aria-expanded={open} title={open ? "Свернуть сводку" : "Показать сводку"} onClick={() => setOpen(!open)}><IconInfinity size={15} /><span className="trunc">{doing}</span></button>
+        <Opener className="run-main" open={open} title={open ? "Свернуть сводку" : "Показать сводку"} onToggle={() => setOpen(!open)}><IconInfinity size={15} /><span className="trunc"><Linked text={doing} /></span></Opener>
         {s.spent !== undefined && <span className="muted run-n" title="Токенов с включения">{kilo(s.spent)}</span>}
       </div>
       {open && <div className="run-steps">{sheet.error ? <Failed error={sheet.error} retry={sheet.refetch} /> : sheet.data && <Md text={sheet.data.text || "Сводки ещё нет"} />}</div>}
@@ -71,5 +72,5 @@ export function Persisting({ s }: { s: SessionRow }) {
 export function restOf(call: Tool | undefined) {
   if (!call || !answer<{ until?: number }>(call)?.until) return null;
   const { in: term, text } = call.input as InputOf<typeof sessionRest>;
-  return <div className="sysline"><IconInfinity size={14} /> отдых {duration(termMs(term))} · {text}</div>;
+  return <div className="sysline"><IconInfinity size={14} /> <span>отдых {duration(termMs(term))} · <Linked text={text} /></span></div>;
 }

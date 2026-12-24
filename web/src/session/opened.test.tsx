@@ -13,7 +13,7 @@ vi.hoisted(() => {
 });
 
 import { agentModel, fold } from "../chat/fold.ts";
-import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo.ts";
+import { done, type Ev, got, reply, say, seated, text, trouble, use } from "../mock/convo.ts";
 import { useFleet } from "../store/fleet.ts";
 import { AddrOpen } from "./addr.ts";
 import { Conversation } from "./Conversation.tsx";
@@ -122,6 +122,34 @@ describe("позывной живой сессии в тексте — ссыл�
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, "QA_one@server": { ...s, callsign: "QA_one@server" } } });
     md("Пробу ведёт QA_one@server.", null);
     await waitFor(() => expect(calls()).toEqual(["QA_one@server"]));
+  });
+  // чьё: слово владельца 24 дек. — «все упоминания других сессий в чате должны быть кликабельными»; границы имени без машины — code-front (w1352)
+  it("имя без машины — ссылка, когда сессия с ним одна; без дефиса — только в кавычках; в пути, у файла и у двоих — текст", async () => {
+    const { sessions } = useFleet.getState(), one = sessions["poe2-own-boss@server"];
+    useFleet.setState({ sessions: { ...sessions, "poe2-own-boss@server": { ...one, state: "stopped" }, "lead@server": { ...one, callsign: "lead@server" }, "qa-two@server": { ...one, callsign: "qa-two@server" }, "qa-two@laptop": { ...one, callsign: "qa-two@laptop" } } });
+    drop("lead@laptop");
+    md("Ведёт poe2-own-boss, а lead решает; `lead` и `poe2-judge-path-opus` ждут. Не сессии: front/poe2-own-boss, poe2-own-boss/x, poe2-own-boss.ts, qa-two, no-such, [файл](poe2-own-boss).", null);
+    await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server", "lead@server", "poe2-judge-path-opus@server"]));
+    expect([...document.querySelectorAll("a.addr")].map((a) => a.textContent)).toEqual(["poe2-own-boss", "lead", "poe2-judge-path-opus"]);
+    expect(document.querySelector('.md a:not(.addr)')!.getAttribute("href")).toBe("poe2-own-boss");
+  });
+  it("простой текст ленты: своё сообщение, строка вызова и его тело, отметка — тем же правилом; разметка в словах человека не разбирается", async () => {
+    const S = "poe2-own-boss@server";
+    rows(feed(say(`**Спроси** poe2-own-boss и poe2-probe@server`, T), reply([use("m1", "mcp__fleet__board_do", "other", { do: "post", to: S, title: "Проверить" })], T), got("m1", `тикет у ${S}`, T), trouble("warn", "call", `${S} не отвечает`, T)));
+    const links = (sel: string) => [...document.querySelectorAll<HTMLAnchorElement>(`${sel} a.addr`)].map((a) => a.dataset.addr);
+    expect([document.querySelector(".me")!.textContent, links(".me")]).toEqual(["**Спроси** poe2-own-boss и poe2-probe@server", [S]]);
+    expect([document.querySelector(".tool")!.textContent, links(".tool")]).toEqual([expect.stringContaining(`post → ${S}`), [S]]);
+    // ссылка строку не раскрывает и в кнопку не вложена; остальная строка и кнопка для клавиш — раскрывают
+    fireEvent.click(document.querySelector(".tool a.addr")!);
+    expect(document.querySelector(".tool-body")).toBeNull();
+    expect(document.querySelector("button a")).toBeNull();
+    fireEvent.click(document.querySelector(".tool .w")!);
+    expect(links(".tool-body")).toEqual([S, S]);
+    fireEvent.click(screen.getByRole("button", { name: /board_do/, expanded: true }));
+    expect(document.querySelector(".tool-body")).toBeNull();
+    expect(links(".sysline")).toEqual([S]);
+    drop(S);
+    await waitFor(() => expect(links("")).toEqual([]));
   });
   it("отправитель входящей карточки открывает его разговор; «Назад» возвращает на то же место ленты", async () => {
     app("/work/lead@laptop");

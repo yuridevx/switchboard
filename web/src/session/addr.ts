@@ -5,8 +5,30 @@ import { createContext } from "react";
  *  Никто — адрес остаётся текстом. */
 export const AddrOpen = createContext<((addr: string, link: Element) => void) | null>(null);
 
-/** Позывной сессии в тексте: «имя@машина», имена — по правилу имени протокола (NAME): буквы любого регистра, цифры, «_» и «-». */
-export const CALLSIGN = "[A-Za-z0-9][\\w-]*@[A-Za-z0-9][\\w-]*";
+const NAME = "[A-Za-z0-9][\\w-]*";
+/** Адрес в тексте: документ («page/имя»), место («at/путь»), позывной сессии («имя@машина») и её имя без машины — слово с дефисом: «lead» и «main»
+ *  посреди фразы — просто слова. Имена — по правилу протокола (NAME). Правило одно на ленту разговора и на текст документов. */
+export const ADDR = new RegExp(`(?<![\\w/#.])(?:page\\/[a-z0-9][\\w-]*|at\\/[\\w-]+(?:\\/[\\w-]+)*)|(?<![\\w/#.~@-])(?:${NAME}@${NAME}(?!\\.?[\\w@-])|[A-Za-z0-9](?=\\w*-)[\\w-]*(?![\\w@/-]|\\.[\\w@-]))`, "g");
+export const isAddr = (s: string) => /^(?:page|at)\//.test(s);
+export const isCall = (s: string) => new RegExp(`^(?:${NAME})?@${NAME}$`).test(s);
+const CODE = new RegExp(`^(?:${ADDR.source}|${NAME})$`);
+/** Строчный код, который целиком — адрес: в кавычках имя сессии узнаётся и без дефиса. */
+export const isCode = (s: string) => CODE.test(s);
+/** Адрес ссылки: у имени без машины — с «@» впереди, чтобы не спутать с готовой ссылкой на файл. */
+export const urlOf = (s: string) => (isAddr(s) || s.includes("@") ? s : `@${s}`);
+
+/** Имя без машины → позывной; одно имя у двоих — null: чьё оно, неизвестно. Собирается один раз на картину флота. */
+const byName = new WeakMap<object, Map<string, string | null>>();
+/** Сессия, которую называет слово: позывной или её имя без машины. Сессии нет — пусто. */
+export function callOf(sessions: Record<string, unknown>, word: string): string | undefined {
+  if (word.indexOf("@") > 0) return sessions[word] ? word : undefined;
+  let names = byName.get(sessions);
+  if (!names) {
+    byName.set(sessions, (names = new Map()));
+    for (const c of Object.keys(sessions)) { const name = c.slice(0, c.indexOf("@")); names.set(name, names.has(name) ? null : c); }
+  }
+  return names.get(word.replace("@", "")) ?? undefined;
+}
 /** Ссылка страницы на разговор сессии. Лента, в которой она стоит, запоминает своё место по нажатию. */
 export const talkHref = (callsign: string): string => `#/work/${callsign}`;
 

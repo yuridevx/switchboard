@@ -163,6 +163,8 @@ describe("инструменты: одна таблица для страниц�
     expect(toolWord("mcp__fleet__message")).toBe("fleet · message");
     expect(toolWord("mcp_fleet_message")).toBe("fleet · message");
     expect(toolLine({ name: "Unknown", input: { x: "первое строковое" } })).toBe("Unknown первое строковое");
+    // адресат назван, где бы ни стоял в вызове, и один раз
+    expect(["post", "a@b"].map((x) => toolLine({ name: "mcp__fleet__board_do", input: { do: x, to: "a@b" } }))).toEqual(["fleet · board_do post → a@b", "fleet · board_do a@b"]);
     expect(toolLine({ name: "Bash", kind: "command", input: { command: "x".repeat(300) } }, 40).length).toBe(40);
     // одна карточка у двух харнесов: правка файла
     const edit = { word: "Правка", icon: "file-pen", body: "diff", open: true, sum: "a.ts" };

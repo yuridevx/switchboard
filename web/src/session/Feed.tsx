@@ -23,6 +23,7 @@ import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { AskedCard } from "./Ask.tsx";
 import { Copy, Here } from "./Here.tsx";
+import { Linked, Opener } from "./Linked.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 import { SecretCard } from "../lib/Secret.tsx";
@@ -90,8 +91,8 @@ export function Diff({ before, after, all }: { before: string; after: string; /*
 const LONG = 900;
 function Long({ text }: { text: string }) {
   const [all, setAll] = useState(false);
-  if (text.length <= LONG || all) return <>{text}</>;
-  return <>{text.slice(0, LONG)}… <button type="button" className="linkbtn" onClick={() => setAll(true)}>показать всё</button></>;
+  if (text.length <= LONG || all) return <Linked text={text} />;
+  return <><Linked text={text.slice(0, LONG)} />… <button type="button" className="linkbtn" onClick={() => setAll(true)}>показать всё</button></>;
 }
 
 /** Вопрос модели человеку и то, что на него ответили. */
@@ -107,8 +108,8 @@ function Asked({ tool }: { tool: Tool }) {
 }
 
 /** Текст ошибки инструмента там, где тело показывает ввод, а не вывод; отказ человека — не ошибка. */
-const ErrorText = ({ tool }: { tool: Tool }) => (tool.result?.error && !isDenied(tool) ? <pre className="tool-err">{tool.result.text}</pre> : null);
-const Hint = ({ text }: { text: unknown }) => (text ? <div className="toolhint">{String(text)}</div> : null);
+const ErrorText = ({ tool }: { tool: Tool }) => (tool.result?.error && !isDenied(tool) ? <pre className="tool-err"><Linked text={tool.result.text} /></pre> : null);
+const Hint = ({ text }: { text: unknown }) => (text ? <div className="toolhint"><Linked text={String(text)} /></div> : null);
 
 function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   const look = toolLook(tool);
@@ -118,7 +119,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   const pics = tool.result?.pics ?? [];
   const [html, setHtml] = useState(false);
   let body: ReactNode;
-  if (look.body === "command") body = <><Hint text={input.description} /><pre>$ {String(input.command ?? "")}</pre>{out && <pre>{out}</pre>}</>;
+  if (look.body === "command") body = <><Hint text={input.description} /><pre>$ <Linked text={String(input.command ?? "")} /></pre>{out && <pre><Linked text={out} /></pre>}</>;
   else if (look.body === "diff") {
     const edits = editsOf(input);
     const text = edits.length === 1 ? edits[0].after : "";
@@ -137,10 +138,10 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
     );
   } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.path ?? ""))?.[1] ?? "") + "\n" + out + "\n```"} /> : null;
   else if (look.body === "todos") body = <><TodoList todos={(input.todos as Todo[]) ?? []} /><ErrorText tool={tool} /></>;
-  else if (look.body === "agent") body = <>{input.prompt && <pre>{String(input.prompt)}</pre>}<Rows rows={tool.steps} view={view} />{out && <Md text={out} />}</>;
+  else if (look.body === "agent") body = <>{input.prompt && <pre><Linked text={String(input.prompt)} /></pre>}<Rows rows={tool.steps} view={view} />{out && <Md text={out} />}</>;
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
-  else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre>{JSON.stringify(input, null, 2)}</pre>}{out && <pre>{out}</pre>}</>;
+  else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre><Linked text={JSON.stringify(input, null, 2)} /></pre>}{out && <pre><Linked text={out} /></pre>}</>;
   return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.result?.why ? `: ${tool.result.why}` : ""}</Text>}{body}<Attachments files={pics} /></>;
 }
 
@@ -199,20 +200,20 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   return (
     <div>
       <div className="toolrow">
-        <button type="button" className="tool" aria-expanded={open} onClick={() => setChoice(!open)}>
+        <Opener className="tool" open={open} onToggle={() => setChoice(!open)}>
           <span className={`st ${state}`} />
           <Icon name={look.icon} />
           <span className="w">{look.word}</span>
-          <span className="trunc muted mono">{look.sum}</span>
+          <span className="trunc muted mono"><Linked text={look.sum} /></span>
           {stat && (stat.plus > 0 || stat.minus > 0) && <span className="stat-pm"><b className="plus">+{stat.plus}</b> <b className="minus">−{stat.minus}</b></span>}
           {agent && <>{agentKind(tool) && <span className="toolchip">{agentKind(tool)}</span>}<AgentWho tool={tool} /></>}
           {steps > 0 && <span className="muted">{nSteps(steps)}</span>}
-          {now && <span className="muted trunc">{now}</span>}
+          {now && <span className="muted trunc"><Linked text={now} /></span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}
           {running && !agent && <Running tool={tool} />}
           {word && <span className="muted trunc">{word}</span>}
           {bg && state !== "bg" && <span className="muted">в фоне</span>}
-        </button>
+        </Opener>
         {running && !bg && env.canAct && isShell(tool) && (
           <span className="toolacts">
             <EnvAct method="tasks" id={tool.id}>В фон</EnvAct>
@@ -220,7 +221,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           </span>
         )}
       </div>
-      {tool.note && !open && <div className="toolnote muted">{tool.note}</div>}
+      {tool.note && !open && <div className="toolnote muted"><Linked text={tool.note} /></div>}
       {open && <div className="tool-body"><ToolBody tool={tool} view={view} /></div>}
     </div>
   );
@@ -264,7 +265,7 @@ function Fold({ icon: I, title, body = "think-body", children }: { icon: typeof 
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <button type="button" className="sysline think" aria-expanded={open} onClick={() => setOpen((o) => !o)}><I size={14} /> <span className="trunc">{title}</span></button>
+      <Opener className="sysline think" open={open} onToggle={() => setOpen((o) => !o)}><I size={14} /> <span className="trunc">{typeof title === "string" ? <Linked text={title} /> : title}</span></Opener>
       {open && <div className={body}>{children}</div>}
     </div>
   );
@@ -426,12 +427,12 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "reply":
       return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;
     case "cmd":
-      return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} {r.args}</span>{r.out && <span className="trunc">— {r.out}</span>}</div>;
+      return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} <Linked text={r.args} /></span>{r.out && <span className="trunc">— <Linked text={r.out} /></span>}</div>;
     case "asked":
       return <AskedCard ask={r.ask} got={r.got} at={r.at} open={env.gone === r.ask.id} />;
     case "sys":
     case "line":
-      return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;
+      return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span><Linked text={r.text} />{"dim" in r && r.dim && <Linked text={r.dim} />}</span></div>;
     case "task":
       // идущая работа стоит в блоке «Идут сейчас» над полем ввода; кончилась — на её месте строка итога (свёртка)
       return null;
@@ -439,7 +440,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       return (
         <div className={`ban ${r.tone}`} {...(r.tone === "bad" ? { role: "alert" } : {})}>
           <Text fw={600} size="sm" className="ban-title"><Icon name={r.icon ?? (r.tone === "bad" ? "triangle-alert" : "info")} size={14} /> {r.title}</Text>
-          {r.body && <Text size="sm">{r.body}</Text>}
+          {r.body && <Text size="sm"><Linked text={r.body} /></Text>}
           {r.edit && env.edit && <button type="button" className="linkbtn" onClick={() => env.edit!(r.edit!)}>Изменить сообщение</button>}
         </div>
       );

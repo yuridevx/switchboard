@@ -10,6 +10,7 @@ import { useLocal } from "../lib/local.ts";
 import { useModelWord } from "../lib/ModelPicker.tsx";
 import { duration } from "../lib/time.ts";
 import { agentKind, AgentWho, EnvAct, nSteps, Rows, useFeedEnv } from "./Feed.tsx";
+import { Linked, Opener } from "./Linked.tsx";
 import { Md } from "./Md.tsx";
 import type { Aside } from "./talk.ts";
 
@@ -51,21 +52,21 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
   return (
     <>
       <div className="run-row" data-run={run.id}>
-        <button type="button" className="run-main" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Opener className="run-main" open={open} onToggle={() => setOpen((o) => !o)}>
           <span className="st running" />
           {agent ? <IconRobot size={14} /> : <IconTerminal2 size={14} />}
           <span className="toolchip">{agent ? agentKind(tool) || "субагент" : "команда"}</span>
           {agent && <span className="run-who"><AgentWho tool={tool} /></span>}
-          <span className={`trunc${agent ? "" : " mono"}`} title={desc}>{desc}</span>
-          {doing && <span className="trunc muted run-now">{doing}</span>}
-        </button>
+          <span className={`trunc${agent ? "" : " mono"}`} title={desc}><Linked text={desc} /></span>
+          {doing && <span className="trunc muted run-now"><Linked text={doing} /></span>}
+        </Opener>
         <span className="muted run-n did">{steps > 0 ? nSteps(steps) : ""}</span>
         <span className="muted run-n time">{runTime(run, now)}</span>
         {task?.bg ? <span className="muted run-n bgw">в фоне</span> : tool ? <EnvAct method="tasks" id={tool.id} className=" bgw">в фон</EnvAct> : <span className="bgw" />}
         {task && <EnvAct method="taskStop" id={task.id}>стоп</EnvAct>}
       </div>
       {open && (agent
-        ? <div className="run-steps">{tool?.input?.prompt && <pre>{String(tool.input.prompt)}</pre>}{tool?.steps.length ? <Rows rows={tool.steps} view={view} /> : <span className="muted">шагов пока нет</span>}</div>
+        ? <div className="run-steps">{tool?.input?.prompt && <pre><Linked text={String(tool.input.prompt)} /></pre>}{tool?.steps.length ? <Rows rows={tool.steps} view={view} /> : <span className="muted">шагов пока нет</span>}</div>
         : task && (unable?.taskOutput ? <div className="bg-out"><pre>{unable.taskOutput}</pre></div> : <TaskOutput callsign={callsign} id={task.id} />))}
     </>
   );
