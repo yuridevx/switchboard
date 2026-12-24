@@ -47,6 +47,8 @@ export function spotter(feats: Held[], links: Pick<Ref, "from" | "to">[], root: 
   };
 }
 
+/** Запись о самом месте: её имя — путь места через дефис. Она о нём, а не часть в нём. */
+export const isPlace = ({ id, place }: { id: string; place: string }) => id === place.replaceAll("/", "-");
 const NONE: MemoryAim[] = [];
 /** Одобренные схемы проекта. Реестр ещё не пришёл или его отдала машина старше страницы — схем нет, а не пустой экран. */
 export const aimsIn = (book: { aims?: MemoryAim[] } | undefined): MemoryAim[] => book?.aims ?? NONE;

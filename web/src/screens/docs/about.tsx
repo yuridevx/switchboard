@@ -14,7 +14,8 @@ export function About({ row }: { row: MemoryDoc }) {
   const why = t.refs.flatMap((r) => (r.from === row.id && r.to.startsWith("page/") ? t.rows.filter((d) => d.id === r.to.slice(5) && d.kind === DESIGN) : []));
   return (
     <div className="ab">
-      {at?.feat?.news && <Part title={at.feat.soon ? "Новое, ещё не в проде" : "Новое за неделю"}><p>{at.feat.news}</p></Part>}
+      {/* чего ещё нет в проде, сказано над самой страницей: она рассказывает об этом как о готовом */}
+      {at?.feat?.news && !at.feat.soon && <Part title="Новое за неделю"><p>{at.feat.news}</p></Part>}
       <Used id={row.id} />
       {!!at?.open.length && <Part title="Что делается"><TicketsSlim list={at.open} s={at.s} /></Part>}
       {!!at?.done.length && <Part title="Сделано за сутки"><TicketsSlim list={at.done} s={at.s} /></Part>}

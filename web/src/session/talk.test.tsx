@@ -983,7 +983,7 @@ describe("история отказала", () => {
     await waitFor(() => expect(mine().at(-1)).toBe("lost"));
     stub = (_name, _input, real) => real();
     const row = result.current.view.rows.findLast((r) => r.k === "me") as { uuid: string };
-    act(() => result.current.resend(row.uuid));
+    act(() => void result.current.resend(row.uuid));
     await waitFor(() => expect(mine()).toHaveLength(2));
     expect(mine()).not.toContain("lost");
     const [first, second, third] = asked("message").map((i) => i.uuid);

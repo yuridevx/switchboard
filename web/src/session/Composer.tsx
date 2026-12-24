@@ -17,7 +17,7 @@ import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
 import { useVoice } from "./voice.ts";
 
 type Pick = { label: string; about?: string; insert: string };
-export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; addFiles(files: File[]): void; focus(): void };
+export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; /** этот текст ушёл мимо поля: нетронутым он в нём больше не нужен */ gone(text: string): void; addFiles(files: File[]): void; focus(): void };
 
 /** Команды самой страницы рядом с командами программы модели. */
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
@@ -99,6 +99,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   useImperativeHandle(handle, () => ({
     setText: (t) => (setText(t), ref.current?.focus()),
     giveBack: (t) => (setText(returned(draft.get(s.callsign), t)), ref.current?.focus()),
+    gone: (t) => void (typed.current === t && setText("")),
     addFiles: (list) => setFiles((x) => [...x, ...list]),
     focus: () => ref.current?.focus(),
   }));
