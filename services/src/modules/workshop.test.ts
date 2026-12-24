@@ -184,8 +184,10 @@ describe("мастерская: доски и тикет", () => {
     const few = await cost();
     await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
       INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
+    // и ответы их проверок: они копятся с историей проекта
+    await shopDb(s).run("INSERT INTO answers (n, name, word, text, at, rounds) SELECT n, 'after', 'early', '', 0, 1 FROM tickets WHERE state = 'closed'");
     const { board, ...rest } = await cost();
-    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 2 });
+    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 1 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {

@@ -157,14 +157,11 @@ export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, aske
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
 export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], errands: ReadonlyMap<number, { asker: string }>, now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
-  const [[open, early], machines] = await Promise.all([
-    d.batch([
-      [`SELECT ${ROW}, links FROM tickets WHERE ${OPEN} ORDER BY urgent DESC, since, n`],
-      ["SELECT n, max(at) AS at FROM answers WHERE word = 'early' GROUP BY n"],
-    ]) as unknown as Promise<[(Row & { links: string })[], { n: number; at: number }[]]>,
+  const [open, machines] = await Promise.all([
+    d.all<Row & { links: string }>(`SELECT ${ROW}, links FROM tickets WHERE ${OPEN} ORDER BY urgent DESC, since, n`),
     within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),
   ]);
-  const waits = await waiting(d, project, def, open), answered = new Map(early.map((a) => [a.n, a.at]));
-  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n), asker: errands.get(t.n)?.asker })), { project, def, sessions, machines, now });
+  const waits = await waiting(d, project, def, open);
+  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, asker: errands.get(t.n)?.asker })), { project, def, sessions, machines, now });
   return { open, waits, stand };
 }
