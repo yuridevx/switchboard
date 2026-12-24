@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { launchSig } from "../src/modules/model/pair.ts";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { procModel } from "../src/core/engine/claude.ts";
@@ -54,6 +55,12 @@ const busy = async (s: { state: string }) => {
   st!.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
   await until(() => s.state === "busy", "busy");
 };
+
+// чьё: код — подпись, с которой поднят процесс, лежит в записи сессии; сменись её форма с новой сборкой, первая смена модели у каждой живой
+// сессии ждала бы нового процесса
+it("подпись запуска прежней сборки сходится с нынешней", () => {
+  expect(launchSig({ key: "claude", model: "claude-fable-5-2", protocol: "claude", window: 1_000_000 })).toBe('[[["CLAUDE_CODE_AUTO_COMPACT_WINDOW","1000000"]],{}]');
+});
 
 describe("смена на лету", () => {
   // эталоны 1 и 22 — чьё: слово пользователя 17 нояб. — «свободно переключать любые модели, с Claude на другие провайдеры»; «hot reload, а не полную перегрузку»

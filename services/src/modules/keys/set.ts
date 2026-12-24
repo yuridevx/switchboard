@@ -88,11 +88,9 @@ export const setHandlers: Bound[] = [
       const pull = set?.pull ? now : old?.pull;
       return [[ch, { mode: set?.mode ?? old?.mode ?? "auto", ...(pull ? { pull } : {}) }]];
     })) as Partial<Record<Channel, ChannelUse>>;
-    const settings = given(i.settings, before.settings), env = given(i.env, before.env);
+    const env = given(i.env, before.env);
     const opts: Opts = {
-      ...(settings ? { settings } : {}), ...(env ? { env } : {}),
-      // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
-      ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
+      ...(env ? { env } : {}),
       // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и срок оплаты — у аккаунта Claude
       ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
       ...(i.protocol === CLAUDE ? { ...(before.paid ? { paid: before.paid } : {}), ...((i.keep ?? before.keep) ? { keep: true as const } : {}), ...(before.tier ? { tier: before.tier } : {}), since: i.value !== undefined ? now : before.since } : {}),

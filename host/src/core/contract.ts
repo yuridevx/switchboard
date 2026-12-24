@@ -20,8 +20,6 @@ export type QueryPart = {
   window?: number;
   /** точки хода сессии, на которые подписан модуль: они замкнуты на то, что вклад собрал на этом запуске процесса */
   points?: ModulePoints;
-  /** данные ниже по силе: уступают тому же ключу env и settings у любого модуля и в конфликт не идут */
-  defaults?: { settings?: Record<string, unknown> };
   /** Claude Code предлагает следующее сообщение */
   promptSuggestions?: true;
 };

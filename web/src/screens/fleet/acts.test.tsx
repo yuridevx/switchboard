@@ -47,9 +47,9 @@ it("«Выпуски»: перезапуск Host спрашивает и ухо
 });
 
 // чьё: pmx6r0757-w1194, проба code-think 24 дек. — страница говорила «Провайдер сохранён», а стёртое оставалось
-it("провайдер: стёр адрес и окружение, сохранил — их нет; чего форма не показывает, цело", async () => {
-  const own = async () => { const k = (await apiModule.api.call(keysList, {})).keys.find((x) => x.name === "orca")!; return [k.base, k.env, k.cache]; };
-  await waitFor(() => apiModule.api.call(keysSet, { name: "orca", protocol: "anthropic", base: "https://api.orca.example", env: { X: "1" }, cache: 30 }));
+it("провайдер: стёр адрес и окружение, сохранил — их нет; значение ключа, которого форма не показывает, цело", async () => {
+  const own = async () => { const k = (await apiModule.api.call(keysList, {})).keys.find((x) => x.name === "orca")!; return [k.base, k.env, k.tail]; };
+  await waitFor(() => apiModule.api.call(keysSet, { name: "orca", protocol: "anthropic", base: "https://api.orca.example", env: { X: "1" }, value: "sk-orca-7731" }));
   const edit = async (wipe: string[]) => {
     page(<Accounts part="providers" />, "/fleet/providers");
     fireEvent.click(await screen.findByRole("button", { name: "Действия: провайдер orca" }));
@@ -60,9 +60,9 @@ it("провайдер: стёр адрес и окружение, сохран�
     cleanup();
   };
   await edit([]);
-  expect(await waitFor(own)).toEqual(["https://api.orca.example", { X: "1" }, 30]);
+  expect(await waitFor(own)).toEqual(["https://api.orca.example", { X: "1" }, "…7731"]);
   await edit(["Адрес API", "Окружение сессии"]);
-  expect(await waitFor(own)).toEqual([undefined, undefined, 30]);
+  expect(await waitFor(own)).toEqual([undefined, undefined, "…7731"]);
 });
 it("удаление провайдера: сперва проба — сессии, которые останутся без модели, названы; удаление уходит после согласия", async () => {
   const { sessions } = useFleet.getState(), on = Object.values(sessions).filter((s) => s.spec.key === "orca").map((s) => s.callsign);
