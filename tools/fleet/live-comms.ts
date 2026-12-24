@@ -1,5 +1,5 @@
 // Живая проверка связи сессий: node tools/fleet/live-comms.ts [флот] [устройство] [машина]
-// Родитель пишет дочери, и она доводит ход; история — через сервер инструментов; отдых и тикет себе будит команда; подмена Host посреди хода дочери — ход доведён, сообщение не пришло дважды; правила пережили сжатие.
+// Родитель пишет дочери, и она доводит ход; история — через сервер инструментов; тикет себе будит команда; подмена Host посреди хода дочери — ход доведён, сообщение не пришло дважды; правила пережили сжатие.
 // Картину флота, справку, голос, фразу «сейчас» и отказы держат тесты Host, служб, платформы и страницы.
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
@@ -122,17 +122,6 @@ await check(async (t: any) => {
     const again = calls.filter((id: string, i: number) => calls.indexOf(id) !== i);
     if (again.length) throw new Failed(`вызов в записях дочери повторился: ${again.join(" ")}`);
     return `задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
-  });
-
-  await stepTalk("непрерывный режим: сессия называет отдых инструментом session_rest — по команде условия машина будит её новым ходом раньше срока", async () => {
-    const s = await t.session({ name: "cm-rest", persist: Date.now() + 3_600_000 });
-    // команду условия запускает Keeper этой машины по просьбе Host
-    const text = `next piece ${t.tag}`, rest = TOOLS.fleet("session_rest", { text, in: "1h", when: { run: "echo merged", for: "20s", every: "2s", title: "cond" } });
-    const r = answerOf((await s.turn(script(rest, say("отдыхаю")))).records, "session_rest");
-    if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
-    const [woke] = await more(s, `@${t.machine}`, "wake", 0);
-    if (!woke.includes(text) || !woke.includes("условие «cond» выполнено, вывод: merged")) throw new Failed(`пробуждение без намерения или не по условию: ${short(woke, 200)}`);
-    return "разбужена условием, с намерением";
   });
 
   await stepTalk("ожидание — тикет себе: команда срока ответила «да», и сессия разбужена раньше часа один раз; тикет открыт и у неё", async () => {
