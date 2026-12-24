@@ -28,12 +28,12 @@ describe("сетка", () => {
     expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "pulse", "road"]);
     expect(all(".road > :is(.rr-sep, [data-line])").map((x) => x.dataset.line ?? x.textContent)).toEqual(["all", "1 дело · осталось 4 части", "arena-w52", "Доски", "problems", "perf"]);
   });
-  // чьё: слово владельца 22 дек. (план и остаток без вопроса) и 23 дек. (срок — только названный час, не прогноз по темпу)
-  it("дело — одной строкой: в проде, сделано, в руках, без срока; кто ведёт и почему срока нет; знак ведёт на тикет", async () => {
+  // чьё: слово владельца 22 дек. — план и остаток видны без вопроса; свежий взгляд 24 дек. — день у дела читали как готовность, а это час проверки
+  it("дело — одной строкой: в проде, сделано, в руках, ждёт, не взято; что осталось и кто ведёт; знак ведёт на тикет", async () => {
     open("/workshop/arena/deeds");
     const w52 = await row("arena-w52");
-    expect([".rr-live", ".rr-done", ".rr-now", ".rr-none"].map((c) => marks(w52, c))).toEqual([["done w48"], ["done w49"], ["work w57", "work w65"], ["free w58", "wait w59"]]);
-    expect([w52.querySelector(".rr-when")!.textContent, w52.querySelector(".rr-name")!.getAttribute("href")]).toEqual(["coder-2", "/workshop/arena/t/arena-w52"]);
+    expect([".rr-live", ".rr-done", ".rr-now", ".rr-wait", ".rr-free"].map((c) => marks(w52, c))).toEqual([["done w48"], ["done w49"], ["work w57", "work w65"], ["wait w59"], ["free w58"]]);
+    expect([[...w52.querySelector(".rr-when")!.children].map((x) => x.textContent), w52.querySelector(".rr-name")!.getAttribute("href")]).toEqual([["в работе: Выстрелы в стену на Валах поместья и ещё 1", "coder-2"], "/workshop/arena/t/arena-w52"]);
     expect([...w52.querySelectorAll(".rr-now a")].map((x) => [x.getAttribute("href"), x.getAttribute("aria-label")])[0]).toEqual(["/workshop/arena/t/arena-w57", "Выстрелы в стену на Валах поместья — в работе"]);
   });
   it("проект прода не назвал — столбца «в проде» нет, всё сделанное стоит в «сделано»", async () => {
@@ -48,18 +48,16 @@ describe("сетка", () => {
     open("/workshop/arena/deeds");
     expect((await row("arena-w52")).querySelector(".rr-when")!.textContent).not.toMatch(/готово|^$/);
   });
-  it("час назван — часть стоит в своём дне, а дело говорит «не раньше»", async () => {
+  it("час назван — он стоит под тем, чего ждут: когда проверят, а не когда кончится", async () => {
     const at = new Date(2026, 11, 11, 14, 30).getTime();
     boarded((t) => ({ "arena-w58": { due: at, term: { at, or: "снять" } }, "arena-w52": { due: at } })[t.id as string] ?? {});
     open("/workshop/arena/deeds");
-    const w52 = await row("arena-w52");
-    expect(marks(w52.querySelectorAll(".rr-near")[1], "")).toEqual(["wait w58"]);
-    expect(w52.querySelector(".rr-when > span")!.textContent).toBe("завтра 14:30");
+    expect((await row("arena-w52")).querySelector(".rr-when > small")!.textContent).toBe("проверят завтра в 14:30 · coder-2");
   });
   it("доска: сколько открыто, чья она; тикетов больше, чем влезает, — пачками с числом; янтарное — первым", async () => {
     open("/workshop/arena/deeds");
     const problems = await row("problems");
-    expect([marks(problems, ".rr-none"), problems.querySelector(".rr-when")!.textContent]).toEqual([["stuck w62", "free w58", "pack wait 4"], "открыто 8move-owner"]);
+    expect([marks(problems, ".rr-wait"), marks(problems, ".rr-free"), problems.querySelector(".rr-when")!.textContent]).toEqual([["stuck w62", "pack wait 4"], ["free w58"], "открыто 8move-owner"]);
     expect(problems.querySelector(".rr-name")!.getAttribute("href")).toBe("/workshop/arena/boards?b=problems");
   });
   it("правка не удержала число — точка на знаке и круг в его имени", async () => {

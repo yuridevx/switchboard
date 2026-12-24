@@ -6,16 +6,18 @@ import type { Hold } from "../holders.ts";
 import type { StartOpts, Step } from "./engine.ts";
 import type { EngineRecord } from "@sb/protocol";
 
+export type Conn<K extends object> = ReturnType<typeof connect<K>>;
 /** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента; who — имя программы для слов отказа.
  *  Строка вывода — кусок держателя с номером: разбор строки идёт сразу, в отводе, и шаги из её разбора несут её номер. */
-export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark">, on: {
+export function connect<K extends object>(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark">, on: {
   note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>;
   /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (prompt — номер его запроса): путь один. late — ответ на запрос, который уже сменил другой. */
   prompt?: string; done(result: any): void; fail(why: string): void; late?(result: any): void;
   /** Отвечен ввод в идущий ход (give) — этому Host или прежнему: путь один. took — харнес сообщение взял, иначе отверг. */
   gave?(input: string, took: boolean): void;
-  /** Память движка на границе — полями шага; в ней есть части ответа, не ставшие записью, — undefined: это не граница. */
-  edge(): Partial<Step> | undefined;
+  /** Память движка: с чем он начал и какая она сейчас, целиком — чего здесь нет, подмену Host не переживает. Есть части ответа, не ставшие
+   *  записью, — undefined: это не граница. */
+  kept: K; state(): K | undefined;
   /** идёт ли ход */
   busy(): boolean;
   /** процесс вышел: слова модели, ещё не ставшие записью. Ход, его конец и работы умершего процесса разбирает ядро */
@@ -33,16 +35,23 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   let read = 0, told = 0;
   /** куски с вопросом агента, на который Host ещё не ответил; идущие вопросы человеку */
   const open = new Set<number>(), asking = new Set<AbortController>();
+  let kept = on.kept;
+  /** Перемена памяти — полем шага. Между границами — только то, что сменил не кусок вывода: куски новый Host разберёт заново. */
+  const remember = (now: Partial<K>): Pick<Step, "keep"> => {
+    const was = JSON.stringify(kept);
+    kept = { ...kept, ...now };
+    return JSON.stringify(kept) === was ? {} : { keep: kept };
+  };
   const emit = (s: Partial<Step>): void => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
   /** Граница: у движка нет частей ответа, не ставших записью, и нет открытого вопроса агента — всё прочитанное сохранено записями. Только до
    *  неё куски называются обработанными: повтор с границы даёт те же записи. Открытый вопрос кусок запроса держит неподтверждённым — после
    *  смены Host он придёт снова, и вопрос задаётся заново. */
   const settle = (): void => {
     if (read === told || open.size) return;
-    const edge = on.edge();
-    if (!edge) return;
+    const now = on.state();
+    if (!now) return;
     told = read;
-    const at = { upto: read, ...edge }, last = queue.at(-1);
+    const at = { upto: read, ...remember(now) }, last = queue.at(-1);
     if (last && last.seq === read) Object.assign(last, at);
     else queue.push({ records: [], live: [], lines: [], ...at }), wake();
   };
@@ -133,7 +142,8 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     turn: (method: string, params: unknown, input: string) => void (prompt = ask(method, params, undefined, input)),
     prompt: () => prompt,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
-    emit, settle,
+    emit, settle, remember,
+    kept: () => kept,
     /** Ход кончен: вопросы сняты, ответ на его запрос хода уже не касается, ждавшие узнают. */
     turned: () => (dropAsks(), (prompt = undefined), nudge()),
     /** Ввод закрыт или процесс вышел: хода больше не начать. */

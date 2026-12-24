@@ -1,5 +1,5 @@
 // Выпуски (builds): файл и сборка каталога, план машины, программы.
-import { Empty, Name, request, z } from "../define.ts";
+import { Name, request, z } from "../define.ts";
 import { type KeeperState, Plan, ProgramName } from "../wire.ts";
 import { MACHINE_PART_WORD } from "../words.ts";
 import type { MachineRow } from "./fleet.ts";
@@ -61,11 +61,12 @@ export const BuildProgram = z.object({ name: ProgramName, version: z.string(), o
 export type BuildProgram = z.infer<typeof BuildProgram>;
 /** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки. */
 export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), digest: z.string().optional(), parts: z.array(BuildFile) });
+export type Build = z.infer<typeof Build>;
 export const buildsList = request("builds.list", {
-  owner: "builds", target: "service", tool: "Сборки флота, новые первыми: какая стоит (stable) и какие машины закреплены на другой. cut: true — старые сборки в ответ не вошли.", example: {}, reads: true, long: { list: "builds" },
-  input: Empty,
-  // programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
-  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),
+  owner: "builds", target: "service", tool: "Сборки флота, новые первыми: какая стоит (stable) и какие машины закреплены на другой. full: true — с файлами частей. cut: true — старые сборки в ответ не вошли.", example: {}, reads: true, long: { list: "builds" },
+  input: z.object({ full: z.literal(true).optional() }),
+  // отпечаток и файлы сборок и programs — только с full; programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
+  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(z.union([Build, Build.pick({ build: true, at: true, commit: true })])), programs: z.array(BuildProgram).optional() }),
 });
 /** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
  *  и только на то, чего в хранилище флота ещё нет — из файлов сборки, её программ и программ каталога, которые нужны её частям.

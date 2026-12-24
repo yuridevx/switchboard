@@ -1,4 +1,4 @@
-// «Сессии»: та же сетка, что у роадмапа, только строка — работник, и стоят они по доскам: человек спрашивает о линии целиком. Порядок от занятости не
+// «Сессии»: строка — работник, справа — что у него в руках и что ждёт, и стоят они по доскам: человек спрашивает о линии целиком. Порядок от занятости не
 // меняется: хозяйка доски первой, дальше по имени; занятость — знаком.
 import { shopPath, type WorkshopDef } from "@sb/protocol";
 import { IconPlus } from "@tabler/icons-react";
@@ -7,10 +7,10 @@ import { Link } from "react-router";
 import { StateMark } from "../../lib/state.tsx";
 import { back, lasts, resetWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { Cell, DayHead, Days } from "./Grid.tsx";
+import { Cell } from "./Grid.tsx";
 import { boardOf, type Hand, restOf } from "./hands.ts";
 import type { Item, Shop } from "./model.ts";
-import { nameOf, NARROW as near } from "./words.ts";
+import { nameOf } from "./words.ts";
 
 /** Чем занята: название тикета в руках; рук нет, а тикеты ждут — чего ждёт ближайший; иначе — её фраза с возрастом. */
 function does({ s, live }: Hand, now: Item[], rest: Item[], at: number): ReactNode {
@@ -26,7 +26,7 @@ export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def
   return (
     <div className="road men" aria-label="Сессии">
       <div className="rr-sum">{total}</div>
-      <DayHead now={s.now} near={near} say={total} />
+      <div className="rr rr-head"><span className="rr-name">{total}</span><span className="rr-now">сейчас</span><span className="rr-wait">ждут</span></div>
       {groups.map(({ b, list }) => (
         <Fragment key={b}>
           <div className="rr-sep">{b ? <Link to={`${shopPath(project, "boards")}?b=${b}`}>{def.boards[b].title}</Link> : "Вне досок"} {busy(hands) > 0 && <small>{busy(list) ? `работают ${busy(list)} из ${list.length}` : "никто не работает"}</small>}</div>
@@ -36,7 +36,7 @@ export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def
               <div key={r.callsign} className={`rr man${live ? "" : " calm"}`} data-line={r.callsign}>
                 <Link to={to} className="rr-name" data-session={r.callsign}><StateMark st={st} /><b>{nameOf(r.callsign)}</b>{r.spec.human && <em title="С ней говорит человек: роль её не будит">{r.spec.human === me ? "с вами" : "с человеком"}</em>}{does(h, now, wait, s.now)}</Link>
                 <span className="rr-now"><Cell list={now} cap={3} to={to} /></span>
-                <Days list={wait} now={s.now} near={near} to={to} />
+                <span className="rr-wait"><Cell list={wait} cap={3} to={to} /></span>
                 <span className="rr-when">{live ? "" : r.rest ? `до ${resetWord(r.rest.until, s.now)}` : back(r.last ?? r.since, s.now)}</span>
               </div>
             );

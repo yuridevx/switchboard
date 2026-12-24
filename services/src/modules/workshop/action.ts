@@ -8,7 +8,7 @@ import { cited } from "../analytics/contract.ts";
 import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
-import { closable, proof, ring, ringless, vetted } from "./links.ts";
+import { closable, proof, ring, ringless, vain, vetted } from "./links.ts";
 import { rowOf } from "./read.ts";
 import { asked, change, closing, COLS, type Fresh, fresh, keyed, spread } from "./ticket.ts";
 import { handsIn, toHolder } from "./wake.ts";
@@ -156,6 +156,7 @@ async function post(c: Call): Promise<Answer> {
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
   await vetted(ctx, sh, null, i.links ?? []);
+  if (self && !term && (await vain(sh, i.links!))) throw bad(`ждать нечего: ${i.links!.join(", ")} — уже кончилось, или о нём никто не скажет. Делай сразу либо назови час: in и or`);
   const f: Fresh = { board, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr }, state = given ? "taken" as const : "free" as const;
   if (i.key !== undefined) {
     const p = await keyed(sh, i.key, f, now), { t } = p, asker = p.again ? undefined : askerOf(c, t.board);
@@ -266,7 +267,7 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
       : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, { ...was, links: JSON.stringify(relinked(c)) }, mine, me.addr);
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
-    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
+    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${[by?.fact, (!by || me.human) && i.line].filter(Boolean).join(": ")}` };
   },
   urgent(c) {
     ours(c);
@@ -322,6 +323,8 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const { i, ctx, sh, sessions, me, id, was, mine, errand, spoke, term } = c, turn = await ACTIONS[what](c);
   const rest = what === "merge" ? {} : await carried(c), free = await unringed(c, { ...turn.set, ...rest.set }), reply = answered(c);
   const set = { ...turn.set, ...rest.set, ...free.set, ...reply?.set }, is = { ...was, ...set }, { to } = turn;
+  // тикет ушёл не её действием: держательница доделывала бы снятое, поручившая ждала бы ответа, спросившая — часа, которого больше нет
+  const lost = (who: string | null | undefined, word: string) => { if (who !== me.holder) ctx.after(toHolder(sh, who, "ticket", { text: `— ${id} «${was.title}» ${word}: ${turn.lines![0]!.text}` })); };
   const lines = [...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...[turn, rest, free, reply].flatMap((x) => x?.lines ?? []), ...(term ? [termLine(term)] : [])];
   // поручение вернули, а принять некому: на доску его положили правила, а не держатель — вопроса человеку он не задавал
   if (term || !errand || is.state !== "free" || me.human || me.holder === errand.asker) mayTerm(c, is, c.question.asker);
@@ -343,9 +346,11 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   if (errand) {
     // решила одно — остальные поручения в её руках назовут снова, а не вернут: она идёт по списку
     if (me.holder && (["give", "close", "merge"].includes(what) || (what === "add" && (term || i.links)))) await sh.d.run("UPDATE errands SET told = 0 WHERE told = 1 AND n IN (SELECT n FROM tickets WHERE holder = ?)", me.holder);
-    // ушло из рук не своим действием: иначе прежняя держательница доделывает снятое. О закрытом скажет сама правка
-    if (what === "give" && !mine) ctx.after(toHolder(sh, was.holder, "ticket", { text: `— ${id} «${was.title}» больше не у тебя: ${lines.at(-1)!.text}` }));
   }
+  // о закрытом скажет сама правка
+  if (what === "give") lost(was.holder, "больше не у тебя");
+  if (errand && is.state === "free" && errand.asker !== was.holder) lost(errand.asker, "больше не поручение");
+  if (is.state !== "closed" && asking(sh.def, was, c.question) && !asking(sh.def, is, c.question)) lost(c.question.asker, "больше не вопрос");
   // стал вопросом человеку — перенесён с доски роли или сессия его отдала: зовут людей из call
   if (is.state !== "closed" && !forHuman({ owner: ownerOf(sh, was.board) ?? "" }, was)) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, holder: is.holder }, term));
   if (turn.fellow) ctx.after(toHolder(sh, turn.fellow, "ticket"));

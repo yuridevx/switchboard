@@ -4,8 +4,9 @@
 // держит: поручает сессия, а не мастерская.
 import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
 import { ask } from "../../machine.ts";
+import { sessionsOf } from "../../project.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";
@@ -43,8 +44,8 @@ export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand)
   const term = await termOf(d, t.n);
   return { t, ...(errand ? { errand } : {}), ...(term ? { term } : {}) };
 }
-/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
- *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
+/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — не
+ *  трогается: ответ машины мог потеряться, а она уже за работой. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
 export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise<string | undefined> {
   const read = () => sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ?", was.t.n), now = (await read())!, sessions = await sh.sessions(), to = nameOf(sessions, p.holder);
   const why = await deliver(sh, now, p, o);

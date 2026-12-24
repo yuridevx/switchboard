@@ -141,6 +141,12 @@ export const WorkshopDef = z.strictObject({
   compact: z.number().int().min(200_000).max(1_000_000).optional(),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
+/** Короткое определение в ответе workshop.get: роли с досками и работниками, доски с хозяевами, имена чисел и подключений. Целое — с full: true. */
+export const WorkshopBrief = z.object({
+  roles: z.record(Name, RoleDef.pick({ title: true, boards: true, at: true, size: true }).strip()), boards: z.record(Name, BoardDef.pick({ title: true, owner: true }).strip()),
+  numbers: z.array(Name), connections: z.array(Name), map: WorkshopDef.shape.map,
+});
+export const briefDef = (def: WorkshopDef) => WorkshopBrief.parse({ ...def, numbers: Object.keys(def.numbers), connections: Object.keys(def.connections) });
 /** Действующее определение проекта — одно правило службам и странице: своё; ни одной доски в нём нет или нет его самого — со встроенной, хозяин
  *  которой человек. Без доски поручение лечь не может, и дочь осталась бы без задачи. Зовётся она, как доска человека в определениях: вопрос
  *  человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
@@ -154,7 +160,7 @@ export const roleWorkers = (role: string, size = 1): string[] => [role, ...Array
 /** Позывные работников роли: её имена на её машине. */
 export const roleSessions = (role: string, r: Pick<RoleDef, "at" | "size">): string[] => roleWorkers(role, r.size).map((name) => `${name}@${r.at.slice(1)}`);
 /** Роль сессии по её позывному: сессия — работник роли, если зовётся одним из её имён на её машине. Не работник — undefined. */
-export const roleOf = (roles: Record<string, RoleDef>, callsign: string): string | undefined => Object.entries(roles).find(([role, r]) => roleSessions(role, r).includes(callsign))?.[0];
+export const roleOf = (roles: Record<string, Pick<RoleDef, "at" | "size">>, callsign: string): string | undefined => Object.entries(roles).find(([role, r]) => roleSessions(role, r).includes(callsign))?.[0];
 
 /** Кто работает в мастерской проекта — одно правило службам и странице: работники ролей по порядку определения, за ними сессии вне ролей, которые
  *  держат тикет или говорят с человеком. У роли без единой сессии — строка без сессии. */
@@ -269,10 +275,10 @@ export type WsPause = z.infer<typeof WsPause>;
 
 export const workshopGet = request("workshop.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Определение мастерской проекта: роли, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза.",
+  tool: "Определение мастерской проекта: роли, доски с хозяевами, имена чисел и подключений; когда применено, paused — пауза. full: true — целиком.",
   example: {},
-  input: z.object({ project: z.string().optional() }),
-  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: WsPause.optional(), def: WorkshopDef }),
+  input: z.object({ project: z.string().optional(), full: z.literal(true).optional() }),
+  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: WsPause.optional(), def: z.union([WorkshopDef, WorkshopBrief]) }),
 });
 
 export const workshopPause = request("workshop.pause", {
@@ -368,7 +374,7 @@ export const roleWake = request("role.wake", {
  *  Секрет — 32 случайных байта в самом адресе; у служб хранится его хэш. Новый адрес отзывает прежний: на отозванный — 410, на чужой — 404. */
 export const hookUrl = request("hook.url", {
   owner: "hooks", target: "service",
-  tool: "Выдать адрес с секретом для событий снаружи: внешняя система шлёт на него POST — событие будит роль проекта сводкой. name — имя адреса роли (wake.hook в workshop_get); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, links}: с key — ещё и тикет по ключу на первой доске роли, повтор ключа — строка в нём; links — запросы на слияние и тикеты: событие ложится строкой в открытые тикеты с такой ссылкой и будит их держателей. Адрес показывается один раз: у служб остаётся только хэш секрета. Новый адрес того же имени отзывает прежний. Отказ: no_rule — роли с таким адресом у проекта нет.",
+  tool: "Выдать адрес с секретом для событий снаружи: внешняя система шлёт на него POST — событие будит роль проекта сводкой. name — имя адреса роли (wake.hook в workshop_get с full: true); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, links}: с key — ещё и тикет по ключу на первой доске роли, повтор ключа — строка в нём; links — запросы на слияние и тикеты: событие ложится строкой в открытые тикеты с такой ссылкой и будит их держателей. Адрес показывается один раз. Новый адрес того же имени отзывает прежний. Отказ: no_rule — роли с таким адресом у проекта нет.",
   example: { name: "losses" },
   input: z.object({ project: z.string().optional(), name: z.string() }),
   output: z.object({ url: z.string() }),

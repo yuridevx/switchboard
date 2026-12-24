@@ -48,7 +48,7 @@ const version = async (part) => {
 // страница — часть служб: её отдаёт тот же Worker, поэтому собирается до отпечатков
 buildPage(root);
 const tree = await digests(root);
-const catalog = await call("builds.list");
+const catalog = await call("builds.list", { full: true });
 const stands = { platform: await health(HEALTH.platform), services: await health(HEALTH.services), machines: catalog.builds.find((b) => b.build === catalog.stable)?.digest };
 const todo = plan(tree, stands);
 const short = (d) => (d ?? "нет").slice(0, 12);
