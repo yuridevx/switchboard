@@ -16,8 +16,9 @@ export const spread = (root, dir) => Promise.all(pins(root).filter((p) => HARNES
   await unpack((await packed(pin)).file, to);
 }));
 
-/** Положить распакованное машине с папкой флота home — жёсткими ссылками: Keeper файл программы не переписывает. */
-export const place = (dir, home) => fs.cpSync(dir, path.join(home, "programs"), { recursive: true, filter: (from, to) => fs.statSync(from).isDirectory() || (fs.linkSync(from, to), false) });
+const linked = (from, to) => { try { fs.linkSync(from, to); return true; } catch (e) { if (e.code === "EXDEV") return false; throw e; } };
+/** Положить распакованное машине с папкой флота home — жёсткими ссылками: Keeper файл программы не переписывает. На другой диск — копией. */
+export const place = (dir, home) => fs.cpSync(dir, path.join(home, "programs"), { recursive: true, filter: (from, to) => fs.statSync(from).isDirectory() || !linked(from, to) });
 
 /** Программы, которые машине доставил план: строки «program» журнала её Keeper. */
 export const delivered = (home) => fs.readdirSync(path.join(home, "journal")).filter((f) => f.startsWith("keeper-"))
