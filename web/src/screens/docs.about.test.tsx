@@ -12,7 +12,7 @@ vi.hoisted(() => {
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { setLocal } from "../lib/local.ts";
-import { all, at, called, docs, go, one } from "../test-docs.tsx";
+import { all, at, called, crown, docs, go, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -21,7 +21,7 @@ const LEAD = "arena@server", parts = () => all(".ab-part h3").map((x) => x.textC
 const lead = () => {
   const base = mock.state.sessions["docs@laptop"], serial = "s-33333333-3333-4333-8333-333333333333";
   mock.setRow(LEAD, { ...structuredClone(base), callsign: LEAD, serial, state: "idle", title: "Арена", spec: { ...base.spec, name: "arena", project: "arena" } });
-  mock.state.projects.find((p) => p.id === "arena")!.root = serial;
+  crown(mock, "arena", LEAD);
 };
 const phone = () => void vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
 beforeEach(async () => (void (mock = await fleetUp("sample")), lead()));
@@ -52,10 +52,11 @@ it("«Сказать» — сообщение корневой сессии пр
   await waitFor(() => expect(field.value).toBe(""));
 });
 // чьё: дела владельца руками 24 дек. — «Разговор» ушёл одной сессии, а «Сказать о…» с той же страницы — другой
-it("рабочей выбрали другую сессию — и слово о записи идёт ей, а не корневой", async () => {
+// чьё: приёмка code-front 24 дек. — выбор помнится у устройства долго: кому уйдёт слово, видно до отправки
+it("рабочей выбрали другую сессию — поле называет её, и слово о записи идёт ей, а не корневой", async () => {
   setLocal("docs.chat.arena", "docs@laptop");
   docs("/docs/arena/page/rewind");
-  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Карточки боссов»" });
+  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать docs о «Карточки боссов»" });
   fireEvent.change(field, { target: { value: "короче" } });
   fireEvent.keyDown(field, { key: "Enter" });
   await waitFor(() => expect(called(spy, message).map((x) => x.to)).toEqual(["docs@laptop"]));
