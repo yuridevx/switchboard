@@ -5,7 +5,7 @@
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с корневой проекта или с той, кого выбрал человек.
-import { bySerial, docsSite, type KindDef, peopleList, sessionName, siteGet, workDictionary, workshopGet } from "@sb/protocol";
+import { bySerial, docsSite, type KindDef, peopleList, sessionName, siteGet, workDictionary, workshopGet, shopPath } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconSearch, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -118,7 +118,7 @@ export function Docs() {
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} project={ctx.project} />;
   // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
-  const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
+  const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} draw={row && map !== undefined && areaOf(row.place, map) ? `${shopPath(pick)}?${new URLSearchParams({ at: areaOf(row.place, map)!, see: row.id })}` : undefined} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
   const deep = !!pageId || !!at, over = (row ? row.place : pathUp(at).at(-2)) ?? "";
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу

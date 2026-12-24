@@ -29,20 +29,24 @@ export function unlike({ steps, ways, ink }: Sketch): string[] {
   ];
 }
 
-/** Стрелка от рамки к рамке: прямая между краями. */
-export function line(a: Step, b: Step): { d: string; mid: [number, number] } {
+/** Стрелка от рамки к рамке: прямая между краями; на пути чужой шаг — обходит его слева. */
+export function line(a: Step, b: Step, all: Step[]): { d: string; mid: [number, number]; round?: boolean } {
+  const mx = [a.x + a.w / 2, b.x + b.w / 2], my = [a.y + a.h / 2, b.y + b.h / 2];
+  if (all.some((s) => s !== a && s !== b && [0.2, 0.35, 0.5, 0.65, 0.8].some((t) => { const x = mx[0] + (mx[1] - mx[0]) * t, y = my[0] + (my[1] - my[0]) * t; return x > s.x && x < s.x + s.w && y > s.y && y < s.y + s.h; }))) { const x = Math.min(a.x, b.x) - 18, to = b.x - 3; return { d: `M${a.x} ${my[0]}L${x} ${my[0]}L${x} ${my[1]}L${to} ${my[1]}M${to - 7} ${my[1] - 4}L${to} ${my[1]}L${to - 7} ${my[1] + 4}`, mid: [x, (my[0] + my[1]) / 2], round: true }; }
   const c = (s: Step) => [s.x + s.w / 2, s.y + s.h / 2], [p, q] = [c(a), c(b)], edge = (s: Step, [x, y]: number[], [tx, ty]: number[], gap: number) => { const dx = tx - x, dy = ty - y, k = Math.min(dx ? (s.w / 2 + gap) / Math.abs(dx) : 9, dy ? (s.h / 2 + gap) / Math.abs(dy) : 9, 1); return [Math.round(x + dx * k), Math.round(y + dy * k)]; };
   const from = edge(a, p, q, 0), to = edge(b, q, p, 3), an = Math.atan2(to[1] - from[1], to[0] - from[0]), wing = (d: number) => `${(to[0] - 8 * Math.cos(an + d)).toFixed(1)} ${(to[1] - 8 * Math.sin(an + d)).toFixed(1)}`;
   return { d: `M${from.join(" ")}L${to.join(" ")}M${wing(-0.5)}L${to.join(" ")}L${wing(0.5)}`, mid: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] };
 }
 /** Где слово стрелки: у стоячей — справа, у лежачей — над ней. */
-export const wordAt = (a: Step, b: Step): [number, number] => { const { mid: [x, y] } = line(a, b); return Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < 12 ? [x + 14, y + 4] : [x, y - 7]; };
+export const wordAt = (a: Step, b: Step, all: Step[]): [number, number] => { const { mid: [x, y] } = line(a, b, all); return Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < 12 ? [x + 14, y + 4] : [x, y - 7]; };
 /** Слова шага строками: сколько войдёт в его ширину. */
 export function rows(t: string, w: number): string[] {
   const max = Math.max(8, Math.floor((w - 14) / 7.1)), out = [""];
   for (const word of t.split(/\s+/)) if (`${out.at(-1)} ${word}`.trim().length > max && out.at(-1)) out.push(word); else out[out.length - 1] = `${out.at(-1)} ${word}`.trim();
   return out.slice(0, 3);
 }
+/** Поле слева: им идут стрелки в обход. */
+export const SIDE = 14;
 export function frameOf({ steps, ink }: Sketch): { w: number; h: number } {
   return { w: Math.max(360, ...steps.map((s) => s.x + s.w + 10), ...ink.flat().map(([x]) => x + 6)), h: Math.max(...steps.map((s) => s.y + s.h + 12), ...ink.flat().map(([, y]) => y + 6)) };
 }
@@ -50,7 +54,7 @@ const safe = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 /** Рисунок отдельным файлом — в тикет: краски светлой и тёмной схемы внутри, адресов нет. */
 export function svgOf(k: Sketch): string {
   const { w, h } = frameOf(k), by = new Map(k.steps.map((s) => [s.id, s]));
-  return `<svg xmlns="${NS}" viewBox="0 0 ${w} ${h}" font-family="system-ui, sans-serif" font-size="13"><style>:root{--fg:light-dark(#16211c,#e8efeb);--line:light-dark(#c3cdc8,#46534d);--bg:light-dark(#fff,#1a211e);--go:light-dark(#1d7a50,#58c08d);--bad:light-dark(#c0392b,#f0857a)}rect{fill:var(--bg);stroke:var(--line);stroke-width:1.4}text{fill:var(--fg);text-anchor:middle}path{fill:none;stroke:var(--line);stroke-width:1.6}.add rect,path.add{stroke:var(--go);stroke-width:2.2}.cut{opacity:.55}.cut path,path.cut{stroke:var(--bad)}polyline{fill:none;stroke:var(--go);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}</style>${k.ways.flatMap((l) => { const a = by.get(l.a), b = by.get(l.b); if (!a || !b) return []; const { d } = line(a, b), [x, y] = wordAt(a, b); return [`<path class="${l.add ? "add" : l.cut || a.cut || b.cut ? "cut" : ""}" d="${d}"/>${l.word ? `<text x="${x}" y="${y}" font-size="11">${safe(l.word)}</text>` : ""}`]; }).join("")}${k.steps.map((s) => `<g class="${s.cut ? "cut" : s.add || s.was !== undefined ? "add" : ""}"><rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="10"/>${rows(s.t, s.w).map((t, i, l) => `<text x="${s.x + s.w / 2}" y="${s.y + s.h / 2 + 4.5 + (i - (l.length - 1) / 2) * 15}">${safe(t)}</text>`).join("")}${s.cut ? `<path d="M${s.x + 8} ${s.y + s.h - 6}L${s.x + s.w - 8} ${s.y + 6}"/>` : ""}</g>`).join("")}${k.ink.map((l) => `<polyline points="${l.map((p) => p.join(",")).join(" ")}"/>`).join("")}</svg>`;
+  return `<svg xmlns="${NS}" viewBox="${-SIDE} 0 ${w + SIDE} ${h}" font-family="system-ui, sans-serif" font-size="13"><style>:root{--fg:light-dark(#16211c,#e8efeb);--line:light-dark(#c3cdc8,#46534d);--bg:light-dark(#fff,#1a211e);--go:light-dark(#1d7a50,#58c08d);--bad:light-dark(#c0392b,#f0857a)}rect{fill:var(--bg);stroke:var(--line);stroke-width:1.4}text{fill:var(--fg);text-anchor:middle}path{fill:none;stroke:var(--line);stroke-width:1.6}.add rect,path.add{stroke:var(--go);stroke-width:2.2}.cut{opacity:.55}.cut path,path.cut{stroke:var(--bad)}polyline{fill:none;stroke:var(--go);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}</style>${k.ways.flatMap((l) => { const a = by.get(l.a), b = by.get(l.b); if (!a || !b) return []; const { d, round } = line(a, b, k.steps), [x, y] = wordAt(a, b, k.steps); if (l.cut && round) return []; return [`<path class="${l.add ? "add" : l.cut || a.cut || b.cut ? "cut" : ""}" d="${d}"/>${l.word ? `<text x="${x}" y="${y}" font-size="11">${safe(l.word)}</text>` : ""}`]; }).join("")}${k.steps.map((s) => `<g class="${s.cut ? "cut" : s.add || s.was !== undefined ? "add" : ""}"><rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="10"/>${rows(s.t, s.w).map((t, i, l) => `<text x="${s.x + s.w / 2}" y="${s.y + s.h / 2 + 4.5 + (i - (l.length - 1) / 2) * 15}">${safe(t)}</text>`).join("")}${s.cut ? `<path d="M${s.x + 8} ${s.y + s.h - 6}L${s.x + s.w - 8} ${s.y + 6}"/>` : ""}</g>`).join("")}${k.ink.map((l) => `<polyline points="${l.map((p) => p.join(",")).join(" ")}"/>`).join("")}</svg>`;
 }
 
 // ——— правки: каждая отдаёт новый рисунок, прежний остаётся в «Отменить»

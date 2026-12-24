@@ -1,7 +1,7 @@
 // Полотно карты: издали области рисунками, рядом слова; навели — видны её пути. Нажали или развели пальцы — рисунок вырастает во всю карту.
 // О тикетах, записях и адресах полотно не знает: слова о работе и ссылки ему отдаёт экран.
 import { useComputedColorScheme } from "@mantine/core";
-import { IconAlertTriangle, IconArrowLeft, IconChevronLeft, IconChevronRight, IconUser, IconUserOff } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowLeft, IconChevronLeft, IconChevronRight, IconPencil, IconUser, IconUserOff } from "@tabler/icons-react";
 import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { usePinch } from "./pinch.ts";
@@ -67,7 +67,7 @@ export function Canvas({ places, wide, say, facts }: { places: Place[]; wide: bo
 /** Ширина имени под предметом — сколько до соседа той же высоты, но не меньше этого: сцена на узком экране шире его и листается пальцем. */
 const WORD = 86;
 /** Область: сцена во всю карту. Обход ведёт от предмета к предмету и говорит, что каждый значит. */
-export function Region({ p, places, back, names }: { p: Place; places: Place[]; back: string; names: Map<string, Named> }) {
+export function Region({ p, places, back, names, draw }: { /** лист, где эту область рисуют иначе */ draw: string; p: Place; places: Place[]; back: string; names: Map<string, Named> }) {
   const scene = useScene(p.scene), dark = useDark(), go = useNavigate(), box = useRef<HTMLElement>(null), roll = useRef<HTMLDivElement>(null), [step, turn] = useState<number>();
   const things = (scene?.things ?? []).filter((t) => names.has(t.id)), rest = [...names].filter(([id]) => !things.some((t) => t.id === id)), at = step === undefined ? undefined : things[step], x = (at ?? things[0])?.x;
   const tight = Math.min(W, ...things.flatMap((t, i) => things.slice(i + 1).flatMap((o) => (Math.abs(t.y + t.r - o.y - o.r) < 80 ? Math.abs(t.x - o.x) : [])))), takes = places.filter((o) => o.gives.some((g) => g.to === p.path));
@@ -78,7 +78,7 @@ export function Region({ p, places, back, names }: { p: Place; places: Place[]; 
   return (
     <section className="at-in" aria-label={p.title} ref={box}>
       <header><Link viewTransition to={back} className="at-back"><IconArrowLeft size={16} stroke={2} />Карта</Link><h2>{p.title}</h2><Owner of={p.owner} /></header>
-      <p className="at-lead">{/* первым: слова под ним меняют длину, а кнопка стоит под пальцем */}{things.length > 1 && <span className="at-tour">{at && <button type="button" aria-label="Назад" onClick={() => turn(step ? step - 1 : undefined)}><IconChevronLeft size={18} /></button>}<button type="button" onClick={() => turn(step === undefined ? 0 : step + 1 < things.length ? step + 1 : undefined)}>{at ? <>{step! + 1} из {things.length}<IconChevronRight size={18} /></> : "Обход"}</button></span>}{at ? <><b>{names.get(at.id)!.title}</b> {at.tip}</> : scene?.mark ? <>Это там, где {scene.mark}</> : p.about}</p>
+      <p className="at-lead">{/* первым: слова под ним меняют длину, а кнопка стоит под пальцем */}<Link to={draw} className="at-draw"><IconPencil size={16} stroke={2} />Вижу так</Link>{things.length > 1 && <span className="at-tour">{at && <button type="button" aria-label="Назад" onClick={() => turn(step ? step - 1 : undefined)}><IconChevronLeft size={18} /></button>}<button type="button" onClick={() => turn(step === undefined ? 0 : step + 1 < things.length ? step + 1 : undefined)}>{at ? <>{step! + 1} из {things.length}<IconChevronRight size={18} /></> : "Обход"}</button></span>}{at ? <><b>{names.get(at.id)!.title}</b> {at.tip}</> : scene?.mark ? <>Это там, где {scene.mark}</> : p.about}</p>
       <div className="at-roll" ref={roll}>
         <div className="at-scene" style={{ minWidth: Math.round((WORD / tight) * W), viewTransitionName: GROWS, "--gap": `${(tight / W) * 100}cqw` } as CSSProperties}>
           {scene && <img src={scene.paint(dark, true)} alt="" />}

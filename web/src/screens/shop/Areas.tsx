@@ -30,7 +30,7 @@ export const Areas = memo(function Areas({ s, map, home, project, open }: { s: S
     const made = (n: number, word: string, q: Record<string, string>) => n > 0 && <Link to={`${home}/boards?${new URLSearchParams({ a: a.path, p: "done", ...q })}`}>{word}<b>{n}</b></Link>;
     return <><span className="ar-n">{is("work", "в работе")}{is("stuck", "стоит", "стоят")}{is("wait", "ждёт", "ждут")}{is("free", "не взят", "не взяты")}</span>{/* выложенное в «за сутки» не входит: те же два числа, что у всего проекта */}{day.length > 0 && <span className="ar-n day">за сутки:{made(day.length - out, "", s.prod === undefined ? {} : { d: "made" })}{made(out, "в проде ", { d: "live" })}</span>}</>;
   };
-  if (open) return <div className="road"><Region p={places.find((p) => p.path === open.path)!} places={places} back={home} names={namesOf(open, map, project)} /></div>;
+  if (open) return <div className="road"><Region p={places.find((p) => p.path === open.path)!} places={places} back={home} names={namesOf(open, map, project)} draw={`${home}?${new URLSearchParams({ at: open.path, see: "" })}`} /></div>;
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
       <Head prod={s.prod} day say={areas.some((a) => a.feats.some((f) => f.use)) && <Link to={docsPath(project, "page/use")}>чем пользуются</Link>} />

@@ -40,17 +40,17 @@ function stageOf({ t }: Item): { at: number; word: string } {
 /** Рисунки у области — новые первыми. */
 export function Seen({ s, area, map }: { s: Shop; area: Area; map: Atlas }) {
   const list = [...s.items.values()].filter((x) => isSee(x.t.refs) && map.at(x).area === area.path).sort((a, b) => b.t.since - a.t.since).slice(0, 3);
-  return list.length > 0 && <section className="seen" aria-label="Вижу так">{list.map((x) => <One key={x.t.id} x={x} />)}</section>;
+  return list.length > 0 && <section className="seen" aria-label="Вижу так">{list.map((x) => <One key={x.t.id} x={x} who={area.owner} />)}</section>;
 }
-function One({ x }: { x: Item }) {
+function One({ x, who }: { x: Item; who?: string }) {
   const t = useCall(boardGet, { ticket: x.t.id }, { quiet: true }).data?.ticket, svg = t && seeSvg(t.machine), { at, word } = stageOf(x);
-  return <Link to={ticketPath(x.t.id)}>{svg && <Sheet svg={svg} />}<b>{x.t.title.replace(WORD, "")}</b><span className="seen-road" aria-label={word}>{STAGES.map((w, i) => <i key={w} className={i <= at ? "on" : ""} />)}<small>{word}</small></span></Link>;
+  return <Link to={ticketPath(x.t.id)}>{svg && <Sheet svg={svg} />}<b>{x.t.title.replace(WORD, "")}</b><span className="seen-road" aria-label={word}>{STAGES.map((w, i) => <i key={w} className={i <= at ? "on" : ""} />)}<small>{word}{at === 0 && (x.t.holder ? `, у ${sessionName(x.t.holder)}` : who ? `, возьмёт ${who.split(":")[0]}` : "")}</small></span></Link>;
 }
 
 type Sent = { ticket: string; who?: string; asks?: string[]; mute?: string };
 /** Лист: часть и её ход — в адресе, чтобы «Назад» возвращал к области. */
 export function Vision({ s, area, map, def, hands, root, home, project, urlOf }: { s: Shop; area: Area; map: Atlas; def: WorkshopDef; hands: Hand[]; root?: string; home: string; project: string; urlOf: (page: string) => string | undefined }) {
-  const [q, setQ] = useSearchParams(), go = useNavigate(), feat = area.feats.find((f) => f.id === q.get("see")) ?? area.feats[0], text = useText({ urlOf }, feat.doc), runs = useMemo(() => (text.data === undefined ? undefined : runsOf(text.data, feat.doc.title)), [text.data, feat]), n = Math.min(Number(q.get("run") ?? 0), Math.max(0, (runs?.length ?? 1) - 1));
+  const [q, setQ] = useSearchParams(), go = useNavigate(), feat = area.feats.find((f) => f.id === q.get("see")) ?? area.feats[0], text = useText({ urlOf }, feat.doc), runs = useMemo(() => (text.data === undefined ? undefined : runsOf(text.data, feat.doc.title)), [text.data, feat.doc.title]), n = Math.min(Number(q.get("run") ?? 0), Math.max(0, (runs?.length ?? 1) - 1));
   const role = def.places.find((p) => p.path === area.path)?.owner, live = hands.find((h) => h.role === role && role)?.s.callsign, to = live ?? root, back = `${home}?${new URLSearchParams({ at: area.path })}`, [sent, setSent] = useState<Sent>();
   const open = area.open.filter((x) => map.at(x).feat === feat.id).length, pickTo = (see: string, run = 0) => { const p = new URLSearchParams(q); p.set("see", see); if (run) p.set("run", String(run)); else p.delete("run"); setQ(p, { replace: true }); };
   const send = async (k: Sketch | undefined, words: string) => {
@@ -68,19 +68,26 @@ export function Vision({ s, area, map, def, hands, root, home, project, urlOf }:
     <div role="tablist" aria-label="Часть">{area.feats.map((f) => <button key={f.id} type="button" role="tab" aria-selected={f === feat} onClick={() => pickTo(f.id)}>{f.doc.title}</button>)}</div>
     {(runs?.length ?? 0) > 1 && <div role="tablist" aria-label="Ход" className="see-runs">{runs!.map((r, i) => <button key={i} type="button" role="tab" aria-selected={i === n} onClick={() => pickTo(feat.id, i)}>{r.title}</button>)}</div>}
   </>;
-  return <See run={runs ? runs[n] ?? { title: "", sketch: { steps: [], ways: [], ink: [] } } : undefined} head={head} picks={picks} send={send} note={<>Возьмёт {area.owner ?? "дежурный по событиям"}{open > 0 && ` · над этим уже ${count(open, "дело", "дела", "дел")}`}</>} />;
+  return <See key={`${feat.id} ${n} ${!runs}`} run={runs?.[n]} wait={!runs && !text.error} head={head} picks={picks} send={send} note={<>Возьмёт {area.owner ?? "дежурный по событиям"}{open > 0 && ` · над этим уже ${count(open, "дело", "дела", "дел")}`}</>} />;
 }
 
 /** «Понято так»: решения, принятые за человека. Ответы уходят строкой в тот же тикет; ушёл молча — работа идёт по принятому, согласия ему не приписывают. */
 function Understood({ sent, done }: { sent: Sent; done: () => void }) {
-  const [no, setNo] = useState<Record<number, string>>({}), [yes, setYes] = useState<Record<number, boolean>>({}), { asks, who } = sent;
+  const [no, setNo] = useState<Record<number, string>>({}), [yes, setYes] = useState<Record<number, boolean>>({}), { asks, who } = sent, [over, setOver] = useState(false);
   const some = asks?.some((_, i) => yes[i] || no[i]?.trim());
   const tell = async () => {
-    const all = asks!.flatMap((a, i) => (no[i]?.trim() ? [`нет: ${a} — а ${no[i].trim()}`] : yes[i] ? [`да: ${a}`] : [])), bad = all.filter((l) => l.startsWith("нет")).length;
-    if (await act(boardDo, { do: "add", ticket: sent.ticket, line: `Ответил на «понято так»: да — ${all.length - bad}, нет — ${bad}`, machine: `Решения человека — условия готовности:\n${all.map((l) => `- ${l}`).join("\n")}` })) done();
+    const all = asks!.flatMap((a, i) => (no[i]?.trim() ? [`нет: ${a} — а ${no[i].trim()}`] : yes[i] ? [`да: ${a}`] : [])), bad = all.filter((l) => l.startsWith("нет"));
+    if (await act(boardDo, { do: "add", ticket: sent.ticket, line: bad.join("; ") || "Согласен с тем, как поняли", machine: `Решения человека — условия готовности:\n${all.map((l) => `- ${l}`).join("\n")}` })) setOver(true);
   };
   if (!asks) return <p className="see-wait" role="status"><i />{who ? <>Ушло. {sessionName(who)} говорит, как поняла, — до минуты</> : "Ушло"} <button type="button" onClick={done}>Не ждать</button></p>;
   if (!asks.length) return <p className="see-wait">Ушло. Как поняли — придёт в <Link to={ticketPath(sent.ticket)}>тикет</Link></p>;
+  if (over) return (
+    <div className="see-got">
+      <h3>Принято — строить будут так</h3>
+      <ol>{asks.map((a, i) => <li key={a} className="said"><span>{no[i]?.trim() ? <><s>{a}</s> {no[i]}</> : a}</span></li>)}</ol>
+      <div><button type="button" className="main" onClick={done}>К области</button><Link to={ticketPath(sent.ticket)}>Тикет</Link></div>
+    </div>
+  );
   return (
     <div className="see-got">
       <h3>{who ? `${sessionName(who)}: понято так` : "Понято так"}</h3>
