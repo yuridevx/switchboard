@@ -519,6 +519,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         call(name, args) {
           // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
           if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
+          // подсказка следующей реплики — вызов модели на всём разговоре после каждого хода. Просьбу о ней процесс запоминает при запуске, а переменную сверяет в
+          // конце хода, и меняют её на ходу настройки: пусто — звать, false — нет (проба на 0.3.357)
+          if (name === "hints") return q.applyFlagSettings({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: args[0] ? "" : "false" } });
           return q[name](...args);
         },
         async act(method, args) {
