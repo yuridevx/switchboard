@@ -63,7 +63,8 @@ export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; scr
   };
   await page.setRequestInterception(true);
   page.on("request", (r) => void answer(r).catch(() => r.abort().catch(() => {})));
-  await page.setViewport(s.phone ? { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { width: 1280, height: 800 });
+  const size = s.phone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+  await page.setViewport({ ...size, isMobile: !!s.phone, hasTouch: !!s.phone });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: s.dark ? "dark" : "light" }, { name: "prefers-reduced-motion", value: "reduce" }]);
   await page.evaluateOnNewDocument(s.before);
   await page.goto(s.url, { waitUntil: "load", timeout: LOOK_MS });
@@ -75,7 +76,8 @@ export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; scr
   // нажатие увело к другому проекту, в чужой разговор или на весь флот
   const { origin, hash } = new URL(page.url());
   if (origin !== s.origin || !s.own.test(hash)) throw new Refusal("forbidden", "нажатие увело со страниц твоего проекта");
-  return { png: await page.screenshot({ type: "png" }), screens };
+  // телефон снимается вдвое крупнее. Плотностью экрана нельзя: рамку с другого адреса Chrome тогда рисует вполовину места
+  return { png: await page.screenshot({ type: "png", ...(s.phone && { clip: { x: 0, y: 0, ...size, scale: 2 } }) }), screens };
 }
 
 /** Адрес страницы проекта: документы живут под своим корнем, прочее — разделы мастерской. */
