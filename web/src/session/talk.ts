@@ -60,9 +60,9 @@ export function insert(list: readonly Event[], seg: readonly FeedEvent[], after:
   const bad = new Set(seg.map((e) => (isRecord(e) || e.t !== "trouble" ? "" : `${e.at} ${e.why}`)));
   // печать и слова о ходе раньше записи, которую отрезок заменил, — о ней же: после него они читались бы новым ответом
   const shown = list.findLastIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after && e.seq <= end);
-  const rest = unsaid(list.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : i > shown || !FLEETING.has(e.t))), seg);
-  const next = after ? rest.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0;
-  return next < 0 ? [...rest, ...seg] : [...rest.slice(0, next), ...seg, ...rest.slice(next)];
+  const next = after ? list.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0, at = next < 0 ? list.length : next;
+  const rest = (part: readonly Event[], from: number) => unsaid(part.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : from + i > shown || !FLEETING.has(e.t))), seg);
+  return [...rest(list.slice(0, at), 0), ...seg, ...rest(list.slice(at), at)];
 }
 
 export type FileOut = FileRef;
@@ -172,8 +172,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     let up = false, wire = 0, on = -1;
     /** просьба о подписке идёт; история читается; прочитана вся, а что после неё — просить у машины */
     let asking = false, filling = false, rest = false;
-    /** машины нет: новое о прочитанном разговоре знает только история */
-    let missed = !online;
+    /** ленту не слушали: беды за это время подписка не несёт, а без машины и записей взять негде — их знает история */
+    let missed = true;
     /** кадры, которым вставать рано */
     const waiting: Frame[] = [];
     let ready = () => {};
@@ -198,17 +198,19 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     const read = async (): Promise<boolean> => {
       try {
         for (let rest = true; rest; ) {
-          const { at: after, talk } = k(), r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after, limit: CATCH_UP }) });
+          // с последней прочитанной записи, а не после неё: беды отрезка история считает от первой его записи
+          const { at, talk } = k(), after = at && at - 1, r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after, limit: CATCH_UP }) });
           if (!alive) return false;
           // пока история отвечала по позывному, машина назвала разговор, и он другой: прочитан чужой
           if (k().talk !== talk && r.talk !== k().talk) continue;
-          const to = Math.max(after ?? 0, r.records.at(-1)?.seq ?? 0), events = insert(k().events, placed(r.records, r.troubles), after ?? 0);
+          const to = Math.max(at ?? 0, r.records.at(-1)?.seq ?? 0), events = insert(k().events, placed(r.records, r.troubles), after ?? 0);
           put({ talk: k().talk ?? (r.talk || undefined), events, at: reach(events, to), last: Math.max(to, k().last ?? 0), ...(after === undefined && r.cut ? { up: upOf(r.records[0], true, { talk: r.talk, own: true }) } : {}) });
           rest = after !== undefined && r.cut && r.records.length > 0;
         }
         return true;
       } catch (e) {
-        if (alive) set({ lack: e });
+        // лента и без этого чтения целая — слов нет
+        if (alive && holed(k())) set({ lack: e });
         return false;
       }
     };
@@ -295,7 +297,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       onState: (s) => {
         up = s === "open";
         wire++;
-        if (s === "closed" || s === "stopped") set({ unheard: false });
+        if (s === "closed" || s === "stopped") (missed = true), set({ unheard: false });
         if (up) settle();
       },
     });

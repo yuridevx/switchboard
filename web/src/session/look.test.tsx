@@ -162,7 +162,8 @@ describe("разговор живёт, пока открыта страница"
     to(C);
     expect(feed()).toContain("Оба варианта лежат рядом");
     await screen.findByText("Ответ без меня");
-    expect(calls.filter((x) => x.name === sessionHistory.name)).toEqual([]);
+    // спрошено только то, что было после последней прочитанной записи
+    expect(calls.filter((x) => x.name === sessionHistory.name && x.input.after === undefined)).toEqual([]);
   });
 
   // чьё: замер 23 дек. — «не ушло» пропадало вместе с экраном: человек вернулся, а сообщения нет нигде

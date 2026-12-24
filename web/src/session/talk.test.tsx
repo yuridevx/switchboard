@@ -118,7 +118,7 @@ describe("лента страницы по местам записей", () => {
     };
     const { result } = renderHook(() => useTalk(C));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
-    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 40, limit: 200 }]);
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 39, limit: 200 }]);
     expect(asked("session.watch")).toEqual([{ to: C, after: 40 }, { to: C, after: 47 }]);
     expect(result.current.error).toBeNull();
   });
@@ -714,7 +714,7 @@ describe("история отказала", () => {
     await news(24);
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 24)));
     expect(result.current.error).toBeNull();
-    expect(asked("session.history").slice(1).every((i) => i.after === 20)).toBe(true);
+    expect(asked("session.history").slice(1).every((i) => i.after === 19)).toBe(true);
   });
 
   it("пока недостающее прошлое читается, живая лента его не ждёт, и второй запрос не уходит", async () => {
