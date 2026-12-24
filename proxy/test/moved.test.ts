@@ -49,7 +49,7 @@ describe("правила замены: чтение", () => {
     expect(await carried(s, secret, "тут ( секрет")).toBe("тут ( новое");
   });
 
-  // чьё: код — служба правил молчит после удачного чтения: посредник работает по прежним правилам и спрашивает её снова на каждом вызове
+  // чьё: код — служба правил молчит после удачного чтения: посредник работает по прежним правилам и снова спрашивает её ближайшим вызовом
   it("чтение правил не удалось после удачного: правила прежние, в журнале rules_unavailable «правила прежние», вызов идёт; служба ответила — следующий вызов идёт по новым", async () => {
     const { s, host, secret } = await ruled([literal("секрет", "секрет", "старое")]);
     s.fleet.rules = [literal("секрет", "секрет", "новое")];
@@ -57,15 +57,18 @@ describe("правила замены: чтение", () => {
     await host.call(proxyChanged, { what: "rewrite" });
     await until(() => lines(s, "rule").some((l) => l.word === "rules_unavailable"), "отказ чтения правил в журнале");
     expect(lines(s, "rule").filter((l) => l.word === "rules_unavailable")).toMatchObject([{ level: "warn", why: expect.stringContaining("правила прежние") }]);
-    expect(await carried(s, secret, "тут секрет")).toBe("тут старое");
-    expect(lines(s, "rules.read")).toHaveLength(1);
-    // чьё: журнал рабочего флота, 8–23 дек. — 32 таких отказа: слово о правке второй раз не приходит, и машина работала по прежним до новой правки
+    // чьё: журнал рабочего флота, 8–23 дек. — 32 таких отказа: слово о правке второй раз не приходит, и машина работала по прежним до новой правки;
+    // приёмка code-triage 24 дек. — молчащая служба правил работу моделей не тормозит. Служба не отвечает вовсе: вызовы уходят, чтение одно
     delete s.fleet.refuse["rewrite.get"];
-    expect(await carried(s, secret, "тут секрет")).toBe("тут новое");
-    // прочитано — следующий вызов службу не спрашивает
+    s.fleet.hold.add("rewrite.get");
     const n = asked(s, "rewrite.get").length;
-    expect(await carried(s, secret, "и тут секрет")).toBe("и тут новое");
-    expect(asked(s, "rewrite.get")).toHaveLength(n);
+    expect([await carried(s, secret, "тут секрет"), await carried(s, secret, "ещё секрет")]).toEqual(["тут старое", "ещё старое"]);
+    expect([asked(s, "rewrite.get").length, lines(s, "rules.read").length]).toEqual([n + 1, 1]);
+    // ответила — следующий вызов идёт по новым и службу больше не спрашивает
+    asked(s, "rewrite.get").at(-1)!.reply();
+    await until(() => lines(s, "rules.read").length === 2, "правила прочитаны со второго раза");
+    expect(await carried(s, secret, "тут секрет")).toBe("тут новое");
+    expect(asked(s, "rewrite.get")).toHaveLength(n + 1);
   });
 
   // чьё: код — слово службы могло пройти мимо, пока канала не было: открытие канала значит «изменилось всё»; слово о ключах правил не трогает

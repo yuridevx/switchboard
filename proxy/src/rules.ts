@@ -25,10 +25,11 @@ export function rules(o: { fleet: Fleet; log: Logger }) {
   );
   return {
     changed: read.changed,
-    /** Правила для вызова: прочитанные; последнее чтение не удалось — чтение сейчас. Не удалось и оно — вызов идёт по прежним, а не прочитаны ни
-     *  разу — отказ вызову. */
+    /** Правила для вызова: прочитанные; последнее чтение не удалось — вызов идёт по прежним сразу и заводит чтение, не дожидаясь его: молчащая
+     *  служба правил работу моделей не тормозит. Не прочитаны ни разу — чтение сейчас, не удалось — отказ вызову. */
     async get(): Promise<ReturnType<typeof compileRules>> {
-      if (!fresh) await read.ready().catch((e: Refusal) => { if (!set) throw new Refusal("rules_unavailable", `rewrite.get: ${e.word ?? "offline"} — ${say(e)}`); });
+      if (!set) await read.ready().catch((e: Refusal) => { throw new Refusal("rules_unavailable", `rewrite.get: ${e.word ?? "offline"} — ${say(e)}`); });
+      else if (!fresh) void read.ready().catch(() => {});
       return set!;
     },
   };
