@@ -237,7 +237,7 @@ function Plan() {
   const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 }), strategy = useCall(strategyGet, spanOf(view.scale, view.shift), { keep: true });
   /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
   const bill = async (file: File) => {
-    const text = await pdfText(file).catch((e: unknown) => sayRefused(`PDF не прочитан: ${e instanceof Error ? e.message : String(e)}`));
+    const text = await pdfText(file).catch((e: unknown) => sayRefused(`PDF не прочитан: ${e instanceof Error ? e.message : String(e)}`, `${strategyBill.name} `));
     const r = text === undefined ? undefined : await act(strategyBill, { text });
     if (r) await reread();
   };

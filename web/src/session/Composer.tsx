@@ -2,7 +2,7 @@
 // Микрофон — разговор голосом: слова человека встают в поле и уходят сами, когда он договорил; ответ сессии звучит; речь человека его перебивает.
 // Черновик живёт на каждую сессию. Пока идёт ход, кнопок отправки две: «следующим» (после нынешнего шага) и «сейчас» (прервёт ход); «Прервать» — здесь же.
 import { svgUrl, upload } from "../lib/files.ts";
-import { act, sayError, sayRefused } from "../api.ts";
+import { act, sayError, sayRefused, unrefused } from "../api.ts";
 import { inTurn, takesMessages, answer, memorySkills, sessionCall, type CallReply, type SessionRow } from "@sb/protocol";
 import { getHotkeyHandler } from "@mantine/hooks";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
@@ -41,7 +41,7 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
     if (!file.type.startsWith("image/")) return;
-    if (file.type === "image/svg+xml") { let on = true; void file.text().then((t) => on && setSrc(svgUrl(t))); return () => { on = false; }; }
+    if (file.type.split(";")[0] === "image/svg+xml") { let on = true; void file.text().then((t) => on && setSrc(svgUrl(t))); return () => { on = false; }; }
     const url = URL.createObjectURL(file);
     setSrc(url);
     return () => URL.revokeObjectURL(url);
@@ -124,9 +124,10 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       field.set(s.callsign, { load: stop });
       try {
         attached = await Promise.all(files.map((f) => upload(f, stop.signal)));
+        unrefused("file");
       } catch (e) {
         // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
-        return void (stop.signal.aborted || sayRefused(`Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}`));
+        return void (stop.signal.aborted || sayRefused(`Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}`, "file"));
       } finally {
         field.set(s.callsign, { load: undefined });
       }

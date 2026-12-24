@@ -3,7 +3,7 @@
 // Источник свойства — над каждым эталоном.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CallError, CHATGPT, CLAUDE, keysModels, obsReport, sessionStop, whoami } from "@sb/protocol";
+import { CallError, CHATGPT, CLAUDE, hireRelease, keysModels, obsReport, sessionStop, whoami } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act as settle, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -144,7 +144,7 @@ describe("слова вместо имён запросов", () => {
 
 describe("отказ действия", () => {
   // чьё: слово владельца 24 дек. (w1467) — всплывающих уведомлений нет, отказ молча не пропадает; что не вышло и у кого — дизайн «Ошибки на виду»
-  it("отказ действия — строкой наверху: что не вышло, у кого и почему; уходит по нажатию и со следующим удачным действием", async () => {
+  it("отказ действия — строкой наверху: что не вышло, у кого и почему; уходит по нажатию и с удачей того же действия, а чужая его не стирает", async () => {
     page(null);
     const said = () => screen.queryAllByRole("alert").map((x) => x.textContent);
     const fail = async () => { answers["session.stop"] = refuse("stopped", "сессия уже остановлена"); await settle(async () => expect(await apiModule.act(sessionStop, { to: "site@laptop" })).toBeUndefined()); };
@@ -153,6 +153,10 @@ describe("отказ действия", () => {
     fireEvent.click(screen.getByRole("button", { name: "Скрыть" }));
     expect(said()).toEqual([]);
     await fail();
+    // чьё: совет о поезде 85 (w1475) — следом за отказом «открыть» сама прошла отмена заказа, и отказа никто не увидел
+    answers["hire.release"] = () => ({});
+    await settle(async () => void (await apiModule.act(hireRelease, { name: "box" })));
+    expect(said()).toHaveLength(1);
     answers["session.stop"] = () => ({});
     await settle(async () => void (await apiModule.act(sessionStop, { to: "site@laptop" })));
     expect(said()).toEqual([]);
