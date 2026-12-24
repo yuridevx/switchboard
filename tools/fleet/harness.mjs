@@ -177,10 +177,12 @@ export class Failed extends AssertionError {
  *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
 export class Strayed extends Failed {}
 /** Внешний мир не дал проверить один шаг: what — чего не дали, словом и подробностью («история: ClickHouse не ответил»). Шаг «не проверен», проверка идёт
- *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный. */
+ *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный;
+ *  real — часть мира, которая и в коробке настоящая: ядро ОС. */
 export class Unproven extends Failed {
-  constructor(words, what) {
+  constructor(words, what, { real = false } = {}) {
     super(words);
+    this.real = real;
     this.cause = `${ENVIRONMENT} (${what})`;
   }
 }
@@ -406,7 +408,7 @@ export function kit(o) {
       let open;
       const note = await Promise.resolve(fn()).catch((e) => {
         // модель — двойник только в коробке
-        if (!(e instanceof Strayed || e instanceof Unproven) || (o.lacks ?? lacks)("mind")) throw e;
+        if (!(e instanceof Strayed || e instanceof Unproven) || ((o.lacks ?? lacks)("mind") && !e.real)) throw e;
         open = e instanceof Strayed ? { strayed: e.message.slice(0, 300) } : { unproven: true, cause: e.cause, why: e.message.slice(0, 300) };
         return `не проверено: ${open.cause ? `${open.cause} · ` : ""}${e.message}`;
       });
