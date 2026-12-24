@@ -87,7 +87,9 @@ export function toolSummary({ name = "", kind = "other", input: i = {} }: Call):
   if (kind === "plan") return "";
   const known = TOOL_KINDS[name];
   if (known) return short((known.keys ?? []).map((k) => i[k]).find(Boolean));
-  return short(Object.values(i).find((v) => typeof v === "string"));
+  // кому: адресат называется, и когда он в вызове не первый
+  const first = Object.values(i).find((v) => typeof v === "string");
+  return [short(first), typeof i.to === "string" && i.to !== first && `→ ${short(i.to)}`].filter(Boolean).join(" ");
 }
 
 /** Подпись по-русски: своя у известного инструмента, иначе — рода действия; инструмент сервера MCP — «сервер · инструмент»; незнакомый — как назван. */

@@ -92,11 +92,20 @@ describe("машина читает память проекта из клона"
     const st = await machine(), way = (words: string) => `---\nname: Направление\ndescription: Куда идём\ntype: charter\ntags: []\n---\n${words}\n`;
     commit(["a@laptop", "a@laptop: fork", { "fleet/memory/direction.md": way("Общее."), "site/memory/fork.md": "---\nname: Форк\ndescription: Копия\ntype: feature\ntags: []\ncode: [web/src/a.ts, host/src/]\nnews: 2026-12-24 сразу целиком\n---\nТекст.\n" }]);
     const before = await ask(st, "memory.book"), of = (id: string) => before.docs.find((d: any) => d.id === id);
-    expect(before).not.toHaveProperty("direction");
+    expect(before).not.toHaveProperty("vision");
     expect(of("fork")).toMatchObject({ code: ["web/src/a.ts", "host/src/"], news: { at: Date.UTC(2026, 11, 24), text: "сразу целиком" } });
     expect([of("ports").code, of("ports").news]).toEqual([undefined, undefined]);
-    commit(["a@laptop", "a@laptop: direction", { "site/memory/direction.md": way("Одна система.\n\n- [Связь](at/ui) — дошло") }]);
-    expect((await ask(st, "memory.book")).direction).toEqual({ vision: "Одна система.", to: [{ place: "ui", text: "дошло" }] });
+    commit(["a@laptop", "a@laptop: direction", { "site/memory/direction.md": way("Одна система.\n\n- **Просто.**") }]);
+    expect((await ask(st, "memory.book")).vision).toBe("Одна система.");
+  });
+
+  // чьё: слова владельца 24 дек. и приёмка code-triage: какая схема ведёт место, решает машина, странице выбирать не из чего (page/d-aim)
+  it("куда идут места — схемы папки проекта, на одно место одна: новая снимает прежнюю; общая папка флота мест проекта не ведёт", async () => {
+    const st = await machine(), design = (day: string, say: string) => `---\nname: Дизайн\ndescription: Как\ntype: design\ntags: []\naim: at/ui 2026-12-${day} владелец «ок» ${say}\n---\nТекст.\n`, aims = async () => (await ask(st, "memory.book")).aims.map((a: any) => [a.doc, a.place, a.say]);
+    commit(["a@laptop", "a@laptop: d-one", { "site/memory/d-one.md": design("10", "Одна"), "fleet/memory/d-common.md": design("20", "Общая") }]);
+    expect(await aims()).toEqual([["d-one", "ui", "Одна"]]);
+    commit(["a@laptop", "a@laptop: d-two", { "site/memory/d-two.md": design("12", "Вторая") }]);
+    expect(await aims()).toEqual([["d-two", "ui", "Вторая"]]);
   });
 
   it("журнал записи — история git её файла: кто, когда и какими словами её положил", async () => {

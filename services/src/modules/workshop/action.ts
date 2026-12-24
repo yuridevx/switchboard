@@ -264,7 +264,7 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     over(c);
     // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof; у поручения условие назвала поручившая — её слово и есть приёмка
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
-      : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, was, mine, me.addr);
+      : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, { ...was, links: JSON.stringify(relinked(c)) }, mine, me.addr);
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
     return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
   },
@@ -275,12 +275,14 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
   },
 };
 
+/** Ссылки тикета после действия: названные им ложатся и снимаются до того, как «сделано» ищет факт. */
+const relinked = ({ i, was }: Pick<Case, "i" | "was">): string[] => [...new Set([...linksOf(was), ...(i.links ?? [])])].filter((l) => !i.unlink?.includes(l));
 /** Часть для машин и ссылки — любому действию, кроме слияния: там они ложатся в основной тикет. Снятая ссылка больше не держит и не служит
  *  основанием, поэтому у чужого взятого тикета её снимает тот, кому можно его править. */
 async function carried(c: Case): Promise<Turn> {
   const { i, ctx, sh, was } = c, had = linksOf(was), gone = (i.unlink ?? []).filter((l) => had.includes(l));
   if (gone.length) ours(c);
-  const links = [...new Set([...had, ...(i.links ?? [])])].filter((l) => !gone.includes(l));
+  const links = relinked(c);
   if (i.links) closable(sh.def, links);
   await vetted(ctx, sh, was.n, (i.links ?? []).filter((l) => !had.includes(l)));
   return {

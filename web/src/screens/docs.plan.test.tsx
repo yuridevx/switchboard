@@ -326,13 +326,14 @@ describe("эталоны «Скилы из документов» — экран
 });
 
 describe("словарь проекта — общим запросом работы проекта", () => {
+  const DESIGNS = ["Дизайн: бой без смертей", "Дизайн: выбор цели", "Дизайн: добыча сама"];
   /** Строки структуры: места — именами, документы — заголовками. */
   const tree = () => all('nav[aria-label="Структура"] .tname, nav[aria-label="Структура"] .tfile').map((x) => (x.textContent ?? "").trim());
   it("места и виды — из словаря мастерской проекта", async () => {
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
     // вид документа назван словом словаря мастерской, записи — в порядке его видов
     expect(all("small.fc-use").map((x) => x.textContent.split(" · ")[0])).toEqual(["умение", "правила"]);
@@ -350,7 +351,7 @@ describe("словарь проекта — общим запросом рабо
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
     await waitFor(() => expect(all(".fc")).toHaveLength(2));
     expect(all(".fc").map((x) => x.textContent).join()).not.toMatch(/rules|feature/);
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();

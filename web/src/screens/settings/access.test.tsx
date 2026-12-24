@@ -1,10 +1,11 @@
 // Кто входит во флот: пропуска и люди — действия, которые меняют доступ. Каждое видно по запросу, а отзыв и удаление сперва спрашивают.
 // чьё: разметка тестов pmx6r0757-w588 — до неё этих экранов не открывал или этих кнопок не нажимал ни один тест.
-import { invite, passes, peopleRemove, peopleSet, revoke, type PassRow } from "@sb/protocol";
+import { invite, passes, peopleRemove, peopleSet, projectSet, revoke, type PassRow } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import type { Mock } from "../../mock/fleet.ts";
+import { staleBy } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Passes } from "./Passes.tsx";
@@ -76,19 +77,35 @@ describe("«Люди»", () => {
   const anya = () => mock.state.people.find((p) => p.name === "Аня")!;
   const open = async () => (page(<People />, "/settings/people"), void (await screen.findByText("Аня")));
 
-  it("проект человеку: уходит весь его список с этим проектом или без него; админ — отдельным словом; себя админства не лишить", async () => {
+  it("проект человеку: проекту уходит его состав с этим человеком или без него; админ — отдельным словом; себя админства не лишить", async () => {
     await open();
-    const was = anya().projects, box = screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^Аня в проекте / });
+    const box = screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^Аня в проекте / });
     const free = box.find((b) => !b.checked)!, held = box.find((b) => b.checked)!;
-    const idOf = (b: HTMLElement) => mock.state.projects.find((p) => b.getAttribute("aria-label") === `Аня в проекте ${p.name}`)!.id;
+    const of = (b: HTMLElement) => { const { id, members } = mock.state.projects.find((p) => b.getAttribute("aria-label") === `Аня в проекте ${p.name}`)!; return { project: id, members: [...members] }; };
+    const [gets, loses] = [of(free), of(held)];
     fireEvent.click(free);
-    await waitFor(() => expect(sent(peopleSet)).toEqual([{ person: anya().person, projects: [...was, idOf(free)] }]));
+    await waitFor(() => expect(sent(projectSet)).toEqual([{ ...gets, members: [...gets.members, anya().person] }]));
+    await waitFor(() => expect(free.checked).toBe(true));
     fireEvent.click(held);
-    await waitFor(() => expect(sent(peopleSet)).toHaveLength(2));
-    expect((sent(peopleSet)[1] as { projects: string[] }).projects).not.toContain(idOf(held));
+    await waitFor(() => expect(sent(projectSet)[1]).toEqual({ ...loses, members: loses.members.filter((p) => p !== anya().person) }));
+    await waitFor(() => expect(held.checked).toBe(false));
     fireEvent.click(screen.getByRole("switch", { name: "Аня — админ" }));
-    await waitFor(() => expect(sent(peopleSet)[2]).toEqual({ person: anya().person, admin: true }));
+    await waitFor(() => expect(sent(peopleSet)[0]).toEqual({ person: anya().person, admin: true }));
     expect(screen.getByRole<HTMLInputElement>("switch", { name: "Юра — админ" }).disabled).toBe(true);
+  });
+
+  // чьё: дизайн «Единый API», вторая пачка — устройства записаны у пропусков; «на связи» человека — открытая страница, а не его машина
+  it("устройства и лампа человека — из пропусков: машина на связи лампы не зажигает, открытая страница — зажигает", async () => {
+    const own = (seat: string) => mock.state.passes.find((p) => p.person === anya().person && p.addr.startsWith(seat))!;
+    Object.assign(own("pult"), { online: false });
+    expect(own("@").online).toBe(true);
+    await open();
+    const line = () => screen.getByText("Аня").closest("tr")!, lamp = () => within(line()).queryByRole("img", { name: "на связи" });
+    await waitFor(() => expect(within(line()).getByText("pult")).toBeTruthy());
+    expect(lamp()).toBeNull();
+    Object.assign(own("pult"), { online: true });
+    staleBy({ type: "changed", from: ".fleet", what: "presence" }, false);
+    await waitFor(() => expect(lamp()).toBeTruthy());
   });
 
   it("удаление из флота спрашивает и называет последствие; уходит адрес этого человека; у себя такого пункта нет", async () => {
