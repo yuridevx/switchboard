@@ -107,7 +107,7 @@ const SOLE = { decide: "решения", window: "окно счётчиков", 
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
+  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), fills: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
   const claim = (map: Map<string, Module>, name: string, what: string, m: Module) => {
     const first = map.get(name);
     if (first) o.why.push(`${what}: два хозяина — ${first.name} и ${m.name}`);
@@ -120,6 +120,7 @@ function owners(mods: Module[]) {
     }
     for (const name of Object.keys(m.frames ?? {})) claim(o.frames, name, `кадр ${name}`, m);
     for (const name of Object.keys(m.spec ?? {})) claim(o.specs, name, `ключ документа ${name}`, m);
+    for (const name of Object.keys(m.fill ?? {})) claim(o.fills, name, `неназванный ключ документа ${name}`, m);
     for (const [name, what] of Object.entries(SOLE)) if (m[name as keyof typeof SOLE]) claim(o.sole, name, what, m);
   }
   return o;
@@ -925,12 +926,12 @@ export class Kernel {
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
     try {
-      // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
-      // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
+      // неназванный ключ документа ставит модуль, который знает его значение: оно записано в документ, а не подразумевается.
+      // Правило одно для всех ключей: модуль видит документ открываемой сессии и документ сессии, которая её открывает
       const opener = await o.opener?.();
       if (opener?.serial) s.rec.openerSerial = opener.serial;
-      for (const [key, owner] of this.own.specs) {
-        if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
+      for (const [key, owner] of this.own.fills) {
+        if ((spec as Record<string, unknown>)[key] !== undefined) continue;
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
