@@ -44,11 +44,12 @@ const TITLE = 120;
 const TALK = "sb2_talk";
 /** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
  *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
+ *  Колонка usage — счёт вызова модели из той же записи ответа, пусто — счёта нет: расход за неделю складывает её, а не читает записи целиком.
  *  Готовой таблице колонку даёт агент (ALTER TABLE … ADD COLUMN, MATERIALIZE COLUMN) до выкладки служб. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
-  think String MATERIALIZED ${THINK}) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+  think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)')) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
@@ -222,8 +223,8 @@ export function toolLine(env: Env, f: typeof fetch, fleet: string, machine: stri
 
 /** Разрез расхода — колонка записи ответа. Человек — хозяин машины: его называет платформа, расход складывается по машинам. */
 const KEY: Record<string, string> = { day: "toString(toDate(at))", model: "model", machine: "machine", session: "session", person: "machine", project: "project", account: "account" };
-/** Токены вызова лежат в записи ответа модели — и только у той записи, что несёт счёт вызова: вызовов столько, сколько таких записей. */
-const tokens = (field: string) => `sum(JSONExtractUInt(data, 'usage', '${field}'))`;
+/** Токены вызова несёт запись ответа модели со счётом: вызовов столько, сколько таких записей. */
+const tokens = (field: string) => `sum(usage['${field}'])`;
 
 export const analytics: Module = {
   name: NAME,
@@ -246,7 +247,7 @@ export const analytics: Module = {
       // Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
       const query = `SELECT ${KEY[i.by]} AS k, model AS m, count() AS calls, ${tokens("in")} AS input, ${tokens("out")} AS output, ${tokens("cached")} AS cacheRead, ${tokens("written")} AS cacheWrite
         FROM ${TALK} FINAL
-        WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND JSONHas(data, 'usage') AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
+        WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND notEmpty(usage) AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
         GROUP BY k, m ORDER BY k`;
       const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(machines), from: i.since, to: i.until });
       const table = await prices(ctx.env, ctx.fleet);
