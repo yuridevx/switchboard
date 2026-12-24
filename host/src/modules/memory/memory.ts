@@ -208,8 +208,6 @@ export function make(o: { /** адрес репозитория для git; те
     } else host.log.info("memory", { why: "copy_removed", dir });
   }));
 
-  /** Сессии, чья копия встала на прежней ветке: разницу им несёт раздача сразу за запуском. */
-  const behind = new Set<string>();
   /** Ветка для новой копии: не пришла в срок внешнего — копия встанет на том, что клон уже несёт. Ветки в клоне нет, он ещё создаётся, — ждать больше
    *  нечего, кроме него. */
   async function intime(s: SessionApi, repo: string): Promise<Branch | undefined> {
@@ -221,7 +219,6 @@ export function make(o: { /** адрес репозитория для git; те
       if (e instanceof Refusal && replyLevel({ ok: false, error: e.word }) === "info") throw e;
       if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) return got;
       warn(s, "ветка не получена: копия памяти — на том, что у машины уже есть")(e);
-      behind.add(s.callsign);
     }
   }
 
@@ -331,9 +328,9 @@ export function make(o: { /** адрес репозитория для git; те
     try {
       await fetched(repo);
     } catch (e) {
-      return host.log.warn("memory", { word: (e as Refusal).word ?? "error", why: `правки ветки не получены — ${(e as Error).message}`, repo });
+      return void (host.signal.aborted || host.log.warn("memory", { word: (e as Refusal).word ?? "error", why: `правки ветки не получены — ${(e as Error).message}`, repo }));
     }
-    for (const s of who.values()) if (!host.signal.aborted) await inLine(dirOf(s), () => told(s)).catch(warn(s, "правки ветки не получены"));
+    for (const s of who.values()) if (!host.signal.aborted) await inLine(dirOf(s), () => told(s)).catch((e: unknown) => void (host.signal.aborted || warn(s, "правки ветки не получены")(e)));
     known.delete(repo);
   }
   async function told(s: SessionApi): Promise<void> {
@@ -703,8 +700,8 @@ export function make(o: { /** адрес репозитория для git; те
           put(s, w.text, w);
           host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s), ...w.made });
         }
-        // процесс пережил подмену Host, продолжает разговор или встал на прежней ветке: что ветка прошла за это время, сессия получает разницей
-        if (g && (behind.delete(s.callsign) || !w)) refresh(g.repo, s);
+        // что ветка прошла, пока процесса не было или он поднимался, сессия получает разницей: кадр «изменилось» встающим не раздаётся
+        if (g) refresh(g.repo, s);
       },
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
       record(s, r) {
@@ -721,7 +718,6 @@ export function make(o: { /** адрес репозитория для git; те
       },
       removed(callsign, serial, own) {
         texts.delete(callsign);
-        behind.delete(callsign);
         calls.delete(callsign);
         const s = { callsign, serial };
         if (own) void discard(s, own as Given).catch((e: unknown) => host.log.warn("memory", { callsign, why: `копия памяти не убрана — ${(e as Error).message}`, dir: dirOf(s) }));
