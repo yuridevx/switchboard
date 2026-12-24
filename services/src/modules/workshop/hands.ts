@@ -4,8 +4,9 @@
 // держит: поручает сессия, а не мастерская.
 import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
 import { ask } from "../../machine.ts";
+import { sessionsOf } from "../../project.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";

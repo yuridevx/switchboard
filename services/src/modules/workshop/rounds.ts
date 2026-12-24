@@ -145,7 +145,8 @@ on(WHEN, async (env, fleet, input, w) => {
   if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, ticket: idOf(project, n), why: r.why });
   if (r.word === "early") return;
   const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
-  await came(sh, t, `условие ${r.word === "pass" ? "выполнено" : "сломано"}: ${due}${out ? ` — ${out}` : ""}`, !!self);
+  // or сказан на случай «не дождалась»: итогом команды он не звучит
+  await came(sh, t, `условие ${r.word === "pass" ? "выполнено раньше срока" : "сломано"} (на срок было: ${due})${out ? ` — ${out}` : ""}`, !!self);
 });
 
 // отложенный стук дождался срока; роли уже нет или машина отказала — строка журнала

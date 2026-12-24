@@ -60,7 +60,7 @@ describe("ключи флота", () => {
   // находка: правка одного свойства записанного ключа не затирает неназванные адрес и окружение
   it("keys.set без адреса или окружения оставляет их прежними", async () => {
     const s = stand();
-    const keys = async () => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Record<string, unknown>[] }).keys;
+    const keys = async () => ((await s.ask("keys.list", {})).result as { keys: Record<string, unknown>[] }).keys;
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-secret-9876", base: "https://orca.example" });
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", env: { ORCA_REGION: "eu" } });
     expect(await keys()).toMatchObject([{ name: "orca", base: "https://orca.example", env: { ORCA_REGION: "eu" }, tail: "9876" }]);
@@ -71,7 +71,7 @@ describe("ключи флота", () => {
   it("список без значений — только хвост; значение отдаётся машине; смена — кадр «изменилось»", async () => {
     const s = stand();
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-secret-9876", base: "https://orca.example" });
-    const list = (await s.ask("keys.list", {}, "kanya1")).result as { keys: Record<string, unknown>[] };
+    const list = (await s.ask("keys.list", {})).result as { keys: Record<string, unknown>[] };
     expect(list.keys).toMatchObject([{ name: "orca", protocol: "anthropic", tail: "9876", base: "https://orca.example" }]);
     expect(JSON.stringify(list)).not.toContain("sk-secret");
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ result: { value: "sk-secret-9876" } });
@@ -123,9 +123,9 @@ describe("наблюдение", () => {
   it("строку о чужой машине видит только тот, кто до неё достаёт; ошибка страницы принимается", async () => {
     const s = stand();
     s.state.answer = (f) => fail(f.id!, "busy", "машина занята");
-    await s.ask("shell.info", { to: "@oleg-mac" }, "koleg1");
+    await s.ask("shell.wait", { to: "@oleg-mac", run: "r1" }, "koleg1");
     expect(((await s.ask("obs.recent", {}, "kanya1")).result as { rows: ObsRow[] }).rows).toHaveLength(0);
-    expect(((await s.ask("obs.recent", {}, "koleg1")).result as { rows: ObsRow[] }).rows).toMatchObject([{ type: "shell.info", to: "@oleg-mac" }]);
+    expect(((await s.ask("obs.recent", {}, "koleg1")).result as { rows: ObsRow[] }).rows).toMatchObject([{ type: "shell.wait", to: "@oleg-mac" }]);
     expect(await s.ask("obs.report", { part: "web", level: "error", msg: "экран упал", stack: "at Chat" }, "kanya1")).toMatchObject({ ok: true });
   });
 

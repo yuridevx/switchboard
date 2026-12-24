@@ -203,6 +203,8 @@ describe("первое сообщение", () => {
   beforeEach(() => fleetUp());
   afterEach(() => (fleetDown(), localStorage.clear(), vi.restoreAllMocks()));
   const Talk = () => <Conversation callsign={useParams().c!} />, KEY = "Проверь отчёт, ключ sk-ant-0123456789abcdef", WHY = "в сообщении ключ, а сейф его не принял — phoenix@laptop вне проекта";
+  let form: unknown;
+  const Entry = () => ((form = useLocation().state), null);
   const field = () => screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии"), lost = () => [...document.querySelectorAll('.me[data-state="lost"]')];
   const kept = () => Object.values({ ...localStorage }).filter((x) => /sk-ant|Проверь/.test(String(x)));
   /** Форма заполнена и отправлена; failed — что ответил Host. sent — просьбы страницы. */
@@ -212,7 +214,7 @@ describe("первое сообщение", () => {
       sent.push([def, input]);
       return def === sessionOpen && failed ? { ...((await real(sessionOpen, { ...input, prompt: undefined })) as object), failed: UNDELIVERED + failed } : real(def as never, input as never);
     }) as never);
-    page(<Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<Talk />} /></Routes>, "/new?project=site&machine=laptop");
+    page(<><Entry /><Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<Talk />} /></Routes></>, "/new?project=site&machine=laptop");
     const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i });
     await waitFor(() => expect(go.disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("Имя"), { target: { value: name } });
@@ -257,6 +259,12 @@ describe("первое сообщение", () => {
     const { typed, of } = await opened();
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect([typed.value, lost().length, of(sessionOpen).map((x) => x.prompt)]).toEqual(["", 0, [KEY]]);
+  });
+
+  // чьё: слово code-front 24 дек. — сессия открыта, а ключ из её первого сообщения оставался в истории вкладки
+  it.each([["принято", undefined], ["отвергнуто", WHY]])("%s — в истории вкладки набранного нет", async (_, failed) => {
+    await opened(failed);
+    await waitFor(() => expect(JSON.stringify(form ?? null)).not.toContain("sk-ant"));
   });
 });
 

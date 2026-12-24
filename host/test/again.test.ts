@@ -475,6 +475,24 @@ describe("перенос занятой сессии", () => {
     expect([was.talk().filter((r) => r.kind === "mark" && r.what === "dropped"), seqs.length]).toEqual([[], new Set(seqs).size]);
   });
 
+  // чьё: совет о выкладке 24 дек. (Neon, место 2) — что сессию отпустили, помнил только процесс Host, а её запись это знает
+  it("прежнюю машину обновили между «отпустить» и «убрать»: очередь она не объявляет потерянной, место отметки переноса не занимает", async () => {
+    const { c, was, now, s, move } = await busy();
+    let next: Stand | undefined;
+    now.services.handlers["session.remove"] = async (f: any) => {
+      await was.kernel.shutdown("подмена");
+      next = await c.computer({ home: was.home });
+      const r = await next.request("session.remove", { to: f.to }, PULT);
+      if (!r.ok) throw { word: r.error, message: r.why };
+      return r.result;
+    };
+    expect(await move()).toMatchObject({ ok: true });
+    await until(() => next && !next.kernel.sessions.has(CS), "убрана новым Host");
+    const said = [next!, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk)), seqs = new Set(said.map((r) => `${r.session} ${r.seq}`));
+    expect(said.filter((r) => r.kind === "mark" && r.what === "dropped")).toEqual([]);
+    expect(new Set([...seqs].map((x) => x.split(" ")[1])).size).toBe(seqs.size);
+  });
+
   // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется
   it("письма «к сведению» переезжают: отданное процессу и слитое с невзятым сообщением — по разу, перед его словами", async () => {
     const { was, now, s, move } = await busy([]);

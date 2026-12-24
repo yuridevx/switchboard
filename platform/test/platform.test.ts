@@ -210,6 +210,15 @@ describe("кто пришёл и что может", () => {
     expect(await api.who(t.fleet + ":abcdef1234:0123456789abcdef0123")).toMatchObject({ error: "bad_key" });
   });
 
+  // чьё: код — службы спрашивали проект пришедшей сессии вторым запросом, строками всех сессий флота
+  it("кто пришёл: у сессии — её проект из картины; вне проекта, у машины и у сессии без строки поля нет", async () => {
+    const t = await trio(), h = await host(t.fleet, "laptop", t.laptop), site = row("site@laptop");
+    h.send({ type: "machine.hello", build: 1, sessions: [{ ...site, spec: { ...site.spec, project: "site" } }, row("free@laptop")] });
+    expect(await h.sync()).toBe("pong");
+    await vi.waitFor(async () => expect(await api.who(t.laptop, "site@laptop")).toMatchObject({ addr: "site@laptop", project: "site" }));
+    for (const as of ["free@laptop", "new@laptop", undefined]) expect(await api.who(t.laptop, as)).not.toHaveProperty("project");
+  });
+
   it("Host и Keeper входят только пропуском своей машины", async () => {
     const t = await trio();
     expect((await (await host(t.fleet, "laptop", t.server)).closed).reason).toBe("forbidden");
@@ -274,6 +283,16 @@ describe("кто пришёл и что может", () => {
     expect(all[YURI]).toEqual((await ask(fleet, yuri, { type: "whoami" }) as { result: { machines: string[] } }).result.machines.sort());
     for (const person of [YURI, ANYA]) expect(seen[person]).toEqual(all[person]!.filter((m) => seen[ANYA]!.includes(m)));
     expect(all[ANYA]!.length).toBeLessThan(all[YURI]!.length);
+  });
+
+  // чьё: приёмка 24 дек. — человеку видны его проекты и люди в них
+  it("список людей и проектов: админу и его машине — весь; участнику и его машине — его проекты и люди в них; вне проектов — он сам", async () => {
+    const t = await trio(), IVAN = "~ivan@example.com", ivan = await pass(t.fleet, t.yuri, "pult" + IVAN);
+    const list = async (key: string) => { const r = (await ask(t.fleet, key, { type: "people.list" })).result as { people: Array<{ person: string; projects: string[] }>; projects: Array<{ id: string }> }; return [r.projects.map((p) => p.id), Object.fromEntries(r.people.map((p) => [p.person, p.projects]))]; };
+    const all = [["infra", "site"], { [YURI]: ["infra", "site"], [ANYA]: ["site"], [OLEG]: ["infra"], [IVAN]: [] }], anya = [["site"], { [YURI]: ["site"], [ANYA]: ["site"] }];
+    expect([await list(t.yuri), await list(t.laptop)]).toEqual([all, all]);
+    expect([await list(t.anya), await list(t.apc)]).toEqual([anya, anya]);
+    expect(await list(ivan)).toEqual([[], { [IVAN]: [] }]);
   });
 
   it("отзыв пропуска закрывает его соединения", async () => {

@@ -57,7 +57,7 @@ export async function keeperLink(c: Pick<Ctx, "env" | "fleet">, os: string, arch
 export const builds: Module = {
   name: NAME,
   handlers: [
-    handle(buildsList, async (_i, ctx) => {
+    handle(buildsList, async (i, ctx) => {
       const [[fleet, rows, sums, programs], machines] = await Promise.all([
         db(ctx.env, ctx.fleet).batch([["SELECT stable, pins FROM fleet WHERE one = 1"], ["SELECT * FROM builds ORDER BY build DESC LIMIT 100"], ["SELECT build, digest FROM digests"], [PROGRAMS]]),
         ctx.platform.machines(ctx.fleet),
@@ -69,8 +69,8 @@ export const builds: Module = {
       return {
         stable: row.stable,
         pins: Object.fromEntries(Object.entries(JSON.parse(row.pins) as Record<string, number>).filter(([m]) => names.has(m))),
-        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) })),
-        programs: programs as unknown as BuildProgram[],
+        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(i.full ? { ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) } : {}) })),
+        ...(i.full ? { programs: programs as unknown as BuildProgram[] } : {}),
       };
     }),
 

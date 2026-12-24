@@ -31,7 +31,9 @@ describe("выпуски", () => {
   it("каталог показывает загруженную сборку; грузит её только админ", async () => {
     const s = stand();
     await put(s, { build: 412, commit: "abc", files: FILES });
-    expect((await s.ask("builds.list")).result).toMatchObject({ stable: null, pins: {}, builds: [{ build: 412, commit: "abc", parts: FILES }] });
+    expect((await s.ask("builds.list", { full: true })).result).toMatchObject({ stable: null, pins: {}, builds: [{ build: 412, commit: "abc", parts: FILES }] });
+    // чьё: page/d-one-api — чтение отвечает коротко, целиком — по просьбе: файлы частей вдесятеро длиннее самого списка
+    expect((await s.ask("builds.list")).result).toEqual({ stable: null, pins: {}, builds: [{ build: 412, at: expect.any(Number), commit: "abc" }] });
     expect(await s.ask("builds.upload", { build: 413, files: FILES }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
@@ -103,7 +105,7 @@ describe("выпуски: отпечаток кода", () => {
     const s = stand();
     await put(s, { build: 412, digest: "d".repeat(64), files: FILES });
     await put(s, { build: 413, files: FILES });
-    const list = (await s.ask("builds.list")).result as { builds: { build: number; digest?: string }[] };
+    const list = (await s.ask("builds.list", { full: true })).result as { builds: { build: number; digest?: string }[] };
     expect(list.builds.map((b) => [b.build, b.digest])).toEqual([[413, undefined], [412, "d".repeat(64)]]);
     await s.ask("builds.deploy", { build: 413 });
     await s.ask("builds.deploy", { build: 412, machine: "laptop" });
@@ -146,11 +148,11 @@ describe("выпуски: части и программы", () => {
     // загрузка оборвалась на последнем файле: каталог не знает ни сборки, ни её программ — следующая сборка на них не сошлётся
     for (const c of ["1", "2", "3", "5", "6"]) await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha(c)}`, "файл");
     expect(Object.keys(((await s.ask("builds.upload", input)).result as Links).links)).toEqual([sha("7")]);
-    expect((await s.ask("builds.list")).result).toMatchObject({ builds: [], programs: [] });
+    expect((await s.ask("builds.list", { full: true })).result).toMatchObject({ builds: [], programs: [] });
     expect(await s.ask("builds.deploy", { build: 500 })).toMatchObject({ ok: false, error: "not_found" });
     await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha("7")}`, "файл");
     expect(((await s.ask("builds.upload", input)).result as Links).links).toEqual({});
-    const list = (await s.ask("builds.list")).result as { builds: { build: number; parts: { name: string; print: string; build: number }[] }[]; programs: unknown[] };
+    const list = (await s.ask("builds.list", { full: true })).result as { builds: { build: number; parts: { name: string; print: string; build: number }[] }[]; programs: unknown[] };
     expect(list.programs).toHaveLength(4);
     expect(list.builds[0]!.parts.map((p) => [p.name, p.print, p.build])).toEqual([["host.tgz", "h1", 500], ["keeper-linux-amd64", "k1", 500], ["keeper-windows-amd64.exe", "k1", 500]]);
   });
@@ -290,7 +292,7 @@ describe("выпуски: закрепление и отпечаток", () => {
     const s = stand();
     await put(s, { build: 412, digest: "d".repeat(64), files: FILES });
     await put(s, { build: 412, files: FILES });
-    const list = (await s.ask("builds.list")).result as { builds: { build: number; digest?: string }[] };
+    const list = (await s.ask("builds.list", { full: true })).result as { builds: { build: number; digest?: string }[] };
     expect(list.builds.map((b) => [b.build, b.digest])).toEqual([[412, undefined]]);
   });
 });

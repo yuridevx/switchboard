@@ -1,5 +1,5 @@
 // «Устройство»: кто за что отвечает — путём работы. Слева — что будит роль, посередине — роль и её сессии, справа — доски, которые она держит. Меняют словом.
-import { type BookConnection, type OutputOf, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
+import { type BookConnection, termMs, type WorkshopDef } from "@sb/protocol";
 import { IconBolt, IconClock, IconDatabase, IconFileText, IconGitPullRequest, IconWebhook } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
@@ -27,7 +27,7 @@ function Wakes({ def, w }: { def: WorkshopDef; w?: WorkshopDef["roles"][string][
   );
 }
 
-export function Setup({ a, s, hands, connections, now, project, root }: { a?: OutputOf<typeof workshopGet>; project: string; /** корневая сессия: ей говорят, что поменять */ root?: string; s: Shop; hands: Hand[]; connections?: BookConnection[]; now?: number }) {
+export function Setup({ a, s, hands, connections, now, project, root }: { /** применённое определение */ a?: { at: number; def: WorkshopDef }; project: string; /** корневая сессия: ей говорят, что поменять */ root?: string; s: Shop; hands: Hand[]; connections?: BookConnection[]; now?: number }) {
   if (!a) return <><Safe project={project} now={now} /><p className="bd-none">Своего определения нет — работает одна доска «Задачи»</p></>;
   const { def } = a, open = (b: string) => s.open.filter((x) => x.t.board === b).length, owner = (name: string) => Object.values(def.boards).some((b) => b.owner === name);
   const roles = Object.entries(def.roles).sort(([x], [y]) => Number(owner(y)) - Number(owner(x)));

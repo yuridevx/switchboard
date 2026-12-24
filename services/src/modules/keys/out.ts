@@ -14,11 +14,11 @@ const SAY_MS = READ_MS - 2_000;
  *  вне запроса: спросившего и следа у неё нет. */
 export type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "log" | "after"> & Partial<Pick<Ctx, "who" | "trace">>;
 export type Ask = { method?: string; headers?: Record<string, string>; body?: string };
-/** Запрос через прокси аккаунта исполняет машина (proxy.fetch): спросившая, иначе та, что дольше всех на связи. Сама служба через прокси не ходит:
+/** Запрос через прокси аккаунта исполняет машина админа (proxy.fetch): спросившая, иначе та, что дольше всех на связи. Сама служба через прокси не ходит:
  *  среда Cloudflare не даёт назвать провайдеру его имя. */
 async function viaMachine(ctx: Out, proxy: string, url: string, { method = "GET", headers = {}, body }: Ask): Promise<Response> {
   const mine = ctx.who && machineOf(ctx.who.addr);
-  const to = await standing(ctx, ctx.fleet, (m) => m === mine, `через прокси ${proxyWord(proxy)}: нет машины на связи, а через прокси ходит она`);
+  const to = await standing(ctx, ctx.fleet, [], (m) => m === mine, `через прокси ${proxyWord(proxy)}: нет машины на связи, а через прокси ходит она`);
   const r = proxyFetch.output.parse(await relay(ctx, ctx.fleet, ctx.trace ?? newId("t"), `.${NAME}`, { url, method, headers, ...(body === undefined ? {} : { body }), proxy, type: proxyFetch.name, to }));
   return new Response(r.body || null, { status: r.status });
 }
