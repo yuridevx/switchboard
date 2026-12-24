@@ -1141,7 +1141,7 @@ export class Session {
     return [...this.waiting].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
   }
 
-  /** Сессию отпускают: очередь — снова у ядра, и новое процессу не отдаётся. Отданное заранее он после прерванного хода взял бы новым ходом, и тот
+  /** Процесс снимают по просьбе: очередь — снова у ядра, и новое процессу не отдаётся. Отданное заранее он после прерванного хода взял бы новым ходом, и тот
    *  оборвался бы вместе с процессом. Не ответил за ступень или взял — как есть. */
   private async recall(): Promise<void> {
     this.pause("away", true);
@@ -1460,7 +1460,7 @@ export class Session {
     const moving = (this.moving = halt.why === "move");
     // до прерывания: дальше ход уже кончен
     if (moving) this.edit(() => (this.rec.broken = cutOf(this.rec, "тебя отпускали на другую машину, а перенос не вышел")));
-    if (moving) await this.recall();
+    await this.recall();
     this.events.post({ t: "stop", halt });
     if (!(await this.events.when(() => !this.rec.stopped || !this.run, MOVE_MS))) throw new Refusal("failed", `${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
     this.sound("failed");

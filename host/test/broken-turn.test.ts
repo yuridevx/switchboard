@@ -699,6 +699,10 @@ describe("принятое не пропадает без следа", () => {
     was.exit(0);
     await asked;
     if (type === "session.remove") return void expect(dropped(st)).toEqual([[PULT, "посреди хода"], [PULT, "после хода"]]);
+    // отданное заранее отозвано до прерывания: иначе процесс начал бы с него новый ход, и тот оборвался бы вместе с ним
+    const order = st.sdk.last(CS)!.calls.map((x) => x.name);
+    expect(order.indexOf("cancelAsyncMessage")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("interrupt")).toBeGreaterThan(order.indexOf("cancelAsyncMessage"));
     expect([dropped(st), st.kernel.disk.inputs(st.kernel.sessions.get(CS)!.rec.serial).map(([, w]) => w.content)]).toEqual([[], ["посреди хода", "после хода"]]);
     expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
     await until(() => st.proc(CS) !== was && st.proc(CS).inputs.length === 2, "оба у нового процесса");
