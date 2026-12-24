@@ -56,6 +56,7 @@ export function WorkshopTicket() {
   const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), crew = [...new Set(left.flatMap((x) => (x.t.holder && !x.t.holder.startsWith("~") ? [x.t.holder] : [])))], done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
   const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), told = (t.refs ?? []).flatMap((r) => docs?.find((d) => !d.shared && r === `page/${d.id}`) ?? []).slice(0, 3), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), asker = t.asker ?? me.t.asker;
+  const live = t.outcome === "done" && liveWord({ ...me, t }, s);
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
   const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, seat }) : "";
   return (
@@ -65,7 +66,7 @@ export function WorkshopTicket() {
           <div className="tp-state">
             <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
             {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
-            {t.outcome === "done" && (t.merged !== undefined || t.pieces?.all) && <span>{liveWord({ ...me, t }, s)}</span>}
+            {live && <span>{live}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
