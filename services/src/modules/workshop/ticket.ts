@@ -6,7 +6,7 @@ import type { PrEnd } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, OUTCOME, peopleOf, questionOf, said, type Shop, type Stored, watched } from "./base.ts";
 import { decide, lacks, ring } from "./links.ts";
-import { mention, toHolder } from "./wake.ts";
+import { awoke, mention, toHolder } from "./wake.ts";
 
 /** Новый тикет: что кладётся на доску. */
 export type Fresh = { board: string; title: string; gist?: string; ready?: string; machine?: string; links?: string[]; urgent?: boolean; line?: string; by: string };
@@ -90,16 +90,17 @@ export async function change(sh: Shop, t: Pick<Stored, "n" | "board" | "title" |
 
 /** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
  *  он ложится фактом. «Слит» решает по тому же правилу, что факт «сделано» (proof). Тикету больше ничего не нужно — он закрыт этим фактом, и
- *  держателя не будят; срок закрыть не мешает, как и у числа. Поручение принимает поручившая, вопрос закрывает человек, проверку без расписания
+ *  держателя не будят. Срок держит: его ставят на дело после слияния. Поручение принимает поручившая, вопрос закрывает человек, проверку без расписания
  *  спрашивает само «сделано» — им строка зовёт закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
  *  Сделан кусок (done), а тикет ждёт ещё других ссылок — делать держателю пока нечего: строка придёт со следующей сводкой, разбудит последний кусок.
+ *  Тикет себе дождался — сессии говорят сразу, как и о его сроке: и на паузе, и роли без будильника запросов.
  *  Ответ человека на вопрос держателя (asker) — не кусок: он будит спросившую сразу, чего бы её тикет ни ждал ещё.
  *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
  *  Ответ — номера тикетов. */
 export async function linked(sh: Shop, o: { links: string[]; text: string; /** чем кончился запрос из ссылки; null — открыт снова */ end?: PrEnd | null; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** закрыт «сделано» тикет из ссылок */ done?: boolean; /** номер сессии, спросившей человека закрытым тикетом: исход говорят и ей */ asker?: string }): Promise<string[]> {
   const { d, project, def } = sh, now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
-  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { errand: number }>(`SELECT n, board, title, state, holder, links, rev, urgent, n IN (SELECT n FROM errands) AS errand FROM tickets WHERE ${OPEN} AND links <> '[]'`))
+  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { passes: number | null; term: number }>(`SELECT n, board, title, state, holder, links, rev, urgent, (SELECT passes FROM errands e WHERE e.n = tickets.n) AS passes, n IN (SELECT n FROM terms) AS term FROM tickets WHERE ${OPEN} AND links <> '[]'`))
     .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
   const row = bySerial(o.asker ? await sh.sessions() : [], o.asker), asked = row && row.callsign !== by ? row : undefined;
   // спросившая держит ссылающийся тикет — исход придёт ей его строкой
@@ -110,7 +111,7 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   if (o.end !== undefined) await d.batch([...refs].map((l) => decide(l, o.end!)));
   const closed = new Set<number>();
   // тикет сменился с чтения — строка ляжет в него, как в прочие
-  if (o.end?.word === "merged") for (const t of hit) if (!t.errand && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
+  if (o.end?.word === "merged") for (const t of hit) if (t.passes === null && !t.term && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
   const all = hit.map((t) => idOf(project, t.n));
   hit = hit.filter((t) => !closed.has(t.n));
   const textOf = (t: (typeof hit)[number]) => {
@@ -120,15 +121,16 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
     const rest = lack.filter((x) => x.kind === "wait" || def.checks[linkOf(x.link).name]?.every);
     return `${o.text} — ${number ? `тикет числа ${number.link} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.map((x) => x.text).join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
+  const waits = (t: (typeof hit)[number]) => !!left?.get(t.n)!.some((x) => x.kind === "wait"), calls = !o.source ? [] : o.done ? hit.filter((t) => (asked && t.holder === asked.serial) || !waits(t)) : hit, self = new Set(calls.filter((t) => t.passes === 0 && !waits(t)));
   if (hit.length) await d.batch(hit.flatMap((t): Op[] => [
-    lineOp({ text: textOf(t), sys: LINE.service }, by, now, ["n = ?", t.n]),
+    lineOp({ text: textOf(t), sys: self.has(t) ? LINE.told : LINE.service }, by, now, ["n = ?", t.n]),
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
   ]));
   for (const t of hit)
     await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.end ? { word: o.end.word } : {}), ...hot(t) } });
   // строка в тикете остаётся при любом ответе
-  const calls = o.done ? hit.filter((t) => (asked && t.holder === asked.serial) || !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit;
-  for (const holder of new Set(calls.map((t) => t.holder))) if (o.source) await toHolder(sh, holder, o.source, { pr: o.pr });
+  for (const t of self) await awoke(sh, t.holder, `— твой ${idOf(project, t.n)} «${t.title}»: ${by} — ${textOf(t)}`);
+  for (const holder of new Set(calls.filter((t) => !self.has(t)).map((t) => t.holder))) await toHolder(sh, holder, o.source!, { pr: o.pr });
   await said(sh);
   return all;
 }
