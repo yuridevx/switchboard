@@ -1,8 +1,7 @@
-// «Доски»: разговор на виду, тихое — строкой со счётом; поиск по всем тикетам, отбор, новая задача и страница одной доски. Дизайн — page/d-shop.
+// «Доски»: разговор на виду, тихое — строкой со счётом; поиск по всем тикетам, отбор и страница одной доски. Дизайн — page/d-shop.
 import { CallError } from "@sb/protocol";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import * as apiModule from "../../api.ts";
 import { lasts } from "../../lib/time.ts";
 import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
@@ -13,7 +12,7 @@ vi.hoisted(() => {
 shopTests();
 const ids = (css = ".bd") => all(`${css} .tr[data-ticket]`).map((x) => x.dataset.ticket!.split("-").at(-1)), line = (id: string) => seen(`.tr[data-ticket="arena-${id}"]`);
 const picks = () => screen.getAllByRole("radio").map((x) => x.textContent), pick = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
-const find = (value: string) => fireEvent.change(screen.getByLabelText("Найти или завести"), { target: { value } });
+const find = (value: string) => fireEvent.change(screen.getByLabelText("Найти"), { target: { value } });
 
 describe("«Доски»", () => {
   // чьё: слово владельца 24 дек. — «перестань задавать мне вопросы … задавай только когда я спрашивай»
@@ -92,7 +91,7 @@ describe("отбор и поиск", () => {
     expect(document.querySelector(".tr")!.className).toBe("tr done");
     pick(/в работе/);
     await waitFor(() => expect(ids()).toEqual(["w57", "w65", "w66", "w67"]));
-    expect(screen.getByLabelText<HTMLInputElement>("Найти или завести").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Найти").value).toBe("");
   });
   // чьё: свежий взгляд 23 дек. — «Назад» из тикета терял и поиск, и место в списке
   it("поиск и отбор — в адресе: «Назад» из тикета возвращает к тому же списку и месту; другой раздел открывается сверху", async () => {
@@ -113,17 +112,16 @@ describe("отбор и поиск", () => {
     await line("w49");
     expect(screen.getByRole("radio", { name: /^Все/ }).getAttribute("aria-checked")).toBe("true");
   });
-  it("Enter: нашлось — открывает первый; не нашлось — встаёт на кнопку доски, ничего не заводя; ответа ещё нет — ничего", async () => {
+  it("Enter: нашлось — открывает первый; не нашлось или ответа ещё нет — ничего", async () => {
     open("/workshop/arena/boards");
     await line("w57");
-    const spy = vi.spyOn(apiModule.api, "call"), field = screen.getByLabelText("Найти или завести");
+    const field = screen.getByLabelText("Найти");
     find("такого нет нигде");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(path()).toBe("/workshop/arena/boards");
     await screen.findByText("Такого нет");
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(document.activeElement!.textContent).toBe("Проблемы");
-    expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.do")).toEqual([]);
+    expect(path()).toMatch(/^\/workshop\/arena\/boards/);
     find("кувырок");
     await waitFor(() => expect(ids()).toEqual(["w49"]));
     fireEvent.keyDown(field, { key: "Enter" });
@@ -132,41 +130,11 @@ describe("отбор и поиск", () => {
   // чьё: приёмка code-design-shop 24 дек. — поле брало значение из адреса, а тот отставал: быстрый набор терял буквы
   it("набранное держит поле, а не адрес; адрес сменили мимо поля — поле берёт его", async () => {
     open("/workshop/arena/boards?b=problems");
-    const field = await screen.findByLabelText<HTMLInputElement>("Найти или завести");
+    const field = await screen.findByLabelText<HTMLInputElement>("Найти");
     for (const v of ["кув", "кувыр", "кувырок"]) { find(v); expect(field.value).toBe(v); }
     await waitFor(() => expect(ids()).toEqual(["w49"]));
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
     await waitFor(() => expect([field.value, ids().length]).toEqual(["", 12]));
-  });
-  it("«Задача» в шапке — с любого раздела к доскам с курсором в поле; нажали ещё раз — курсор снова там", async () => {
-    open("/workshop/arena/numbers");
-    const link = await screen.findByRole("link", { name: "Задача" });
-    fireEvent.click(link);
-    const field = await screen.findByLabelText("Найти или завести");
-    expect([path(), document.activeElement === field]).toEqual(["/workshop/arena/boards", true]);
-    expect((field as HTMLInputElement).placeholder).toBe("Что сделать? Первая фраза — название");
-    field.blur();
-    fireEvent.click(link);
-    await waitFor(() => expect(document.activeElement).toBe(field));
-    // пришли завести — доски под полем сразу, хоть похожее и нашлось
-    find("кувырок");
-    await waitFor(() => expect([ids(), !!screen.queryByRole("button", { name: "Проблемы" })]).toEqual([["w49"], true]));
-  });
-  // чьё: дела владельца руками, 24 дек. — под любым поиском восемь кнопок досок, треть экрана телефона
-  it("искали и нашли — «Завести» одной кнопкой, доски — по нажатию; не нашлось — сразу доски", async () => {
-    open("/workshop/arena/boards");
-    await line("w57");
-    find("кувырок");
-    const one = await screen.findByRole("button", { name: "Завести «кувырок»" });
-    expect(screen.queryByRole("button", { name: "Проблемы" })).toBeNull();
-    fireEvent.click(one);
-    await screen.findByRole("button", { name: "Проблемы" });
-    expect([ids(), screen.getByLabelText<HTMLInputElement>("Найти или завести").value]).toEqual([["w49"], "кувырок"]);
-  });
-  it("досок ролей у проекта нет — завести некуда, «Задачи» в шапке нет", async () => {
-    open("/workshop/sb");
-    await seen(".road");
-    expect(screen.queryByRole("link", { name: "Задача" })).toBeNull();
   });
   it("не нашлось — так и сказано; служба отказала — причина и «Повторить»", async () => {
     let down = false;
@@ -181,15 +149,6 @@ describe("отбор и поиск", () => {
     down = false;
     fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
     expect((await line("w49")).className).toBe("tr done");
-  });
-  it("новая задача: первая фраза — заголовок, остальное — суть; доска выбрана нажатием, открылся её тикет", async () => {
-    open("/workshop/arena/boards");
-    await line("w57");
-    const spy = vi.spyOn(apiModule.api, "call");
-    find("Поправить цвет паузы. В тёмной теме она сливается с фоном");
-    fireEvent.click(await screen.findByRole("button", { name: "Проблемы" }));
-    await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w68"));
-    expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.do").map(([, x]) => x)).toEqual([{ do: "post", project: "arena", board: "problems", title: "Поправить цвет паузы", gist: "В тёмной теме она сливается с фоном" }]);
   });
 });
 

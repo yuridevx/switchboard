@@ -14,7 +14,7 @@ import { DAY } from "./words.ts";
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; /** новое, которого на рабочем флоте может не быть: его день не кончился раньше всего, что туда дошло */ soon?: boolean; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт: фраза схемы, которую одобрил человек; нет такой — пусто. */
 export type Area = { path: string; title: string; /** что это — словами словаря проекта */ about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
-export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
+export type Atlas = { /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
 /** Тикеты, что ни на одну область не легли, — в адресе досок. */
@@ -41,15 +41,15 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<ty
   const line = (x: Item) => byPath.get(spots.get(x.t.id)!.area ?? "") ?? rest;
   for (const x of s.open) if (x.fate !== "you") line(x).open.push(x);
   for (const x of workOf(s)) if (x.fate === "done") line(x).done.push(x);
-  return { vision: book.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
+  return { about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
-/** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. Пользование видит админ: остальным служба
- *  отдаёт только их действия, и «никто» было бы неправдой. */
-export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: Atlas; wait?: boolean; error?: unknown; retry: () => void } {
-  const has = def?.map !== undefined, admin = useFleet((f) => !!f.you?.admin), on = useCall(memoryBook, has ? { project } : null), use = useCall(useGet, has && admin ? {} : null, { quiet: true }).data, book = on.data;
-  const atlas = useMemo(() => (s && def && book ? atlasOf(s, def, book, use) : undefined), [s, def, book, use]);
-  return { atlas, wait: !def || (has && !atlas && !on.error), error: on.error, retry: () => void on.refetch() };
+/** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. vision — куда идёт проект, фразой
+ *  «Направления»: она есть и там, где карты нет. Пользование видит админ: остальным служба отдаёт только их действия, и «никто» было бы неправдой. */
+export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: Atlas; vision?: string; wait?: boolean; error?: unknown; retry: () => void } {
+  const has = def?.map !== undefined, admin = useFleet((f) => !!f.you?.admin), on = useCall(memoryBook, def ? { project } : null, { quiet: !has }), use = useCall(useGet, has && admin ? {} : null, { quiet: true }).data, book = on.data;
+  const atlas = useMemo(() => (s && def && has && book ? atlasOf(s, def, book, use) : undefined), [s, def, has, book, use]);
+  return { atlas, vision: book?.vision, wait: !def || (has && !atlas && !on.error), error: on.error, retry: () => void on.refetch() };
 }
 
 /** Сколько раз за месяц — ступенью высоты: никто, редко, часто, каждый день. */
