@@ -137,11 +137,12 @@ await check(async (t: any) => {
       return a?.ok === false && a;
     }, () => seen);
     if (!out.why) throw new Failed("аккаунт выбыл без причины");
-    // своя метка в имени аккаунта: строка о нём — только своя. Пробуют аккаунт посредники обеих машин: строка уровня error — у той, что успела
-    // первой; вторая видит аккаунт уже выбывшим, её строка тише
+    // своя метка в имени аккаунта: строка о нём — только своя. Пробуют аккаунт посредники всех машин флота: строка уровня error — у той, что
+    // успела первой; остальные видят аккаунт уже выбывшим, их строка тише
+    const all = (await t.must("fleet.list")).machines.filter((m: any) => m.online && m.kind !== "scripts").map((m: any) => m.name);
     let told: any;
     await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => {
-      for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.journal({ machine: m, level: "error" })).find((l: any) => l.msg === "account.token" && l.account === BOGUS);
+      for (const m of all) told ??= (await t.journal({ machine: m, level: "error" })).find((l: any) => l.msg === "account.token" && l.account === BOGUS);
       return told;
     }, () => "строки нет");
     if (told.word !== "bad_token") throw new Failed("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));

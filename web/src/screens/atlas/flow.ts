@@ -6,9 +6,9 @@ export type Way = { d: string; word?: Word };
 export type Run = { /** имя раздела: по нему ход открывают из шага */ id?: string; title: string; w: number; h: number; steps: Step[]; ways: Way[] };
 
 const MAIN = 212, SIDE = 116, LEFT = 24, NEXT = 38, GAP = 34, LINE = 16;
-/** Имя шага — первая фраза; имя ссылкой — у шага свой лист. Адрес кода — для сессий, человеку его не показывают. */
+/** Имя шага — первая фраза: кончает её точка или другой знак конца, а кавычка бывает и посреди фразы; имя ссылкой — у шага свой лист. Адрес кода — для сессий, человеку его не показывают. */
 function said(text: string): Pick<Step, "title" | "tip" | "open"> {
-  const t = text.replace(/\s*\(код:[\s\S]*$/, "").trim(), [, title, rest] = /^((?:\[[^\]]*\]\([^)]*\)|.)*?[.?!…»)](?=\s|$)|.*)\s*([\s\S]*)$/.exec(t)!, link = /^\[([^\]]+)\]\(([^)]+)\)/.exec(title), bare = (s: string) => s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
+  const t = text.replace(/\s*\(код:[\s\S]*$/, "").trim(), [, title, rest] = /^((?:\[[^\]]*\]\([^)]*\)|.)*?[.?!…](?=\s|$)|.*)\s*([\s\S]*)$/.exec(t)!, link = /^\[([^\]]+)\]\(([^)]+)\)/.exec(title), bare = (s: string) => s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
   return { title: bare(title).replace(/\.$/, ""), tip: bare(rest) || undefined, open: link?.[2] };
 }
 const rows = (t: string, w: number) => { const max = Math.floor((w - 18) / 7), out = [""]; for (const word of t.split(/\s+/)) if (`${out.at(-1)} ${word}`.trim().length > max && out.at(-1)) out.push(word); else out[out.length - 1] = `${out.at(-1)} ${word}`.trim(); return out; };

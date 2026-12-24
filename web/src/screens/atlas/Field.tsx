@@ -1,13 +1,14 @@
 // Поле карты: проект → область → лист → лист глубже, одним приближением и без предела глубины. Области стоят на своих местах, вошли — рисунок во всё поле, у
 // предметов имена; подошли к предмету — его лист: рисунок или ход схемой, а в нём любой предмет или шаг может раскрыться дальше. О тикетах, записях и адресах поле не знает: знаки и ссылки ему отдаёт экран.
 import { useComputedColorScheme } from "@mantine/core";
-import { IconArrowRight, IconMinus, IconPlus } from "@tabler/icons-react";
+import { IconArrowRight, IconChevronDown, IconMinus, IconPlus } from "@tabler/icons-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Flow } from "./Flow.tsx";
 import { type Laid, layOf, type Run } from "./flow.ts";
 import { CUT, H, plainOf, type Scene, type Thing, useScene, W } from "./scene.ts";
 import { type Marks, marksSay, Signs } from "./Signs.tsx";
+import { arc, groundOf, type Spot as Stand, spotsOf, through } from "./spots.ts";
 import "./atlas.css";
 
 export type Place = { path: string; title: string; about?: string; marks: Marks; /** адрес страницы со сценой */ scene?: string; /** кому и что даёт */ gives: Array<{ to: string; text: string }>; /** её адрес на карте */ href: string };
@@ -16,13 +17,6 @@ export type Named = { title: string; /** открывается свой лис�
 /** Лист глубже области: рисунок или ходы. Форма одна на любой глубине — что понятнее, решает рисующий. */
 export type Leaf = { /** путь к нему от области */ key: string; scene?: Scene; runs?: Run[]; /** куда ведёт шаг хода */ hrefOf: (open?: string) => string | undefined };
 
-/** Места поля — доли его ширины и высоты: где область по счёту словаря, там она и стоит всегда; первая — посередине и крупнее, новая берёт следующее место, и прежние не
- *  сдвигаются. Ряды не ровные: по ровной сетке место не запоминают. */
-const WIDE: Array<[number, number]> = [[50, 47], [13, 15], [36, 13], [64, 14], [87, 17], [11, 48], [88, 50], [14, 80], [37, 82], [63, 81], [86, 83]];
-const SLIM: Array<[number, number]> = [[50, 41], [18, 13], [50, 11], [82, 14], [16, 39], [84, 42], [17, 65], [50, 70], [83, 67], [32, 89], [69, 90]];
-const slot = (i: number, wide: boolean): [number, number] => (wide ? WIDE : SLIM)[i] ?? [12 + ((i * 37) % 76), 14 + ((i * 53) % 72)];
-/** Ширина рисунка издали — доля поля. */
-const PIC = { wide: 14.5, slim: 23, first: 1.32 };
 /** Подошли во столько раз — вошли: в область, в часть. Отошли от вплотную до такой доли — вышли. Сколько после этого не слушать хвост того же движения и сколько
  *  молчать, чтобы движение считалось новым. */
 const ENTER = 2.2, DEEPER = 1.7, LEAVE = 0.74, REST = 650, PAUSE = 500;
@@ -30,17 +24,11 @@ const ENTER = 2.2, DEEPER = 1.7, LEAVE = 0.74, REST = 650, PAUSE = 500;
 const MAIN = 6;
 /** Выбранное на карте — одно: область, часть, шаг хода или сосед. say — слова о нём; href — куда ведёт второе нажатие, у шага дальше идти некуда. */
 export type Picked = { key: string; title: string; say: string; href?: string };
+type Spot = Stand<Place>;
 type View = { x: number; y: number; k: number };
-type Spot = { p: Place; x: number; y: number; w: number; h: number };
 type Aim = { x: number; y: number; r: number; id: string; /** раскрывается свой лист */ href?: string };
 type Tie = { from: string; to: string; text: string };
 
-/** Путь от рисунка к рисунку: от края до края, чуть выгнут. */
-function arc(a: Spot, b: Spot): string {
-  const dx = b.x - a.x, dy = b.y - a.y, bow = 0.06, cx = (a.x + b.x) / 2 - dy * bow, cy = (a.y + b.y) / 2 + dx * bow;
-  const edge = (s: Spot, gap: number) => { const ux = cx - s.x, uy = cy - s.y, r = 1 / Math.hypot(ux / (s.w * 0.54 + gap), uy / (s.h * 0.56 + gap)); return `${(s.x + ux * r).toFixed(1)} ${(s.y + uy * r).toFixed(1)}`; };
-  return `M${edge(a, 0)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${edge(b, 6)}`;
-}
 /** Пересекаются ли два пути — по прямым между рисунками; общий конец не в счёт. */
 function cross(a: Tie, b: Tie, by: Map<string, Spot>): boolean {
   if (new Set([a.from, a.to, b.from, b.to]).size < 4) return false;
@@ -101,10 +89,10 @@ const tightOf = (things: Thing[]) => Math.min(W, ...things.flatMap((t, i) => thi
 export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPick, back }: { places: Place[]; /** область, в которую вошли */ open?: string; /** её часть, в которую вошли */ part?: string; /** открытый лист глубже области; ещё читается — нет */ leaf?: Leaf; wide: boolean; nameOf: (t: Thing) => Named | undefined; /** части открытой области: места тем, кого не нарисовали */ order: string[]; sel?: Picked; onPick: (p?: Picked) => void; /** на лист выше */ back: string }) {
   const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), view = useRef<View>({ x: 0, y: 0, k: 1 }), rest = useRef(0), goal = useRef<{ s: Aim; at: number }>(undefined), go = useNavigate(), [size, setSize] = useState<{ w: number; h: number }>(), [near, setNear] = useState(false), [tip, setTip] = useState<Tip>();
   useLayoutEffect(() => { const el = box.current!, see = () => setSize((s) => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight })), eye = new ResizeObserver(see); see(); eye.observe(el); return () => eye.disconnect(); }, []);
-  const spots = useMemo(() => (size ? places.map((p, i): Spot => { const [x, y] = slot(i, wide), w = Math.min((size.w * (wide ? PIC.wide : PIC.slim)) / 100, size.h * 0.24) * (i ? 1 : PIC.first); return { p, x: (x * size.w) / 100, y: (y * size.h) / 100 - (wide ? 14 : 12), w, h: (w * H) / W }; }) : []), [places, size, wide]), by = useMemo(() => new Map(spots.map((s) => [s.p.path, s])), [spots]);
+  const spots = useMemo(() => (size ? spotsOf(places, size, wide) : []), [places, size, wide]), by = useMemo(() => new Map(spots.map((s) => [s.p.path, s])), [spots]), ground = groundOf(spots, size?.h ?? 0);
   const ties = useMemo(() => places.flatMap((p) => p.gives.flatMap((g): Tie[] => (places.some((o) => o.path === g.to) ? [{ from: p.path, to: g.to, text: g.text }] : []))), [places]);
-  // главные: у области посередине — через неё идёт всё; место осталось — другие, если никого не пересекают
-  const main = useMemo(() => { const hub = places[0]?.path, keep: Tie[] = []; if (spots.length) for (const t of [...ties].sort((a, b) => Number(b.from === hub || b.to === hub) - Number(a.from === hub || a.to === hub))) if (keep.length < MAIN && !keep.some((o) => cross(o, t, by) || (o.from === t.to && o.to === t.from))) keep.push(t); return keep; }, [ties, spots, by, places]);
+  // главные: у области посередине — через неё идёт всё; место осталось — другие; ни друг друга, ни чужих мест главные не задевают
+  const main = useMemo(() => { const hub = places[0]?.path, keep: Tie[] = []; if (spots.length) for (const t of [...ties].sort((a, b) => Number(b.from === hub || b.to === hub) - Number(a.from === hub || a.to === hub))) if (keep.length < MAIN && !through(by.get(t.from)!, by.get(t.to)!, spots) && !keep.some((o) => cross(o, t, by) || (o.from === t.to && o.to === t.from))) keep.push(t); return keep; }, [ties, spots, by, places]);
   const into = spots.find((s) => s.p.path === open), drawn = useScene(into?.p.scene), scene = useMemo(() => (into ? drawn ?? (drawn === null ? plainOf(order) : undefined) : undefined), [!!into, drawn, order.join()]), things = (scene?.things ?? []).filter((t) => nameOf(t)); // eslint-disable-line react-hooks/exhaustive-deps
   // вплотную — рисунок целиком; именам предметов места столько, сколько до соседа той же высоты
   const tight = tightOf(things), full = (s: Spot) => Math.min((size!.w * (wide ? 0.96 : 0.9)) / s.w, (size!.h * 0.86) / s.h);
@@ -119,7 +107,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
   const settled = useRef(0), follow = (fly: boolean) => { if (!sel) return; clearTimeout(settled.current); setTip(undefined); settled.current = window.setTimeout(() => put2.current(), fly ? 600 : 130); }, put2 = useRef(() => {});
   put2.current = () => { const el = place(); setTip(el && sel?.say && wide ? tipAt(box.current!, el, sel.say) : undefined); };
   const put = (v: View, fly: boolean) => {
-    const deep = !!laid, k = Math.max(deep ? fit * 0.5 : 1, v.k), w = deep ? laid.w : size!.w, h = deep ? laid.h : size!.h, hold = (q: number, box: number, len: number, pad: number) => (len <= box ? (deep ? (box - len) / 2 : 0) : Math.min(pad, Math.max(box - len - pad, q)));
+    const deep = !!laid, k = Math.max(deep ? fit * 0.5 : 1, v.k), w = deep ? laid.w : size!.w, h = deep ? laid.h : ground, hold = (q: number, box: number, len: number, pad: number) => (len <= box ? (deep ? (box - len) / 2 : 0) : Math.min(pad, Math.max(box - len - pad, q)));
     const x = hold(v.x, size!.w, w * k, deep ? 40 : 0), y = deep && h * k > size!.h * 0.9 ? Math.min(Math.max(80, size!.h * 0.1), Math.max(size!.h * 0.94 - h * k, v.y)) : hold(v.y, size!.h, h * k, 0) + (deep ? size!.h * 0.03 : 0), el = deep ? sheet.current! : world.current!;
     view.current = { x, y, k }; el.classList.toggle("fly", fly); for (const [n, q] of [["--x", `${x}px`], ["--y", `${y}px`], ["--k", `${k}`]]) el.style.setProperty(n, q);
     if (!deep) setNear(k > ENTER);
@@ -195,7 +183,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
   /** Первое нажатие выбирает, второе по тому же ведёт внутрь, мимо — снимает. Пока поле летит или его везут, нажатия нет. */
   const press = (e: React.MouseEvent) => {
     const el = e.target as Element;
-    if (el.closest(".fd-zoom") || e.ctrlKey || e.metaKey) return;
+    if (el.closest(".fd-zoom, .fd-down") || e.ctrlKey || e.metaKey) return;
     const h = box.current!.classList.contains("held") || performance.now() < rest.current ? sel : hit(e.detail ? e : { target: el, ...centreOf(el) });
     if (h && h.key === sel?.key && h !== sel && el.closest("a.sg")) return; // знак выбранной области ведёт к её тикетам
     e.preventDefault(); e.stopPropagation();
@@ -213,6 +201,7 @@ export function Field({ places, open, part, leaf, wide, nameOf, order, sel, onPi
       <div className="fd-world" ref={world} inert={inPart}>
         {size && spots.length > 0 && <svg className="fd-ways" aria-hidden width={size.w} height={size.h}><defs><marker id="at-tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L9 5L0 9Z" /></marker></defs>{ways.map((t) => <path key={`${t.from} ${t.to}`} className={lit.includes(t) ? "on" : ""} d={arc(by.get(t.from)!, by.get(t.to)!)} markerEnd="url(#at-tip)" />)}</svg>}
         <div style={into ? { "--gap": `${(tight / W) * into.w}px` } as CSSProperties : undefined}>{spots.map((s) => <Star key={s.p.path} s={s} near={near} on={!into && sel?.key === s.p.path} picked={s === into && !part ? sel?.key : undefined} scene={s === into ? scene : undefined} nameOf={nameOf} />)}</div>
+        {size && !into && ground > size.h && <button type="button" className="fd-down" aria-label="Ниже" style={{ top: size.h - 30 }} onClick={() => put({ ...view.current, y: -Infinity }, true)}><IconChevronDown size={20} /></button>}
       </div>
       {inPart && laid && leaf && <div className="fd-sheet" ref={sheet} key={leaf.key}><div className="fd-in">{leaf.scene ? <Drawn scene={leaf.scene} nameOf={nameOf} picked={sel?.key} gap={tightOf(leaf.scene.things)} /> : <Flow runs={leaf.runs!} laid={laid} on={sel?.key} />}</div></div>}
       {!part && from.length + next.length > 0 && <nav className="fd-near" aria-label="Соседи">{around("in", from)}{from.length > 0 && <IconArrowRight size={16} />}<b className="fd-self" />{next.length > 0 && <IconArrowRight size={16} />}{around("out", next)}</nav>}
