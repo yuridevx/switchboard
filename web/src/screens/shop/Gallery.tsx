@@ -2,7 +2,7 @@
 // что это. Нарисованные и те, чем пользуются чаще, — первыми; работа над записью её не двигает.
 import type { KindDef, MemoryDoc } from "@sb/protocol";
 import { useMemo } from "react";
-import { Card } from "./News.tsx";
+import { Card, Cards } from "./News.tsx";
 import { type Feat, levelOf, timesOf, trips, useAtlas, usedWord } from "./useMap.ts";
 
 export function Gallery({ docs, kinds, project, urlOf }: { docs: MemoryDoc[]; kinds: KindDef[]; project: string; urlOf: (page: string) => string | undefined }) {
@@ -14,8 +14,8 @@ export function Gallery({ docs, kinds, project, urlOf }: { docs: MemoryDoc[]; ki
     return (
       <section key={kind} className="gal" aria-label={word}>
         <h3>{word} <b>{own.length}</b></h3>
-        <div className="fcs">
-          {own.map((f) => {
+        <Cards list={own}>
+          {(f) => {
             const busy = now.get(f.id), used = usedWord(f, on?.atlas.of), trip = trips(f) ? " trip" : "";
             return (
               <Card key={f.id} f={f} url={f.doc.page ? urlOf(f.doc.page) : undefined} project={project}>
@@ -23,8 +23,8 @@ export function Gallery({ docs, kinds, project, urlOf }: { docs: MemoryDoc[]; ki
                 {used && <span className={`fc-use${trip}`}><i className={`ft l${levelOf(f)}${trip}`} />{used}</span>}
               </Card>
             );
-          })}
-        </div>
+          }}
+        </Cards>
       </section>
     );
   });
