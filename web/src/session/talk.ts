@@ -41,15 +41,15 @@ const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
  *  запись дальше следующего места — дыра: с неё события не берутся. Сообщение, о котором сказала машина, — уже не своя строка страницы. */
 export function append(list: readonly Event[], add: readonly FeedEvent[], last: number): { list: Event[]; last: number; hole: boolean } {
-  const fresh: FeedEvent[] = [];
-  let hole = false;
+  let fresh: FeedEvent[] = [], hole = false;
   for (const e of add) {
     if (!isRecord(e)) fresh.push(e);
     else if (e.seq === last + 1) (fresh.push(e), (last = e.seq));
     else if (e.seq > last) {
       hole = true;
       break;
-    }
+    } // запись уже в ленте: печать и слова перед ней — о ней же
+    else fresh = fresh.filter((x) => isRecord(x) || !FLEETING.has(x.t));
   }
   return { list: [...unsaid(list, fresh), ...fresh], last, hole };
 }
