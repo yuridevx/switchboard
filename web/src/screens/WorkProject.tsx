@@ -31,7 +31,7 @@ function Brief({ project, s, word }: { project: string; s: Shop; word: Verdict }
     <Link to={shopPath(project)} className="said proj-says" data-grab draggable={false} onClick={(e) => e.stopPropagation()}>
       <span>{word.word}</span>
       {n > 0 && <span>{count(n, "дело", "дела", "дел")} за сутки</span>}
-      {c?.hold === "ticket" && <span className="wide-only">{c.n} {plural(c.n, "ждёт", "ждут", "ждут")} «{nameParts(c.x!.t.title)[0]}»</span>}
+      {c?.hold === "ticket" && <span className="wide-only">{count(c.n, "тикет", "тикета", "тикетов")} {plural(c.n, "ждёт", "ждут", "ждут")} «{nameParts(c.x!.t.title)[0]}»</span>}
     </Link>
   );
 }
