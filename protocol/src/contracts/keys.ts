@@ -279,6 +279,9 @@ export function effortPick(models: Model[], id: string, level: string): { effort
   const at = effortsOf(models, id).find((l) => l.level === level);
   return !at ? undefined : at.model === id && !models.find((x) => x.id === id)!.line ? { effort: level } : { model: at.model };
 }
+/** Уровень новой сессии на модели m, когда его не выбрали: названный провайдером, а не назвал — высокий, если он у модели есть. Слово code-chief
+ *  24 дек.: уровень, на котором модель идёт сама, меняется с выпуском программы и нигде не виден. */
+export const effortFresh = (m: Model | undefined): string | undefined => m?.effortDefault ?? m?.efforts?.find((level) => level === "high");
 /** Уровень при смене модели на to: was — уровень прежней модели (её effort или уровень её линии). Линия — модель того же уровня, нет такого —
  *  уровень линии по умолчанию, его нет — первая модель линии; модель с параметром — тот же уровень, если он у неё есть, иначе снят (effort: null). */
 export function effortCarry(models: Model[], to: string, was: string | undefined): { model: string; effort: string | null } {
