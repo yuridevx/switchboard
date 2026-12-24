@@ -580,7 +580,11 @@ describe("непрерывный режим", () => {
     const copy = st!.kernel.sessions.get((r.result as { callsign: string }).callsign)!;
     expect(copy.rec.spec.persist).toBeUndefined();
     expect(copy.row()).not.toHaveProperty("rest");
+    expect(await st!.request("session.sheet", { to: copy.callsign }, PULT)).toMatchObject({ ok: false, error: "not_persist" });
+    await st!.request("session.update", { to: copy.callsign, patch: { persist: now() + HOUR } }, PULT);
     expect((await st!.request("session.sheet", { to: copy.callsign }, PULT)).result).toEqual({ text: "" });
+    // режим сняли — написанное читается, пока сессию не убрали
+    await st!.request("session.update", { to: CS, patch: { persist: null } }, PULT);
     expect((await st!.request("session.sheet", { to: CS }, PULT)).result).toEqual({ text: "сводка" });
     await st!.request("session.remove", { to: CS }, PULT);
     expect(existsSync(sheet)).toBe(false);

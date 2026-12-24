@@ -257,7 +257,11 @@ export function make(): Module {
         merge(s, { rest: { until, text, ...(when ? { when } : {}) } });
         return { until };
       },
-      "session.sheet": ({ to }: { to: string }) => ({ text: read(host.session(to)!) }),
+      "session.sheet"({ to }: { to: string }) {
+        const s = host.session(to)!, text = read(s);
+        if (!text && s.spec.persist === undefined) throw new Refusal("not_persist", `${to}: сводку ведёт только сессия непрерывного режима; что делала эта — session_history`);
+        return { text };
+      },
     },
     on: {
       state(s, state, was) {
