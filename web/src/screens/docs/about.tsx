@@ -1,6 +1,7 @@
 // «О ней» — колонка у записи под корнем карты: сказать о ней слово, что нового, кто ею пользуется, что с ней делается, как решали. Своих чтений у
 // неё нет: тикеты и новость складывает карта. Нечего сказать — раздела нет. На телефоне она стоит под страницей, а поле — внизу, на виду.
 import { type MemoryDoc, shopPath } from "@sb/protocol";
+import type { ReactNode } from "react";
 import { TicketsSlim } from "../shop/Row.tsx";
 import { useArea, useTickets } from "../shop/useMap.ts";
 import { Part, useDocs } from "./shared.tsx";
@@ -9,11 +10,13 @@ import { Used } from "./use.tsx";
 /** Вид записи-решения: на него запись ссылается, когда говорит, почему так. */
 const DESIGN = "design";
 
-export function About({ row }: { row: MemoryDoc }) {
+/** aim — куда она идёт: первой; на телефоне это стоит над страницей. */
+export function About({ row, aim }: { row: MemoryDoc; aim?: ReactNode }) {
   const t = useDocs(), at = useTickets(t.project, row.id);
   const why = t.refs.flatMap((r) => (r.from === row.id && r.to.startsWith("page/") ? t.rows.filter((d) => d.id === r.to.slice(5) && d.kind === DESIGN) : []));
   return (
     <div className="ab">
+      {aim}
       {at?.feat?.news && <Part title={at.feat.soon ? "Новое, ещё не в проде" : "Новое за неделю"}><p>{at.feat.news}</p></Part>}
       <Used id={row.id} />
       {!!at?.open.length && <Part title="Что делается"><TicketsSlim list={at.open} s={at.s} /></Part>}

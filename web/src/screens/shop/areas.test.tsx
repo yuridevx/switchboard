@@ -61,16 +61,17 @@ describe("карта", () => {
     await still();
     expect([all(".ft").length, screen.queryByRole("link", { name: "чем пользуются" })]).toEqual([0, null]);
   });
-  it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
+  it("над именами областей — «что есть → куда идём»: первое — запись корня карты, а нет её — просто слова; второе — место-корень со всеми схемами", async () => {
     const { unmount } = open("/workshop/arena");
     await row("fight");
-    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > :first-child > a")]).toEqual([["что есть → куда идём"], null]);
+    const links = () => [...document.querySelectorAll<HTMLAnchorElement>(".rr-is > :first-child a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect([text(".rr-is > :first-child"), links()]).toEqual([["что есть → куда идём"], [["куда идём", "/docs/arena/at"]]]);
     unmount();
     served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : def === "memory.book" ? { ...r, docs: [...r.docs, { id: "move", place: "move", kind: "view", title: "Как бот ходит" }] } : r));
     reads.clear();
     open("/workshop/arena");
     await row("move/doors");
-    expect(document.querySelector(".rr-is > span > a")!.getAttribute("href")).toBe("/docs/arena/page/move");
+    expect(links()).toEqual([["что есть", "/docs/arena/page/move"]]);
   });
   it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
     const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [] }, spot = spotOf(def, book);
@@ -212,8 +213,8 @@ describe("карта", () => {
     fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
     await row("fight");
   });
-  it("«Направления» нет — нет ни фразы, ни слов у областей", async () => {
-    served((def, r) => (def === "memory.book" ? { ...r, direction: undefined } : r));
+  it("«Направления» нет и схем никто не одобрил — нет ни фразы, ни слов у областей", async () => {
+    served((def, r) => (def === "memory.book" ? { ...r, vision: undefined, docs: r.docs.map(({ aim: _, ...d }: any) => d) } : r));
     open("/workshop/arena");
     await row("fight");
     expect([all(".aim").length, all(".rr-aim").length]).toEqual([0, 0]);

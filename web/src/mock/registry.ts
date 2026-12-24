@@ -35,6 +35,12 @@ export const arenaFeats = (T: number): Entity[] => ([
 ] as Array<[id: string, place: string, title: string, about: string, code: string[], news?: string]>).map(([id, place, title, about, code, news], i) => ({
   id, place, kind: "feature", title, about, rev: 1, at: T - (i + 2) * DAY, code, ...(i < 4 ? { drawn: T - DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}` } : {}), ...(news ? { news: { at: T - 2 * DAY, text: news } } : {}),
 }));
+/** Дизайны «Арены», чью схему одобрил человек: область, запись и то, чего ещё нет. */
+export const arenaAims = (T: number): Entity[] => ([
+  ["d-fight", "Дизайн: бой без смертей", "at/fight", "ок", "бой без смертей на любой карте"],
+  ["d-target", "Дизайн: выбор цели", "at/fight/fork", "да, делай", "сперва тот, кто бьёт издалека"],
+  ["d-loot", "Дизайн: добыча сама", "at/farm/loot", "мне нравится", "добыча сама ложится в сундук"],
+] as const).map(([id, title, of, text, say], i) => ({ id, place: "", kind: "design", title, about: say, at: T - (i + 3) * DAY, page: `../doc.html?${new URLSearchParams({ site: "arena", page: id, title, pic: "layers" })}`, aim: { of, by: "владелец", at: T - (i + 3) * DAY, text, say } }));
 /** Что это за документ — одной строкой: из имён и описаний складывается оглавление для агента. У сотен документов строка складывается по виду. */
 const aboutOf = (e: Entity): string =>
   e.kind === "etalon" ? `Запись игры и «должно» знатока: ${shouldOf(e.place)}`

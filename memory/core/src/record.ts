@@ -1,9 +1,12 @@
 // Запись памяти — файл .md: шапка, секции второго уровня, рисунки секций. Разбор один на всё: проверку записи, сообщение памяти, страницу.
 import { plain } from "./figure.ts";
 
+/** Куда идём: главный рисунок записи одобрил человек. of — место или запись, куда он ведёт, адресом at/…; by — кто сказал, at — день, text — его слова,
+ *  say — куда идём, одной фразой. */
+export type Aim = { of: string; by: string; at: number; text: string; say: string };
 /** Шапка файла. code — пути кода, которые держит запись; news — последнее, что в ней стало иначе: день (полночь UTC, мс) и слова, fresh — запись о совсем новом;
- *  null — строка есть, а дня или слов в ней нет. */
-export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string; fresh?: true } | null };
+ *  aim — её рисунок одобрен. null — строка есть, а чего-то из этого в ней нет. */
+export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string; fresh?: true } | null; aim?: Aim | null };
 
 /** Секция записи: name — имя из {#имя}, его может не быть — тогда ""; body — текст секции, как в файле. */
 export type Section = { name: string; title: string; body: string };
@@ -36,6 +39,12 @@ function newsOf(s: string): Head["news"] {
   return Number.isNaN(at) ? null : { at, text: m![3]!, ...(m![2] ? { fresh: true } : {}) };
 }
 
+/** Строка «at/system/sessions/fork 2026-12-23 владелец «ок» Одно нажатие — и копия»: место или запись, день, кто, его слова и фраза. */
+function aimOf(s: string): Aim | null {
+  const m = /^(at\/\S+)\s+(\d{4}-\d\d-\d\d)\s+([^«]*[^«\s])\s*«(.+?)»\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[2]!) : NaN;
+  return Number.isNaN(at) ? null : { of: m![1]!, by: m![3]!, at, text: m![4]!, say: m![5]! };
+}
+
 /** Шапка: строки «ключ: значение». */
 function headOf(lines: string[]): Head {
   const keys = new Map<string, string>();
@@ -43,8 +52,8 @@ function headOf(lines: string[]): Head {
     const colon = line.indexOf(":");
     if (colon > 0) keys.set(line.slice(0, colon).trim(), unquote(line.slice(colon + 1).trim()));
   }
-  const news = keys.get("news");
-  return { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? ""), code: list(keys.get("code") ?? ""), ...(news ? { news: newsOf(news) } : {}) };
+  const news = keys.get("news"), aim = keys.get("aim");
+  return { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? ""), code: list(keys.get("code") ?? ""), ...(news ? { news: newsOf(news) } : {}), ...(aim ? { aim: aimOf(aim) } : {}) };
 }
 
 /** Заголовок секции: слова и имя; прочее в скобках имени словами заголовка не становится. */
@@ -65,4 +74,11 @@ export function parse(text: string): MemoryRecord {
 export function wordsOf(text: string): string {
   const { lines, head } = outline(text);
   return plain(lines.slice(head + 1).join("\n"));
+}
+
+/** Какие схемы ведут: на одно место — последняя по дню, прежнюю снимать не нужно. Ключ — адрес места или записи, path — файл записи, чья схема. */
+export function aimsOf(records: { path: string; text: string }[]): Map<string, Aim & { path: string }> {
+  const out = new Map<string, Aim & { path: string }>();
+  for (const { path, text } of records) { const aim = parse(text).head?.aim; if (aim && !(out.get(aim.of)?.at! > aim.at)) out.set(aim.of, { ...aim, path }); }
+  return out;
 }

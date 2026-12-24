@@ -12,16 +12,17 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
-import { areaOf } from "../lib/map.ts";
+import { aimAt, areaOf } from "../lib/map.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { About, AboutArea } from "./docs/about.tsx";
+import { Aim } from "./docs/aim.tsx";
 import { useBook } from "./docs/book.ts";
 import { SessionPick, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
 import { Place } from "./docs/place.tsx";
-import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
+import { atOf, type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
 import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
 import { Say } from "./shop/Say.tsx";
@@ -115,7 +116,7 @@ export function Docs() {
   // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
   const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
-  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
+  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(rows, atOf(row)) && <Aim at={atOf(row)} />, told = row ? <About row={row} aim={wide && aim} /> : <AboutArea at={at} />;
   // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
   const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
@@ -133,8 +134,8 @@ export function Docs() {
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} />{!wide && say}</>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} over={!wide && known && aim} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} vision={map !== undefined && at === map ? book.vision : undefined} under={!wide && known && told} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
