@@ -29,7 +29,7 @@ test("первая сессия проекта: проект назван адр
   fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "first" } });
   const open = screen.getByText<HTMLButtonElement>("Открыть");
   expect(open.disabled).toBe(true);
-  expect([...screen.getByLabelText("Модель").querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["Claude", "kimi"]);
+  expect([...screen.getByLabelText("Модель").querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["Claude", "Kimi"]);
   fireEvent.change(screen.getByLabelText("Модель"), { target: { value: "claude claude-opus-5-6" } });
   await act(async () => void fireEvent.click(open));
   expect(wire.asked("session.open")[0]).toMatchObject({ to: "@box", spec: { name: "first", project: "empty", key: "claude", model: "claude-opus-5-6" } });
