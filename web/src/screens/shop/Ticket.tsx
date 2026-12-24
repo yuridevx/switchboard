@@ -1,6 +1,6 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
-import { boardGet, HUMAN, forHuman, linkOf, memoryBook, sitesFresh, type WsTicket } from "@sb/protocol";
+import { boardGet, HUMAN, forHuman, linkOf, memoryBook, peopleList, sitesFresh, type WsTicket } from "@sb/protocol";
 import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
@@ -45,8 +45,14 @@ function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: I
   );
 }
 
+/** Номер в тексте ведёт сюда, чей бы он ни был: проекта нет — это одно слово, а не отказ каждого чтения о нём. */
 export function WorkshopTicket() {
-  const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name, root } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
+  const { project = "", id = "" } = useParams(), all = useCall(peopleList, {}).data?.projects;
+  return all && !all.some((p) => p.id === project) ? <RoutePage title={id}><div className="hole">Проекта {project} нет</div></RoutePage> : <Deed project={project} id={id} />;
+}
+
+function Deed({ project, id }: { project: string; id: string }) {
+  const got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name, root } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
   // последнее слово о деле, у закрытого — сказанное вместе с закрытием: чем кончилось. Сказавшему и отвечают, а его уже нет — корневой
   const spoken = t?.lines.findLast((l) => !l.sys && !l.by.startsWith(".") && (t.state !== "closed" || l.at === t.moved)), hears = useFleet((f) => (f.sessions[spoken?.by ?? ""] ? spoken!.by : root));
   const docs = useCall(memoryBook, { project }, { quiet: true }).data?.docs, sites = useCall(sitesFresh, { project }, { quiet: true }).data?.sites;
