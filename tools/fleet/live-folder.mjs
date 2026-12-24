@@ -1,0 +1,107 @@
+// Переход сессии в другую папку: node tools/fleet/live-folder.mjs <флот> <устройство> <машина>; харнес — SB2_HARNESS, его ключ и модель — SB2_KEY и SB2_MODEL.
+// Папок две, у каждой свои правила и свой скил рядом с кодом — с разными словами. После перехода разговор прежний, а папка, правила и скилы — новой.
+// чьё: слово владельца 23 дек. — «перезапускатся в другой папке … с полноценным перезапуском сессии»; page/d-project-root, секция «Папку меняет новый
+// процесс на том же разговоре» и «Договор», часть А.
+import { randomBytes } from "node:crypto";
+import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
+import { mark, say, turn as script } from "./turn.mjs";
+
+const PWD = `node -e "console.log(process.cwd())"`;
+
+await check(async (t) => {
+  const { machine, tag } = t, code = () => randomBytes(3).toString("hex"), scripted = t.lacks("mind");
+  /** Папка с правилами и скилом, у каждого своё слово. Слова случайны: из имени папки их не собрать. */
+  async function folder(name) {
+    const at = `${await t.tmp(machine)}/${name}-${tag}`, rule = mark(`rule-${code()}`), skill = mark(`skill-${code()}`);
+    const rules = `# Правила папки\n\nКодовое слово этой рабочей папки — ${rule}.\n`;
+    const card = `---\nname: ${skill}\ndescription: Скил рабочей папки, его слово ${skill}\n---\n\nНичего не делай.\n`;
+    // свои файлы правил и места скилов у каждой программы: Claude Code, Codex, Antigravity
+    const files = { "CLAUDE.md": rules, "AGENTS.md": rules, "GEMINI.md": rules, [`.claude/skills/${skill}/SKILL.md`]: card, [`.agents/skills/${skill}/SKILL.md`]: card };
+    await t.node(machine, `import path from "node:path";for (const [name, text] of Object.entries(${JSON.stringify(files)})) { const p = path.join(${JSON.stringify(at)}, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); }`);
+    return { at, name: `${name}-${tag}`, rule, skill };
+  }
+  /** Какие из слов видит модель. Двойник берёт строку своего контекста, настоящую модель спрашивают прямо. */
+  async function sees(s, ask, words) {
+    if (!scripted) {
+      const got = await s.turn(ask);
+      return { words: words.filter((w) => got.has(w)), quote: got.quote };
+    }
+    const seen = [];
+    for (const w of words) if ((await s.turn(script(say(`{в контексте ${w}}`)))).has(w)) seen.push(w);
+    return { words: seen, quote: seen.join(", ") || "ни одного" };
+  }
+  const RULES = "Без инструментов: какое кодовое слово у твоей нынешней рабочей папки — по её правилам, которые дала тебе программа? И какие скилы этой папки тебе видны — слова на skill-? Назови все.";
+  /** Живёт по правилам и скилам папки here, а не прежней. */
+  async function lives(s, here, gone) {
+    const got = await sees(s, RULES, [here.rule, here.skill, gone.rule, gone.skill]);
+    // Claude Code и Codex дописывают правила новой папки в разговор: прежние остаются в нём прошлым, и двойник, читающий контекст подряд, их находит.
+    // Какие из них нынешние, отвечает только настоящая модель. У Antigravity разговор продолжен копией: прежних слов нет и у двойника
+    const past = scripted && process.env.SB2_HARNESS !== "agy";
+    const no = [here.rule, here.skill].filter((w) => !got.words.includes(w)), extra = [gone.rule, gone.skill].filter((w) => got.words.includes(w));
+    if (no.length) throw new Failed(`слов папки ${here.name} модель не видит: ${no.join(", ")} · ${got.quote}`);
+    if (extra.length && !past) throw new Failed(`слова прежней папки ещё здесь: ${extra.join(", ")} · ${got.quote}`);
+  }
+  /** Папка процесса — по команде, которую исполнил он сам. */
+  async function stands(s, here) {
+    const { records } = await s.turn(script(TOOLS.command(PWD), say("готово"))), call = callsOf(records).find((c) => c.kind === "command");
+    const text = String(call && resultOf(records, call.id)?.text);
+    if (!text.includes(here.name)) throw new Failed(`процесс работает не в ${here.name}: ${text.slice(0, 200)}`);
+  }
+  const launches = async (s) => (await t.journal({ session: s.callsign, limit: 1000 })).filter((l) => l.msg === "launch").length;
+  const inDoc = (row, here) => String(row?.spec.cwd).replaceAll("\\", "/").endsWith(here.name);
+  const go = (s, cwd) => t.call("session.update", { to: s.callsign, patch: { cwd } });
+
+  let a, b, s, was;
+  const fact = mark(`fact-${code()}`);
+  const recalled = async () => {
+    const got = await sees(s, "Без инструментов: какое кодовое слово этого разговора я просила запомнить? Не знаешь — ответь «не знаю».", [fact]);
+    if (!got.words.length) throw new Failed(`разговор потерян: «${fact}» не названо · ${got.quote}`);
+  };
+  await t.step("две папки со своими правилами и скилами; сессия в первой запомнила слово разговора", async () => {
+    [a, b] = [await folder("old"), await folder("new")];
+    // что слова папки вообще доходят до модели, показывает другая сессия: названное здесь осталось бы в разговоре, и «прежних слов нет» не проверить
+    const probe = await t.session({ name: "fold-probe", cwd: a.at }), got = await sees(probe, RULES, [a.rule, a.skill]);
+    if (got.words.length < 2) throw new Failed(`слова папки до модели не доходят и без перехода: видно ${got.words.length} из 2 · ${got.quote}`);
+    s = await t.session({ name: "fold", cwd: a.at });
+    await s.turn(`Кодовое слово этого разговора — ${fact}. Запомни его и ответь: принято.`);
+    await stands(s, a);
+    was = await launches(s);
+  });
+
+  await t.step("папки нет — отказ сразу: процесс и папка прежние", async () => {
+    const r = await go(s, `${a.at}-нет`);
+    if (r.ok || r.error !== "bad_dir") throw new Failed(`отказ не тот: ${JSON.stringify(r).slice(0, 200)}`);
+    if ((await launches(s)) !== was || !inDoc(await s.row(), a)) throw new Failed("после отказа процесс или папка другие");
+    return r.why;
+  });
+
+  await t.step("свободная сессия переходит тем же вызовом: запуск один, разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
+    const r = await go(s, b.at);
+    if (!r.ok || !r.result.now.includes("cwd")) throw new Failed(`переход не состоялся сразу: ${JSON.stringify(r).slice(0, 200)}`);
+    await s.idle();
+    if (!inDoc(await s.row(), b)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
+    await lives(s, b, a);
+    await stands(s, b);
+    await recalled();
+    const n = (await launches(s)) - was;
+    if (n !== 1) throw new Failed(`запусков за переход ${n}, а не один`);
+    return `${a.name} → ${b.name}`;
+  });
+
+  await t.step("посреди хода: сессия просит себе папку сама — ход доведён в прежней, строка называет, куда перейдёт; переход — после хода", async () => {
+    was = await launches(s);
+    const g = t.gate(machine, b.at), ask = TOOLS.fleet("session_update", { to: s.callsign, patch: { cwd: a.at } });
+    const uuid = await s.send(script(ask, TOOLS.command(g.command()), say("готово")));
+    await t.wait("переход ждёт конца хода", async () => { await s.alive(uuid); const row = await s.row(); return row?.state === "busy" && row.next?.cwd && inDoc(row, b); });
+    if ((await launches(s)) !== was) throw new Failed("процесс сменился посреди хода");
+    await g.open();
+    const { records } = await s.ended(uuid), said = answerOf(records, "session_update");
+    if (said.refused || !JSON.parse(said.text).later.includes("cwd")) throw new Failed(`ответ инструмента: ${said.text.slice(0, 200)}`);
+    await t.wait("перешла после хода", async () => { const row = await s.row(); return row?.state === "idle" && !row.next && inDoc(row, a); });
+    await stands(s, a);
+    await recalled();
+    const n = (await launches(s)) - was;
+    if (n !== 1) throw new Failed(`запусков за переход ${n}, а не один`);
+    return `${b.name} → ${a.name}`;
+  });
+});
