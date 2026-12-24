@@ -20,7 +20,9 @@ describe("кто что может с поручением", () => {
     const given = give(LEAD, "kid");
     expect(given).toEqual({ kind: "pass", holder: "kid", errand: { asker: "lead", passes: 1, told: false } });
     expect(giveBack(errand("kid", { told: true }), KID, true)).toEqual({ kind: "back", holder: "lead", errand: { asker: "lead", passes: 2, told: false } });
-    expect([word(() => give(PERSON, "kid")), word(() => give(LEAD, "lead"))]).toEqual(["bad_input", "bad_input"]);
+    expect(word(() => give(PERSON, "kid"))).toBe("bad_input");
+    // себе — ожидание: передачи нет, закрывает её же слово
+    expect(give(LEAD, "lead")).toMatchObject({ holder: "lead", errand: { asker: "lead", passes: 0 } });
   });
   it("эталон 2 · закрывает, сливает и переписывает поручившая и человек; держателю и хозяйке доски — отказ с подсказкой вернуть; обычного тикета правило не касается", () => {
     const t = errand("kid");

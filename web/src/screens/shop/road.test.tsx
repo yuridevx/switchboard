@@ -1,6 +1,6 @@
 // «Дела»: пульс проекта и одна сетка на дела и доски; «Посмотреть» — на первом экране. Дизайн — page/d-shop, слово владельца 23 дек. 2026.
 import { CallError } from "@sb/protocol";
-import { act as flush, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
@@ -41,6 +41,12 @@ describe("сетка", () => {
     open("/workshop/arena/deeds");
     const w52 = await row("arena-w52");
     expect([document.querySelector(".rr-live"), marks(w52, ".rr-done")]).toEqual([null, ["done w48", "done w49"]]);
+  });
+  // чьё: та же проба — «Люмериус» с одной частью из двух стоял «готово»: час у части есть, а у дела его нет
+  it("часть ещё открыта, а часа у дела нет — сказано, чего ждёт дело, а не «готово»", async () => {
+    boarded((x) => (x.id === "arena-w52" ? { waits: ["arena-w59", "team/arena#7"], due: undefined, term: undefined } : x.state !== "closed" ? { due: Date.now() + 2 * H, stands: undefined } : {}));
+    open("/workshop/arena/deeds");
+    expect((await row("arena-w52")).querySelector(".rr-when")!.textContent).not.toMatch(/готово|^$/);
   });
   it("час назван — часть стоит в своём дне, а дело говорит «не раньше»", async () => {
     const at = new Date(2026, 11, 11, 14, 30).getTime();
@@ -192,7 +198,7 @@ describe("пульс", () => {
   it("что держит работу: сколько ждёт, чего, кто сдвинет; дальше — следующая причина", async () => {
     open("/workshop/arena/deeds");
     const holds = await tile("Стоит"), lines = () => [...holds.querySelectorAll(".ps-hold")].map((x) => [x.textContent, x.getAttribute("href")]);
-    expect([holds.querySelector("h2")!.textContent, holds.querySelector("h2")!.className]).toEqual(["2 ждут «Таблицы опасностей собраны на прошлой версии игры»", "hot"]);
+    expect([holds.querySelector("h2")!.textContent, holds.querySelector("h2")!.className]).toEqual(["2 тикета ждут «Таблицы опасностей собраны на прошлой версии игры»", "hot"]);
     expect(lines()).toEqual([["никто не берёт 17 ч", "/workshop/arena/t/arena-w62"], ["ещё 3ждут «Смертей в час»12:18", "/workshop/arena/t/arena-w60"]]);
   });
   it("никто не берёт — сказано, кто мог бы: работники этих досок, свободные первыми; без связи и остановленных нет", async () => {
@@ -227,6 +233,10 @@ describe("пульс", () => {
     open("/workshop/arena/deeds");
     const holds = await tile("Стоит");
     expect([text(".sh-word"), within(holds).getByRole("heading").textContent, holds.querySelector(".ps-hold.top")!.textContent]).toEqual([["на паузе 2 ч"], expect.stringMatching(/^\d+ тикетов стоят: проект на паузе2 ч$/), "кто поставил — move-owner · остановлены 1 из 1 сессии"]);
+    // чьё: проба 24 дек. на его вопросах — нажатие на «207 тикетов стоят» открывало «Такого нет»
+    const n = parseInt(within(holds).getByRole("heading").textContent, 10);
+    fireEvent.click(holds.querySelector("h2 a")!);
+    await waitFor(() => expect(all(".bd .tr[data-ticket]")).toHaveLength(n));
   });
   // чьё: проба читателей 23 дек. — «кто вернёт машину» понимали 0 из 12, со словами «включите её: машина ваша» — 8 из 12
   it("машина без связи: чья она и сколько сессий на ней", async () => {

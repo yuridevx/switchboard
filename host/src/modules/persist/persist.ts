@@ -11,8 +11,8 @@ import { envelope } from "../chat/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { MODE } from "./mode.ts";
 
-/** Отдых, который сессия не назвала. */
-export const REST_MS = 3_600_000;
+/** Отдых, который сессия не назвала: короче часа — срока кеша Claude, иначе побудка приходит на остывший разговор. */
+export const REST_MS = 55 * 60_000;
 /** Дольше этого таймер среды не держит: будильник встаёт заново. */
 const TIMER_MAX = 2 ** 31 - 1;
 const ATTACH = "persist";
@@ -156,7 +156,7 @@ export function make(): Module {
     // этот отдых кончен: пока ход не назовёт другой, следующий — час
     merge(s, { rest: { until: now + REST_MS } });
     host.log.info("persist", { callsign: s.callsign, kind: "woke", by });
-    say(s, `${hour(now)} — отдых кончился: ${why}. ${text ? `Проверить: ${text}` : "Отдых назван не был — его поставила машина"}. До срока режима — ${span(s.spec.persist! - now)}.`);
+    say(s, `${hour(now)} — ${text ? `отдых кончился: ${why}. Проверить: ${text}` : `прошло ${REST_MS / 60_000} минут с конца хода`}. До срока режима — ${span(s.spec.persist! - now)}.`);
   }
 
   function ring(cs: string): void {
@@ -257,7 +257,11 @@ export function make(): Module {
         merge(s, { rest: { until, text, ...(when ? { when } : {}) } });
         return { until };
       },
-      "session.sheet": ({ to }: { to: string }) => ({ text: read(host.session(to)!) }),
+      "session.sheet"({ to }: { to: string }) {
+        const s = host.session(to)!, text = read(s);
+        if (!text && s.spec.persist === undefined) throw new Refusal("not_persist", `${to}: сводку ведёт только сессия непрерывного режима; что делала эта — session_history`);
+        return { text };
+      },
     },
     on: {
       state(s, state, was) {

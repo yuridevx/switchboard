@@ -94,7 +94,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tforms { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-right: -6px; }
 .tforms button { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 5px; color: var(--muted); } .tforms button > span { display: none; }
 /* есть место — виды названы словами: по знаку «сведения» принимали за историю */
-@container tphead (min-width: 700px) { .tforms button { width: auto; padding: 0 9px; } .tforms svg { display: none; } .tforms button > span { display: inline; } }
+@container tphead (min-width: 640px) { .tforms button { width: auto; padding: 0 9px; } .tforms svg { display: none; } .tforms button > span { display: inline; } }
 .tnote { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border-radius: 8px; font-size: 13px; color: var(--muted); } .tnote:hover, .tnote:focus-visible { color: var(--mantine-color-text); background: var(--surface-2); } .tnote[aria-pressed="true"] { background: var(--st-busy-weak); color: var(--st-busy-text); font-weight: 550; }
 .tsent { font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); min-width: 0; overflow: hidden; text-overflow: ellipsis; } .tsent:hover { color: var(--mantine-color-text); }
 .tforms button:hover, .tforms button:focus-visible { color: var(--mantine-color-text); outline: none; }
@@ -121,11 +121,16 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 /* рабочая сессия: о чём разговор */
 .tabout { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); padding: 1px 6px 2px; }
 .tabout svg { flex: none; }
-/* место карты: под описанием — куда оно идёт */
-.tto { margin: 6px 0 0; font-size: 15px; line-height: 20px; } .tto small { font-size: 13px; color: var(--muted); }
+/* «Куда идём»: схема дизайна, которую одобрил человек, — рисунок, под ним чья и какими словами */
+.scheme { display: block; color: inherit; text-decoration: none; } .scheme-of { display: block; margin-bottom: 6px; font-size: 14px; line-height: 19px; font-weight: 600; } .scheme-pic { display: block; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .scheme-pic iframe { display: block; width: 100%; border: 0; pointer-events: none; } .scheme:hover .scheme-pic { border-color: var(--st-busy); }
+.scheme-say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-top: 6px; font-size: 14px; line-height: 19px; } .scheme-say b { font-weight: 600; } .scheme-say small { font-size: 13px; color: var(--muted); } .scheme-say svg { vertical-align: -2px; margin-right: 3px; color: var(--st-idle-text); } .scheme:hover .scheme-say b { text-decoration: underline; text-underline-offset: 3px; }
+.aim-up { display: block; font-size: 14px; line-height: 19px; color: inherit; text-decoration: none; } .aim-up small { display: block; font-size: 13px; color: var(--muted); } .aim-up:hover { text-decoration: underline; text-underline-offset: 3px; }
+.aim-say { font-size: 19px; line-height: 26px; font-weight: 550; text-align: left; text-wrap: pretty; } .aim-say:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.thub > .ab-part { max-width: 760px; } :is(.thub > .ab-part, .trec > .ab-part, .soon) h3, .trec > .aim-now { margin: 0 0 8px; font-size: 15.5px; font-weight: 600; color: inherit; } .soon h3 b { color: var(--muted); font-variant-numeric: tabular-nums; } .soon .scheme-pic { border-style: dashed; } /* узкая колонка: рисунок — во всю её ширину, рамка стоила бы ему трёх точек подписи */ .ab-side .scheme-pic { padding: 0; border: 0; background: none; }
+.aims { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 22px 20px; align-items: start; } .tkids > .aims { padding: 4px 16px 22px; } .tkids .scheme-pic { background: none; }
 /* «О ней»: колонка у области и записи — сказать, кто пользуется, что делается, на чём решено */
 .ab-tabs { display: flex; gap: 16px; flex: none; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); } .ab-tabs button { font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; } .ab-tabs button:hover, .ab-tabs button:focus-visible { color: var(--mantine-color-text); outline: none; } .ab-tabs button[aria-selected="true"] { color: var(--mantine-color-text); font-weight: 600; border-bottom-color: var(--mantine-color-text); }
-.ab-side { padding: 14px 16px 28px; } .ab { display: flex; flex-direction: column; gap: 18px; } .ab-side > .ab { margin-top: 18px; }
+.ab-side { padding: 14px 16px 28px; container-type: inline-size; } .ab { display: flex; flex-direction: column; gap: 18px; } .ab-side > :is(.ab, .ab-part) { margin-top: 18px; }
 .ab-part h3 { margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); } .ab-part p { margin: 0; font-size: 14px; line-height: 19px; } .ab-part ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 14px; } .ab-part ul b { font-weight: 600; } .ab-part .bad { color: var(--st-failed); }
 /* какая сессия работает: имя в шапке колонки — кнопка выбора */
 .tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 6px; font-weight: 600; padding: 1px 4px 1px 6px; margin-left: -6px; }
@@ -143,6 +148,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 @media (max-width: 860px) {
   .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
   .thead .tcrumbs { display: none; }
+  .trec > .ab-part { padding: 4px 12px 14px; } .trec > .aim-now { margin: 4px 12px 0; } .aims { grid-template-columns: minmax(0, 1fr); } .tkids > .aims { padding: 4px 0 22px; } .tkids .scheme-pic { padding: 0 2px; border: 0; }
   .trec > .ab { padding: 18px 16px 24px; } .tmain > .ab-say { padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
   .trname { margin: 0; padding: 14px 12px 0; font-size: 22px; line-height: 27px; font-weight: 650; overflow-wrap: anywhere; } .tinfo > .trname { padding: 0; }
   .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }

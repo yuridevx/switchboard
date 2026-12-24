@@ -1,6 +1,6 @@
 // «Настройки → Люди и проекты»: кто в каких проектах, до каких машин достаёт, устройства человека; пригласить, назвать, удалить.
-import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
-import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
+import { invite, kindOf, passes, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
+import { Badge, Button, Checkbox, Group, Menu, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
@@ -13,14 +13,9 @@ import { newPath } from "../../shell/NewSession.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
-/** Приглашение из строки человека: его устройство (имя~почта) или его машина (@имя с владельцем). */
-export function inviteFor(person: string, kind: "device" | "machine", name: string): { addr: string; owner?: string } {
-  return kind === "machine" ? { addr: "@" + name, owner: person } : { addr: name + person };
-}
-
 export function People() {
   const go = useNavigate();
-  const list = useCall(peopleList, {});
+  const list = useCall(peopleList, {}), held = useCall(passes, {});
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
   const machines = useFleet((f) => f.machines);
@@ -29,10 +24,13 @@ export function People() {
   const [project, setProject] = useState("");
   const [made, setMade] = useState("");
   const [name, setName] = useState<{ person: string; name: string } | null>(null);
-  const [more, setMore] = useState<{ person: string; kind: "device" | "machine"; name: string } | null>(null);
+  const [more, setMore] = useState<{ person: string; name: string } | null>(null);
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
+  if (held.error) return <Failed error={held.error} retry={held.refetch} />;
   const projects = list.data?.projects ?? [];
   const everyone = list.data?.people ?? [];
+  // пропуска человека; не админу флот отдаёт только его собственные
+  const passesOf = (person: string) => (held.data?.passes ?? []).filter((d) => d.person === person).sort((a, b) => a.at - b.at);
   const known = everyone.some((p) => p.person === "~" + mail.trim().toLowerCase());
   const inviteNew = async () => {
     // fresh: человек уже во флоте — отказ словом, а не второе приглашение
@@ -42,23 +40,24 @@ export function People() {
   return (
     <Stack>
       <StackTable verticalSpacing={8} head={["Человек", ...projects.map((p) => ({ children: p.name, ta: "center" as const })), { children: "Админ", ta: "center" }, "Достаёт до машин", "Устройства", ""]}>
-        {everyone.map((p) => (
-          <Table.Tr key={p.person} style={{ verticalAlign: "top" }}>
+        {everyone.map((p) => {
+          const own = passesOf(p.person);
+          return <Table.Tr key={p.person} style={{ verticalAlign: "top" }}>
             <Table.Td>
-              <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}<Text fw={500}>{p.name ?? personWord(p.person)}</Text></Group>
+              <Group gap={6} wrap="nowrap">{own.some((d) => d.online && kindOf(d.addr) === "device") && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}<Text fw={500}>{p.name ?? personWord(p.person)}</Text></Group>
               {p.name && <Text size="xs" className="muted">{personWord(p.person)}</Text>}
             </Table.Td>
             {projects.map((pr) => (
               <Table.Td key={pr.id} ta="center" data-l={pr.name}>
-                <Checkbox style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} в проекте ${pr.name}`} disabled={!admin} checked={p.projects.includes(pr.id)}
-                  onChange={async (e) => (await act(peopleSet, { person: p.person, projects: e.currentTarget.checked ? [...p.projects, pr.id] : p.projects.filter((x) => x !== pr.id) }))} />
+                <Checkbox style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} в проекте ${pr.name}`} disabled={!admin} checked={pr.members.includes(p.person)}
+                  onChange={async (e) => (await act(projectSet, { project: pr.id, members: e.currentTarget.checked ? [...pr.members, p.person] : pr.members.filter((x) => x !== p.person) }))} />
               </Table.Td>
             ))}
             <Table.Td ta="center" data-l="Админ"><Switch style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} — админ`} disabled={!admin || p.person === me} checked={p.admin} onChange={async (e) => (await act(peopleSet, { person: p.person, admin: e.currentTarget.checked }))} /></Table.Td>
             <Table.Td data-l="Достаёт до машин"><Group gap={4}>{p.machines.map((m) => <Badge key={m} variant={machines[m]?.owner === p.person ? "light" : "default"} color={machines[m]?.owner === p.person ? "teal" : undefined} className="mono" title={machines[m]?.owner === p.person ? "его машина" : "через общий проект"}>{m}</Badge>)}</Group></Table.Td>
             <Table.Td data-l="Устройства">
               <Group gap={4}>
-                {(p.devices ?? []).map((d) => (
+                {own.map((d) => (
                   <Badge key={d.kid} variant={d.wait ? "outline" : "default"} color={d.wait ? "orange" : undefined} className="mono" title={d.wait ? "приглашение не принято" : d.seen ? `был ${ago(d.seen)}` : undefined}
                     leftSection={d.online ? <span className="lamp idle" style={{ marginTop: 0, width: 7, height: 7 }} /> : undefined}>{nameIn(d.addr)}{d.wait ? " · ждёт входа" : ""}</Badge>
                 ))}
@@ -70,14 +69,14 @@ export function People() {
                   <Menu.Target><Button size="compact-xs" variant="subtle" aria-label={`Действия: ${p.name ?? personWord(p.person)}`}>Ещё</Button></Menu.Target>
                   <Menu.Dropdown>
                     <Menu.Item onClick={() => setName({ person: p.person, name: p.name ?? "" })}>Назвать…</Menu.Item>
-                    <Menu.Item onClick={() => setMore({ person: p.person, kind: "device", name: "phone" })}>Пригласить устройство или машину…</Menu.Item>
+                    <Menu.Item onClick={() => setMore({ person: p.person, name: "phone" })}>Пригласить устройство…</Menu.Item>
                     {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person }, "Человек удалён из флота")) })}>Удалить из флота…</Menu.Item>}
                   </Menu.Dropdown>
                 </Menu>
               )}
             </Table.Td>
-          </Table.Tr>
-        ))}
+          </Table.Tr>;
+        })}
       </StackTable>
       {admin && (
         <Group align="end" gap="sm">
@@ -93,9 +92,8 @@ export function People() {
       <Page name="invite" opened={!!more} onClose={() => setMore(null)} title={`Приглашение для ${more ? personWord(more.person) : ""}`}>
         {more && (
           <Stack gap="sm">
-            <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v, name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
-            <NameInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} value={more.name} onName={(name) => setMore({ ...more, name })} autoFocus />
-            <Button disabled={!okName(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
+            <NameInput label="Имя устройства" value={more.name} onName={(name) => setMore({ ...more, name })} autoFocus />
+            <Button disabled={!okName(more.name)} onClick={async () => { const r = await act(invite, { addr: more.name + more.person }); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
           </Stack>
         )}
       </Page>

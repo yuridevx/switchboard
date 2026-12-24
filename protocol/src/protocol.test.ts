@@ -26,12 +26,13 @@ describe("protocol", () => {
     // в таблице есть строки каждого вида схем и строки, которые не принимает ни одна
     expect(new Set(rows.map(kindOf))).toEqual(new Set([...Object.keys(schemas), "service", null]));
   });
-  // дизайн «Ресурсы и план», секция «Ресурс — одна форма у трёх провайдеров»: вид задаёт только набор полос
-  it("полосы ресурса — из таблиц вида: у Claude окно Fable и неделя, у ChatGPT одна неделя, у Antigravity неделя на канал; у недели — её пять часов и канал рычага", () => {
-    expect(KINDS).toEqual(["claude", "chatgpt", "gemini"]);
-    expect(barsOf("claude")).toEqual([{ name: "seven_day_overage_included", word: "Fable", channel: "fable" }, { name: "seven_day", word: "Неделя", channel: "other", five: "five_hour" }]);
-    expect(barsOf("chatgpt")).toEqual([{ name: "codex-weekly", word: "Неделя", channel: "codex", five: "codex-5h" }]);
-    expect(barsOf("gemini")).toEqual([{ name: "gemini-weekly", word: "Gemini", channel: "gemini", five: "gemini-5h" }, { name: "3p-weekly", word: "Claude и GPT", channel: "3p", five: "3p-5h" }]);
+  // дизайн «Ресурсы и план», секция «Ресурс — одна форма у трёх провайдеров»: вид задаёт только набор полос; Kimi четвёртым — слово владельца 24 дек. (pmx6r0757-w1339)
+  it("полосы ресурса — из таблиц вида: у Claude окно Fable и неделя, у ChatGPT одна неделя, у Antigravity неделя на канал, у Kimi месяц; у длинного окна — его пять часов и канал рычага", () => {
+    expect(KINDS).toEqual(["claude", "chatgpt", "gemini", "kimi"]);
+    expect(barsOf("claude")).toEqual([{ name: "seven_day_overage_included", word: "Fable", channel: "fable", every: "week" }, { name: "seven_day", word: "Неделя", channel: "other", five: "five_hour", every: "week" }]);
+    expect(barsOf("chatgpt")).toEqual([{ name: "codex-weekly", word: "Неделя", channel: "codex", five: "codex-5h", every: "week" }]);
+    expect(barsOf("gemini")).toEqual([{ name: "gemini-weekly", word: "Gemini", channel: "gemini", five: "gemini-5h", every: "week" }, { name: "3p-weekly", word: "Claude и GPT", channel: "3p", five: "3p-5h", every: "week" }]);
+    expect(barsOf("kimi")).toEqual([{ name: "kimi-month", word: "Месяц", channel: "kimi", five: "kimi-5h", every: "month" }]);
     // канал сессии ChatGPT — один, какой бы ни была модель
     expect([channelOf("gpt-6.2-astra", "chatgpt"), channelOf(undefined, "chatgpt")]).toEqual(["codex", "codex"]);
   });
@@ -44,11 +45,11 @@ describe("protocol", () => {
   });
   // чьё: код — слова окон те же, что были записаны второй таблицей
   it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
-    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].long, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
     for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
     expect(LIMIT_WORD).toEqual({
       seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
-      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT", "codex-weekly": "неделя GPT", "codex-5h": "пять часов GPT",
+      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT", "codex-weekly": "неделя GPT", "codex-5h": "пять часов GPT", "kimi-month": "месяц Kimi", "kimi-5h": "пять часов Kimi",
     });
   });
   it("перечни договора: имя вне перечня не собирается (проверяет tsc)", () => {
@@ -162,6 +163,8 @@ describe("инструменты: одна таблица для страниц�
     expect(toolWord("mcp__fleet__message")).toBe("fleet · message");
     expect(toolWord("mcp_fleet_message")).toBe("fleet · message");
     expect(toolLine({ name: "Unknown", input: { x: "первое строковое" } })).toBe("Unknown первое строковое");
+    // адресат назван, где бы ни стоял в вызове, и один раз
+    expect(["post", "a@b"].map((x) => toolLine({ name: "mcp__fleet__board_do", input: { do: x, to: "a@b" } }))).toEqual(["fleet · board_do post → a@b", "fleet · board_do a@b"]);
     expect(toolLine({ name: "Bash", kind: "command", input: { command: "x".repeat(300) } }, 40).length).toBe(40);
     // одна карточка у двух харнесов: правка файла
     const edit = { word: "Правка", icon: "file-pen", body: "diff", open: true, sum: "a.ts" };

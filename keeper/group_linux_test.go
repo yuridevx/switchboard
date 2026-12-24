@@ -126,8 +126,8 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 }
 
 // Предел над местами — наименьший по цепочке групп вверх вместе с корнем, чисел нет — память компьютера. Занято больше потолка — он не ставится:
-// ядро сняло бы живые сессии.
-// чьё: факт — в контейнере предел стоит на корне его групп, а memory.max ниже занятого ядро исполняет снятием процессов.
+// ядро сняло бы живые сессии. Кэш файлов не в счёт, его ядро сбросит; файлы в памяти (tmpfs) — в счёт, их сбросить некуда.
+// чьё: факт — в контейнере предел стоит на корне его групп, а memory.max ниже занятого ядро исполняет снятием процессов; совет о выкладке 24 дек. 2026 — tmpfs.
 func TestSessionsLimit(t *testing.T) {
 	root := t.TempDir()
 	places := filepath.Join(root, "slice", "places")
@@ -139,22 +139,26 @@ func TestSessionsLimit(t *testing.T) {
 	}
 	put("meminfo", "MemTotal:       4096 kB\nMemFree: 1 kB\n")
 	put("slice/places/memory.max", "max\n")
-	put("slice/places/p/memory.stat", "anon_thp 9999999\nanon 1000\n")
 	for _, c := range []struct {
-		name, root, slice, anon, max string
-		of                           int64
+		name, root, slice string
+		anon, shmem       int
+		max               string
+		of                int64
 	}{
-		{"чисел нет — память компьютера", "", "max", "1000", "3145728", 4 << 20},
-		{"предел среза", "", "2097152", "1000", "1572864", 2 << 20},
-		{"предел корня ниже", "1048576", "2097152", "1000", "786432", 1 << 20},
-		{"занято больше потолка", "1048576", "2097152", "786432", "max", 1 << 20},
+		{"чисел нет — память компьютера", "", "max", 1000, 0, "3145728", 4 << 20},
+		{"предел среза", "", "2097152", 1000, 0, "1572864", 2 << 20},
+		{"предел корня ниже", "1048576", "2097152", 1000, 1000, "786432", 1 << 20},
+		{"занято больше потолка", "1048576", "2097152", 786432, 0, "max", 1 << 20},
+		{"файлы в памяти больше потолка", "1048576", "2097152", 1000, 786432, "max", 1 << 20},
 	} {
 		os.Remove(filepath.Join(root, "memory.max"))
 		if c.root != "" {
 			put("memory.max", c.root+"\n")
 		}
 		put("slice/memory.max", c.slice+"\n")
-		put("slice/places/p/memory.stat", "anon_thp 9999999\nanon "+c.anon+"\n")
+		file := 1<<20 + c.shmem
+		put("slice/places/p/memory.current", fmt.Sprintln(c.anon+file))
+		put("slice/places/p/memory.stat", fmt.Sprintf("anon %d\nfile %d\nshmem %d\nfile_mapped 7\n", c.anon, file, c.shmem))
 		put("slice/places/p/memory.max", "max")
 		_, of, err := limitSessions(places, root, filepath.Join(root, "meminfo"))
 		b, _ := os.ReadFile(filepath.Join(places, "p", "memory.max"))

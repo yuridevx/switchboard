@@ -195,7 +195,7 @@ export const ladderHandlers: Bound[] = [
         .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) })));
     }
     if (died) {
-      const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`}`;
+      const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${hasLogin(s.provider) ? "вход" : "токен"} во «Флоте»`}`;
       await fell(ctx, i.name, why, project, ctx.who.addr);
     }
     return ladder(d, ctx.who);

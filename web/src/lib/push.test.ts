@@ -1,6 +1,7 @@
-// Уведомления: подписка браузера и ответ прямо из уведомления.
-import { answer, createApi, reachDevices, reachSubscribe } from "@sb/protocol";
+// Уведомления: подписка браузера, показ и нажатие.
+import { createApi, reachDevices, reachSubscribe } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { keyStore } from "../api.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { worker } from "../screens/sw-harness.ts";
 import { deviceLabel, enablePush, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "./push.ts";
@@ -186,51 +187,22 @@ describe("уведомления", () => {
     expect(myPushDevices([d("1", "webpush")], "")).toEqual([]);
   });
   const note = { title: "site@laptop спрашивает", text: "Какую ветку?", callsign: "site@laptop", kind: "ask", ask: "q-9", options: ["main", "release", "обе"] };
-  it("пуш вопроса показан с вариантами кнопками (не больше двух); пуш без вопроса — без кнопок", async () => {
-    const w = worker({});
+  // чьё: слово владельца 24 дек. 2026 — ответ кнопкой в уведомлении убрать
+  it("вопрос показан без кнопок; нажатие открывает сессию — и на кнопке, которую показала прежняя сборка", async () => {
+    const w = worker();
     await w.fire("push", { data: { json: () => note } });
     expect(w.shown[0]).toMatchObject({ title: "site@laptop спрашивает", o: { body: "Какую ветку?", data: note } });
-    expect(w.shown[0].o.actions).toEqual([{ action: "answer:0", title: "main" }, { action: "answer:1", title: "release" }]);
-    await w.fire("push", { data: { json: () => ({ title: "docs@laptop закончила", text: "Готово", callsign: "docs@laptop", kind: "done" }) } });
-    expect(w.shown[1].o.actions).toEqual([]);
+    expect(w.shown[0].o).not.toHaveProperty("actions");
+    for (const action of ["", "answer:0", "answer:1"]) await w.fire("notificationclick", { action, notification: { data: note, close() {} } });
+    expect(w.opened).toEqual(Array(3).fill("/#/work/site@laptop"));
+    expect(w.shown).toHaveLength(1);
   });
-  it("кнопка в уведомлении отвечает сессии запросом answer пропуском устройства; отказ — видимым уведомлением", async () => {
-    const w = worker({ key: "home:k1a2b3:secretsecretsecret", base: "https://fleet.example" });
-    await w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
-    expect(w.calls[0].url).toBe("https://fleet.example/call");
-    expect(w.calls[0].init.headers.authorization).toBe("Bearer home:k1a2b3:secretsecretsecret");
-    const sent = JSON.parse(w.calls[0].init.body);
-    expect(sent).toMatchObject({ type: "answer", to: "site@laptop", ask: "q-9", answer: "release" });
-    // кадр воркера — запрос answer договора: имя и поля те же, что у общего клиента
-    expect(sent.type).toBe(answer.name);
-    expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
-    expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
-    // метки человека нет, пока он не принял полосу о записи; принял — страница кладёт её рядом с пропуском
-    expect("hand" in sent).toBe(false);
-    w.kv.hand = "phone";
-    await w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
-    expect(JSON.parse(w.calls[1].init.body).hand).toBe("phone");
-    expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
-    w.setReply({ ok: false, error: "already_answered", why: "на вопрос уже ответили" });
-    await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
-    expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: на вопрос уже ответили");
-  });
-  it("флот молчит: ответ из уведомления обрывается по своему пределу — уведомление «Ответ не ушёл»", async () => {
-    const w = worker({ key: "home:k1a2b3:secretsecretsecret", base: "https://fleet.example" });
-    w.hang();
-    const done = w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
-    await vi.advanceTimersByTimeAsync(14_000);
-    expect(w.shown.length).toBe(0);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await done;
-    expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: флот не ответил за 15 с");
-  });
-  it("клик по уведомлению без кнопки открывает сессию; без пропуска на устройстве ответ не уходит", async () => {
-    const w = worker({});
-    await w.fire("notificationclick", { action: "", notification: { data: note, close() {} } });
-    expect(w.calls[0].url).toBe("open:/#/work/site@laptop");
-    await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
-    expect(w.calls.length).toBe(1);
-    expect(w.shown.at(-1)!.title).toMatch(/Ответ не ушёл: нет пропуска/);
+  it("обновлённый воркер стирает копию пропуска, которую держала прежняя сборка; вход на странице цел", async () => {
+    keyStore.set("home:abcdef12:0123456789abcdef0123");
+    const w = worker([], ["sb2", "чужое"]);
+    await w.fire("activate");
+    expect(w.stores).toEqual(["чужое"]);
+    expect(keyStore.get()).toBe("home:abcdef12:0123456789abcdef0123");
+    keyStore.clear();
   });
 });
