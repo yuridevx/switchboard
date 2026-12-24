@@ -28,7 +28,7 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
   const root = document.documentElement, stage = el("div"); stage.id = "sb-stage";
   // контур выбранного — фильтром рисунка: css-тень на узлах внутри svg Safari не рисует
   const tools = el("div"); tools.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="sb-edge" filterUnits="userSpaceOnUse"><feMorphology in="SourceAlpha" operator="dilate" result="wide"/><feFlood style="flood-color: var(--sb-go)"/><feComposite in2="wide" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></svg>`;
-  const edge = tools.querySelector("filter"), grow = edge.firstElementChild;
+  const edge = tools.querySelector("filter");
   document.body.prepend(stage, tools);
 
   /** Лист на экране: box — его слой, svg — рисунок, w и h — размер целиком в окне, view — где он стоит и во сколько раз приближен. */
@@ -73,17 +73,24 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
     }, ms + (left ? ANSWER : STILL));
   };
 
+  /** Рисунки элемента без его слов: контур по буквам их не дал бы прочесть. */
+  const picsOf = (e) => (e.matches("text") ? [] : e.querySelector("text") ? [...e.children].flatMap(picsOf) : e.getBBox ? [e] : []);
   let lit = null;
   const outline = (e) => {
-    if (lit) { if (lit.was === null) lit.e.removeAttribute("filter"); else lit.e.setAttribute("filter", lit.was); }
+    for (const { g, was } of lit?.pics ?? []) if (was === null) g.removeAttribute("filter"); else g.setAttribute("filter", was);
     lit = null;
-    const g = e?.closest("tspan") ? e.closest("text") : e;
-    if (!g?.getBBox || g === now.svg) return;
-    const b = g.getBBox(), m = g.getScreenCTM(), px = 1 / (Math.hypot(m.a, m.b) || 1), pad = 10 * px + Math.max(b.width, b.height) * 0.04;
-    for (const [k, v] of [["x", b.x - pad], ["y", b.y - pad], ["width", b.width + 2 * pad], ["height", b.height + 2 * pad]]) edge.setAttribute(k, v);
-    grow.setAttribute("radius", 2.5 * px);
-    lit = { e: g, was: g.getAttribute("filter") };
-    g.setAttribute("filter", "url(#sb-edge)");
+    if (!e?.getBBox || e === now.svg) return;
+    const pics = picsOf(e);
+    // место фильтра — в своих мерах каждого рисунка: фильтр у каждого свой
+    const own = (pics.length ? pics : [e]).map((g, i) => {
+      const b = g.getBBox(), m = g.getScreenCTM(), px = 1 / (Math.hypot(m.a, m.b) || 1), pad = 10 * px + Math.max(b.width, b.height) * 0.04, f = edge.cloneNode(true), was = g.getAttribute("filter");
+      for (const [k, v] of [["id", `sb-edge-${i}`], ["x", b.x - pad], ["y", b.y - pad], ["width", b.width + 2 * pad], ["height", b.height + 2 * pad]]) f.setAttribute(k, v);
+      f.firstElementChild.setAttribute("radius", 2.5 * px);
+      g.setAttribute("filter", `url(#sb-edge-${i})`);
+      return { g, was, f };
+    });
+    tools.firstElementChild.replaceChildren(...own.map((x) => x.f));
+    lit = { e, pics: own };
   };
   K.onPin(outline);
 
