@@ -217,6 +217,23 @@ await check(async (t) => {
     return `места входящих ${a.seq} и ${b.seq}, конец хода за вторым — ${next.end.seq}`;
   });
 
+  // чьё: pmx6r0757-w1266 — у Claude Code список взятого кончается на 64 номерах за ход, и слова сверх него пропадали из разговора. О каждом взятом программа
+  // говорит событием, которого в объявлениях SDK нет: пропадёт оно с новой версией — покажет этот шаг
+  if (t.lacks("mind")) await partInput("семьдесят сообщений посреди одного хода: все в разговоре, по порядку", async () => {
+    const hold = await q.hold(), words = Array.from({ length: 70 }, (_, i) => `слово-${i + 1}-${tag}`), ids = [];
+    for (const w of words) ids.push(await q.send(w));
+    await hold.release();
+    let got = [];
+    await t.wait("семьдесят слов в разговоре", async () => {
+      got = (await q.records()).filter((r) => r.kind === "in" && ids.includes(r.id)).map((r) => r.text);
+      return got.length === ids.length || (await q.row()).state === "idle";
+    }, () => `в разговоре ${got.length} из ${ids.length}`);
+    await q.idle();
+    got = (await q.records()).filter((r) => r.kind === "in" && ids.includes(r.id)).map((r) => r.text);
+    if (String(got) !== String(words)) throw new Failed(`в разговоре ${got.length} из ${words.length}, нет: ${short(words.filter((w) => !got.includes(w)))}`);
+    return `в разговоре ${got.length} из ${words.length}`;
+  });
+
   await partInput("Ф9 срочное сообщение: идущий ход прерван, срочное взято следующим и отвечено", async () => {
     const hold = await q.hold();
     const urgent = await q.send(script(say("срочно-" + tag)), { priority: "now" });
