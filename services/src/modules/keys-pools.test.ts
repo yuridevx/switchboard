@@ -266,3 +266,66 @@ describe("запись ключа вида, которого в договоре
     expect((await list(s)).pools).toEqual([{ name: "main", accounts: [A] }]);
   });
 });
+
+// чьё: приёмка code-triage 24 дек. — ресурс дают проекту, и машина получает данное проектам своего владельца; у админа — как было
+describe("ключи машине — по проектам её владельца", () => {
+  const OLEG = "~oleg@example.com", YURI = "~yuri@example.com";
+  /** Олег — участник app (пул app: A и G) и site не видит; машины oleg-mac и laptop — участника и админа. */
+  async function shared(): Promise<Stand> {
+    const s = await fleet();
+    s.state.projects = [{ id: "app", name: "Приложение", members: [YURI, OLEG] }, { id: "site", name: "Сайт", members: [YURI] }];
+    good(await s.ask("keys.set", { name: "router", protocol: "anthropic", value: "sk-router", base: "https://api.example.com" }));
+    good(await pool(s, "app", [A, G]));
+    good(await pool(s, "site", [B, C]));
+    good(await s.ask("keys.route", { project: "app", pools: ["app"] }));
+    good(await s.ask("keys.route", { project: "site", pools: ["site"] }));
+    return s;
+  }
+  const value = (s: Stand, name: string, as: string) => s.ask("keys.value", { name }, as);
+  const names = (l: { accounts: { name: string }[] }) => l.accounts.map((a) => a.name).sort();
+
+  it("машина участника: лестница, список и значения — данное его проекту; сессия в этом проекте аккаунт получает", async () => {
+    const s = await shared(), l = good<Ladder>(await s.ask("keys.ladder", {}, "kolegm"));
+    expect([names(l), l.routes, l.pools]).toEqual([[A, G].sort(), [{ project: "app", pools: ["app"] }], [{ name: "app", accounts: [A, G] }]]);
+    expect(ladderRungs(l, "other", "app").map((r) => r.account)).toEqual([A]);
+    for (const name of [A, G]) expect(await value(s, name, "kolegm")).toMatchObject({ ok: true, result: { value: expect.any(String) } });
+    for (const name of [B, C, "router", "нет такого"]) expect(await value(s, name, "kolegm")).toEqual(expect.objectContaining({ ok: false, error: "no_key", why: `${name}: проектам владельца машины @oleg-mac такой ключ не дан` }));
+    const rows = good<{ keys: KeyRow[]; routes: ProjectRoute[]; pools: Pool[] }>(await s.ask("keys.list", {}, "kolegm"));
+    expect([rows.keys.map((k) => k.name).sort(), rows.routes, rows.pools]).toEqual([[A, G].sort(), l.routes, l.pools]);
+  });
+
+  it("машина админа — всё, как было; человеку со страницы список виден целиком", async () => {
+    const s = await shared();
+    expect(names(await ladder(s))).toEqual([A, B, C, G].sort());
+    for (const name of [A, B, C, G, "router"]) expect(await value(s, name, "klaptop")).toMatchObject({ ok: true });
+    for (const as of ["klaptop", "koleg1"]) expect(good<{ keys: KeyRow[] }>(await s.ask("keys.list", {}, as)).keys.map((k) => k.name).sort()).toEqual([A, B, C, G, "router"].sort());
+  });
+
+  it("проекту участника дано всё — аккаунты все, а ключи провайдеров нет; участником не стал ни в одном — ничего", async () => {
+    const s = await shared();
+    good(await s.ask("keys.route", { project: "app", all: true }));
+    expect(names(good<Ladder>(await s.ask("keys.ladder", {}, "kolegm")))).toEqual([A, B, C, G].sort());
+    expect(await value(s, "router", "kolegm")).toMatchObject({ ok: false, error: "no_key" });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, members: [YURI] }));
+    expect(good<Ladder>(await s.ask("keys.ladder", {}, "kolegm"))).toMatchObject({ accounts: [], routes: [], pools: [] });
+    expect(await value(s, A, "kolegm")).toMatchObject({ ok: false, error: "no_key" });
+  });
+
+  it("окна машина сообщает о данном ей, и в ответ получает свою лестницу; о прочем — отказ, и у админа числа прежние", async () => {
+    const s = await shared(), said = (name: string) => s.ask("keys.limits", { name, limits: [{ name: "seven_day", used: 1, at: Date.now() }] }, "kolegm");
+    expect(names(good<Ladder>(await said(A)))).toEqual([A, G].sort());
+    expect(await said(B)).toMatchObject({ ok: false, error: "no_key" });
+    const all = await ladder(s), until = (name: string) => all.accounts.find((a) => a.name === name)!.channels.other!.until;
+    expect([until(A), until(B)]).toEqual([0, undefined]);
+  });
+
+  it("сменились участники проекта или права человека — машинам сказано «ключи изменились»; прочая правка — нет", async () => {
+    const s = await shared(), told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys" && b.to.includes("host")).length, base = told();
+    good(await s.ask("project.set", { project: "app", name: "Приложение 2" }));
+    good(await s.ask("people.set", { person: OLEG, name: "Олег" }));
+    expect(told()).toBe(base);
+    good(await s.ask("project.set", { project: "app", members: [YURI] }));
+    good(await s.ask("people.set", { person: OLEG, admin: true }));
+    expect(told()).toBe(base + 2);
+  });
+});
