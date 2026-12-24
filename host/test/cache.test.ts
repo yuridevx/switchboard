@@ -323,9 +323,11 @@ describe("счёт ответов субагента Claude", () => {
   const said = (id: string, block: object) => ({ type: "assistant", uuid: `${id}-${Math.random()}`, parent_tool_use_id: UNDER, agent_id: AGENT, message: { id, model: "claude-haiku-5-5", role: "assistant", content: [block], stop_reason: null, usage: usage(5) } });
   const call = (id: string) => ({ type: "tool_use", id, name: "Bash", input: { command: "echo раз" } });
   const done = (id: string) => ({ type: "user", uuid: `u-${id}`, parent_tool_use_id: UNDER, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "раз" }] } });
+  /** Работа субагента кончена: её номер — номер субагента. */
+  const over = { type: "system", subtype: "task_notification", task_id: AGENT, tool_use_id: UNDER, status: "completed", summary: "готово" };
   /** Строка файла разговора субагента: итог вызова стоит у каждой строки ответа. */
   const kept = (id: string, stop: string | null, u: object) => ({ type: "assistant", uuid: `k-${id}`, message: { id, role: "assistant", content: [], stop_reason: stop, usage: u } });
-  const WORK = [said("m1", { type: "text", text: "пишу раз" }), said("m1", call("t1")), done("t1"), said("m2", { type: "text", text: "готово" })];
+  const WORK = [said("m1", { type: "text", text: "пишу раз" }), said("m1", call("t1")), done("t1"), said("m2", { type: "text", text: "готово" }), over];
   /** Разговор субагента на диске: строки дописываются в его файл. */
   const onDisk = (id: string, rows: object[]) => {
     const dir = join(claudeDir(), "projects", "-w", id, "subagents");
@@ -342,6 +344,22 @@ describe("счёт ответов субагента Claude", () => {
     const base = { in: 2, cached: 0, written: 33_473 };
     expect(outs()).toEqual([undefined, undefined, { ...base, out: 223, think: 114 }, undefined, { ...base, out: 412, think: 0 }]);
     expect(st.talk().findLast((r) => r.kind === "out" && !r.under)).toMatchObject({ usage: { in: 2, cached: READ(40_000), written: 6400 } });
+    expect(journal("subagent_usage")).toEqual([]);
+  });
+
+  // чьё: слепой архитектор, 24 дек. (pmx6r0757-w1106) — конец главного хода закрывал вызов фонового субагента, пока итога в файле ещё не было: счёт пропадал.
+  // Порядок сообщений — с настоящей программы 0.3.357: номер работы — номер субагента, конец работы — после последнего его ответа
+  it("субагент в фоне пережил конец хода: счёт его вызова встаёт концом его работы, а не хода; ложной строки журнала нет", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, proc } = await st.open("site");
+    proc.send({ type: "system", subtype: "task_started", task_id: AGENT, tool_use_id: UNDER, description: "дело", task_type: "local_agent", is_backgrounded: true });
+    await st.turn(CS, [said("m1", { type: "text", text: "пишу" })]);
+    expect(outs()).toEqual([undefined]);
+    onDisk(s.rec.sessionId, [kept("m1", "end_turn", usage(223, 114))]);
+    proc.send({ type: "system", subtype: "task_updated", task_id: AGENT, patch: { status: "completed" } });
+    proc.send(over);
+    await proc.settle();
+    expect(outs()).toEqual([undefined, { in: 2, cached: 0, written: 33_473, out: 223, think: 114 }]);
     expect(journal("subagent_usage")).toEqual([]);
   });
 

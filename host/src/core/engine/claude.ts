@@ -293,8 +293,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       };
       const parts = (o.parts ?? []) as Array<[string, Held]>;
       const calls = parts.map(([key, { after: _after, n: _n, ...call }]): [string, Call] => [key, { ...call, rec: { ...call.rec, parts: [] } }]);
-      /** Вызовы — как их хранит ядро. after — для прежней сборки: вернули её — счёт этих вызовов она дочитает. */
-      const rows = (list: Array<[string, Call | null]>): Step["parts"] => list.map(([key, call]) => [key, call && { ...call, after: [] }]);
+      /** Вызовы — как их хранит ядро. first и after — для прежней сборки: вернули её — счёт этих вызовов она дочитает. */
+      const rows = (list: Array<[string, Call | null]>): Step["parts"] => list.map(([key, call]) => [key, call && { first: {}, ...call, after: [] }]);
       const t = translator(o.sent, o.now, (id) => {
         const no = denied.get(id);
         denied.delete(id);

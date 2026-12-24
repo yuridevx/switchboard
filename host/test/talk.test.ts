@@ -289,6 +289,18 @@ describe("запись разговора", () => {
     expect(counts[0]!.think).toBe(think);
   });
 
+  // чьё: слепой архитектор, 24 дек. (pmx6r0757-w1106) — вызов без видимых частей не заводился: его счёт пропадал, а после оборванного вызова ложился на чужой
+  it("вызов, в котором показать нечего, — записи слов нет, а счёт свой; оборванный перед ним получает своё начало, а не чужой итог", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const call = (id: string, start: number, block: object) => ({ type: "assistant", uuid: id, message: { id, model: "claude-fable-5-2", usage: { input_tokens: start, output_tokens: 1 }, content: [block] } });
+    proc.send(call("msg_1", 100, { type: "text", text: "начал" }));
+    proc.send(call("msg_2", 200, { type: "thinking", thinking: "" }));
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    expect(talk(st).map((r) => (r.kind === "out" ? (r.usage ?? r.parts.map((p) => p.t).join()) : r.kind))).toEqual(["text", { in: 100, out: 1 }, { in: 200, out: 57 }]);
+  });
+
   // чьё: код — такие слова программа ставит сама, вызова за ними нет: нулевой счёт показал бы пустое окно контекста и лишний вызов в расходе
   it("слова самой программы вместо ответа модели — запись без счёта", async () => {
     st = await stand({ modules: [chat()] });
