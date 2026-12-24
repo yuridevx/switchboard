@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
@@ -189,8 +189,10 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       const blank = k().reading || !k().events.length;
       set(p);
       if (!holed(k())) set({ lack: null });
-      const from = !k().up && !k().past.length && firstRecord(k().events)?.seq === 1 ? copiedFrom(firstRecord(k().events)) : undefined;
-      if (from) (set({ up: from, source: blank }), loadMore());
+      const { up, past, events } = k(), first = visible(events.filter((e): e is TalkRecord => !isLocal(e) && isRecord(e)))[0], from = first?.seq === 1 ? copiedFrom(first) : undefined;
+      // разговор очистили: с его началом ушло и прошлое, из которого он взят
+      if (!from && (past.length || (up && !up.own))) set({ up: undefined, past: [], older: "idle", source: false });
+      else if (from && !up && !past.length) (set({ up: from, source: blank }), loadMore());
     };
     /** История от места at до конца разговора; не прочитана — первый отрезок, с конца. Ответ — прочитана ли. */
     const read = async (): Promise<boolean> => {

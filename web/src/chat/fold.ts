@@ -256,6 +256,9 @@ function mark(w: Work, r: Rec<"mark">) {
     if (r.text) push(w, { k: "sum", stats, text: r.text });
     else push(w, { k: "sys", icon: "archive", text: stats });
   } else if (r.what === "clear") {
+    // всё, что выше, уходит: и живое, у которого места среди записей нет, — беды, снятое с очереди, итоги работ
+    v.rows.length = 0;
+    w.steps = 0;
     push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
     w.gist = undefined;
     // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
