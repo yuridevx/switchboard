@@ -271,6 +271,20 @@ describe("карта", () => {
     open("/workshop/arena?at=game/farm.questions");
     await waitFor(() => expect(path()).toBe("/docs/arena/page/questions"));
   });
+  // чьё: совет перед выкладкой 24 дек. (w1488) — сайт отказал с порога, и на карте стоял его текст без хода дальше
+  it("страница корня не открылась — причина и «Повторить» открывает её заново; открылась — листу говорят и тему экрана", async () => {
+    home();
+    open("/workshop/arena");
+    const css = 'iframe[name="sb-map"]', first = await frameOf(css);
+    fireEvent.load(first.frame);
+    expect([!!screen.getByText("страница карты не открылась"), first.frame.style.visibility]).toEqual([true, "hidden"]);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    const next = await frameOf(css);
+    expect([next.frame === first.frame, screen.queryByText("страница карты не открылась")]).toEqual([false, null]);
+    next.post({ sb: "ready" });
+    fireEvent.load(next.frame);
+    expect([next.frame.style.visibility, all(".mv-bad").length, next.sent().filter((x) => x.sb === "dark")]).toEqual(["", 0, [{ sb: "dark", on: false }]]);
+  });
   it("карта названа, а областей в словаре нет — так и сказано", async () => {
     served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, places: [] } } : r));
     open("/workshop/arena");

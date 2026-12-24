@@ -53,8 +53,7 @@
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
   style.textContent = `
-:root { --sb-bg: #fff; --sb-fg: #1c211f; --sb-line: #d9d8d0; --sb-soft: #eceae3; --sb-muted: #66706b; --sb-go: #1f7a63; }
-@media (prefers-color-scheme: dark) { :root { --sb-bg: #1d2320; --sb-fg: #e8ece9; --sb-line: #343c38; --sb-soft: #252c28; --sb-muted: #98a39d; --sb-go: #5fc3a6; } }
+:root { --sb-bg: light-dark(#fff, #1d2320); --sb-fg: light-dark(#1c211f, #e8ece9); --sb-line: light-dark(#d9d8d0, #343c38); --sb-soft: light-dark(#eceae3, #252c28); --sb-muted: light-dark(#66706b, #98a39d); --sb-go: light-dark(#1f7a63, #5fc3a6); }
 .sb-framed ::-webkit-scrollbar { width: 11px; height: 11px; }
 .sb-framed ::-webkit-scrollbar-track, .sb-framed ::-webkit-scrollbar-corner { background: transparent; }
 .sb-framed ::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--sb-muted) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: content-box; min-height: 36px; }
@@ -65,6 +64,8 @@
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-hot { outline: 2px solid var(--sb-fg) !important; outline-offset: 2px; }
 #sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 Onest, system-ui, sans-serif; color: var(--sb-fg); }
+/* у карты тему называет пульт, у остальных страниц панель идёт за системой, даже если сама страница о тёмной не знает */
+:root:not(.sb-map) #sb-kit { color-scheme: light dark; }
 #sb-kit button { font: inherit; cursor: pointer; }
 .sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-pin.sb-sent { background: var(--sb-muted); color: var(--sb-bg); }
