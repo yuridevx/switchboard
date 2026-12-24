@@ -205,7 +205,8 @@ const wireDown = (why) => /\boffline fetch failed: .*?\b(ECONNRESET|EPIPE|ETIMED
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
-const short = (v) => (v === undefined || v === null || v === false ? "ещё нет" : typeof v === "string" ? v : JSON.stringify(v)).slice(0, 160);
+/** Значение одной строкой, не длиннее n знаков, — для слов причины. */
+export const short = (v, n = 140) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 /** Начало ответа модели — строкой для причины. */
 const quoteOf = (text) => (text ? `ответ модели: «${text.replace(/\s+/g, " ").slice(0, 300)}»` : "ответ модели: текста нет");
 /** Текст ответа модели в записях разговора: текстовые части записей ответа основного разговора. */
@@ -371,7 +372,7 @@ export function kit(o) {
         const at = frames;
         const v = await read();
         if (v) return v;
-        me.last = seen ? seen() : short(v);
+        me.last = seen ? seen() : (v ?? false) === false ? "ещё нет" : short(v, 160);
         // кадр пришёл, пока читали: прочитанное уже старое — перечитать сразу, а не ждать следующего сигнала
         if (frames !== at) continue;
         try {
@@ -457,6 +458,14 @@ export function kit(o) {
   /** Строки журнала машины, новые первыми; о своей сессии — session, её машину называет позывной. Старше самой проверки ей ничего не нужно, а без
    *  начала (since) машина читает файлы за все дни: под полным списком ответ шёл до 25 с (23 дек. 2026). */
   const journalOf = async ({ session, machine = session ? session.slice(session.indexOf("@") + 1) : o.machine, ...q } = {}) => (await must("machine.journal", { to: "@" + machine, since: began, limit: 200, ...(session ? { session } : {}), ...q })).lines;
+  /** Правка ключей флота act дошла до посредников машин: каждый перечитал лестницу — строка ladder.read новее прежней. Без этого барьера следующий
+   *  вызов сессии успевает уйти по прежней лестнице. Ответ — ответ act. */
+  async function reread(act, machines = [o.machine]) {
+    const last = async (machine, since) => Math.max(0, ...(await journalOf({ machine, ...(since ? { since } : {}) })).filter((l) => l.msg === "ladder.read").map((l) => l.t));
+    const was = await Promise.all(machines.map((m) => last(m))), r = await act();
+    await wait("посредники машин перечитали лестницу", async () => (await Promise.all(machines.map((m, i) => last(m, was[i] && was[i] + 1)))).every((x, i) => x > was[i]), () => `строки ladder.read новее ${was} нет`);
+    return r;
+  }
   /** Память, вставшую во ввод, модель этого хода назвала меткой mark. Не назвала — судит журнал: Host пишет строку «attach» с местом последней записи
    *  разговора в миг, когда ход взял вложение. Отдал до конца хода — модель её видела и не назвала; позже или не отдал — красный. */
   async function saw(s, reply, mark) {
@@ -741,12 +750,12 @@ export function kit(o) {
   const feeds = [];
   /** Своё соединение страницы рядом с соединением картины — ещё одна открытая страница того же устройства. frames — его кадры по порядку прихода;
    *  каждый кадр будит ожидания проверки. Первый кадр — снимок картины: до него соединение флотом не принято, кадров «изменилось» оно не получит.
-   *  close() закрывает соединение; незакрытое закрывает уборка. */
+   *  Закрывает соединение уборка. */
   function feed() {
     const got = [];
     const l = o.transport.open("page", { onFrame: (f) => (got.push(f), wake()) });
     feeds.push(l);
-    return { frames: got, close: () => l.close() };
+    return { frames: got };
   }
 
   /* --- начало и конец --- */
@@ -849,7 +858,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, saw, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, reread, saw, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

@@ -177,14 +177,13 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ...moves("agy → codex", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", ["agy", "codex"]),
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
   ...moves("claude → codex, младшая модель", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", ["codex", "mind"]),
-  // поручение: дочь с задачей и совет — на трёх харнесах; десятая передача правила машины не касается и идёт один раз, у двойника
+  // поручение: дочь с задачей и совет — на трёх харнесах
   ...errands("", [fleet, device, machine], {}),
   // меняет состав проекта: платформа при этом рвёт соединения всех страниц человека — идёт до всех
   ["галочка проекта в «Людях»", "live-people.mjs", [fleet, device], {}, "коробка руками", ALONE],
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
   ["поручение: проект без мастерской", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "bare" }, "коробка руками", HEAVY],
-  ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
   // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
   ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],

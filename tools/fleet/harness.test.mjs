@@ -833,9 +833,9 @@ test("отказ вызова: ожидаемый — ходом с одним �
 });
 
 // чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
-test("своё соединение страницы: кадр будит ожидание без хода часов; закрытое кадров не получает; незакрытое закрывает уборка", async () => {
+test("своё соединение страницы: кадр будит ожидание без хода часов; закрывает его уборка", async () => {
   const s = stand();
-  let first, second;
+  let first;
   const code = await s.finish(s.t.run(async (t) => {
     first = t.feed();
     await t.step("снимок и кадр", async () => {
@@ -843,17 +843,10 @@ test("своё соединение страницы: кадр будит ожи
       queueMicrotask(() => s.tell({ type: "changed", from: ".prefs" }));
       await t.wait("кадр «изменилось»", () => first.frames.some((f) => f.type === "changed" && f.from === ".prefs"));
     });
-    await t.step("закрыто и открыто заново", async () => {
-      first.close();
-      second = t.feed();
-      await t.wait("снимок на новом соединении", () => second.frames[0]?.type === "roster");
-      s.tell({ type: "changed", from: ".sites" });
-    });
   }));
   assert.equal(code, 0, s.out.join(" | "));
   assert.equal(s.clock.now(), new FakeClock().now());
   assert.deepEqual(first.frames.map((f) => f.type), ["roster", "changed"]);
-  assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
   assert.equal(s.links.size, 0);
 });
 
