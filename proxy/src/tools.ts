@@ -11,12 +11,15 @@ export const TOOLS_PATH = "/mcp";
 /** Кто пришёл, называет посредник: что сессия прислала сама — секрет вместо пропуска и позывной — дальше не идёт. */
 const OWN = new Set(["authorization", "x-api-key", "x-sb-as"]);
 
-export type Tools = (req: IncomingMessage, res: ServerResponse, session: ProxySession, signal: AbortSignal) => Promise<void>;
+/** Путь двери к сейфу проекта — вход служб; что по нему пускать, решает дверь. */
+export const CALL_PATH = "/call";
+/** body — тело, которое дверь уже прочла; без него идёт тело запроса по мере прихода. */
+export type Tools = (req: IncomingMessage, res: ServerResponse, session: ProxySession, signal: AbortSignal, body?: Buffer) => Promise<void>;
 
 /** base — адрес флота; pass — пропуск машины: читается на каждый вызов, посредник его не копит. */
 export function tools(o: { base: string; pass(): string; clock: Timer; log: Logger; idleMs?: number }): Tools {
   const idleMs = o.idleMs ?? IDLE_MS;
-  return (req, res, session, signal) =>
+  return (req, res, session, signal, body) =>
     new Promise<void>((done, refuse) => {
       const url = new URL(o.base + req.url);
       const headers: Record<string, string | string[]> = {};
@@ -35,8 +38,11 @@ export function tools(o: { base: string; pass(): string; clock: Timer; log: Logg
         if (e && res.headersSent) res.destroy();
         return e && !res.headersSent ? refuse(e) : done();
       };
-      req.on("data", heard);
-      req.pipe(up);
+      if (body) up.end(body);
+      else {
+        req.on("data", heard);
+        req.pipe(up);
+      }
       up.on("error", (e) => over(e instanceof Refusal ? e : new Refusal("upstream", `сервер инструментов: ${e.message}`)));
       up.on("response", (r) => {
         heard();

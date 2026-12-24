@@ -1,0 +1,407 @@
+package main
+
+// sb secret — сейф с машины: list, put, run, rm. Тот же файл, что служба: рядом с ним лежит второе имя bin/sb, и Host ставит эту папку в PATH сессий.
+// Кто пришёл, говорит не команда. Сессию называет её секрет у двери посредника (SB_DOOR): дверь ставит позывной и пропуск машины сама. Вне сессии —
+// скрипт по расписанию, человек в терминале — работает только run под пропуском машины: служба отдаёт секреты проектов, чьи сессии на ней стоят.
+// Значение живёт в памяти этого процесса и в окружении запущенной команды; в её выводе на месте значения стоят точки. Это защита от случайного:
+// команда, которая сама переиначит значение, покажет его.
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	secretWait = 30 * time.Second
+	sealed     = "•••" // та же отметка, что в записи разговора
+	maskMin    = 6     // короче — не прячем: точки встали бы на каждом слоге вывода
+)
+
+const secretUsage = `sb secret list — что лежит в сейфе проекта и чего просят
+sb secret run <имя>[,<имя>] [--file <ПЕРЕМЕННАЯ>] -- <команда> — команда с секретом в переменной, с --file — в файле, а в переменной путь; одна строка в кавычках идёт через оболочку: -- 'curl -H "Authorization: Bearer $HCLOUD_TOKEN" …'
+sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ[=слово] [--where https://…] < значение — положить; две --var — строки ПЕРЕМЕННАЯ=значение
+sb secret put <имя> --until 2027-03-12 | --about "…" — без --var правит описание: срок и слова
+sb secret rm <имя> — убрать своё`
+
+// caller — куда и с чем идёт запрос сейфа.
+type caller struct{ base, key string }
+
+func secretCaller(fleet string) (caller, error) {
+	if door := os.Getenv("SB_DOOR"); door != "" {
+		u, err := url.Parse(door)
+		if err != nil || u.User == nil {
+			return caller{}, errors.New("SB_DOOR не разобран: перезапусти сессию")
+		}
+		key := u.User.Username()
+		u.User = nil
+		return caller{u.String(), key}, nil
+	}
+	home, err := homeDir(fleet)
+	if err != nil {
+		return caller{}, err
+	}
+	c, err := readConf(home)
+	if err != nil {
+		return caller{}, fmt.Errorf("keeper.json не прочитан: %w", err)
+	}
+	key, _ := machineKey(home)
+	if key == "" {
+		return caller{}, fmt.Errorf("в папке %s нет пропуска машины", home)
+	}
+	return caller{c.Base, key}, nil
+}
+
+// ask — запрос службе; отказ — её слово и причина.
+func (c caller) ask(f map[string]any, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), secretWait)
+	defer cancel()
+	var r reply
+	if err := postCall(ctx, c.base, c.key, f, &r); err != nil {
+		return fmt.Errorf("сейф не ответил: %w", err)
+	}
+	if !r.OK {
+		return fmt.Errorf("%s: %s", r.Error, r.Why)
+	}
+	return json.Unmarshal(r.Result, out)
+}
+
+func secretCommand(fleet string, args []string, in io.Reader, out, errOut io.Writer) (int, error) {
+	if len(args) == 0 {
+		return 2, errors.New(secretUsage)
+	}
+	if args[0] != "run" && os.Getenv("SB_DOOR") == "" {
+		return 1, errors.New("вне сессии флота работает только sb secret run <проект>/<имя> -- <команда>; сессия без SB_DOOR запущена прежней сборкой — перезапусти её")
+	}
+	c, err := secretCaller(fleet)
+	if err != nil {
+		return 1, err
+	}
+	switch args[0] {
+	case "list":
+		return 0, c.list(out)
+	case "put":
+		return 0, c.put(args[1:], in, out)
+	case "rm":
+		if len(args) != 2 {
+			return 2, errors.New("sb secret rm <имя>")
+		}
+		var none struct{}
+		if err := c.ask(map[string]any{"type": "secret.remove", "name": args[1]}, &none); err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(out, "убран: %s\n", args[1])
+		return 0, nil
+	case "run":
+		names, files, argv := []string{}, []string{}, []string(nil)
+		for i := 1; i < len(args) && argv == nil; i++ {
+			switch {
+			case args[i] == "--":
+				argv = args[i+1:]
+			case args[i] == "--file" && i+1 < len(args):
+				i++
+				files = append(files, args[i])
+			default:
+				names = append(names, strings.Split(args[i], ",")...)
+			}
+		}
+		if len(names) == 0 || len(argv) == 0 {
+			return 2, errors.New("sb secret run <имя>[,<имя>] [--file <ПЕРЕМЕННАЯ>] -- <команда>")
+		}
+		return c.run(names, files, argv, in, out, errOut)
+	}
+	return 2, errors.New(secretUsage)
+}
+
+type secretRow struct {
+	Name  string            `json:"name"`
+	About string            `json:"about"`
+	Vars  map[string]string `json:"vars"`
+	Put   *struct{}         `json:"put"`
+	Ask   *struct {
+		By string `json:"by"`
+	} `json:"ask"`
+	No    *struct{} `json:"no"`
+	Until int64     `json:"until"`
+}
+
+func (c caller) list(out io.Writer) error {
+	var got struct {
+		Secrets []secretRow `json:"secrets"`
+	}
+	if err := c.ask(map[string]any{"type": "secret.list"}, &got); err != nil {
+		return err
+	}
+	wide := 4
+	for _, s := range got.Secrets {
+		wide = max(wide, len(s.Name))
+	}
+	for _, s := range got.Secrets {
+		state := ""
+		switch {
+		case s.Ask != nil:
+			state = " · просит " + s.Ask.By
+		case s.No != nil:
+			state = " · не дан"
+		case s.Until != 0:
+			state = " · до " + time.UnixMilli(s.Until).Format("02.01.2006")
+		}
+		fmt.Fprintf(out, "%-*s  %s [%s]%s\n", wide, s.Name, s.About, strings.Join(slices.Sorted(maps.Keys(s.Vars)), " "), state)
+	}
+	return nil
+}
+
+func (c caller) put(args []string, in io.Reader, out io.Writer) error {
+	words := map[string]string{}
+	f, vars := map[string]any{"type": "secret.put", "vars": words}, []string{}
+	for i := 0; i < len(args); i++ {
+		next := func() string { i++; return args[min(i, len(args)-1)] }
+		switch a := args[i]; a {
+		case "--about", "--where":
+			f[a[2:]] = next()
+		case "--until":
+			day, err := time.Parse(time.DateOnly, next())
+			if err != nil {
+				return errors.New("--until — день вида 2027-03-12")
+			}
+			f["until"] = day.UnixMilli()
+		case "--var":
+			v, word, ok := strings.Cut(next(), "=")
+			if !ok {
+				word = v
+			}
+			vars, words[v] = append(vars, v), word
+		default:
+			if strings.HasPrefix(a, "-") || f["name"] != nil {
+				// лишнее слово могло быть самим значением: в ответе его нет
+				return errors.New("лишнее слово: значение идёт вводом, а не в строке команды — её видит весь компьютер и пишет история")
+			}
+			f["name"] = a
+		}
+	}
+	if f["name"] == nil {
+		return errors.New(`sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ < значение`)
+	}
+	if len(vars) == 0 {
+		delete(f, "vars")
+		var got struct{}
+		return c.ask(f, &got)
+	}
+	b, err := io.ReadAll(io.LimitReader(in, 64_000*int64(len(vars))+1))
+	if err != nil {
+		return err
+	}
+	values := map[string]string{}
+	if len(vars) == 1 {
+		values[vars[0]] = strings.TrimRight(string(b), "\r\n")
+	} else {
+		for line := range strings.Lines(string(b)) {
+			k, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+			values[strings.TrimPrefix(k, "export ")] = strings.Trim(v, `"'`)
+		}
+	}
+	for _, v := range vars {
+		if values[v] == "" {
+			return fmt.Errorf("во вводе нет значения %s", v)
+		}
+	}
+	for k := range values {
+		if !slices.Contains(vars, k) {
+			delete(values, k)
+		}
+	}
+	f["values"] = values
+	var got struct {
+		Name string `json:"name"`
+	}
+	if err := c.ask(f, &got); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "в сейфе: %s\n", got.Name)
+	return nil
+}
+
+// second — подкоманда или имя скрипта: то, что можно записать в строку «кто, когда, чем». Адреса, ключи и всё длинное в неё не идут.
+var second = regexp.MustCompile(`^[A-Za-z][\w.:-]{0,30}$`)
+
+func runLabel(argv []string) string {
+	for i, a := range argv[:len(argv)-1] { // оболочка с командой строкой: подпись — о самой команде
+		if i > 0 && (a == "-c" || a == "-Command") && slices.Contains([]string{"sh", "bash", "zsh", "powershell", "pwsh"}, strings.TrimSuffix(filepath.Base(argv[0]), ".exe")) {
+			if words := strings.Fields(argv[i+1]); len(words) > 0 {
+				argv = words
+			}
+			break
+		}
+	}
+	l := strings.TrimSuffix(filepath.Base(argv[0]), ".exe")
+	if !second.MatchString(l) { // «ПЕРЕМЕННАЯ=значение команда»: первое слово строки оболочки бывает и таким
+		return "sh"
+	}
+	if len(argv) > 1 && second.MatchString(argv[1]) {
+		l += " " + argv[1]
+	}
+	return cut(l, 80)
+}
+
+func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Writer) (int, error) {
+	if len(argv) == 1 && strings.ContainsAny(argv[0], " \t\n") { // одна строка — команда оболочки: переменную в ней раскроет оболочка, а не тот, кто звал sb
+		if line := argv[0]; runtime.GOOS == "windows" {
+			argv = append(append([]string{"powershell"}, psArgs...), "-Command", line)
+		} else {
+			argv = []string{"sh", "-c", line}
+		}
+	}
+	var got struct {
+		Secrets []struct {
+			Name   string            `json:"name"`
+			Values map[string]string `json:"values"`
+		} `json:"secrets"`
+	}
+	f := map[string]any{"type": "secret.value", "run": runLabel(argv)}
+	for i, n := range names { // вне сессии проект называет имя: arena/cloudflare
+		if p, own, ok := strings.Cut(n, "/"); ok {
+			f["project"], names[i] = p, own
+		}
+	}
+	f["names"] = names
+	if err := c.ask(f, &got); err != nil {
+		return 1, err
+	}
+	env, hide, dir := os.Environ(), []string{}, ""
+	defer func() {
+		if dir != "" {
+			os.RemoveAll(dir)
+		}
+	}()
+	for _, s := range got.Secrets {
+		pair := []string{}
+		for k, v := range s.Values {
+			hide, pair = append(hide, v), append(pair, v)
+			if slices.Contains(files, k) {
+				if dir == "" {
+					var err error
+					if dir, err = os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "sb-secret-"); err != nil { // папка в памяти, если она есть; права 700 ставит сама система
+						return 1, err
+					}
+				}
+				path := filepath.Join(dir, k)
+				// значение хранится без последнего перевода строки, а ключ SSH без него не читается
+				if err := os.WriteFile(path, []byte(strings.TrimRight(v, "\n")+"\n"), 0o600); err != nil {
+					return 1, err
+				}
+				v = path
+			}
+			env = append(env, k+"="+v)
+		}
+		if len(pair) == 2 { // «имя:пароль» в заголовке Basic
+			hide = append(hide, base64.StdEncoding.EncodeToString([]byte(pair[0]+":"+pair[1])), base64.StdEncoding.EncodeToString([]byte(pair[1]+":"+pair[0])))
+		}
+	}
+	so, se := newMask(out, hide), newMask(errOut, hide)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, in, so, se
+	if err := cmd.Start(); err != nil {
+		return 127, err
+	}
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		for s := range sig {
+			cmd.Process.Signal(s)
+		}
+	}()
+	err := cmd.Wait()
+	signal.Stop(sig)
+	so.end()
+	se.end()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return 1, err
+	}
+	return max(cmd.ProcessState.ExitCode(), 0), nil
+}
+
+// mask — вывод команды, где на месте значений точки. Значение может прийти двумя кусками: хвост, с которого оно могло начаться, ждёт следующего куска.
+type mask struct {
+	to   io.Writer
+	hide [][]byte
+	rest []byte
+}
+
+func newMask(to io.Writer, values []string) *mask {
+	m := &mask{to: to}
+	seen := map[string]bool{}
+	add := func(s string) {
+		if len(s) >= maskMin && !seen[s] {
+			seen[s] = true
+			m.hide = append(m.hide, []byte(s))
+		}
+	}
+	for _, v := range values {
+		js, _ := json.Marshal(v)
+		for _, f := range []string{v, base64.StdEncoding.EncodeToString([]byte(v)), base64.URLEncoding.EncodeToString([]byte(v)), url.QueryEscape(v), string(js[1 : len(js)-1])} {
+			add(strings.TrimRight(f, "="))
+		}
+		if strings.Contains(v, "\n") { // файл печатают построчно
+			for line := range strings.Lines(v) {
+				add(strings.TrimSpace(line))
+			}
+		}
+	}
+	return m
+}
+
+func (m *mask) Write(p []byte) (int, error) {
+	m.rest = append(m.rest, p...)
+	return len(p), m.flush(false)
+}
+
+func (m *mask) end() { m.flush(true) }
+
+func (m *mask) flush(all bool) error {
+	var out bytes.Buffer
+	for len(m.rest) > 0 {
+		at, size := -1, 0
+		for _, h := range m.hide {
+			if i := bytes.Index(m.rest, h); i >= 0 && (at < 0 || i < at || i == at && len(h) > size) {
+				at, size = i, len(h)
+			}
+		}
+		if at < 0 {
+			break
+		}
+		out.Write(m.rest[:at])
+		out.WriteString(sealed)
+		m.rest = m.rest[at+size:]
+	}
+	keep := 0
+	if !all {
+		for _, h := range m.hide {
+			for n := min(len(h)-1, len(m.rest)); n > keep; n-- {
+				if bytes.HasSuffix(m.rest, h[:n]) {
+					keep = n
+					break
+				}
+			}
+		}
+	}
+	out.Write(m.rest[:len(m.rest)-keep])
+	m.rest = append([]byte(nil), m.rest[len(m.rest)-keep:]...)
+	_, err := m.to.Write(out.Bytes())
+	return err
+}

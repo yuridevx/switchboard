@@ -253,7 +253,7 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		k.sh.mu.Unlock()
 		return undo(fmt.Errorf("Keeper остановлен"))
 	}
-	s.p, err = startProc(append([]string{path}, args...), where, append(os.Environ(), "SB_OUT="+out), stdin, wr, k.sh.group)
+	s.p, err = startProc(append([]string{path}, args...), where, append(k.environ(), "SB_OUT="+out), stdin, wr, k.sh.group)
 	if err != nil {
 		k.sh.mu.Unlock()
 		return undo(err)

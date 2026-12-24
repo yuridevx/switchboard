@@ -216,12 +216,13 @@ func Run(args []string) int {
 }
 
 // env — окружение программы: у части машины — как у держателя; у сессии — без переменных машины (SB_*). Ими живут Host и держатель, а команда
-// сессии, запустившая часть флота для пробы, взяла бы папку и данные живой машины (дев-флот, 22 дек. 2026).
+// сессии, запустившая часть флота для пробы, взяла бы папку и данные живой машины (дев-флот, 22 дек. 2026). SB_DOOR — сессии: дверь посредника с её
+// секретом, ею ходит команда sb.
 func (h *holder) env() []string {
 	if h.spec.owner != "host" {
 		return nil
 	}
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SB_") })
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SB_") && !strings.HasPrefix(kv, "SB_DOOR=") })
 }
 
 // record — строка журнала держателя: чей процесс он держит — id части машины или serial сессии; kind stop — ошибка, иначе заметка.

@@ -276,7 +276,7 @@ func fakeHost(mainTs string) {
 	}
 	data := os.Getenv("SB_DATA")
 	env := map[string]string{}
-	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT", "SB_CLAUDE", "SB_AGY", "SB_CODEX", "SB_CGROUP"} {
+	for _, n := range []string{"PATH", "SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT", "SB_CLAUDE", "SB_AGY", "SB_CODEX", "SB_CGROUP"} {
 		env[n] = os.Getenv(n)
 	}
 	wd, _ := os.Getwd()
