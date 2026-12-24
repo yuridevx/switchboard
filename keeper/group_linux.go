@@ -80,7 +80,7 @@ func limitSessions(places, root, meminfo string) (limit, of int64, err error) {
 	}
 	limit = of / 4 * 3
 	p := filepath.Join(places, "p")
-	used, err := numberIn(filepath.Join(p, "memory.stat"), "anon")
+	used, err := heldIn(p)
 	if err != nil {
 		return limit, of, err
 	}
@@ -88,6 +88,16 @@ func limitSessions(places, root, meminfo string) (limit, of int64, err error) {
 		return limit, of, fmt.Errorf("занято уже %d байт", used)
 	}
 	return limit, of, groupWrite(p, "memory.max", strconv.FormatInt(limit, 10))
+}
+
+// heldIn — память группы, которой ядро не отдаст, выбросив кэш файлов: занятое без file. Файлы в памяти (tmpfs) стоят в file, но сбросить их некуда.
+func heldIn(dir string) (int64, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	all, notNumber := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	stat := filepath.Join(dir, "memory.stat")
+	file, noFile := numberIn(stat, "file")
+	shmem, noShmem := numberIn(stat, "shmem")
+	return all - file + shmem, errors.Join(err, notNumber, noFile, noShmem)
 }
 
 // memoryOver — предел памяти над группой dir: наименьший из её memory.max, пределов групп над ней до root вместе с ним и памяти компьютера.
