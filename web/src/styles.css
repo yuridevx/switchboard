@@ -186,6 +186,9 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .panes.solo .pane.list > .pane-head { padding-inline: max(14px, calc((100% - 880px) / 2)); }
 
 
+/* знак ожидания — когда ждать уже долго: ответ приходит раньше, и знак только мелькнул бы */
+@keyframes late { from, to { visibility: hidden; } }
+.late { animation: late 1s step-end; }
 .linkbtn:disabled { color: var(--mantine-color-dimmed); text-decoration: none; cursor: default; }
 .linkbtn { font: inherit; color: var(--mantine-color-text); text-decoration: underline; }
 .hit-record { display: flex; flex-direction: column; gap: 12px; outline: 2px solid var(--st-waiting); outline-offset: 6px; border-radius: 6px; }

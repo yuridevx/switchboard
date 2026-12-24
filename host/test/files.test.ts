@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wat
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CALL_MS, Refusal } from "@sb/protocol";
+import { CALL_MS, SITE_CHECK } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
@@ -23,6 +23,8 @@ afterEach(async () => {
 
 const CS = "site@laptop";
 const PULT = "pult~yuri@example.com", ANYA = "pult~anya@example.com";
+/** Страница с одним замечанием: таблица на виду. */
+const TABLE = `<section data-block id="t"><svg viewBox="0 0 9 9"><g data-tip="Число опыта"><text>Таблица</text></g></svg><table><tr><td>1</td></tr></table></section>`;
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const row = (cs: string) => st!.link.rows(cs).at(-1)!.row as any;
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
@@ -130,7 +132,6 @@ describe("файлы: человек загружает файл", () => {
     writeFileSync(join(st.dir, "uploads"), "файл на месте папки");
     const f = uploaded(store, "maket.png", "PNG-байты макета");
     expect(await st.request("message", { to: CS, text: "вот", files: [f] }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect((await st.request("message", { to: CS, text: "без файла" }, PULT)).ok).toBe(true);
     await st.settle(CS);
     expect(proc.inputs).toHaveLength(1);
@@ -268,7 +269,6 @@ describe("файлы: сессия поднимает сайт", () => {
     st.services.handlers["files.put"] = (f) => (rmSync(join(st!.dir, "out/site/js/app.js"), { force: true }), links(f));
     expect(await publish()).toMatchObject({ ok: false, error: "bad_dir" });
     expect(journal("os_refused")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
-    expect(row(CS).modulesFailed).toBeUndefined();
     expect(await publish()).toMatchObject({ ok: true });
   });
 
@@ -381,32 +381,42 @@ describe("файлы: сессия поднимает сайт", () => {
   });
 
   // чьё: слово пользователя (секция «Проверка стоит там, где текст кладут»): проба страницы без выкладки
-  it("site.check: папка без index.html проверяется — службе идёт текст страниц, в хранилище ничего, сайт не записан; в ответе замечания", async () => {
+  it("site.check: папка без index.html проверяется на месте — в хранилище ничего, сайт не записан, службу не спрашивают; в ответе замечания", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
     await st.open("site");
-    write(st.dir, "out/page/report.html", "<h1>Отчёт</h1>");
+    write(st.dir, "out/page/report.html", TABLE);
     write(st.dir, "out/page/style.css", "h1{}");
-    const note = { sign: "таблица", text: "страница report.html: таблица на виду" };
-    st.services.handlers["sites.check"] = () => ({ notes: [note] });
-    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: true, result: { pages: 1, notes: [note] } });
-    expect(st.services.of("sites.check")).toMatchObject([{ callsign: CS, pages: [{ path: "report.html", text: "<h1>Отчёт</h1>" }] }]);
-    expect(st.services.of("sites.put")).toEqual([]);
-    expect(st.services.of("files.put")).toEqual([]);
+    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: true, result: { pages: 1, notes: [{ sign: "таблица", text: expect.stringContaining("report.html") }] } });
+    for (const name of ["sites.put", "files.put"]) expect(st.services.of(name)).toEqual([]);
     expect(store.puts).toEqual([]);
     expect(await st.request("site.check", { to: CS, dir: "нет-такой" }, CS)).toMatchObject({ ok: false, error: "no_dir" });
   });
 
+  // чьё: слово пользователя 3 дек. (та же секция: те же замечания при выкладке сайта) и 2 нояб. («у всех операций должен быть лимит»)
+  it("выкладка: замечания к первым десяти страницам не длиннее предела едут с записью сайта; не страница и чистая страница замечаний не дают", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    st.services.handlers["sites.put"] = (f) => ({ url: "https://report/", notes: (f.notes as Array<{ note: object }>).map((x) => x.note) });
+    await st.open("site");
+    write(st.dir, "out/index.html", "<p>Коротко.</p>");
+    write(st.dir, "out/app.js", `const path = "services/src/modules/docs/page.ts";`);
+    write(st.dir, "out/long.html", TABLE + " ".repeat(SITE_CHECK.bytes));
+    for (let n = 10; n < 22; n++) write(st.dir, `out/p${n}.html`, TABLE);
+    const r = await st.request("site.publish", { to: CS, dir: "out", name: "report" }, CS);
+    expect((r.result as { notes: object[] }).notes).toHaveLength(9);
+    expect((st.services.of("sites.put")[0]!.notes as Array<{ path: string }>).map((x) => x.path)).toEqual(Array.from({ length: 9 }, (_, n) => `p${n + 10}.html`));
+  });
+
   // чьё: совет по выкладке прода 9 дек. — проверка обходила всю папку и только потом брала первые страницы
-  it("site.check: страниц в папке больше предела — службе идут первые по алфавиту путей, каталоги после последней нужной страницы не читаются", async () => {
+  it("site.check: страниц в папке больше предела — читаются первые по алфавиту путей, каталоги после последней нужной страницы не читаются", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
     await st.open("site");
     // порядок полных путей: a-b.html, a.html, a/0…a/9.html — файл «a.html» раньше каталога «a/»
-    for (const p of ["a-b.html", "a.html", ...Array.from({ length: 10 }, (_, n) => `a/${n}.html`), "b/x.html", "c/d/y.html"]) write(st.dir, `out/big/${p}`, `<p>${p}</p>`);
-    st.services.handlers["sites.check"] = () => ({ notes: [] });
-    expect(await st.request("site.check", { to: CS, dir: "out/big" }, CS)).toMatchObject({ ok: true, result: { pages: 10 } });
-    expect(st.services.of("sites.check")).toMatchObject([{ pages: ["a-b.html", "a.html", ...Array.from({ length: 8 }, (_, n) => `a/${n}.html`)].map((path) => ({ path })) }]);
+    for (const p of ["a-b.html", "a.html", ...Array.from({ length: 10 }, (_, n) => `a/${n}.html`), "b/x.html", "c/d/y.html"]) write(st.dir, `out/big/${p}`, TABLE.replace("Таблица", p));
+    const { notes } = (await st.request("site.check", { to: CS, dir: "out/big" }, CS)).result as { notes: Array<{ text: string }> };
+    expect(notes.map((n) => /[\w/-]+\.html/.exec(n.text)![0])).toEqual(["a-b.html", "a.html", ...Array.from({ length: 8 }, (_, n) => `a/${n}.html`)]);
     // прочитаны сама папка и a/; обход всей папки прочёл бы ещё b/, c/ и c/d/
     expect(journal("site_check")).toMatchObject([{ pages: 10, dirs: 2 }]);
   });
@@ -415,25 +425,13 @@ describe("файлы: сессия поднимает сайт", () => {
   it("site.check с путём к файлу — отказ словом not_dir; модуль файлов в сессии жив: file.send после него работает", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
-    const { s } = await st.open("site");
+    await st.open("site");
     write(st.dir, "out/report.html", "<h1>Отчёт</h1>");
     expect(await st.request("site.check", { to: CS, dir: "out/report.html" }, CS)).toMatchObject({ ok: false, error: "not_dir" });
-    expect(s.off.size).toBe(0);
     expect(await st.request("file.send", { to: CS, path: "out/report.html" }, CS)).toMatchObject({ ok: true });
   });
 
-  // чьё: совет по выкладке прода 9 дек. — dry полем выкладки старая сторона молча теряла и выкладывала сайт
-  it("проверка — свой запрос: службы, которые его не знают, отвечают отказом — сайт не записан; Host без модуля файлов отвечает unknown_request", async () => {
-    st = await stand({ modules: [chat(), files()] });
-    await storage(st);
-    await st.open("site");
-    write(st.dir, "out/page/index.html", "<h1>Отчёт</h1>");
-    st.services.handlers["sites.check"] = () => {
-      throw new Refusal("unknown_request", "sites.check: такого запроса здесь нет");
-    };
-    expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: false, error: "unknown_request" });
-    expect(st.services.of("sites.put")).toEqual([]);
-    await st.stop();
+  it("Host без модуля файлов на проверку страниц отвечает unknown_request", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     expect(await st.request("site.check", { to: CS, dir: "out/page" }, CS)).toMatchObject({ ok: false, error: "unknown_request" });

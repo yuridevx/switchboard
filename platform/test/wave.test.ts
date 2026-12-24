@@ -266,6 +266,23 @@ describe("картина для модели: поиск", () => {
     expect(await list({ q: "poe2-judge" })).toHaveLength(3);
     expect(await list({ q: "судья NEON" })).toEqual(["poe2-judge-boss-neon", "poe2-judge-path-neon"]);
   });
+
+  // чьё: замер code-think-api, 24 дек. — 187 вызовов с q: 38 % ответа занимали машины и люди, о которых не спрашивали
+  it("искали сессии — машины только их, людей нет; без отбора и по машине — картина целиком", async () => {
+    const t = await trio(), hl = await host(t.fleet, "laptop", t.laptop);
+    hl.send({ type: "machine.hello", build: 1, sessions: [{ ...row("site@laptop"), spec: { name: "site", cwd: "~", project: "farm" } }] });
+    const py = await page(t.fleet, t.yuri);
+    await py.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("site@laptop"));
+    const list = async (f: Record<string, unknown>) => {
+      const r = (await ask(t.fleet, t.yuri, { type: "fleet.list", ...f })).result as { machines: MachineRow[]; people: unknown[] };
+      return [r.machines.map((m) => m.name), r.people.length > 0];
+    };
+    for (const f of [{ q: "site" }, { project: "farm" }, { state: "idle", project: "farm" }]) expect(await list(f)).toEqual([["laptop"], false]);
+    expect(await list({ q: "нет такой" })).toEqual([[], false]);
+    expect(await list({ machine: "laptop" })).toEqual([["laptop"], true]);
+    const [machines, people] = await list({});
+    expect([(machines as string[]).length > 1, people]).toEqual([true, true]);
+  });
 });
 
 // чьё: факт прода 15 нояб. — 46 311 знаков на 57 сессий, 68% знаков всех ответов инструментов
