@@ -184,17 +184,22 @@ describe("разговор и инспектор", () => {
   });
 });
 
-describe("точки сессии: её записи архив находит по постоянному номеру", () => {
+describe("память сессии в архиве находится по постоянному номеру", () => {
   /** Ответ мока: он отвечает по часам теста — их двигает ожидание. */
   const got = async <R,>(p: Promise<R>): Promise<R> => { let r: { v: R } | undefined; void p.then((v) => (r = { v })); await waitFor(() => expect(r).toBeDefined()); return r!.v; };
 
-  // чьё: тикет pmx6r0757-w516 — страница брала запись архива по позывному и показывала точки сессии, которая носила его раньше
-  it("позывной раньше носила другая сессия: её точек во вкладке нет", async () => {
+  // чьё: тикет pmx6r0757-w516 — страница брала запись архива по позывному и показывала память сессии, которая носила его раньше
+  it("«Обзор» говорит, когда сессия сохранена, и ведёт в архив; позывной взяла другая сессия — прежней памяти у неё нет", async () => {
+    const { unmount } = page(<Inspector s={session("site@laptop")} />);
+    expect((await screen.findByText("В архиве")).nextElementSibling!.querySelector("a")!.getAttribute("href")).toBe("/archive/talk-site%40laptop");
+    unmount();
     const was = (await got(apiModule.api.call(pointsList, { machine: "laptop" }))).sessions.find((a) => a.callsign === "site@laptop")!;
     await got(apiModule.api.call(sessionRemove, { to: "site@laptop" }));
     await got(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-opus-5-5" } }));
     expect(session("site@laptop").serial).not.toBe(was.serial);
-    page(<Inspector s={session("site@laptop")} tab="points" />);
-    await screen.findByText("Точек пока нет");
+    page(<Inspector s={session("site@laptop")} />);
+    // мок отвечает по порядку: ответ на тот же вопрос теста — после ответа странице
+    expect((await got(apiModule.api.call(pointsList, { serial: session("site@laptop").serial }))).sessions).toEqual([]);
+    expect(screen.queryByText("В архиве")).toBeNull();
   });
 });

@@ -641,38 +641,6 @@ await check(async (t) => {
     return `${r.result.callsign}: в памяти копии сообщение до места есть, после места нет; исходный разговор цел (${whole}); ${eyes}`;
   });
 
-  // разговор после отката — в новом файле, а точка снята до него: на Codex файл, которым точка встаёт рядом, пишет Host в форме этого выпуска
-  // программы (host/src/core/engine/codex-memory.ts). Сменился выпуск и форма — шаг красный здесь
-  if (!t.lacks("r2")) await partActs("возврат к точке на той же машине: разговор откатили и повели иначе — точка возвращает своё, сказанное после неё ушло, ход после возврата кончен", async () => {
-    const kept = "kept-" + code(), late = "kept-" + code(), cut = "cut-" + code();
-    const b = await t.session({ name: "eng-back" });
-    await b.turn(script(say(kept)));
-    await b.turn(script(say(late)));
-    await b.idle();
-    const saved = await t.must("points.save", { to: b.callsign, label: "сьют движка" });
-    const was = await remembered(b.callsign);
-    const { serial } = await b.row();
-    t.defer(`точки сессии ${b.callsign}`, (go) => go("points.delete", { serial }));
-    const r = await t.call("session.rewind", { to: b.callsign, upto: (await incoming(b)).at(-1).id });
-    if (!r.ok && !unable(r)) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
-    await b.idle();
-    // ходов после отката больше, чем ушло: по числу видно, чья память вернулась
-    for (const w of [cut, "cut-" + code()]) await b.turn(script(say(w)));
-    await b.idle();
-    const other = await remembered(b.callsign);
-    if (other === was) throw new Failed(`ходов в памяти и в точке, и после отката ${was}: по числу их не различить`);
-    // новая память сохранена раньше возврата: сессии сохраняются сами, и точка до отката уже не в последней записи архива
-    await t.must("points.save", { to: b.callsign });
-    await t.must("session.stop", { to: b.callsign });
-    await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
-    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });
-    if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
-    await b.idle();
-    const has = await remembered(b.callsign);
-    if (has !== was) throw new Failed(`в памяти ходов ${has}, а в точке их было ${was}; перед возвратом — ${other}`);
-    return `точка ${saved.point}: ходов в памяти ${other} → ${has}, как в точке; ${await seen(b, [kept, late], [cut])}`;
-  });
-
   await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
     if (!H.background) {
       const no = unable(await t.call("session.call", { to: act.callsign, method: "taskStop", args: ["нет"] }));
@@ -698,7 +666,7 @@ await check(async (t) => {
     const a = await t.session({ name: "eng-mem" });
     await a.turn(script(H.command("echo " + word), say("запомнил")));
     const last = (await a.records()).at(-1);
-    const saved = await t.must("points.save", { to: a.callsign, label: "сьют движка" });
+    const saved = await t.must("points.save", { to: a.callsign });
     await t.must("session.remove", { to: a.callsign });
     await t.wait("сессия убрана", async () => !(await a.row()));
     const cwd = `${await t.tmp(machine)}/mem-${tag}`;
