@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +78,16 @@ describe("machine", () => {
     const r = await st.request("machine.dirs", { to: "@laptop", path: st.dir });
     expect(r.result).toMatchObject({ dirs: ["alpha"], recent: [expect.any(String)] });
     expect(await st.request("machine.dirs", { to: "@laptop", path: join(st.dir, "nope") })).toMatchObject({ ok: false, error: "not_found" });
+  });
+  // чьё: дев-флот 23 дек. — форма новой сессии предлагала первой папку, которой на диске уже нет
+  it("недавние папки: убранной с диска среди них нет, сессия её осталась", async () => {
+    st = await stand({ modules: [machine()] });
+    const { dir, open, request } = st;
+    for (const name of ["here", "gone"]) (mkdirSync(join(dir, name)), await open(name, { cwd: join(dir, name) }));
+    const recent = async () => ((await request("machine.dirs", { to: "@laptop", path: dir })).result as { recent: string[] }).recent.map((d) => d.split(/[\\/]/).at(-1));
+    expect(await recent()).toEqual(["here", "gone"]);
+    rmSync(join(dir, "gone"), { recursive: true });
+    expect(await recent()).toEqual(["here"]);
   });
 });
 
