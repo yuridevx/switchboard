@@ -2,7 +2,7 @@
 // Одна доска — страница линии: кто на ней, скорость, её числа, что её держит, дела и все тикеты.
 import { boardDo, boardGet, type BookNumber, HUMAN, type OutputOf, type WorkshopDef, type WsBoard } from "@sb/protocol";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconArrowLeft, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconArrowLeft, IconPlus, IconSearch, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
@@ -16,7 +16,8 @@ import { Crew, Holds, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { TicketRow } from "./Row.tsx";
 import type { Points } from "./Spark.tsx";
-import { DAY } from "./words.ts";
+import { type Atlas, REST } from "./useMap.ts";
+import { colWord, DAY, inCol, inView } from "./words.ts";
 
 const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
@@ -43,26 +44,26 @@ function Post({ text, boards, project }: { text: string; boards: WsBoard[]; proj
   return <div className="bd-post"><span>Завести «{title}» на доску</span>{boards.map((b) => <button key={b.name} type="button" onClick={() => void send(b.name)}><IconPlus size={14} stroke={2.2} />{b.title}</button>)}</div>;
 }
 
-type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string };
-export function Boards({ s, boards, def, hands, numbers, points, home, project }: Given) {
-  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
+type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string; /** карта проекта: с неё приходят к тикетам одной области */ map?: Atlas };
+export function Boards({ s, boards, def, hands, numbers, points, home, project, map }: Given) {
+  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", area = q.get("a") ?? "", col = q.get("d") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
   // набранное живёт в поле, а в адрес уходит, когда рука остановилась: адрес догоняет не сразу, и поле, привязанное к нему, теряло буквы.
   // Адрес сменили мимо поля — «Назад», «Все доски», отбор — поле берёт его
   if (said !== seen) (see(said), said !== find && type(said));
   // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку
-  const put = (key: "p" | "q", v: string) => setQ((x) => { x.delete("new"); x.delete(key === "p" ? "q" : "p"); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
+  const put = (key: "p" | "q" | "a" | "d", v: string) => setQ((x) => { for (const k of key === "q" ? ["new", "p", "a", "d"] : ["new", "q"]) x.delete(k); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
   useEffect(() => { if (find !== said) put("q", find); }, [find]); // eslint-disable-line react-hooks/exhaustive-deps -- пишет только остановившаяся рука
   // «Задача» из шапки ведёт сюда с любого раздела, и отсюда же — ещё раз
   useEffect(() => { if (q.has("new")) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // на телефоне отбор — лента: выбранный — на виду, откуда бы ни пришли
-  useEffect(() => { strip.current?.querySelector('[aria-checked="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [pick]);
+  useEffect(() => { inView(strip.current, '[aria-checked="true"]'); }, [pick]);
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
-  const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => !board || x.t.board === board), chosen = PICKS.find(([p]) => p === pick);
+  const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => (!board || x.t.board === board) && (!area || (map?.at(x).area ?? REST) === area) && (!col || inCol(col, x.at, s.now))), chosen = PICKS.find(([p]) => p === pick);
   // вопросы владельцу сами его не встречают: их открывают счёт в шапке, отбор и поиск
   const open = mine.filter((x) => x.t.state !== "closed" && (x.fate !== "you" || !!board));
   const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : chosen ? mine.filter((x) => chosen[3](x, s.now)) : open;
   const sort = (a: Item, b: Item) => Number(!!b.t.urgent) - Number(!!a.t.urgent) || RANK.indexOf(a.fate) - RANK.indexOf(b.fate) || (a.t.state === "closed" ? b.at! - a.at! : (a.at ?? Infinity) - (b.at ?? Infinity)) || (b.t.behind ?? 0) - (a.t.behind ?? 0) || a.t.since - b.t.since;
-  const roles = boards.filter((b) => b.owner !== HUMAN), one = !find && roles.find((b) => b.name === board), of = one && s.of(board), whole = !!find || !!chosen || !!board, link = (b: string, p = "") => `?${new URLSearchParams({ b, ...(p ? { p } : {}) })}`, here = hands.filter((h) => boardOf(h, def) === board);
+  const roles = boards.filter((b) => b.owner !== HUMAN), one = !find && roles.find((b) => b.name === board), of = one && s.of(board), whole = !!(find || chosen || board || area || col), link = (b: string, p = "") => `?${new URLSearchParams({ b, ...(p ? { p } : {}) })}`, here = hands.filter((h) => boardOf(h, def) === board);
   const groups = [...roles, ...boards.filter((b) => b.owner === HUMAN)].map((b) => ({ b, list: list.filter((x) => x.t.board === b.name).sort(sort) })).filter((g) => g.list.length);
   /** Нашлось — открыть первое; не нашлось — на кнопку первой доски: заводит второе нажатие. Ответа на набранное ещё нет — ничего. */
   const enter = () => { if (!find || find !== text.trim() || !got || on.isPlaceholderData) return; const hit = groups[0]?.list[0]; if (hit) return void go(ticketPath(hit.t.id)); document.querySelector<HTMLElement>(".bd-post button")?.focus(); };
@@ -78,6 +79,8 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
       <div className="bd-bar">
         <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
         <div ref={strip} className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
+          {/* с клетки карты приходят к её тикетам: область и день снимаются нажатием */}
+          {([["a", area && (area === REST ? "Вне областей" : map?.areas.find((x) => x.path === area)?.title ?? area)], ["d", col && colWord(col, s.now)]] as const).map(([k, w]) => w && <button key={k} type="button" className="bd-cut" aria-label={`Убрать отбор: ${w}`} onClick={() => put(k, "")}>{w}<IconX size={13} stroke={2.2} /></button>)}
           <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>

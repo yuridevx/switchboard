@@ -15,23 +15,25 @@ const Bar = ({ n, most, to }: { n: number; most: number; to: string }) => (n > 0
 /** В проде: слитое — после выкладки, сделанное без кода — сразу. */
 const isOut = (x: Item, prod: number) => x.t.merged === undefined || x.t.merged <= prod;
 
-/** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом. */
-const openWord = (l: Item[]) => (!l.length ? "" : l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}`);
+/** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом; у всего проекта — и сколько стоит: число в янтарной клетке без слова не прочли. */
+const openWord = (l: Item[], whole?: boolean) => { const stuck = whole ? l.filter((x) => x.fate === "stuck").length : 0; return !l.length ? "" : l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}${stuck ? ` · стоит ${stuck}` : ""}`; };
 
-export function Row({ l, s, most, home, whole, near, to: link, is, aim }: { l: Line; s: Shop; near: number; /** у строки свой экран: туда ведёт и она, и её пачки */ to?: string; /** что под этим именем есть */ is?: ReactNode; /** куда идёт — вместо срока; не сказано — пусто */ aim?: string; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
-  const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), to = link ?? (d ? ticketPath(d.t.id) : `${home}/boards${l.board ? `?b=${l.id}` : ""}`), pick = (f: Fate) => link ?? `${home}/boards?${l.board ? `b=${l.id}&` : ""}p=${f}`, pack = d ? to : pick, at = d?.at;
+export function Row({ l, s, most, home, whole, near, to: link, area, is, aim }: { l: Line; s: Shop; near: number; /** у строки свой экран: туда ведёт её имя */ to?: string; /** строка карты — область: пачки ведут к её тикетам */ area?: string; /** что под этим именем есть */ is?: ReactNode; /** куда область идёт; не сказано — пусто */ aim?: string; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
+  const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(area && { a: area }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = link ?? (d ? ticketPath(d.t.id) : pick()), pack = d ? to : pick, at = d?.at;
   const own = ownWait(l) ? [d!] : [], over = d && !l.open.length && !own.length;
   const block = l.open.find((x) => x.fate === "stuck") ?? (d?.fate === "stuck" ? d : undefined), slow = at === undefined ? block ?? l.open.find((x) => x.at === undefined) ?? own[0] : undefined;
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, prod)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, prod)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
+  // у области справа — над чем в ней работают: тикет, за которым ждёт больше других, а при равных — свежий
+  const doing = aim === undefined ? undefined : [...held].sort((a, b) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || b.t.moved - a.t.moved)[0];
   const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : l.board ? [l.board.owner] : [];
   return (
     <div className={`rr${d ? "" : " flow"}${over ? " over" : ""}`} data-line={l.id}>
-      <Link to={to} className={`rr-name${tail ? "" : " whole"}${is ? " rr-area" : ""}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}{is}</Link>
+      <Link to={to} className={`rr-name${tail ? "" : " whole"}${aim === undefined ? "" : " rr-area"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}{is}{aim && <span className="rr-aim">{aim}</span>}</Link>
       {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={pick("done")} />}</span>}
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} /> : <Cell list={fresh(made)} cap={3} to={pack} />}</span>
       <span className="rr-now"><Cell list={held} cap={3} to={pack} /></span>
       <Days list={[...rest, ...own]} now={now} near={near} to={pack} />
-      {aim !== undefined ? <span className="rr-to"><span className="clamp2">{aim}</span></span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
+      {aim !== undefined ? <span className="rr-to">{doing && <Link to={ticketPath(doing.t.id)} className="clamp2" data-ticket={doing.t.id}><i className="tmk work" />{doing.t.title}</Link>}</span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
     </div>
   );
 }

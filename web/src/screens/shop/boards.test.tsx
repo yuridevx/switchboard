@@ -96,8 +96,9 @@ describe("отбор и поиск", () => {
   // чьё: свежий взгляд 23 дек. — «Назад» из тикета терял и поиск, и место в списке
   it("поиск и отбор — в адресе: «Назад» из тикета возвращает к тому же списку и месту; другой раздел открывается сверху", async () => {
     open("/workshop/arena/boards?p=work");
-    fireEvent.scroll(Object.assign(await seen(".scroll"), { scrollTop: 300 }));
-    fireEvent.click(await line("w57"));
+    const w57 = await line("w57");
+    fireEvent.scroll(Object.assign(document.querySelector(".scroll")!, { scrollTop: 300 }));
+    fireEvent.click(w57);
     await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w57"));
     fireEvent.click(screen.getByText("назад"));
     await line("w57");
