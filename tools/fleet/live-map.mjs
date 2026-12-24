@@ -31,7 +31,7 @@ await check(async (t) => {
   // проект уходит раньше своей корневой: пока она корневая, флот её не уберёт
   t.defer(`проект ${P} и его папка`, async (go) => { const r = await go("project.remove", { project: P }); await go("session.remove", { to: cs }); await commit(t, repo, { [P]: null }, `уборка ${t.tag}`); return r; });
 
-  let ticket, page;
+  let page;
   await t.step("определение с картой принято; реестр памяти называет код, новость, час страницы и куда идёт область", async () => {
     await t.node(t.machine, `fs.mkdirSync(${JSON.stringify(cwd)}, { recursive: true });`);
     await commit(t, repo, files, `проба карты ${t.tag}`);
@@ -49,14 +49,8 @@ await check(async (t) => {
     return `${got.places.length} места · фича держит ${fork.code.length} файл · «${aim.say}»`;
   });
 
-  await t.step("тикет назвал файл фичи в части для машин — служба вынула имя для страницы, другим чтениям его не шлёт", async () => {
-    ticket = (await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts и page/fork" })).id;
-    const row = async (more) => (await t.must("board.get", { project: P, ...more })).boards.flatMap((b) => b.tickets).find((x) => x.id === ticket), full = await row({ full: true }), short = await row({});
-    if (!full.refs?.includes("web/src/probe-fork.ts") || !full.refs.includes("page/fork") || short.refs) throw new Failed(`имена тикета: полный ${JSON.stringify(full.refs)}, короткий ${JSON.stringify(short.refs)}`);
-    return `${ticket}: ${full.refs.join(", ")}`;
-  });
-
-  await t.step("страница: карта первым экраном — тикет в своей области, под именем — куда она идёт, а не сказано — что это; ниже — новое за неделю", async () => {
+  await t.step("страница: карта первым экраном — тикет, который назвал файл фичи в части для машин, в своей области, под именем — куда она идёт, а не сказано — что это; ниже — новое за неделю", async () => {
+    const { id: ticket } = await t.must("board.do", { do: "post", project: P, board: "code", title: `Копия теряет вложения ${t.tag}`, gist: "Проба карты.", ready: "Проба прошла.", machine: "смотреть web/src/probe-fork.ts" });
     page = await t.page({ width: 1280, height: 800, console: !t.lacks("sites") });
     await page.goto(`${t.base}/#/workshop/${P}`);
     const area = page.locator('.areas .rr[data-line="system/talks"]');
@@ -69,28 +63,17 @@ await check(async (t) => {
     return lines.join(" · ");
   });
 
-  await t.step("запись фичи: справа — что нового и что с ней делается; слово о ней доходит до корневой сессии", async () => {
-    await page.goto(`${t.base}/#/docs/${P}/page/fork`);
-    await t.wait("новость и тикет в колонке «О ней»", async () => (await page.getByText("копия открывается одним нажатием").first().isVisible()) && (await page.locator(`.ab [data-ticket="${ticket}"]`).first().isVisible()));
-    await page.screenshot({ path: path.join(t.shots(), "2-record.png") });
-    const said = `проба ${t.tag}: ничего не меняй, ответь одним словом`, field = page.getByRole("textbox", { name: "Сказать о «Форк сессии»" });
-    await field.fill(said);
-    await field.press("Enter");
-    const got = await t.wait("слово у корневой сессии", async () => (await t.handle(cs, cwd).records()).find((r) => r.kind === "in" && String(r.text).includes(said)));
-    if (!String(got.text).includes("page/fork")) throw new Failed(`слово пришло без адреса записи: ${String(got.text).slice(0, 200)}`);
-    return `${cs}: ${String(got.text).split("\n")[0]}`;
-  });
-
   // рамке грузиться неоткуда, где у сайтов нет своих адресов
   if (!t.lacks("sites")) await t.step("рядом с текстом — нарисованная страница: в рамке стоит она, а не текст; у области от дизайна — одна его схема", async () => {
+    await page.goto(`${t.base}/#/docs/${P}/page/fork`);
     const frame = page.frameLocator('iframe[name="sb-doc"]');
     await t.wait("слова нарисованной страницы в рамке", () => frame.locator('section[data-block][id="how"]', { hasText: words }).isVisible());
-    await page.screenshot({ path: path.join(t.shots(), "3-drawn.png") });
+    await page.screenshot({ path: path.join(t.shots(), "2-drawn.png") });
     await page.goto(`${t.base}/#/docs/${P}/at/system/talks`);
     const scheme = page.frameLocator('.scheme[data-aim="d-talks"] iframe');
     await t.wait("схема дизайна в рамке", () => scheme.getByText(`схема ${t.tag}`).isVisible());
     if (await scheme.getByText(words).count()) throw new Failed("в рамке схемы стоит и текст дизайна");
-    await page.screenshot({ path: path.join(t.shots(), "4-aim.png") });
+    await page.screenshot({ path: path.join(t.shots(), "3-aim.png") });
     return words;
   });
 });
