@@ -36,7 +36,7 @@ describe("память проекта на экране", () => {
     const doc = (id: string) => ({ id, place: "", kind: "rules", title: id });
     const got = shownOf({
       docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
-      refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }],
+      refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }], aims: [],
     });
     expect(got.rows.map((r) => [r.id, r.shared ?? false])).toEqual([["moved", false], ["rules", false], ["common", true]]);
     expect(got.refs).toEqual([{ from: "moved", to: "page/rules" }]);

@@ -4,7 +4,7 @@ import { type MemoryDoc, memoryBook, type OutputOf, useGet, type UseRow, type Wo
 import { useMemo } from "react";
 import { useCall } from "../../common.tsx";
 import { count } from "../../lib/time.ts";
-import { areaOf, type Spot, spotter } from "../../lib/map.ts";
+import { aimsIn, areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { type Fate, type Item, type Shop, workOf } from "./model.ts";
 import { useShop } from "./useShop.ts";
@@ -12,8 +12,8 @@ import { DAY } from "./words.ts";
 
 /** Запись под корнем карты: у sbdev — фича. use — чем пользуются люди; учёта о ней нет — людям она не видна. */
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; /** новое, которого на рабочем флоте ещё нет: его день начался позже всего, что туда дошло */ soon?: boolean; use?: UseRow };
-/** Область: место прямо под корнем. to — куда она идёт, словами «Направления»; не сказано — пусто. */
-export type Area = { path: string; title: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
+/** Область: место прямо под корнем. to — куда она идёт: фраза схемы, которую одобрил человек; нет такой — пусто. */
+export type Area = { path: string; title: string; /** что это — словами словаря проекта */ about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
 export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
@@ -32,8 +32,8 @@ export function spotOf(def: WorkshopDef, book: Book) {
 }
 const layOf = (def: WorkshopDef, book: Book) => spotter(onMap(def, book).map(({ doc }) => ({ id: doc.id, place: doc.place, code: doc.code ?? [] })), book.refs.map((r) => ({ from: r.from, to: r.to.replace(/^page\//, "") })), def.map ?? "", def.boards);
 export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
-  const root = def.map ?? "", /* счёта ещё нет ни за один день — «никто» было бы неправдой */ used = new Map(use?.of ? use.rows.map((r) => [r.page, r]) : []), aims = new Map(book.direction?.to.map((x) => [x.place, x.text]));
-  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aims.get(p.path) ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
+  const root = def.map ?? "", /* счёта ещё нет ни за один день — «никто» было бы неправдой */ used = new Map(use?.of ? use.rows.map((r) => [r.page, r]) : []);
+  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aimsIn(book).find((a) => !a.page && a.place === p.path)?.say ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
   const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, soon: !!doc.news && s.prod !== undefined && doc.news.at > s.prod, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
   const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };
@@ -41,7 +41,7 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<ty
   const line = (x: Item) => byPath.get(spots.get(x.t.id)!.area ?? "") ?? rest;
   for (const x of s.open) if (x.fate !== "you") line(x).open.push(x);
   for (const x of workOf(s)) if (x.fate === "done") line(x).done.push(x);
-  return { vision: book.direction?.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
+  return { vision: book.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
 /** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. Пользование видит админ: остальным служба

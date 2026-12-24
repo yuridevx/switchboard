@@ -12,11 +12,12 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
-import { areaOf } from "../lib/map.ts";
+import { aimAt, areaOf } from "../lib/map.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { About, AboutArea } from "./docs/about.tsx";
+import { Aim } from "./docs/aim.tsx";
 import { useBook } from "./docs/book.ts";
 import { SessionPick, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
@@ -46,7 +47,7 @@ export function Docs() {
   // память есть у проекта, чья запись называет папку в git
   const mem = pick && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
-  const { rows, refs } = book, has = rows.length > 0;
+  const { rows, refs, aims } = book, has = rows.length > 0;
   // адрес страниц спрашивают вместе с реестром, а не после него: реестр читает git две секунды, и страница записи ждала бы дважды
   const site = useCall(siteGet, mem ? { name: siteName } : null);
   // рабочая сессия: какую выбрал человек; не выбрал — корневая проекта: она всегда живая. Ей идут сообщения и комментарии
@@ -82,7 +83,7 @@ export function Docs() {
     const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows), refs, kinds, tagDefs: words?.tags ?? [], talks,
+      project: pick ?? "", rows, places, views: overviewsOf(rows), refs, aims, kinds, tagDefs: words?.tags ?? [], talks,
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id) => go(`${base}/page/${id}`),
@@ -92,7 +93,7 @@ export function Docs() {
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, words, talks, name, site.data, base, go, setTree]);
+  }, [pick, rows, refs, aims, words, talks, name, site.data, base, go, setTree]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
@@ -115,7 +116,7 @@ export function Docs() {
   // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
   const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
-  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
+  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} />;
   // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
   const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»
@@ -133,8 +134,8 @@ export function Docs() {
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} />{!wide && say}</>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} over={!wide && known && aim} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} vision={map !== undefined && at === map ? book.vision : undefined} under={!wide && known && told} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>

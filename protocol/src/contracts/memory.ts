@@ -71,19 +71,20 @@ export const MemoryDoc = z.object({
   code: z.array(z.string()).optional(), news: z.object({ at: z.number(), text: z.string(), fresh: z.literal(true).optional() }).optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
-/** «Направление» проекта — запись memory/direction.md его папки: vision — фраза, куда он идёт; to — куда идёт место. */
-export const Direction = z.object({ vision: z.string(), to: z.array(z.object({ place: z.string(), text: z.string() })) });
-export type Direction = z.infer<typeof Direction>;
+/** Схема, которую одобрил человек: главный рисунок записи doc ведёт место place, а названа page — запись в нём; такой записи нет — её ещё не построили.
+ *  by — кто сказал, at — день, text — его слова, say — куда идём, одной фразой. На одно место и на одну запись — одна: из двух выбрала машина. */
+export const MemoryAim = z.object({ doc: z.string(), place: z.string(), page: z.string().optional(), by: z.string(), at: z.number(), text: z.string(), say: z.string() });
+export type MemoryAim = z.infer<typeof MemoryAim>;
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —
  *  прочитанное устарело. */
 const reading = { owner: "host-memory", target: "project" as const, reads: true, uses: ["memory", "fleet"] };
 
 /** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке и ссылки записей
- *  (page/имя, at/место); direction — «Направление» проекта, записи нет — поля нет. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
+ *  (page/имя, at/место); aims — куда идут места и записи проекта; vision — куда идёт он сам, фразой «Направления»; записи нет — поля нет. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
 export const memoryBook = request("memory.book", {
   ...reading,
   input: z.object({ project: z.string().min(1) }),
-  output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), direction: Direction.optional() }),
+  output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), aims: z.array(MemoryAim), vision: z.string().optional() }),
 });
 
 /** Журнал памяти — история git: record — одной записи, shared — она из общей папки флота; без них — всего проекта, с общей папкой.
