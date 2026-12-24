@@ -2,7 +2,7 @@
 // и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
 import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, TextInput } from "@mantine/core";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";

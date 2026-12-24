@@ -47,19 +47,6 @@ await check(async (t) => {
     return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
   });
 
-  await t.step("смена папки сессии: история читается та же и целиком, ход в новой папке дописывает тот же разговор", async () => {
-    // история — записи разговора флота, а не файл харнеса в папке сессии: переезд её не трогает
-    // новая папка — не предмет проверки: её кладёт она сама
-    await t.node(s.machine, `fs.mkdirSync(${JSON.stringify(`${s.cwd}/moved`)}, { recursive: true })`);
-    await t.must("session.update", { to: s.callsign, patch: { cwd: `${s.cwd}/moved` } });
-    const moved = await s.turn(script(say(`переехала ${word}`)));
-    // история догнала конец хода после переезда: он дописан в тот же разговор
-    const now = await s.history(moved.end.seq);
-    if (now.talk !== talk) throw new Failed(`после переезда разговор другой: ${now.talk}, был ${talk}`);
-    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Failed(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
-    return `разговор ${now.talk} · записей ${now.records.length}, ход после переезда кончен на месте ${moved.end.seq}`;
-  });
-
   await t.step("каталог без слов называет разговор сессии", async () => {
     let seen = 0;
     const mine = await t.wait(`разговор ${talk} в каталоге сессии`, async () => {

@@ -5,15 +5,13 @@ import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { Cell, DayHead, Days, Mark, useNear } from "./Grid.tsx";
-import { FATE_WORD, type Fate, type Item, type Line, type Shop } from "./model.ts";
-import { DAY, dueWord, nameOf, nameParts } from "./words.ts";
+import { FATE_WORD, type Fate, isOut, type Item, type Line, type Shop } from "./model.ts";
+import { afterWord, DAY, dueWord, nameOf, nameParts, NARROW } from "./words.ts";
 
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
 const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
-/** Сколько сделано за сутки — полосой с числом. */
-const Bar = ({ n, most, to }: { n: number; most: number; to: string }) => (n > 0 ? <Link to={to} className="rr-bar" title={`Сделано за сутки: ${n}`}><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></Link> : null);
-/** В проде: слитое — после выкладки, сделанное без кода — сразу. */
-const isOut = (x: Item, prod: number) => x.t.merged === undefined || x.t.merged <= prod;
+/** Сколько за сутки — полосой с числом. */
+const Bar = ({ n, most, to, what }: { n: number; most: number; to: string; what: string }) => (n > 0 ? <Link to={to} className="rr-bar" title={`${what} за сутки: ${n}`}><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></Link> : null);
 
 /** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом; у всего проекта — и сколько стоит: число в янтарной клетке без слова не прочли. */
 const openWord = (l: Item[], whole?: boolean) => { const stuck = whole ? l.filter((x) => x.fate === "stuck").length : 0; return !l.length ? "" : l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}${stuck ? ` · стоит ${stuck}` : ""}`; };
@@ -29,11 +27,11 @@ export function Row({ l, s, most, home, whole, near, to: link, area, is, aim }: 
   return (
     <div className={`rr${d ? "" : " flow"}${over ? " over" : ""}`} data-line={l.id}>
       <Link to={to} className={`rr-name${tail ? "" : " whole"}${aim === undefined ? "" : " rr-area"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}{is}{aim && <span className="rr-aim">{aim}</span>}</Link>
-      {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={pick("done")} />}</span>}
-      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} /> : <Cell list={fresh(made)} cap={3} to={pack} />}</span>
+      {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={pick("done", "live")} what="В проде" />}</span>}
+      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} cap={3} to={() => pick("done", "made")} />}</span>
       <span className="rr-now"><Cell list={held} cap={3} to={pack} /></span>
       <Days list={[...rest, ...own]} now={now} near={near} to={pack} />
-      {aim !== undefined ? <span className="rr-to">{doing && <Link to={ticketPath(doing.t.id)} className="clamp2" data-ticket={doing.t.id}><i className="tmk work" />{doing.t.title}</Link>}</span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
+      {aim !== undefined ? <span className="rr-to">{doing && <Link to={ticketPath(doing.t.id)} className="clamp2" data-ticket={doing.t.id}><i className="tmk work" />{doing.t.title}</Link>}</span> : <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? (near === NARROW ? afterWord : dueWord)(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>}
     </div>
   );
 }

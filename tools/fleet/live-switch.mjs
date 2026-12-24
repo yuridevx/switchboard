@@ -4,12 +4,11 @@
 // Что разговор переехал целиком, видно за двойником модели: он называет число прошлого хода из запроса, который получил.
 // В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит. Последней строкой — что о сменах записал журнал машины.
 // SB2_ENV=prod — прод; KEEP=1 — сессию не убирать.
-import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, short, TOOLS } from "./harness.mjs";
 import { mark as latin, said, say, turn as script } from "./turn.mjs";
 
 const pairs = process.argv.slice(5);
 const doc = (s) => ({ key: s.slice(0, s.indexOf("/")), model: s.slice(s.indexOf("/") + 1) });
-const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 const ECHO = TOOLS.command("").tool;
 
 await check(async (t) => {

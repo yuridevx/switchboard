@@ -43,7 +43,9 @@ describe("эталон перехода: обрыв Host до подтвержд
       const say = (seq: number): void => {
         const n = units[seq - 1]!.records;
         if (n === 0) return proc.send({ type: "system", subtype: "status", status: "requesting" });
-        const uuids = proc.inputs.slice(taken, (taken += n - 1)).map((i) => i.uuid);
+        const uuids = proc.inputs.slice(taken, (taken += n - 1)).map((i) => i.uuid as string);
+        // единица из нескольких записей: взятое называет один итог хода
+        proc.told(uuids);
         proc.play("tool", (m) => m.type === "result", { result: `единица ${seq}`, ...(uuids.length ? { user_message_uuids: uuids } : {}) });
       };
 

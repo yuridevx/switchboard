@@ -123,8 +123,18 @@ describe("«Сессии»", () => {
     // coder держит дело с доски человека — там он и стоит
     expect(text(".men .rr-sep")).toEqual(["Проблемы никто не работает", "Перформанс работают 1 из 1", "Вопросы владельцу никто не работает", "Сессии нет 1"]);
     expect(lines()).toEqual(["move-owner", "coder-2", "crowd-owner", "coder"]);
-    expect(text(".rr-sum")).toEqual(["работают 1 из 4 · свободны 3"]);
+    expect(text(".rr-sum")).toEqual(["работают 1 из 4 · ждут 3"]);
     expect(all(".man:not([data-line])").map((x) => x.querySelector("b")!.textContent)).toEqual(["build"]);
+  });
+  // чьё: дела владельца руками, 24 дек. — «свободны 19», а у «свободной» десять дел; «13 мин» прочли как остаток отдыха
+  it("свободна — за кем тикетов нет; справа — когда была в деле, а у отдыхающей — до какого часа", async () => {
+    const at = new Date(2026, 11, 10, 14, 17).getTime();
+    seat("build", { last: Date.now() - 13 * 60_000 });
+    seat("coder", { rest: { until: at, text: "досмотреть прогон" } });
+    open("/workshop/arena/people");
+    await waitFor(() => expect(lines()).toContain("build"));
+    expect(text(".rr-sum")).toEqual(["работают 1 из 5 · ждут 2 · отдыхают 1 · свободны 1"]);
+    expect([line("build"), line("coder"), line("crowd-owner")].map((x) => x.querySelector(".rr-when")!.textContent)).toEqual(["13 мин назад", "до 14:17", ""]);
   });
   // чьё: слово владельца 23 дек. — список сам не прыгает; page/d-shop, «от занятости не переставляются»
   it("занялась, закончила, ждёт ответа — строки на своих местах, меняется знак", async () => {
@@ -244,10 +254,19 @@ describe("«Устройство»", () => {
     open("/workshop/arena/setup");
     const role = await seen('[data-role="move-owner"]');
     await waitFor(() => expect(role.querySelector(".su-crew a")?.getAttribute("href")).toBe("/work/move-owner@server"));
-    expect([...role.querySelectorAll(".su-wake > span")].map((x) => x.textContent)).toEqual(["раз в 30 мин", "запрос слит", "событие снаружи", "чисел 2"]);
+    expect([...role.querySelectorAll(".su-wake > span")].map((x) => x.textContent)).toEqual(["раз в 30 мин", "запрос слит", "событие снаружи"]);
+    // чьё: дела владельца руками, 24 дек. — «чисел 2» не нажималось и не говорило, каких
+    expect([...role.querySelectorAll(".su-wake > a")].map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Время впустую", "/workshop/arena/numbers?n=idle-share"], ["Срочные без хозяина на доске проблем", "/workshop/arena/numbers?n=urgent-free"]]);
     expect([...role.querySelectorAll(".su-boards a")].map((x) => [x.className, x.textContent, x.getAttribute("href")])).toEqual([["own", "Проблемы8", "/workshop/arena/boards?b=problems"], ["", "Перформанс", "/workshop/arena/boards?b=perf"]]);
     expect(document.querySelector('[data-role="build"] .su-crew')!.textContent).toBe("сессии нет");
     expect(text(".su-top > span").at(-1)).toBe("непрерывный режим — свой текст");
+  });
+  it("чисел у роли больше трёх — два именами, остальные счётом; текст режима — флота, о нём ни слова", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, persist: undefined, roles: { ...r.def.roles, "move-owner": { ...r.def.roles["move-owner"], wake: { numbers: Object.keys(r.def.numbers).slice(0, 5) } } } } } : r));
+    open("/workshop/arena/setup");
+    const role = await seen('[data-role="move-owner"]');
+    expect([...role.querySelectorAll(".su-wake > a")].map((x) => x.textContent).at(-1)).toBe("и ещё 3 числа");
+    expect([role.querySelectorAll(".su-wake > *").length, document.querySelector(".su-top")!.textContent]).toEqual([3, expect.not.stringContaining("режим")]);
   });
   it("меняют словом — корневой сессии проекта; не назначена — ссылки нет", async () => {
     const free = open("/workshop/arena/setup");

@@ -100,8 +100,7 @@ describe("запрос turn.end", () => {
   const taken = async (text: string, from: string) => {
     const { uuid } = (await st!.request("message", { to: CS, text }, from)).result as { uuid: string };
     await until(() => st!.proc(CS).inputs.some((i) => i.uuid === uuid), "сообщение у процесса");
-    const { message } = st!.proc(CS).inputs.find((i) => i.uuid === uuid)!;
-    st!.proc(CS).send({ type: "user", uuid, message, isReplay: true, parent_tool_use_id: null });
+    st!.proc(CS).start(uuid);
     await until(() => st!.talk().some((r) => r.kind === "in" && r.id === uuid), "ход взял сообщение");
   };
   const asked = () => st!.request("turn.end", { to: CS }, CS);

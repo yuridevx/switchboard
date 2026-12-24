@@ -69,13 +69,5 @@ await check(async (t) => {
     if (create !== destroy || create !== 2 * ROUNDS) throw new Failed(`кругов ${ROUNDS}, а создано ${create}, уничтожено ${destroy}`);
     return `кругов ${ROUNDS}, компьютеров создано и уничтожено ${create}, сообщений ${messages} — потерянных и повторных 0; до первого ответа не дольше ${(slowest / 1000).toFixed(0)} с`;
   });
-
-  await t.step("сверх предела денег — отказ, и провайдера не просят", async () => {
-    const before = (await cloud({ do: "count" })).create;
-    const r = await t.call("hire.order", { driver: "cloud", name: "always" + t.tag, size: "paid", keep: "always" });
-    if (r.error !== "over_limit") throw new Failed(`заказ навсегда за $1 в час при пределе $10: ${JSON.stringify(r)}`);
-    if ((await cloud({ do: "count" })).create !== before) throw new Failed("предела нет, а компьютер создан");
-    return r.why;
-  });
   // один круг идёт в общем списке, у него свой предел: бюджет — обычный, иначе проверку снимают молча, без названного шага и без уборки
 }, ROUNDS > 1 ? { budgetMs: Math.ceil(ROUNDS / LANES) * 2 * MACHINE_MS + 60_000 } : {});

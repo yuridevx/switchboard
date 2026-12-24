@@ -42,12 +42,13 @@ describe("«Доски»", () => {
     expect((await line("w41")).querySelector(".tr-why")!.textContent).toBe("vizmem-lead: решили сами: второй · без ответа — добор оставлен: акт длиннее, но бой живее");
   });
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим, ссылок у такого тикета нет
-  it("ждёт только срока — до какого часа и что будет сделано", async () => {
+  // чьё: дела владельца руками, 24 дек. — голое «завтра 02:29» прочли как срок сдачи
+  it("ждёт только срока — раньше какого часа не кончится и что будет сделано", async () => {
     const at = new Date(2026, 11, 10, 14, 30).getTime();
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w61" ? { ...t, term: { at, or: "снять замер суток" }, due: at } : t)) })) } : r));
     open("/workshop/arena/boards");
     const w61 = await line("w61");
-    expect([w61.className, w61.querySelector(".tr-when")!.textContent]).toEqual(["tr wait", "1 ч · 14:30"]);
+    expect([w61.className, w61.querySelector(".tr-when")!.textContent]).toEqual(["tr wait", "1 ч · после 14:30"]);
     expect(w61.querySelector(".tr-why")!.textContent).toContain("снять замер суток");
   });
   // чьё: дизайн поручения, слово владельца 22 дек.
@@ -143,9 +144,24 @@ describe("отбор и поиск", () => {
     fireEvent.click(link);
     const field = await screen.findByLabelText("Найти или завести");
     expect([path(), document.activeElement === field]).toEqual(["/workshop/arena/boards", true]);
+    expect((field as HTMLInputElement).placeholder).toBe("Что сделать? Первая фраза — название");
     field.blur();
     fireEvent.click(link);
     await waitFor(() => expect(document.activeElement).toBe(field));
+    // пришли завести — доски под полем сразу, хоть похожее и нашлось
+    find("кувырок");
+    await waitFor(() => expect([ids(), !!screen.queryByRole("button", { name: "Проблемы" })]).toEqual([["w49"], true]));
+  });
+  // чьё: дела владельца руками, 24 дек. — под любым поиском восемь кнопок досок, треть экрана телефона
+  it("искали и нашли — «Завести» одной кнопкой, доски — по нажатию; не нашлось — сразу доски", async () => {
+    open("/workshop/arena/boards");
+    await line("w57");
+    find("кувырок");
+    const one = await screen.findByRole("button", { name: "Завести «кувырок»" });
+    expect(screen.queryByRole("button", { name: "Проблемы" })).toBeNull();
+    fireEvent.click(one);
+    await screen.findByRole("button", { name: "Проблемы" });
+    expect([ids(), screen.getByLabelText<HTMLInputElement>("Найти или завести").value]).toEqual([["w49"], "кувырок"]);
   });
   it("досок ролей у проекта нет — завести некуда, «Задачи» в шапке нет", async () => {
     open("/workshop/sb");
