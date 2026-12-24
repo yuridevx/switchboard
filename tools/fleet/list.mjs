@@ -118,7 +118,6 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // она держится на порядке «прерывание → закрытие ввода» внутри SDK
   ["методы SDK", "live-sdk.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["смена модели", "live-switch.mjs", [fleet, device, machine, ...pairs], {}, "коробка флот", QUIET],
-  ["смена модели: Kimi туда и обратно", "live-switch.mjs", [fleet, device, machine, seatOf(process.env), seatOf(KIMI), seatOf(process.env)], {}, "коробка руками", QUIET],
   // заводит и убирает негодный аккаунт Claude флота: при нём чужой ход на Claude получил бы лишний переход — идёт до всех
   ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
   // то же на аккаунтах Kimi: негодный ключ и пять часов, кончившиеся посреди хода

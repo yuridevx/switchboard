@@ -15,10 +15,8 @@ const PROMPT = "Ответь одним словом: ok";
 /** Вид аккаунтов проверки. */
 const KIND = isAccount(process.env.SB2_KEY) ? process.env.SB2_KEY : CLAUDE;
 const WHO = KIND_WORD[KIND];
-/** Начало токена вида — по нему двойник узнаёт аккаунт. */
-const START = KIND === KIMI ? "sk-kimi-" : "sk-ant-oat01-";
 /** Значение ключа аккаунта с токеном token: у Claude и Kimi — сам токен, у Antigravity — вход agy, refresh-токен которого двойник отдаёт токеном доступа. */
-const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `${START}${token}`);
+const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `${KIND === KIMI ? "sk-kimi-" : "sk-ant-oat01-"}${token}`);
 /** Слова отказа аккаунту, которых в разговоре сессии быть не должно: лимит Claude и Kimi, квота Antigravity. */
 const REFUSAL_WORDS = /rate.limit|usage limit|exceed your account|RESOURCE_EXHAUSTED|has been exhausted|invalid authentication/i;
 
