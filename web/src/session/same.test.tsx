@@ -6,7 +6,7 @@ import * as apiModule from "../api.ts";
 import { fold, type Row } from "../chat/fold.ts";
 import { done, type Ev, got, reply, say, seated, text, trouble, use } from "../mock/convo.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
-import { useTalk, useTalks } from "./talk.ts";
+import { append, useTalk, useTalks } from "./talk.ts";
 
 const C = "arch@laptop", T = Date.UTC(2026, 11, 2, 12, 30);
 const feed = (...events: Ev[]) => fold(seated(events, C));
@@ -59,9 +59,19 @@ describe("свёртка: живая и открытая заново", () => {
     expect(seen(feed(q, dropped, { t: "queue", id: "m-1", status: "cancelled" }).rows)).toEqual(seen(feed(dropped).rows));
   });
   it("субагент в фоне печатает, а ход кончился: ответ субагента один", () => {
-    const agent = reply([use("a1", "Agent", "agent", { description: "поиск" })], T), piece = (s: string): Live => ({ t: "delta", part: "text", text: s, under: "a1" }), said = reply([text("Нашёл три файла")], T, "a1");
-    const live = feed(say("Найди", T), agent, piece("Нашёл "), done(T, 1000), piece("три файла"), said), again = feed(say("Найди", T), agent, done(T, 1000), said);
+    const agent = [reply([use("a1", "Agent", "agent", { description: "поиск" })], T), got("a1", "пошёл", T)], piece = (s: string): Live => ({ t: "delta", part: "text", text: s, under: "a1" }), said = reply([text("Нашёл три файла")], T, "a1");
+    const live = feed(say("Найди", T), ...agent, piece("Нашёл "), done(T, 1000), piece("три файла"), said), again = feed(say("Найди", T), ...agent, done(T, 1000), said);
     expect(seen(live.tools.a1.steps)).toEqual(seen(again.tools.a1.steps));
+  });
+  it("субагент в фоне печатает через конец хода: его слово не рвётся надвое", () => {
+    const piece = (s: string): Live => ({ t: "delta", part: "text", text: s, under: "a1" });
+    const v = feed(say("Найди", T), reply([use("a1", "Agent", "agent", {})], T), got("a1", "пошёл", T), piece("Разбир"), done(T, 1000), piece("аю файл"));
+    expect(seen(v.tools.a1.steps)).toEqual(["reply:Разбираю файл"]);
+  });
+  it("субагент повторил запись, которая уже в ленте: печать основного разговора цела", () => {
+    const list = seated([say("Найди", T), reply([use("a1", "Agent", "agent", {})], T), reply([text("шаг")], T, "a1")], C), piece = (s: string): Live => ({ t: "delta", part: "text", text: s });
+    const a = append(list, [piece("Главный "), list[2]], 3), b = append(a.list, [piece("ответ")], 3);
+    expect(seen(fold(b.list).rows).at(-1)).toBe("reply:Главный ответ");
   });
   it("начало хода не прочитано: числа шагов, которого лента не знает, она не говорит", () => {
     const all = seated([say("Сделай", T), ...Array.from({ length: 12 }, () => reply([text("шаг")], T)), done(T, 1000)], C);

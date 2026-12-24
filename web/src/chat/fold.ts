@@ -215,9 +215,12 @@ function ended(w: Work, r: Rec<"end">) {
   if (r.under) return;
   const { v } = w;
   for (const [id, under] of w.going) if (!under) (v.tools[id].cut = true), w.going.delete(id);
-  // печать гаснет: что успело напечататься, остаётся текстом. Субагент в фоне хода не ждёт: его ответ ещё придёт записью и встанет на своё место
-  for (const { row } of w.typing.values()) row.parts = row.parts.map((p) => (p.k === "tool" ? p : { ...p, live: false }));
-  w.typing.delete("");
+  // печать гаснет: что успело напечататься, остаётся текстом. Субагент, чей вызов уже ответил, ушёл в фон и хода не ждёт: его слова ещё придут записью
+  for (const [key, { row }] of w.typing) {
+    if (key && v.tools[key]?.result) continue;
+    row.parts = row.parts.map((p) => (p.k === "tool" ? p : { ...p, live: false }));
+    w.typing.delete(key);
+  }
   v.compacting = false;
   v.thinking = null;
   v.open = false;

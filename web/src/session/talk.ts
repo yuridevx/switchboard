@@ -57,7 +57,7 @@ export function append(list: readonly Event[], add: readonly FeedEvent[], last: 
       hole = true;
       break;
     } // запись уже в ленте: печать и слова перед ней — о ней же
-    else fresh = fresh.filter((x) => isRecord(x) || !FLEETING.has(x.t));
+    else fresh = fresh.filter((x) => isRecord(x) || !FLEETING.has(x.t) || (x.t === "delta" && x.under !== e.under));
   }
   return { list: fresh.reduce(grow, unsaid(list, fresh)), last, hole };
 }
@@ -407,14 +407,18 @@ export function useMarkRead(callsign: string) {
   }, [callsign, unread]);
 }
 
-/** Черновик на каждую сессию: хранится в браузере, переживает уход со страницы. */
-const DRAFT = "sb2.draft.";
-/** Отвергнутое первое сообщение: в нём бывает ключ, и на устройство оно не ложится, пока человек его не правил. */
-const held = new Map<string, string>();
-export const draft = {
-  get: (callsign: string): string => held.get(callsign) ?? kept.get(DRAFT + callsign) ?? "",
-  set: (callsign: string, text: string): void => (held.delete(callsign), kept.set(DRAFT + callsign, text || null)),
-  hold: (callsign: string, text: string): void => void held.set(callsign, text),
+/** Поле ввода каждой сессии: набранное, приложенное и идущая загрузка. Живёт, пока открыта страница: само поле уходит с экрана и с разговором, и
+ *  вместе со связью машины. Набранное переживает и перезагрузку — оно ещё и в браузере. */
+type Field = { text?: string; files?: File[]; load?: AbortController };
+export const useFields = create<Record<string, Field>>(() => ({}));
+export const field = {
+  get: (callsign: string): Field => useFields.getState()[callsign] ?? {},
+  set: (callsign: string, p: Field): void => useFields.setState((all) => ({ [callsign]: { ...all[callsign], ...p } })),
 };
-/** Приложенное к черновику: живёт, пока открыта страница, — поле ввода уходит с экрана и вместе со связью машины. */
-export const useAttached = create<Record<string, File[]>>(() => ({}));
+const DRAFT = "sb2.draft.";
+export const draft = {
+  get: (callsign: string, of: Field = field.get(callsign)): string => of.text ?? kept.get(DRAFT + callsign) ?? "",
+  set: (callsign: string, text: string): void => (field.set(callsign, { text }), kept.set(DRAFT + callsign, text || null)),
+  /** отвергнутое первое сообщение: в нём бывает ключ, и на устройство оно не ложится, пока человек его не правил */
+  hold: (callsign: string, text: string): void => field.set(callsign, { text }),
+};
