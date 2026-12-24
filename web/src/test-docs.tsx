@@ -9,7 +9,7 @@ import type { Mock } from "./mock/fleet.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { page } from "./test-fleet.tsx";
 
-export const DOCS = ["docs/:project?", "docs/:project/at/*", "docs/:project/page/:page", "docs/:project/tag/:tag"];
+export const DOCS = ["docs/:project?", "docs/:project/at/*", "docs/:project/page/:page"];
 let nav: NavigateFunction;
 /** Уйти по адресу, не собирая экран заново, — как по ссылке в шапке. */
 export const go = (to: string) => act(async () => void (await nav(to)));

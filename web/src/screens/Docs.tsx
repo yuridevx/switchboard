@@ -19,8 +19,7 @@ import { useFleet } from "../store/fleet.ts";
 import { About, AboutArea } from "./docs/about.tsx";
 import { useBook, useLog } from "./docs/book.ts";
 import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
-import { DocView, OverviewPage, PageHead, usePage } from "./docs/doc.tsx";
-import { TagPage } from "./docs/pages.tsx";
+import { DocView, OverviewPage, usePage } from "./docs/doc.tsx";
 import { Place } from "./docs/place.tsx";
 import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
@@ -28,7 +27,7 @@ import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
 import { Say } from "./shop/Say.tsx";
 
 export function Docs() {
-  const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
+  const { project, page: pageId, "*": splat } = useParams() as { project?: string; page?: string; "*"?: string };
   const go = useNavigate();
   // телефон — одна колонка: место или документ
   const wide = useWide();
@@ -88,14 +87,14 @@ export function Docs() {
       project: pick ?? "", rows, places, views: overviewsOf(rows), refs, kinds, tagDefs: words?.tags ?? [], talks,
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
-      toPage: (id, among) => go(`${base}/page/${id}`, among ? { state: { among } } : undefined),
-      toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
+      toPage: (id) => go(`${base}/page/${id}`),
+      toTag: (x) => { setFind(`#${x}`); setTree(true); },
       toTalk: (session) => { setSide("talk"); if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide]);
+  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide, setTree]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
@@ -115,12 +114,12 @@ export function Docs() {
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
   // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
-  const spot = map !== undefined && !pageId && !tag ? areaOf(at, map) : undefined, area = !!spot && spot === at;
+  const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
   const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
-  const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
+  const deep = !!pageId || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
   const bar = !wide && deep && (
     <>
@@ -133,10 +132,9 @@ export function Docs() {
   const main = book.error && !has ? <Failed error={book.error} retry={book.refetch} />
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
-    : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -148,7 +146,7 @@ export function Docs() {
         {right.edge}
         {!tree && !bar && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>}
         {tree && (
-          <Side at={at} sel={row ? "page:" + row.id : tag || view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
+          <Side at={at} sel={row ? "page:" + row.id : view ? "" : "at:" + at} page={pageId} find={find} setFind={setFind} hide={() => setTree(false)}
             failed={book.error && has && <Failed error={book.error} retry={book.refetch} />} />
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
