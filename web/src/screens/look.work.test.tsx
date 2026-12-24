@@ -8,7 +8,8 @@ import { setLocal } from "../lib/local.ts";
 import { reads } from "../reads.ts";
 import { putAt } from "../session/index.ts";
 import { NewForm } from "../shell/NewSession.tsx";
-import { useFleet, waitsYou } from "../store/fleet.ts";
+import { waitsYou } from "../lib/state.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Work } from "./Work.tsx";
 

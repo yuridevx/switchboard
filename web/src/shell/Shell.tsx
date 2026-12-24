@@ -3,10 +3,12 @@ import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconFileText, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
 import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Boundary, personWord, useNow, useUi } from "../common.tsx";
+import { Boundary, personWord, useNow, useUi, useWide } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
-import { useFleet, waitsYou } from "../store/fleet.ts";
+import { waitsYou } from "../lib/state.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { Loading, Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
@@ -49,12 +51,16 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
 const BLINK_MS = 2_500;
 function OfflineBar() {
   const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow(), [since] = useState(Date.now);
+  const wide = useWide();
   if (now - since < BLINK_MS) return null;
-  return (
+  const bar = (
     <Bar over text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );
+  // на телефоне она внизу: в разговоре — над полем ввода, в конце окна ленты, иначе над меню разделов
+  const spot = wide ? null : document.querySelector(".feed-wrap, .app:not(.in-talk) .tabbar");
+  return spot ? createPortal(bar, spot) : bar;
 }
 
 /** Сама страница не перезагружается: человек мог набирать текст. */

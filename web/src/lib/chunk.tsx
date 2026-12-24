@@ -10,8 +10,14 @@ export const lazyScreen = (load: Load<object>) => (screens.push(load), lazy(() =
   dispatchEvent(new Event("sb:reload"));
   throw e;
 })));
-/** Загрузить куски экранов заранее. Не вышло — скажет переход на экран. */
-export const readAhead = () => void Promise.allSettled(screens.map((load) => load()));
+/** Загрузить куски экранов заранее — когда браузеру нечего делать; человек бережёт трафик — не грузить. Не вышло — скажет переход на экран. */
+export function readAhead(): void {
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const go = () => void Promise.allSettled(screens.map((load) => load()));
+  // у Safari такого события нет: он ждёт секунду
+  if (typeof requestIdleCallback === "function") requestIdleCallback(go);
+  else setTimeout(go, 1000);
+}
 
 /** Часть открытого экрана: куска нет — на её месте plain. Строку «Вышла новая версия» ставит shell/link.ts. */
 export const lazyPart = <P,>(load: Load<P>, plain: ComponentType<P>) => lazy(() => load().catch(() => ({ default: plain })));

@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, usePress, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, usePower, usePress, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";
@@ -241,12 +241,6 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   return <button type="button" className="namebtn trunc" title="Назвать сессию" {...able} onClick={() => setV(s.spec.title ?? "")}>{shown}</button>;
 }
 
-/** Заказанный компьютер сессии, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
-function usePower(callsign: string): { power?: Power; at: number; driver?: string } {
-  const name = machineOfCall(callsign), away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true }), order = got.data?.orders.find((o) => o.name === name);
-  return { power: away ? powerOf(order, false, true) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
-}
-
 /** Эти состояния говорят сами: собственной фразы сессии «сейчас» рядом с ними нет. */
 const SELF = new Set<St>(["ask", "other", "failed", "limit", "rest", "pack", "off"]);
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
@@ -448,7 +442,7 @@ export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.React
 
 /** Один разговор: шапка и лента. */
 function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
-  const { power, at, driver } = usePower(s.callsign), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
+  const { power, at, driver } = usePower(machineOfCall(s.callsign)), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   return (

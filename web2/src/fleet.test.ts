@@ -17,9 +17,9 @@ test("вопрос зовёт того, кому задан, и только п�
   const lamp = (to: string | undefined, online = true) => lampOf(picture(online), row({ state: "waiting", ask: { id: "q", to } }));
   expect([lamp(ME), lamp("phone" + ME)]).toEqual(["ask", "ask"]);
   // задан родителю или другому человеку, без связи, адресат ещё не назван — сессия в ходе, но меня не зовёт
-  expect([lamp("lead@box"), lamp("~other@example.com"), lamp(ME, false), lamp(undefined)].map((l) => [l, calls(l)])).toEqual(Array(4).fill(["busy", false]));
-  // сбой зовёт и без связи
-  expect(calls(lampOf(picture(false), row({ state: "failed" })))).toBe(true);
+  expect([lamp("lead@box"), lamp("~other@example.com"), lamp(ME, false), lamp(undefined)].map((l) => [l, calls(l)])).toEqual([["busy", false], ["busy", false], ["off", false], ["busy", false]]);
+  // сбой зовёт, пока до машины достать можно: без связи поднять сессию некому
+  expect([true, false].map((online) => calls(lampOf(picture(online), row({ state: "failed" }))))).toEqual([true, false]);
 });
 
 test("ход идёт и пока сессия запускается; останавливается — уже не свободна", () => {

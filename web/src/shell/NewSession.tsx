@@ -14,7 +14,7 @@ import { useTags } from "../lib/tags.ts";
 import { nameOfRow } from "../lib/work.ts";
 import { RoutePage } from "./Page.tsx";
 import { termEnd, TERMS } from "../session/index.ts";
-import { holdsSessions, isPlace, notUp, useFleet } from "../store/fleet.ts";
+import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
 
@@ -119,8 +119,8 @@ export function NewForm() {
   // репозитории флота спрашивают, когда место выбрано: за ними служба ходит в GitHub
   const app = useCall(githubApp, seat ? {} : null, { quiet: true }), known = app.data?.repos ?? [];
   const driver = hire.data?.drivers.find((d) => d.name === seat), sizes = Object.entries(driver?.sizes ?? {});
-  /** заказанный в прошлый раз не встал. Встанет ли теперь, решает служба: предел денег проходит сам, прочее — после нового заказа */
-  const failed = (name: string) => notUp(hire.data?.orders.find((o) => o.name === name));
+  /** Машина без связи — словами. Не встал заказанный в прошлый раз — встанет ли теперь, решает служба: предел денег проходит сам, прочее — после нового заказа. */
+  const linkWord = (m: MachineRow): string => (m.online ? "" : lost(m) ? "нет связи" : awayWord(powerOf(hire.data?.orders.find((o) => o.name === m.name), false, true)));
   // соседки — какими были на открытии формы: чей-то новый ход не меняет модель под рукой
   const [mates] = useState(sessions);
   const [busy, setBusy] = useState(false);
@@ -210,7 +210,7 @@ export function NewForm() {
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       {stood && <>
       <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? set({ seat: v.slice(1), size: null }) : home(v, "")}>
-        <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
+        <Group gap={6}>{machines.map((m) => { const away = linkWord(m); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={away || undefined}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{away && ` · ${away}`}</span></Chip>; })}</Group>
         {!!hire.data?.drivers.length && (
           <div>
             <Text size="sm" fw={500} mb={4}>Отдельное место</Text>
