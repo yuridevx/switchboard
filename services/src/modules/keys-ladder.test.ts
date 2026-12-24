@@ -531,6 +531,18 @@ describe("аккаунты флота для страницы — служба �
       expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
     });
 
+    // чьё: совет prod72 (Astra, Opus), воспроизведено на стенде 24 дек. — попытка назначена прежнему имени, и под новым их не было бы
+    it("сервер входа молчит, и аккаунт переименовывают между попытками: отказ словами; сервер ожил — аккаунт в выборе без человека, и переименование проходит", async () => {
+      const { s, spent, server } = await fleet(), to = "chatgpt/fox@example.com", rename = () => s.ask("keys.set", { name: G, protocol: "chatgpt", rename: to });
+      server.answer = silent;
+      await dead(s, "tok1");
+      expect(await rename()).toMatchObject({ ok: false, error: "busy", why: expect.stringContaining("сервер входа не отвечает, вход ещё меняется") });
+      server.answer = () => Response.json(token(spent.length));
+      expect([await hours(s, T + 3 * HOUR), of(await ladder(s), G)]).toMatchObject([[1], { ok: true, tail: "tok3" }]);
+      expect(await rename()).toMatchObject({ ok: true });
+      expect(of(await ladder(s), to)).toMatchObject({ ok: true, tail: "tok3" });
+    });
+
     // чьё: слово code-dev 24 дек. — «попытки кончают выключенный канал, удалённый ключ и новый вход, записанный человеком посреди серии»
     it.each([
       ["канал выключен", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } }],
@@ -545,6 +557,8 @@ describe("аккаунты флота для страницы — служба �
       expect(await s.ask(patch ? "keys.set" : "keys.remove", patch ?? { name: G })).toMatchObject({ ok: true });
       server.answer = silent;
       const n = spent.length;
+      // серия кончена — имя свободно: попытки прежнему имени больше не нужны
+      if (patch) for (const [name, rename] of [[G, "chatgpt/fox@example.com"], ["chatgpt/fox@example.com", G]]) expect(await s.ask("keys.set", { name, protocol: "chatgpt", rename })).toMatchObject({ ok: true });
       // назначенная раньше попытка срабатывает последней и к серверу входа не идёт
       expect([await hours(s, T + 9 * HOUR), spent.length - n, await timers(s.env, s.fleet, "keys.cure"), await board(s)]).toEqual([[7], 0, [], []]);
       if (patch && "value" in patch) expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "tok5" });
