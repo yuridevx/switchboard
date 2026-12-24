@@ -20,6 +20,7 @@ describe("форма", () => {
   afterEach(() => (fleetDown(), vi.restoreAllMocks()));
   it("форма одного уровня: поля видны сразу, раскрывать нечего; размышления включены", async () => {
     page(<NewForm />);
+    await screen.findByText("Модель");
     expect(screen.queryByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ })).toBeNull();
     for (const label of ["Модель", "Режим", "Проект"]) expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     // «Усилие» — когда каталог модели формы пришёл: уровни у неё есть

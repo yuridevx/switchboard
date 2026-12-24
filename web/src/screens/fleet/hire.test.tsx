@@ -231,7 +231,7 @@ describe("новая сессия на отдельном месте", () => {
     await waitFor(() => expect(sent(spy, hireRelease)).toEqual([{ name }]));
     expect((await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение")).value).toBe("Долгая задача");
     expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("stuck");
-    expect(screen.getByLabelText<HTMLInputElement>("Репозиторий", { selector: "input" }).value).toBe("acme/site");
+    expect((await screen.findByLabelText<HTMLInputElement>("Репозиторий", { selector: "input" })).value).toBe("acme/site");
     expect((await screen.findByRole<HTMLInputElement>("radio", { name: /^aws/ })).checked).toBe(true);
   });
 
@@ -258,7 +258,7 @@ describe("новая сессия на отдельном месте", () => {
       expect(await screen.findByText(word)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Вернуться к форме" }));
       expect((await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение")).value).toBe("Долгая задача");
-      expect([screen.getByLabelText<HTMLInputElement>("Папка").value, screen.getByRole<HTMLInputElement>("radio", { name: /^night/ }).checked]).toEqual(["~/train", true]);
+      expect([(await screen.findByLabelText<HTMLInputElement>("Папка")).value, screen.getByRole<HTMLInputElement>("radio", { name: /^night/ }).checked]).toEqual(["~/train", true]);
       expect(sent(spy, hireRelease)).toEqual([]);
       fleetDown();
       vi.restoreAllMocks();
