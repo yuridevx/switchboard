@@ -17,6 +17,9 @@ var ErrNoGroup = errors.New(wire.WireHoldWordNoGroup)
 
 func noGroup(why any) error { return fmt.Errorf("%w: %v", ErrNoGroup, why) }
 
+// PartsGroup — группа частей машины, Host и посредника, рядом с p: потолок памяти программ сессий стоит на p, и части его не ждут.
+const PartsGroup = "parts"
+
 // emptyWait — сколько ждать от системы «группа пуста» после снятия.
 const emptyWait = 5 * time.Second
 
