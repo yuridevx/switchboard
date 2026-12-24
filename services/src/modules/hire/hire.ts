@@ -77,8 +77,8 @@ const asService = (owner: string): Who => ({ kid: "", addr: HIRE, person: owner,
 /* ===== Деньги ===== */
 
 /** Свой ли у компьютера адрес выхода: контейнер выходит с адреса своей машины. */
-const foreignOf = (def: HireDriver) => def.kind === "address" && !!def.foreign;
-const stepMs = (def: HireDriver) => (def.kind === "address" && def.step === "hour" ? HOUR : 1000);
+const foreignOf = (def: HireDriver) => def.kind === "hetzner" || (def.kind === "address" && !!def.foreign);
+const stepMs = (def: HireDriver) => (def.kind === "hetzner" || (def.kind === "address" && def.step === "hour") ? HOUR : 1000);
 /** До какого часа компьютер оплачен: провайдер считает шагами, и начатый шаг оплачен целиком. */
 const paidTo = (o: Order, def: HireDriver, now: number) => (now < o.paid ? o.paid : o.paid + (Math.floor((now - o.paid) / stepMs(def)) + 1) * stepMs(def));
 /** Счёт компьютера до этого часа. Посчитает один: второй увидит, что отметка paid уже сдвинута. */

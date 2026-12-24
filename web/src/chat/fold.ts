@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, type Ask, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type Priority, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, type Ask, contextOf, denialOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type Priority, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
 import { haltSays } from "../lib/names.tsx";
 import { askedOf, askOutcome } from "./answers.ts";
@@ -35,7 +35,7 @@ export type Row =
 export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> & { key?: string } : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string; /** какая модель его вызвала */ caller?: string };
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа; отклонил — why, его причина */ answer?: string; denied?: { why?: string }; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string; /** какая модель его вызвала */ caller?: string };
 /** Субагенты без своей модели: идут на модели того, кто их вызвал. У остальных её называет описание типа, а его страница не видит. */
 const HEIRS = new Set<unknown>([undefined, "general-purpose", "Plan", "fork"]);
 /** Модель субагента: из его ответов; до первого ответа — из запроса, а не названа — модель вызвавшего, если субагент её наследует. */
@@ -277,7 +277,7 @@ function mark(w: Work, r: Rec<"mark">) {
     const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer });
     // номер вопроса — номер вызова: итог встаёт и на его карточку
     const asked = v.tools[r.id];
-    if (asked) asked.answer = o.text;
+    if (asked) (asked.answer = o.text), (asked.denied = denialOf(r));
     const qs = q && r.asked?.answer !== "cancelled" ? askedOf(q, r.asked?.answer) : [];
     if (q && qs.length) push(w, { k: "asked", ask: q, got: { qs, who: o.dim.replace(/^ · /, "") }, at: hhmm(r.at) });
     else w.off = { id: r.id, row: push(w, { k: "line", icon: "message-circle-question", text: o.text, ...(o.dim ? { dim: o.dim } : {}) }) };
@@ -288,7 +288,7 @@ function mark(w: Work, r: Rec<"mark">) {
 const RECORD: { [K in TalkRecord["kind"]]: (w: Work, r: Rec<K>) => void } = {
   in: incoming,
   out: answer,
-  tool: (w, r) => void (w.going.delete(r.id), toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error, ...(r.denied ? { denied: true as const, ...(r.why ? { why: r.why } : {}) } : {}) }),
+  tool: (w, r) => void (w.going.delete(r.id), toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error }),
   end: ended,
   mark,
 };
@@ -364,7 +364,7 @@ function queue(w: Work, e: Chunk<"queue">) {
   w.queued.set(e.id, message(w, { ...e, text: e.text }, e.status) as Extract<Row, { k: "me" | "in" }>);
 }
 
-/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, лимит на подходе, справка. */
+/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, справка. Незнакомое — от машины другой сборки — не рисуется. */
 function note(w: Work, e: Chunk<"note">) {
   if (e.what === "retry") {
     // строка о повторе одна — последняя
@@ -375,8 +375,7 @@ function note(w: Work, e: Chunk<"note">) {
     if (cut) cut.list.splice(cut.list.indexOf(cut.row), 1), w.typing.delete("");
     push(w, { k: "sys", tone: "wait", icon: "refresh-cw", text: e.text, retry: true });
   } else if (e.what === "fallback") ban(w, "wait", e.text, e.body);
-  else if (e.what === "limit") ban(w, "wait", "Лимит подписки скоро кончится", e.text ? `${e.text}${e.at ? `, сброс в ${hhmm(e.at)}` : ""}` : "", "gauge");
-  else push(w, { k: "line", text: e.text, icon: "info" });
+  else if (e.what === "info") push(w, { k: "line", text: e.text, icon: "info" });
 }
 
 /** Беда сессии — строка журнала машины о ней (warn или error): причина словами машины; без причины — имя строки журнала.

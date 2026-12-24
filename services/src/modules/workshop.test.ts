@@ -204,13 +204,18 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+    // чьё: page/d-one-api — чтение отвечает коротко, целиком — по просьбе: чужую мастерскую сессия читает ради ролей, досок и имён
+    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual({ project: "site", repo: expect.any(String), commit: "c1", at: expect.any(Number), def: {
+      roles: { coder: { title: "Кодер", boards: ["problems"], at: "@laptop", size: 2 }, "move-owner": { title: "Хозяин движения", boards: ["problems"], at: "@laptop" } },
+      boards: { problems: { title: "Проблемы", owner: "move-owner" }, human: { title: "Ждёт вас", owner: "human" } }, numbers: ["idle-share"], connections: ["journal"],
+    } });
     // карта проекта: корень областей и место доски — из словаря мест
     const places = [{ path: "system", title: "Система" }, { path: "system/page", title: "Страница" }];
     put({ ...DEF, places, map: "sistem", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/links" } } }, "c6");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "map: места sistem нет в словаре places; boards.problems.place: места system/links нет в словаре places" });
     put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
     expect((await apply(s)).ok).toBe(true);
-    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
     // пустая строка — области — верхние места: словаря для неё не нужно
     put({ ...DEF, map: "" }, "c8");
     expect((await apply(s)).ok).toBe(true);
@@ -236,12 +241,12 @@ describe("мастерская: доски и тикет", () => {
   it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {
     const { s, repo } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1" } });
-    const applied = (await s.ask("workshop.get", { project: "site" })).result;
+    const applied = (await s.ask("workshop.get", { project: "site", full: true })).result;
     // папка снята с записи проекта: новое определение не читается, прежнее действует
     s.state.projects = s.state.projects.map(({ repo: _, ...p }) => p);
     repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
-    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toEqual(applied);
     // названа папка репозитория: файл читается из неё, в записи «откуда применено» — она и commit
     const net = s.state.net;
     s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);
@@ -544,6 +549,37 @@ describe("мастерская: доски и тикет", () => {
       await close(s, b);
       await close(s, deed);
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
+    });
+
+    // чьё: приёмка договора 24 дек. — «кусок закрытого дела может ссылаться из открытого», закрытое больше суток назад не в счёт, сессиям поле не отдаётся
+    const pair = async (s: Stand, name: string, more: string[] = []) => { const links = [await post(s, `${name}: раз`), await post(s, `${name}: два`), ...more]; return { links, id: await post(s, name, { links }) }; };
+    /** Дела за сутки и час последнего сделанного, как их видит устройство; by — как их видит сессия. */
+    const lately = async (s: Stand, more: Record<string, unknown> = {}, by?: string) => { const { over, made } = (await (by ? as(s, by, "board.get", more) : s.ask("board.get", { project: "site", ...more }))).result as { over?: { id: string; at: number }[]; made?: number }; return { over, made }; };
+    it("дела за сутки: крупные первыми; кусок другого дела — открытого или закрытого — не дело, снятое и вчерашнее — тоже", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const small = await pair(s, "Звонок"), inner = await pair(s, "Засов"), big = await pair(s, "Дверь", [inner.id]), part = await pair(s, "Петли"), open = await pair(s, "Ворота", [part.id]), old = await pair(s, "Коврик"), cut = await pair(s, "Навес");
+      for (const x of [small, inner, big, part, old]) for (const id of [...x.links, x.id]) await close(s, id);
+      await close(s, cut.id, "dropped");
+      const at = Date.now() - 3_600_000;
+      for (const x of [small, big]) await movedAt(s, x.id, at);
+      await movedAt(s, old.id, Date.now() - 25 * 3_600_000);
+      expect((await ticket(s, open.id)).state).toBe("free");
+      const want = [{ id: big.id, at }, { id: small.id, at }];
+      expect([(await lately(s)).over, (await lately(s, { full: true })).over]).toEqual([want, want]);
+    });
+    // чьё: приёмка договора 24 дек. — «тикет себе не попадает ни в over, ни в made»; тикет числа — сверка открытых дел того же дня
+    it("дела за сутки и час последнего сделанного: тикет службы по ключу — не дело, тикет себе — ни дело, ни сделанное, ответ человека — не сделанное; отдаются устройству и только у чтения всех досок", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const at = Date.now() - 3_600_000, deed = await pair(s, "Дверь"), red = await post(s, "Красный main", { key: "number:red-main", links: [deed.id, await post(s, "Починка")] });
+      for (const id of [...deed.links, deed.id, red]) { await close(s, id); await movedAt(s, id, at); }
+      const own = (await act(s, "coder@laptop", { do: "post", to: "coder@laptop", title: "Жду починку", links: deed.links, ...TERM })).result as { id: string };
+      expect(refused(await act(s, "coder@laptop", { do: "close", ticket: own.id, outcome: "done", line: "дождалась" }))).toBe("ok");
+      await close(s, await post(s, "Какой срок?", { board: "human", ...TERM }));
+      const want = { over: [{ id: deed.id, at }], made: at }, none = { over: undefined, made: undefined };
+      expect([await lately(s), await lately(s, { full: true })]).toEqual([want, want]);
+      expect(await Promise.all([lately(s, { board: "problems", full: true }), lately(s, { find: "Дверь" }), lately(s, { ticket: deed.id }), lately(s, {}, "coder@laptop")])).toEqual([none, none, none, none]);
     });
 
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте

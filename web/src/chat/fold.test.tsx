@@ -74,13 +74,14 @@ describe("эталон 24 · одна лента у двух харнесов", 
   });
 
   /** Ход с вызовом, который кончился ошибкой: команда у харнеса своя, текст результата — его слова. */
-  const failed = (harness: string, tool: string, said: string, more: object = {}) =>
-    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), { ...got("c1", said, T, undefined, true), ...more });
+  const failed = (harness: string, tool: string, said: string, ...before: Ev[]) =>
+    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), ...before, got("c1", said, T, undefined, true));
   const CLAUDE_NO = "The user doesn't want to proceed with this tool use. Reason: не надо", AGY_NO = "User rejected the tool call";
 
-  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись результата, а не слова харнеса в её тексте
-  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
-    const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись разговора, а не слова харнеса в тексте результата
+  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из отметки ответа; слов харнеса на карточке нет", () => {
+    const no: Ev = { kind: "mark", what: "answer", id: "c1", by: "pult~yuri@example.com", asked: { q: { id: "c1", kind: "permission", title: "Команда", text: "rm -rf dist", options: [] }, answer: { action: "deny", message: "не надо" } }, at: T };
+    const a = failed("claude", "Bash", CLAUDE_NO, no), b = failed("agy", "run_command", AGY_NO, no);
     for (const v of [a, b]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("denied");
       const said = seen(v);
@@ -91,8 +92,8 @@ describe("эталон 24 · одна лента у двух харнесов", 
     }
   });
 
-  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля: error без denied у любого харнеса
-  it("ошибка без denied — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
+  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля — ошибка, а не отказ, у любого харнеса
+  it("ошибка без отказа человека — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
     for (const v of [failed("claude", "Bash", CLAUDE_NO), failed("agy", "run_command", AGY_NO), failed("claude", "Bash", "cancelled"), failed("agy", "run_command", "тикет не взят")]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("error");
       expect(seen(v)).not.toContain("Отклонено");
@@ -266,14 +267,15 @@ describe("смена модели на другой харнес", () => {
 describe("живые куски", () => {
   const note = (what: Extract<Live, { t: "note" }>["what"], said: string, more: object = {}): Live => ({ t: "note", what, text: said, ...more });
   // чьё: договор — «note — слова харнеса о ходе работы… Слова строит движок»: страница их не сочиняет
-  it("слова харнеса: ответ другой моделью и лимит на подходе — баннером, справка — строкой; режим разрешений строки не даёт", () => {
-    const v = feed(note("fallback", "Fable 5.2 перегружена — этот ход отвечает Opus 5.5", { body: "Только этот ответ." }), note("limit", "неделя", { at: T }), note("info", "Из памяти: rules.md"), { t: "mode", mode: "plan" }, { t: "hint", text: "Покажи дифф" });
+  it("слова харнеса: ответ другой моделью — баннером, справка — строкой; режим разрешений строки не даёт", () => {
+    const v = feed(note("fallback", "Fable 5.2 перегружена — этот ход отвечает Opus 5.5", { body: "Только этот ответ." }), note("info", "Из памяти: rules.md"), { t: "mode", mode: "plan" }, { t: "hint", text: "Покажи дифф" });
     expect(v.rows).toMatchObject([
       { k: "ban", tone: "wait", title: "Fable 5.2 перегружена — этот ход отвечает Opus 5.5", body: "Только этот ответ." },
-      { k: "ban", tone: "wait", title: "Лимит подписки скоро кончится", body: `неделя, сброс в ${hhmm(T)}` },
       { k: "line", text: "Из памяти: rules.md" },
     ]);
     expect(v.hint).toBe("Покажи дифф");
+    // чьё: слово владельца 24 дек. о карточке «Лимит подписки скоро кончится» — «убери эту карточку вообще»; машина прежней сборки её ещё шлёт
+    expect(feed(note("limit" as never, "неделя", { at: T })).rows).toEqual([]);
     // новый ввод подсказку снимает
     expect(feed({ t: "hint", text: "Покажи дифф" }, say("Сам напишу", T)).hint).toBe("");
   });

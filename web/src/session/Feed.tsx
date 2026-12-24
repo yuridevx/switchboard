@@ -4,7 +4,7 @@ import { Text } from "@mantine/core";
 import {
   IconChevronRight,
   IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
-  IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
+  IconGitBranch, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
 import { createContext, memo, useContext, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
@@ -64,7 +64,7 @@ const ICONS: Record<string, typeof IconTool> = {
   "list-checks": IconChecklist, bot: IconRobot, sparkles: IconSparkles, "message-circle-question": IconMessageQuestion, "clipboard-list": IconClipboardList, square: IconPlayerStop,
   "refresh-cw": IconRefresh, archive: IconArchive, info: IconInfoCircle,
   "notebook-pen": IconNotebook, radar: IconRadar, "calendar-clock": IconCalendarClock, bell: IconBell, "git-branch": IconGitBranch, "shield-off": IconShieldOff,
-  "arrow-left-right": IconArrowsLeftRight, gauge: IconGauge, "triangle-alert": IconAlertTriangle, "rotate-ccw": IconRotate, "messages-square": IconMessages, "circle-check": IconCircleCheck,
+  "arrow-left-right": IconArrowsLeftRight, "triangle-alert": IconAlertTriangle, "rotate-ccw": IconRotate, "messages-square": IconMessages, "circle-check": IconCircleCheck,
 };
 const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
   const I = (name && ICONS[name]) || IconTool;
@@ -101,7 +101,7 @@ function Asked({ tool }: { tool: Tool }) {
   return (
     <>
       {qs.map((q, i) => <Text key={i} size="sm">{q.question}</Text>)}
-      {tool.result?.error && !isDenied(tool) ? null : isDenied(tool) ? <Text size="sm" fw={600}>{`отклонено${tool.result?.why ? `: ${tool.result.why}` : ""}`}</Text>
+      {tool.result?.error && !isDenied(tool) ? null : isDenied(tool) ? <Text size="sm" fw={600}>{`отклонено${tool.denied?.why ? `: ${tool.denied.why}` : ""}`}</Text>
         : tool.answer ? <Text size="sm" fw={600}>{tool.answer.slice(0, 400)}</Text> : tool.result || tool.cut ? null : <Text size="sm" className="muted">ждёт ответа</Text>}
     </>
   );
@@ -142,7 +142,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
   else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre><Linked text={JSON.stringify(input, null, 2)} /></pre>}{out && <pre><Linked text={out} /></pre>}</>;
-  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.result?.why ? `: ${tool.result.why}` : ""}</Text>}{body}<Attachments files={pics} /></>;
+  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.denied?.why ? `: ${tool.denied.why}` : ""}</Text>}{body}<Attachments files={pics} /></>;
 }
 
 /** Список дел. В доке над вводом он свёрнут до «N из M» и текущего дела и раскрывается списком. */

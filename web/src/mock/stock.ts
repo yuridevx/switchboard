@@ -37,6 +37,8 @@ export function stockSeats(T: number, me: string): Seat[] {
 
 function stockBoards(T: number): WsBoard[] {
   let n = 40;
+  /** ждут одного тикета — сборки распродажи */
+  const SALE = { waits: [`${STOCK_PROJECT}-w49`], root: `${STOCK_PROJECT}-w49` };
   const t = (board: string, title: string, age: number, o: Partial<WsRow> & { by?: string } = {}): WsRow => {
     const { by, ...rest } = o;
     return { id: `${STOCK_PROJECT}-w${n++}`, board, title, state: by ? "taken" : "free", since: T - age * HOUR, moved: T - Math.min(age, 5) * HOUR, ...(by ? { holder: `stock-${by}${AT}` } : {}), ...rest };
@@ -46,10 +48,10 @@ function stockBoards(T: number): WsBoard[] {
     board("human", "Ждёт вас", HUMAN, [t("human", "Закрыть старые ворота на время ремонта?", 9)]),
     board("work", "Зал", "lead", [
       t("work", "Возврат висит без места двое суток", 26, { by: "own-return", stands: T - 25 * HOUR }), t("work", "Смена не видит срочный заказ", 11, { by: "duty", stands: T - 10 * HOUR }), t("work", "Сканер ночной смены молчит", 7, { by: "duty", stands: T - 6 * HOUR, round: 3, waits: ["acme/stock#209"] }),
-      t("work", "Лишний круг по залу", 4, { by: "own-pick-lap" }), t("work", "Метка печатается на пустой полке", 8, { by: "own-dock", stands: T - 2 * HOUR }), t("work", "Полка 14 пропадает из карты", 16), t("work", "Весы не сходятся с накладной", 31),
+      t("work", "Лишний круг по залу", 4, { by: "own-pick-lap" }), t("work", "Метка печатается на пустой полке", 8, { by: "own-dock", stands: T - 2 * HOUR }), t("work", "Полка 14 пропадает из карты", 16, SALE), t("work", "Весы не сходятся с накладной", 31),
       t("work", "Окно отгрузки по средам", 12, { by: "judge-ship", waits: ["number:ship-late"] }),
     ]),
-    board("sale", "Распродажа", "arch", [t("sale", "Довести сборку до одного круга", 20, { by: "job", waits: ["acme/stock#214"] }), t("sale", "Показать остаток в телефоне сборщика", 22), t("sale", "Проверить распродажу на копии склада", 5, { by: "operator" })]),
+    board("sale", "Распродажа", "arch", [t("sale", "Довести сборку до одного круга", 20, { by: "job", waits: ["acme/stock#214"], behind: 2 }), t("sale", "Показать остаток в телефоне сборщика", 22, SALE), t("sale", "Проверить распродажу на копии склада", 5, { by: "operator" })]),
   ];
 }
 
@@ -62,7 +64,7 @@ export function stockHandlers(T: number, was: H): H {
     "board.get": (f: { ticket?: string; find?: string }) => {
       const t = tickets.find((x) => x.id === f.ticket);
       const full: WsTicket | undefined = t && { ...t, by: `stock-lead${AT}`, gist: t.title, ready: "владелец посмотрел", lines: [{ at: t.since, by: `stock-lead${AT}`, text: "Завела по итогам смены." }], machine: "", links: t.waits ?? [] };
-      return full ? { ticket: full } : f.find === undefined ? { boards } : { boards: boards.map((b) => ({ ...b, tickets: b.tickets.filter((x) => hasWords(`${x.title} ${x.id.split("-").at(-1)}`, f.find!)) })) };
+      return full ? { ticket: full } : f.find === undefined ? { boards, over: Array.from({ length: 14 }, (_, i) => ({ id: `${STOCK_PROJECT}-w${i + 1}`, at: T - (i + 1) * HOUR })) } : { boards: boards.map((b) => ({ ...b, tickets: b.tickets.filter((x) => hasWords(`${x.title} ${x.id.split("-").at(-1)}`, f.find!)) })) };
     },
     "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, def }),
     "panel.get": () => ({ project: STOCK_PROJECT, workers: [] }), "book.get": () => ({ now: T, numbers: [], connections: [] }),

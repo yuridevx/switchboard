@@ -163,11 +163,11 @@ describe("чтение досок", () => {
 // чьё: просьба владельца 22 дек. — шесть раз за день спрашивал остаток (тикет w702); правила приняты хозяйкой страницы
 describe("куски тикета", () => {
   /** links — ссылки на тикеты; ждёт из них тикет тех, что есть среди открытых */
-  const count = (open: (Open & { links?: number[] })[], past: Partial<{ ended: Ended[]; rounds: Map<number, number> }> = {}, asked?: { n: number; links: string[] }[]) => {
+  const count = (open: (Open & { links?: number[]; key?: string })[], past: Partial<{ ended: Ended[]; rounds: Map<number, number> }> = {}, asked?: { n: number; links: string[] }[]) => {
     const ns = new Set(open.map((x) => x.n)), all = open.map((x) => ({ ...x, links: (x.links ?? []).map((n) => `${P}-w${n}`), waits: [...(x.links ?? []).filter((n) => ns.has(n)).map((n) => `${P}-w${n}`), ...x.waits] }));
     return deeds(asked ?? all, all, { ended: [], rounds: new Map(), ...past }, P);
   };
-  const of = (n: number, links: number[], more: Partial<Open> = {}) => ({ ...t(n, 1, [], more), links });
+  const of = (n: number, links: number[], more: Partial<Open> & { key?: string } = {}) => ({ ...t(n, 1, [], more), ...(more.key ? { key: more.key } : {}), links });
   const done = (...ns: number[]): Ended[] => ns.map((n) => ({ n, outcome: "done" }));
 
   it("куски — по исходам и стопкам, круг — поимённо", () => {
@@ -177,6 +177,11 @@ describe("куски тикета", () => {
   it("одна ссылка — куски есть, дела нет; кусок, ждущий двух соседей, — не дело; ссылка на само дело его куском не делает", () => {
     const got = count([of(9, [1, 2, 3]), t(1, 1), t(2, 1), of(3, [1, 2]), of(8, [9])]);
     expect([...got].map(([n, x]) => [n, x.all])).toEqual([[9, [1, 2, 3]], [3, undefined], [8, undefined]]);
+  });
+  // чьё: сверка открытых дел 24 дек. — три из шестнадцати дел sbdev были тикетами чисел: их ссылки — кто чинит
+  it("тикет службы — по ключу — не дело, сколько бы ссылок в нём ни было, и дело из его ссылок остаётся делом; счёт кусков у него есть", () => {
+    const got = count([of(9, [1, 3], { key: "number:red-main" }), t(1, 1), t(2, 1), of(3, [1, 2])]);
+    expect([...got].map(([n, x]) => [n, x.all, x.pieces])).toEqual([[9, undefined, { ready: 1, wait: 1 }], [3, [1, 2], { ready: 2 }]]);
   });
   it("закрытый тикет: куски есть; ссылка на тикет, которого нет, и чужой проект — не куски", () => {
     expect(count([t(1, 1)], { ended: done(2) }, [{ n: 7, links: [`${P}-w1`, `${P}-w2`, `${P}-w99`, "other-w1"] }]).get(7)).toEqual({ pieces: { done: 1, ready: 1 }, all: [1, 2] });

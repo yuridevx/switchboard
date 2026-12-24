@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet } from "@sb/protocol";
+import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isReady, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -127,7 +127,7 @@ function CtxRing({ s }: { s: SessionRow }) {
   const pct = window && size !== undefined ? Math.min(100, Math.round((size / window) * 100)) : 0;
   // каталог ещё не ответил или окна в нём нет — занятое называется числом токенов
   const said = size === undefined ? "" : window ? `${pct}%` : kilo(size);
-  const press = usePress(() => act(sessionCall, { to: s.callsign, method: "compact" }), !!s.compacting);
+  const press = usePress(() => act(sessionCall, { to: s.callsign, method: "compact" }), !!s.compacting || !isReady(s.state));
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said ? `${said} ` : ""}· сжать`;
   return (
     <Tooltip label={word}>
@@ -226,14 +226,14 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
  *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет. Знак у кнопки — тот же, что у полей: просьба ждёт либо новому процессу есть
  *  что принести — новую сборку, версию движка, правки. Сразу — остановить и запустить. */
 function SessionActs({ s }: { s: SessionRow }) {
-  const able = useAble(s)(), live = isUp(s.state), to = s.callsign;
+  const able = useAble(s)(), live = isUp(s.state), ready = isReady(s.state), to = s.callsign;
   const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
-  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }, "Перезапуск попросили"), !live);
+  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }, "Перезапуск попросили"), !ready);
   return (
     <>
       <Tooltip label={live ? "Остановить сессию" : "Запустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label={live ? "Остановить сессию" : "Запустить сессию"} {...power} {...able}>{live ? <IconPower size={16} /> : <IconPlayerPlay size={16} />}</ActionIcon></Tooltip>
       <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" {...again} {...able}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
-      <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={!live} {...able} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
+      <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={!ready} {...able} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );
 }

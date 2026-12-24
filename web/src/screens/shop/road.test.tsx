@@ -76,7 +76,7 @@ describe("сетка", () => {
   });
   // чьё: снимок рабочего флота 24 дек. — «Бренд» стоял 34 часа за пятью вопросами, а сверху было зелёное «Ничего не стоит»
   it("в деле никого, и держат одни вопросы человеку — сказано, сколько их и сколько за ними стоит; кто-то в деле — нет", async () => {
-    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.owner === "human" ? b.tickets.filter((t: any) => t.id === "arena-w41") : b.tickets.slice(0, 2).map((t: any) => ({ ...t, state: "free", holder: undefined, stands: undefined, term: undefined, due: undefined, waits: ["arena-w41"], root: "arena-w41" })) })) } : r));
+    served((def, r) => (def === "board.get" && r.boards ? { ...r, boards: r.boards.map((b: any) => ({ ...b, tickets: b.owner === "human" ? b.tickets.filter((t: any) => t.id === "arena-w41") : b.tickets.slice(0, 2).map((t: any) => ({ ...t, state: "free", holder: undefined, stands: undefined, term: undefined, due: undefined, waits: ["arena-w41"], root: "arena-w41" })) })) } : r));
     open("/workshop/arena/deeds");
     await row("all").catch(() => seen(".road"));
     const says = () => document.querySelector('.ps[aria-label="Стоит"] h2')!;

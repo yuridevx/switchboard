@@ -1,7 +1,7 @@
 // Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты.
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
-import { LIMIT_WORD, MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { MODES } from "../flags.ts";
 import { aborted, failed, failure, kindOf, named } from "./troubles.ts";
 
@@ -110,9 +110,8 @@ export function counted({ rec, first }: Call, final?: Record<string, any>): Engi
   const usage = usageOf(final ? { ...first, ...given(final) } : first), think = final?.output_tokens_details?.thinking_tokens;
   return usage ? [{ ...rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } }] : [];
 }
-/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
- *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
-export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept, uncounted: Array<[string, Call]> = []) {
+/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт. */
+export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, kept?: Kept, uncounted: Array<[string, Call]> = []) {
   /** вызовы чтения по номеру — до их результата: по ним он отличается от вывода команды и поиска. Идущие команды здесь не лежат: у десятков субагентов их
    *  десятки, а эта память пишется целиком */
   const kinds = new Map<string, Action>(kept?.kinds);
@@ -176,9 +175,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       kinds.delete(b.tool_use_id);
       const raw = resultText(b.content);
       const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
-      // отказ человека — по его решению об этом вызове; остальные ошибки — без него
-      const no = b.is_error ? denied(b.tool_use_id) : undefined;
-      return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];
+      return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...under }];
     });
     if (results.length) return results;
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики
@@ -308,11 +305,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         if (e.type === "message_delta") records = spent(key, e.usage);
       } else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
       else if (m.type === "prompt_suggestion") live.push({ t: "hint", text: String(m.suggestion ?? "") });
-      else if (m.type === "rate_limit_event") {
-        // лимит на подходе — ход работы; об исчерпанном лимите говорит строка журнала
-        const i = m.rate_limit_info ?? {};
-        if (i.status === "allowed_warning") live.push({ t: "note", what: "limit", text: i.rateLimitType ? (LIMIT_WORD[i.rateLimitType] ?? String(i.rateLimitType)) : "", ...(i.resetsAt ? { at: i.resetsAt * 1000 } : {}) });
-      } else if (m.type === "result") {
+      else if (m.type === "result") {
         // прерванный ход называет сам итог: процесс снимает ход и без просьбы ядра, а просьба ядра может застать уже следующий ход
         const stop = aborted(m) ? "interrupted" : refused !== null ? "refused" : failed(m) ? "error" : "done";
         const why = stop === "error" ? failure(m) : stop === "refused" ? refused || undefined : undefined;

@@ -1,7 +1,7 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
@@ -388,11 +388,6 @@ export const reach: Module = {
       return sendTo(ctx, { ...i, title, force: kindOf(from) !== "machine", ...(i.callsign === undefined && own ? { callsign: from } : {}) });
     }),
 
-    handle(reachKey, async (_i, ctx) => {
-      if (!ctx.env.VAPID_PRIVATE) throw new Refusal("no_vapid", "ключ веб-пуша не задан");
-      return { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) };
-    }),
-
     handle(reachSubscribe, async (i, ctx) => {
       if (!i.endpoint.startsWith("https://") || !URL.canParse(i.endpoint)) throw new Refusal("bad_input", "в подписке нет https-адреса");
       if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64u(i.p256dh).length !== 65 || unb64u(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
@@ -408,7 +403,7 @@ export const reach: Module = {
 
     handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
-      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })) };
+      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })), ...(ctx.env.VAPID_PRIVATE ? { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) } : {}) };
     }),
 
     handle(reachRemove, async (i, ctx) => {
