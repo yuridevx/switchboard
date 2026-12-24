@@ -192,7 +192,8 @@ describe("поручение: кому", () => {
     for (let i = 2; i <= 9; i++) await act(s, i % 2 ? SIDE : KID, { do: "give", ticket: id, line: `круг ${i}`, ...(i % 2 ? { to: KID } : {}) });
     s.seen.delivered.length = 0;
     expect(refused(await act(s, KID, { do: "give", ticket: id, line: "круг 10" }))).toBe("ok");
-    expect(woken(s)).toEqual([{ to: "move-owner", text: expect.stringContaining("передан 10 раз") }]);
+    // чьё: pmx6r0757-w1194 — слова побудки обещают то, что сделает give хозяйки: у держателя поручение уходит поручившей, у неё самой — на доску
+    expect(woken(s)).toEqual([{ to: "move-owner", text: expect.stringMatching(/передан 10 раз.*положит его на доску$/) }]);
     await act(s, SIDE, { do: "give", ticket: id, to: KID, line: "круг 11" });
     expect(woken(s)).toEqual([]);
     expect(await ticket(s, id)).toMatchObject({ holder: KID, passes: 11 });

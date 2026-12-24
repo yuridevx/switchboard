@@ -1,5 +1,5 @@
 // Пульс проекта или доски — одна полоса над роадмапом: кто и над чем в деле, с какой скоростью, сколько осталось или главное число, и что держит работу.
-import type { BookNumber, WorkshopDef, WsPause } from "@sb/protocol";
+import { type BookNumber, HUMAN, type WorkshopDef, type WsPause } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ST_WORD, STATES, type St, StateMark } from "../../lib/state.tsx";
@@ -8,10 +8,10 @@ import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useNear } from "./Grid.tsx";
 import { type Hand, restOf } from "./hands.ts";
-import { type Cause, downWord, type Item, type Shop } from "./model.ts";
+import { type Cause, downWord, type Item, type Shop, workOf } from "./model.ts";
 import { Sum, sumOf } from "./Road.tsx";
 import { goalWord, type Points, quiet, Sign, Spark, valueWord } from "./Spark.tsx";
-import { DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
+import { afterWord, DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
 
 const HOUR = 3_600_000;
 /** Кто над чем: у занятой сессии — одно дело: тикет в её руках, а он часть — то дело, чья он часть. Сперва те, где сессий больше, дальше — по одному с доски;
@@ -37,8 +37,6 @@ export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: 
   );
 }
 
-/** Работа — всё, кроме доски человека: его ответ на вопрос — не сделанная работа. */
-const workOf = (s: Shop) => { const ours = new Set(s.boards.map((b) => b.id)); return [...s.items.values()].filter((x) => ours.has(x.t.board)); };
 /** Одно слово о проекте: идёт, стоит — и за чем, на паузе, всё сделано. */
 export type Verdict = { word: string; tone: "go" | "stop" | "ok" };
 export function verdict(s: Shop, busy: boolean, paused?: WsPause): Verdict {
@@ -77,7 +75,7 @@ export function Speed({ s, to, deeds }: { s: Shop; /** список сделан
 /** Дело, которое кончится раньше всех: имя и час. */
 function First({ s }: { s: Shop }) {
   const d = [...s.deeds].filter((x) => x.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0];
-  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b className="trunc">{nameParts(d.title)[0]}</b>кончится {`после ${dueWord(d.deed!.at!, s.now)}`.replace("после завтра", "завтра после")}</Link></p> : null;
+  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b className="trunc">{nameParts(d.title)[0]}</b>кончится {afterWord(d.deed!.at!, s.now)}</Link></p> : null;
 }
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
@@ -124,15 +122,21 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
     case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `ждёт до ${dueWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
   }
 }
+/** Где видно, чем причина держит: сам тикет, машина, список стоящих. */
+const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hot && !c.list[0].down ? "stuck" : "wait"}`);
+/** Слово о проекте ведёт к ответу на «почему»: идёт — кто и над чем, стоит — что держит, сделано — что именно. */
+export const wordTo = (s: Shop, { tone }: Verdict, home: string) => (tone === "go" ? `${home}/people` : tone === "ok" ? `${home}/boards?p=done` : s.causes[0] ? causeTo(s.causes[0], home) : `${home}/boards${s.you.length ? `?b=${HUMAN}` : ""}`);
 const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, now) : c.since !== undefined ? lasts(c.since, now) : "");
 /** Что держит работу: главное — предложением, с тем, кто сдвинет; следующие — строкой. */
 export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; hands: Hand[]; def: WorkshopDef; paused?: WsPause }) {
   const [c, ...more] = s.causes.slice(0, 3), whose = useFleet((f) => { const by = c?.machine ? f.machines[c.machine]?.owner : undefined; return !by || by === f.you?.person ? "ваша" : nameOf(by); });
-  const to = (y: Cause) => (y.x ? ticketPath(y.x.t.id) : y.hold === "off" ? `/machine/${y.machine}` : `${home}/boards?p=${y.hot && !y.list[0].down ? "stuck" : "wait"}`);
+  const to = (y: Cause) => causeTo(y, home);
+  // в деле никого и держат одни вопросы человеку: «Ничего не стоит» рядом со словом «стоит» у имени проекта было бы неправдой
+  const asked = c || hands.some((h) => h.live) ? [] : s.open.filter((x) => x.root?.fate === "you"), asks = new Set(asked.map((x) => x.root)).size;
   const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : HOLD_LINE[y.hold] ?? downWord(y));
   return (
     <section className="ps hold" aria-label="Стоит">
-      {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{(!c.x || c.at !== undefined) && <small className={c.x && "only-short"}>{c.x && "до "}{whenOf(c, s.now)}</small>}</h2>}
+      {!c ? asks ? <h2><Link to={`${home}/boards?b=${HUMAN}`}><b>{asks}</b> {plural(asks, "вопрос вам держит", "вопроса вам держат", "вопросов вам держат")} {count(asked.length, "тикет", "тикета", "тикетов")}</Link></h2> : <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{(!c.x || c.at !== undefined) && <small className={c.x && "only-short"}>{c.x && "до "}{whenOf(c, s.now)}</small>}</h2>}
       {c && <div className="ps-why">
         <Link to={to(c)} className="ps-hold top" data-ticket={c.x?.t.id}>{c.x && c.hold === "hour" && <><span className="clamp2">{nameParts(c.x.t.title)[0]}</span><span className="ps-hold-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
         {more.map((y) => <Link key={y.key} to={to(y)} className={`ps-hold${y.hot ? " hot" : ""}`} data-ticket={y.x?.t.id}><b><i>ещё</i> {y.n}</b><span className="trunc">{line(y)}</span><span className="ps-hold-when">{whenOf(y, s.now)}</span></Link>)}

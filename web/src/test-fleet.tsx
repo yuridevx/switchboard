@@ -13,7 +13,7 @@ import { wipeDevice } from "./lib/local.ts";
 import { useList } from "./lib/worklist.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { reads } from "./reads.ts";
-import { Steps } from "./shell/Page.tsx";
+import { Steps } from "./lib/Page.tsx";
 import { pageDown, pageUp } from "./test-page.ts";
 
 /** Флот-мок, соединение страницы с ним и чистое устройство. feed: «empty» — история разговоров пуста, живые кадры идут как обычно;

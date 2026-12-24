@@ -512,17 +512,17 @@ export function createMock(o: MockOptions = {}) {
 
   const obs: ObsRow[] = [];
   const FAILS: Array<[string, string, string, string, Span[]]> = [
-    ["message", "crawler@base2", "offline", "машина base2 не на связи", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }]],
+    ["message", "crawler@base2", "offline", "машина base2 не на связи", [{ part: "platform", ms: 2 }, { part: "services", ms: 5 }]],
     ["builds.deploy", "", "forbidden", "нужен админ флота", [{ part: "services", ms: 2 }]],
-    ["session.open", "@laptop", "bad_input", "spec.cwd: папка не найдена — ~/projects/nope", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }, { part: "host", ms: 12 }]],
-    ["analytics.query", "", "analytics_unavailable", "ClickHouse не ответил за 10 с", [{ part: "services", ms: 4 }, { part: "analytics", ms: 10_004 }]],
-    ["shell.run", "@server", "timeout", "Host не ответил за 120 с", [{ part: "services", ms: 3 }, { part: "platform", ms: 120_000 }]],
+    ["session.open", "@laptop", "bad_input", "spec.cwd: папка не найдена — ~/projects/nope", [{ part: "host", ms: 12 }, { part: "platform", ms: 14 }, { part: "services", ms: 17 }]],
+    ["analytics.query", "", "analytics_unavailable", "ClickHouse не ответил за 10 с", [{ part: "services", ms: 10_004 }]],
+    ["shell.run", "@server", "timeout", "Host не ответил за 120 с", [{ part: "platform", ms: 120_000 }, { part: "services", ms: 120_003 }]],
   ];
   const FROM = ["pult" + ME, "pult" + ME, "phone" + ME, "pult" + ANYA, "site@laptop", "lead@laptop", "@server"];
   // строка наблюдения есть только у отказа: восемь за последний час, дальше — раз в 26 минут на сутки назад
   for (let i = 0; i < 60; i++) {
     const [type, to, word, why, spans] = FAILS[i % FAILS.length];
-    obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - (i < 8 ? i * 7 * MIN : (i - 5) * 26 * MIN), type, from: FROM[i % FROM.length], ...(to ? { to } : {}), word, why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
+    obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - (i < 8 ? i * 7 * MIN : (i - 5) * 26 * MIN), type, from: FROM[i % FROM.length], ...(to ? { to } : {}), word, why, ms: spans.at(-1)!.ms, spans });
   }
   const journal = (machine: string) => {
     const parts = ["host", "host", "keeper", "holder", "host"];
@@ -1234,19 +1234,22 @@ export function createMock(o: MockOptions = {}) {
     return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
   };
 
-  const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
+  const SPANS: Record<string, string[]> ={ session: ["host", "platform", "services"], machine: ["host", "platform", "services"], fleet: ["platform", "services"] };
   const call = async (f: Frame): Promise<Reply> => {
     // latency: 0 — тихий мок тестов: ответ без таймера, ждать его часам теста не нужно
     if (latency) await new Promise((r) => setTimeout(r, latency));
     const t0 = now();
     const h = H[f.type];
     const kind = typeof f.to === "string" ? (f.to.startsWith("@") || f.to.startsWith(".") ? "machine" : f.to.includes("@") && !f.to.includes("~") ? "session" : "fleet") : "service";
-    const parts = SPANS[kind] ?? ["services", f.type.split(".")[0]];
-    const spans: Span[] = parts.map((part, i) => ({ part, ms: i === parts.length - 1 ? 8 + (f.type.length % 5) * 9 : 2 + (i % 2) }));
+    // как на флоте: отрезки дописывают по дороге ответа, и время каждой части держит в себе прежние
+    const spans: Span[] = (SPANS[kind] ?? ["services"]).map((part, i) => ({ part, ms: 8 + (f.type.length % 5) * 9 + i * 3 }));
     let r: Reply;
     try {
       if (!h) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
-      const result = structuredClone(h(f)), shape = contract.request(f.type)?.output.safeParse(result);
+      // ввод — тот, что отдаёт обработчику вход служб: поля мимо договора до него не доходят, негодный — отказ
+      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, asked = contract.request(f.type)?.input.safeParse(fields);
+      if (asked && !asked.success) throw new Refusal("bad_input", asked.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = contract.request(f.type)?.output.safeParse(result);
       // ответ мимо договора — ошибка мока, а не страницы: отказ называет поле, и краснеет любой тест, который об этом спросил
       if (shape && !shape.success) throw new Error(`мок: ответ ${f.type} не по договору — ${shape.error.issues.map((i) => `${i.path.join(".") || "ответ"}: ${i.message}`).join("; ")}`);
       r = ok(f.id!, result);
@@ -1256,7 +1259,7 @@ export function createMock(o: MockOptions = {}) {
     r.trace = f.trace;
     r.spans = spans;
     if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
-    if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
+    if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.at(-1)!.ms, spans });
     return r;
   };
 
