@@ -745,58 +745,53 @@ describe("драйвер container: место на своей машине", ()
 });
 
 describe("драйвер hetzner", () => {
-  type Server = { id: number; name: string; status: string; created: string; labels: Record<string, string>; public_net: { ipv4: { id: number } } };
-  /** Проект Hetzner под одним ключом: рядом с заказанными стоят постоянные серверы. Страница — по два; адрес уходит с сервером, только если это велено. */
+  type Server = { id: number; name: string; status: string; created: string; labels: Record<string, string> };
+  /** Проект Hetzner под одним ключом: рядом с заказанными стоят постоянные серверы. Страница — по два. */
   async function project(limit = 50) {
-    const w = await world({}, limit), net = w.s.state.net, servers = new Map<number, Server>(), ips = new Map<number, boolean>(), did: string[] = [], made: Record<string, unknown>[] = [];
+    const w = await world({}, limit), net = w.s.state.net, servers = new Map<number, Server>(), did: string[] = [], made: Record<string, unknown>[] = [];
     let id = 0;
-    const put = (name: string, labels: Record<string, string> = {}) => {
-      servers.set(++id, { id, name, status: "running", created: new Date(w.now).toISOString(), labels, public_net: { ipv4: { id: 1000 + id } } });
-      ips.set(1000 + id, false);
-    };
+    const put = (name: string, labels: Record<string, string> = {}) => void servers.set(++id, { id, name, status: "running", created: new Date(w.now).toISOString(), labels });
     w.s.state.net = (url, init) => {
-      const u = new URL(url), method = init?.method ?? "GET", [, , what, which] = u.pathname.split("/"), at = Number(which);
+      const u = new URL(url), method = init?.method ?? "GET", at = Number(u.pathname.split("/")[3]);
       if (u.host !== "api.hetzner.cloud") return net(url, init);
       expect(new Headers(init!.headers).get("authorization")).toBe("Bearer cloud-secret");
       if (method === "GET") {
         const page = Number(u.searchParams.get("page") ?? 1), all = [...servers.values()];
         return Response.json({ servers: all.slice(2 * page - 2, 2 * page), meta: { pagination: { next_page: all.length > 2 * page ? page + 1 : null } } });
       }
-      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       if (method === "POST") {
+        const body = JSON.parse(String(init!.body)) as Record<string, unknown>;
         if ([...servers.values()].some((s) => s.name === body.name)) return Response.json({ error: { code: "uniqueness_error", message: "server name is already used" } }, { status: 409 });
         made.push(body);
         put(String(body.name), body.labels as Record<string, string>);
         return Response.json({}, { status: 201 });
       }
-      did.push(`${method} ${what} ${servers.get(what === "servers" ? at : at - 1000)?.name}`);
-      if (method === "PUT") return ips.set(at, body.auto_delete === true), Response.json({});
+      did.push(`${method} ${servers.get(at)?.name}`);
       if (!servers.delete(at)) return Response.json({ error: { code: "not_found" } }, { status: 404 });
-      if (ips.get(1000 + at)) ips.delete(1000 + at);
       return Response.json({});
     };
     for (const name of ["dev", "tests", "site"]) put(name);
     put("sb2-twin", { "sb2.fleet": "другой", "sb2.machine": "box" });
     const def = { kind: "hetzner", key: "cloud", location: "hel1", sizes: { cpx32: { price: 0.06, cpu: 4, ram: 8 } } };
     expect(await w.s.ask("hire.set", { driver: { name: "hz", def } })).toMatchObject({ ok: true });
-    return { w, servers, ips, did, made, names: () => [...servers.values()].map((s) => s.name) };
+    return { w, servers, did, made, names: () => [...servers.values()].map((s) => s.name) };
   }
   const ALIEN = ["dev", "tests", "site", "sb2-twin"];
 
   // чьё: слово владельца 24 дек. — ключ видит и постоянные серверы: драйвер показывает и убирает только то, что заказал сам
-  it("чужие серверы того же ключа, и с меткой другого флота, не видны и не тронуты; лишний со своей меткой убран вместе с адресом", async () => {
+  it("чужие серверы того же ключа, и с меткой другого флота, не видны и не тронуты; лишний со своей меткой убран", async () => {
     const p = await project(), { w } = p;
     expect(await w.order({ driver: "hz", name: "box", keep: "sessions" })).toMatchObject({ ok: true });
     w.join("box");
     w.row("site@box");
-    p.servers.set(77, { id: 77, name: "lost", status: "running", created: new Date(w.now).toISOString(), labels: { "sb2.fleet": w.s.fleet, "sb2.machine": "lost" }, public_net: { ipv4: { id: 1077 } } });
+    p.servers.set(77, { id: 77, name: "lost", status: "running", created: new Date(w.now).toISOString(), labels: { "sb2.fleet": w.s.fleet, "sb2.machine": "lost" } });
     await w.tick();
     await w.tick(HOUR);
     expect(p.names()).toEqual([...ALIEN, `sb2-${w.s.fleet}-box`]);
-    expect(p.did).toEqual(["PUT primary_ips lost", "DELETE servers lost"]);
+    expect(p.did).toEqual(["DELETE lost"]);
     expect((await w.get()).orders).toMatchObject([{ name: "box", state: "up" }]);
     expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
-    expect([p.names(), p.ips.size]).toEqual([ALIEN, ALIEN.length]);
+    expect(p.names()).toEqual(ALIEN);
   });
 
   // чьё: договор, раздел «Драйвер» — приглашение полем первого запуска, метки флота, свой адрес выхода; «готово» w1319 — остатков 0
@@ -806,7 +801,7 @@ describe("драйвер hetzner", () => {
     expect(p.made[0]).toMatchObject({ name: `sb2-${w.s.fleet}-box`, server_type: "cpx32", location: "hel1", labels: { "sb2.fleet": w.s.fleet, "sb2.machine": "box" }, public_net: { enable_ipv6: false } });
     for (const part of ["install --base", "inv1", "--uid sb", "DelegateSubgroup=main"]) expect(p.made[0]!.user_data).toContain(part);
     expect(w.machine("box")).toMatchObject({ kind: "hired", foreign: true });
-    p.servers.set(99, { id: 99, name: `sb2-${w.s.fleet}-busy`, status: "running", created: "2026-01-01T00:00:00Z", labels: {}, public_net: { ipv4: { id: 1099 } } });
+    p.servers.set(99, { id: 99, name: `sb2-${w.s.fleet}-busy`, status: "running", created: "2026-01-01T00:00:00Z", labels: {} });
     expect(await w.order({ driver: "hz", name: "busy" })).toMatchObject({ error: "provider", why: expect.stringContaining("already used") });
     p.servers.delete(99);
     expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
@@ -814,7 +809,7 @@ describe("драйвер hetzner", () => {
       const { name } = (await w.order({ driver: "hz" })).result as { name: string };
       expect(await w.s.ask("hire.release", { name })).toMatchObject({ ok: true });
     }
-    expect([p.made.length, p.names(), p.ips.size, (await w.get()).spent]).toEqual([3, ALIEN, ALIEN.length, 0.18]);
+    expect([p.made.length, p.names(), (await w.get()).spent]).toEqual([3, ALIEN, 0.18]);
   });
 
   // чьё: слово владельца 24 дек. — $50 в месяц на весь флот

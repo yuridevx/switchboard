@@ -1,13 +1,13 @@
 // Драйвер hetzner — сервер Hetzner Cloud. Ключ видит весь проект Hetzner, а в нём стоят и постоянные серверы: свой — только тот, у кого метка этого
 // флота, и смотрят её в самом ответе, а не фильтром запроса — потерянный фильтр отдал бы все, и сверка сочла бы их лишними. Сервер платится, пока не
-// удалён, хоть и выключен; начатый час — целиком. Адрес IPv4 живёт отдельно и платится сам: удалить его вместе с сервером просят до удаления.
+// удалён, хоть и выключен; начатый час — целиком. Адрес, созданный вместе с сервером, Hetzner удаляет вместе с ним сам (auto_delete, факт 24 дек. 2026).
 import { type HireHetzner, READ_MS, Refusal, z } from "@sb/protocol";
 import type { Driver } from "./driver.ts";
 import { DO_MS, http, type Net } from "./http.ts";
 
 const API = "https://api.hetzner.cloud/v1", FLEET = "sb2.fleet", MACHINE = "sb2.machine";
 const Page = z.object({
-  servers: z.array(z.object({ id: z.number(), status: z.string(), created: z.string(), labels: z.record(z.string(), z.string()), public_net: z.object({ ipv4: z.object({ id: z.number().nullish() }).nullable() }) })),
+  servers: z.array(z.object({ id: z.number(), status: z.string(), created: z.string(), labels: z.record(z.string(), z.string()) })),
   meta: z.object({ pagination: z.object({ next_page: z.number().nullable() }) }),
 });
 type Server = z.infer<typeof Page>["servers"][number];
@@ -50,10 +50,6 @@ export const hetzner: Driver<HireHetzner> = {
   },
   list: async (c, def) => (await own(c, def)).map((s) => ({ name: s.labels[MACHINE]!, alive: !["off", "stopping", "deleting"].includes(s.status), born: Date.parse(s.created) })),
   async destroy(c, def, name) {
-    for (const s of (await own(c, def)).filter((x) => x.labels[MACHINE] === name && x.status !== "deleting")) {
-      const ip = s.public_net.ipv4?.id;
-      if (ip) await http(c, def.key, "PUT", `${API}/primary_ips/${ip}`, DO_MS, { auto_delete: true }, true);
-      await http(c, def.key, "DELETE", `${API}/servers/${s.id}`, DO_MS, undefined, true);
-    }
+    for (const s of (await own(c, def)).filter((x) => x.labels[MACHINE] === name && x.status !== "deleting")) await http(c, def.key, "DELETE", `${API}/servers/${s.id}`, DO_MS, undefined, true);
   },
 };

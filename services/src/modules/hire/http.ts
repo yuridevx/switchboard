@@ -9,7 +9,7 @@ export type Net = Pick<Outside, "fetch" | "platform"> & { env: Env; fleet: strin
 export const DO_MS = 60_000;
 
 /** key — имя ключа флота; gone — «нет такого» не ошибка: убирать нечего. */
-export async function http(c: Net, key: string, method: "GET" | "POST" | "PUT" | "DELETE", url: string, ms: number, body?: object, gone = false): Promise<unknown> {
+export async function http(c: Net, key: string, method: "GET" | "POST" | "DELETE", url: string, ms: number, body?: object, gone = false): Promise<unknown> {
   const value = await cloudKey(c.env, c.fleet, key);
   let r: Response, text: string;
   try {
