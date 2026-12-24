@@ -9,7 +9,7 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках, ждущее событие или слова соседа в тикете работника.
-import { bySerial, CALL_MS, effortPick, effortsOf, errFields, kindOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, WORKSHOP } from "@sb/protocol";
+import { bySerial, CALL_MS, effortPick, effortsOf, errFields, kindOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, termMs, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
@@ -138,7 +138,7 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
 /* ===== Сводка ===== */
 
 type Mark = { who: string; line: number; ticket: number };
-/** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов, said — есть ли среди них слова, сказанные,
+/** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов, слова соседей первыми: строк сверх предела в сводке нет; said — есть ли среди них слова, сказанные,
  *  когда он тикет уже держал: прежние он прочёл, когда брал; board — новое на досках, fresh — сколько там новых тикетов. Взятое: done — машина приняла, undo — отказала. */
 type News = { waits: string[]; held: number; own: string[]; said: boolean; board: string[]; fresh: number; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
@@ -161,7 +161,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
     [`SELECT l.n, l.by, l.text, t.title, l.sys = ${LINE.words} AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0) AS said
         FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${mark("line", "?2")} AND l.by <> ?1
-        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY said DESC, l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${mark("ticket", "?3")} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on, serial],
     [`${text} WHERE ${free} AND t.n <= ${mark("ticket", "?3")} AND l.rowid > ${mark("line", "?3")} AND l.by <> ?1
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
@@ -229,15 +229,17 @@ export async function rouse(sh: Shop, role: string, source: string, text?: strin
   const me = pick(await byLoad(sh, role));
   return withHuman(me) ? { to: me.callsign } : wake(sh, me, source, true);
 }
+/** Дольше этого слово соседа такта не ждёт: у ролей с редким тактом оно лежало бы до шести часов. */
+const WORD_MS = 3_600_000;
 /** Строка в тикете будит его держателя — правило одно, здесь: держатель — сессия своего проекта, работник роли или вне ролей;
  *  строка придёт ему сводкой как новая строка его тикета, text — то, чего в тикете уже не прочесть (тикет закрыт). Событие запроса
  *  на слияние (pr) работника будит, только если его роль назвала этот будильник; у сессии вне ролей выбора нет — её будит. Слова соседа (tick) работнику
- *  роли с тактом сами хода не начинают: их принесёт ближайший такт; такта нет — будят сразу. Человека, чужую сессию и ушедшую не будят. Ответ — держателю сказано: событие его, роли о нём не говорят. */
+ *  роли с тактом сами хода не начинают: их принесёт ближайший такт; такта нет или он реже часа — будят сразу. Человека, чужую сессию и ушедшую не будят. Ответ — держателю сказано: событие его, роли о нём не говорят. */
 export async function toHolder(sh: Shop, holder: string | null | undefined, source: string, o: { text?: string; pr?: boolean; tick?: boolean } = {}): Promise<boolean> {
   const me = workerOf(sh, bySerial(await sh.sessions(), holder));
   if (!me) return false;
   if (o.text !== undefined) await put(sh, boxOf(me), o.text);
-  if (!(o.pr && me.r && !me.r.wake?.pr) && !(o.tick && me.r?.wake?.every)) await poke(sh, me, source);
+  if (!(o.pr && me.r && !me.r.wake?.pr) && !(o.tick && me.r?.wake?.every && termMs(me.r.wake.every) <= WORD_MS)) await poke(sh, me, source);
   return true;
 }
 /** Такт роли, без модели: он только о новом — о стоящем говорит проход мастерской (stand.ts). Новое на досках роли — по

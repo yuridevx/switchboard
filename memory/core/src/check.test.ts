@@ -68,8 +68,10 @@ describe("отказы проверки записи", () => {
 
   test("файл вне раскладки у того, кто пишет: запись проходит с замечанием «раскладка» у его пути; убранному файлу и картинке сайта замечания нет (слово code-design-3 10 дек.)", () => {
     const was = [at(PLAN, file("Бой."))];
-    const v = ok(put(was, was, { paths: ["notes.txt", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
-    expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.txt", text: expect.stringContaining("memory/место/имя.md") }]);
+    const v = ok(put(was, was, { paths: ["notes.md", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
+    expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.md", text: expect.stringContaining("memory/место/имя.md") }]);
+    // чьё: счёт 12–23 дек. — 220 писем об одной раскладке, 213 из них о данных и скриптах, которым место велели скилы (pmx6r0757-w1229)
+    expect(ok(put(was, was, { paths: ["measures/w1.json", "marks.json", "checks/after.mjs", "raw/run.txt"] })).notes).toEqual([]);
   });
 
   // чьё: задание code-design-shop 23 дек. — запись в двух формах: рядом с имя.md лежит имя.html
@@ -177,7 +179,7 @@ describe("замечания к записи", () => {
     expect(odd[0]!.text).toContain("«zzz»");
     expect(signs(put([], [at(PLAN, file("Бой.")), at("memory/charter.md", file("Устав.", { name: "Устав" }))], { places }))).toEqual([]);
     expect(signs(put([], [at(PLAN, file("Бой.", { tags: "" }))]))).toEqual(["тег"]);
-    const shared = ok(put([], [], { paths: ["zz.txt"], shared: true })).notes;
+    const shared = ok(put([], [], { paths: ["zz.md"], shared: true })).notes;
     expect(shared.map((n) => n.sign)).toEqual(["раскладка", "общая"]);
     expect(signs(put([], [], { paths: ["workshop.json"] }))).toEqual([]);
   });

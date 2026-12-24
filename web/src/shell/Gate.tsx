@@ -1,12 +1,11 @@
 // Вход страницы: приглашение, замена пропуска, подключение, остановки связи. Экран выбирает чистое правило gateOf.
-import { CallError, parsePass, peopleList, prefsGet, whoami } from "@sb/protocol";
+import { CallError, parsePass, peopleList, prefsGet, sayWord, whoami } from "@sb/protocol";
 import { Button, Group, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { acceptInvite, api, connect, inviteFrom, inviteInHash, isMock, keyStore, sayError } from "../api.ts";
 import { confirmDanger, readOf } from "../common.tsx";
 import { getLocal, setLocal, wipeDevice } from "../lib/local.ts";
 import { isIos, standalone } from "../lib/push.ts";
-import { sayWord } from "../lib/words.ts";
 import { reads } from "../reads.ts";
 import { useFleet } from "../store/fleet.ts";
 import { closePage, openPage, useLink } from "./link.ts";

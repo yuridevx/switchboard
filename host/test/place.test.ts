@@ -362,7 +362,6 @@ describe("место прав и обязанностей не даёт", () => 
   const leave = (name: string) => st!.proc(at(name)).point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: at(name), after_turn: true } });
   const quiet = () => {
     st!.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
-    st!.services.handlers["site.list"] = () => ({ sites: [] });
     away();
   };
 

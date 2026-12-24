@@ -56,6 +56,8 @@ describe("знание о флоте", () => {
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
     // чьё: проба 23 дек. (page/d-direction) — без этой строки «слова моего не ждать» читалось и как «выложи» или «закажи платное»: 9 ответов из 43
     expect(RULES).toContain("Необратимое — по слову человека");
+    // чьё: совет 24 дек. — у сессии без человека вопрос инструментом получает отказ: строка называет, кого спросить
+    expect(RULES).toContain("спроси того, кто дал дело; спросить некого — тикетом на доску человека");
   });
 
   // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
@@ -73,6 +75,8 @@ describe("знание о флоте", () => {
   it("подключился внешний Claude по пропуску человека — инструкции без позывного, родителя и входящего", async () => {
     const got = (await rpc(stand(), "initialize", {})).result;
     expect(got.instructions).toBe(RULES_OUT);
+    // чьё: совет 24 дек. — необратимое и внешнему Claude
+    expect(RULES_OUT).toContain("- Необратимое — по слову человека об этом самом деле");
     for (const word of ["позывной ты знаешь", "родител", "<fleet", "дочь"]) expect(RULES_OUT).not.toContain(word);
     const all = known();
     for (const n of names(RULES_OUT)) expect(all.has(n), n).toBe(true);

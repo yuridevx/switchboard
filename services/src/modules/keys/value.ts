@@ -1,8 +1,7 @@
 // Значение ключа: машине — провайдера модели, службам — пароль базы и ключ провайдера компьютеров.
 import { CLOUD, DATABASE, isAccount, isProvider, keysValue, Refusal } from "@sb/protocol";
 import { type Bound, type Env, handle } from "../../env.ts";
-import { askAgain, current } from "./login.ts";
-import { inTime } from "./out.ts";
+import { askAgain, current, inLogin } from "./login.ts";
 import { db, egress, hasLogin, keyOf, NOT_MODEL, optsOf, type Stored } from "./store.ts";
 
 /** Куда и как машина ходит этим значением: адрес провайдера и прокси. */
@@ -33,7 +32,7 @@ export const valueHandlers: Bound[] = [
     // свой адрес выхода: провайдер увидел бы аккаунт с чужого адреса — такому компьютеру только аккаунт со своим прокси
     if (ctx.who.foreign && isAccount(s.provider) && !egress(s).proxy) throw new Refusal("no_account", `${i.name}: у компьютера ${ctx.who.addr} свой адрес выхода, а у аккаунта нет своего прокси — задайте его, keys_set {proxy}`);
     if (hasLogin(s.provider)) {
-      const login = await current(ctx, s, (work) => inTime(ctx, work, (sec) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${sec} с`)));
+      const login = await current(ctx, s, (work) => inLogin(ctx, i.name, work));
       return { value: login.access, until: askAgain(s, login), ...away(s) };
     }
     return { value: s.value, ...away(s) };

@@ -85,6 +85,9 @@ export type Stored = {
 };
 /** Строка доски и мера похожести читают это: части для машин (machine, links) в чтении многих тикетов нет — она без предела длины. */
 export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since, moved, key, count";
+/** Условия запроса к тикетам. Открытые — перечнем: «не закрыт» база ищет не по индексу, а просмотром всех, и закрытых тоже. Закрытые из
+ *  названных номеров — с плюсом у состояния: он уводит базу от индекса состояния к номерам, иначе она читает всех закрытых. */
+export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed' AND n IN (SELECT value FROM json_each(?))";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
 
@@ -239,7 +242,7 @@ export const questionOf = async (d: Db, n: number): Promise<{ asker?: string; te
 /** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
  *  и проверки, которую человек просил показать. */
 export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {
-  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "links"> & { asker: string | null; term: number | null }>("SELECT t.n, t.board, t.state, t.links, q.asker, x.at AS term FROM tickets t LEFT JOIN questions q ON q.n = t.n LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
+  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "links"> & { asker: string | null; term: number | null }>(`SELECT t.n, t.board, t.state, t.links, q.asker, x.at AS term FROM tickets t LEFT JOIN questions q ON q.n = t.n LEFT JOIN terms x ON x.n = t.n WHERE t.${OPEN}`);
   return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, t) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
 }
 
