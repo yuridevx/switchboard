@@ -3,6 +3,7 @@
 // новый лист вырастает из элемента, который к нему привёл; back — возвращаемся, и прежний уходит в свой элемент. Ответ — {sb: "shown", page,
 // name, title}: title null — такого листа нет, error — страница не прочлась; прежний лист тогда остаётся. Приближают колесом, щипком, «+» и
 // «−»: элемент с data-to занял больше OPEN окна — открыть его; лист стал меньше LEAVE от целого — лист выше. Куда открыть, решает пульт.
+// Тему называет пульт ({sb: "dark", on}): сама рамка знает только систему.
 // Живые числа приходят словом {sb: "live", self, of} и встают туда, где их отметил рисовавший: data-live, data-of, data-value.
 (() => {
   const K = window.sb.map, { el, tell } = K;
@@ -267,7 +268,8 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
     if (e.source !== parent || !m) return;
     if (m.sb === "sheet") void show(m);
     // числа нового листа приходят раньше него самого: его слово self прежнему не достаётся
-    else if (m.sb === "live") { live = m; if (now?.key === asked) fill(); }
+    else if (m.sb === "live") { live = m; if (now && now.key === asked) fill(); }
+    else if (m.sb === "dark") root.style.colorScheme = m.on ? "dark" : "light";
   });
   tell({ sb: "ready" });
 })();

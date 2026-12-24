@@ -1,5 +1,6 @@
 // Карта — весь экран проекта: слева лист, справа разговор с корневой сессией. Лист рисует сессия: рамка сайта записей показывает его целиком, приближает и говорит, куда ведёт
 // нажатое. Здесь — где мы (цепочка листов в адресе), живые числа с досок, слово о листе корневой сессии и дорога наверх.
+import { useComputedColorScheme } from "@mantine/core";
 import { docsSite, type WorkshopDef } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconMessageCircle, IconTarget, IconX } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -24,6 +25,9 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
   const wide = useWide(), go = useNavigate(), [q] = useSearchParams(), chain = q.get("at") ?? "", { place, page: rec, sheet = "" } = leafOf(chain), top = def.map!, urlOf = usePages(project), { docs } = map;
   const homeOf = (at: string) => docs.find((d) => !d.shared && d.place === at && isPlace(d)), doc = rec ? docs.find((d) => d.id === rec) : homeOf(place || top), page = doc?.page ?? undefined, src = urlOf(homeOf(top)?.page ?? page);
   const frame = useRef<HTMLIFrameElement>(null), [ready, setReady] = useState(0), [shown, show] = useState<{ chain: string; title?: string; error?: string }>(), [picked, pick] = useState(""), [talk, open] = useState(false), now = shown?.chain === chain ? shown : undefined;
+  const dark = useComputedColorScheme("light", { getInitialValueInEffect: false }) === "dark";
+  // страница корня встала, а слова «готова» нет: вместо неё ответ сайта об отказе или разметка без панели. round — открыть её заново
+  const [round, again] = useState(0), [loaded, load] = useState(-1), lost = loaded === round && !ready;
   const { bind, tell } = usePage(), version = useStill(frame, chain, `${doc?.hash} ${doc?.drawn}`), titles = new Map(def.places.map((p) => [p.path, p.title])), pathOf = (at: string) => pathUp(at).map((p) => titles.get(p) ?? p).join(" / ") || name;
   const { wrote, unsent, take } = useNotes(docs.length ? docsSite(project) : null, root, docs, pathOf, tell);
   const said = useEffectEvent((m: NonNullable<Said>) => {
@@ -57,6 +61,7 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
     [`at/${top}`, countOf([...map.areas.flatMap((a) => a.open), ...map.rest])],
     ...map.areas.flatMap((a) => [[`at/${a.path}`, { ...countOf(a.open), goal: a.aim, owner: a.owner, nobody: !a.owner }], ...a.feats.map((f) => [`page/${f.id}`, countOf(a.open.filter((x) => map.at(x).feat === f.id))])]),
   ]), [map, top]);
+  useEffect(() => { if (ready) tell({ sb: "dark", on: dark }); }, [ready, dark, tell]);
   const self = rec ? `page/${rec}` : `at/${place || top}`;
   useEffect(() => { if (ready) tell({ sb: "live", self, of }); }, [ready, self, of, chain, tell]);
 
@@ -80,8 +85,9 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
         </header>
         <div className="mv-leaf">
           {/* спрятана, но на своём месте: у рамки без размеров лист мерить нечем, и показанная потом осталась бы пустой */}
-          {src && <iframe ref={frame} name="sb-map" title={title} src={src} style={none ? { visibility: "hidden" } : undefined} />}
+          {src && <iframe key={round} ref={frame} name="sb-map" title={title} src={src} onLoad={() => load(round)} style={none || lost ? { visibility: "hidden" } : undefined} />}
           {now?.error && <div className="mv-bad"><Failed error={now.error} say={now.error} retry={() => setReady((n) => n + 1)} /></div>}
+          {lost && !none && <div className="mv-bad"><Failed error="no_map" say="страница карты не открылась" retry={() => again((n) => n + 1)} /></div>}
           {none && <p className="mv-none">Здесь ещё ничего не нарисовано</p>}
         </div>
       </section>
