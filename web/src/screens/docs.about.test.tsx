@@ -100,16 +100,16 @@ it("область карты: записи картинками, под име�
   expect(all(".fc").map((x) => x.getAttribute("href"))).toEqual(["rewind", "fork", "rules-fight"].map((id) => `/docs/arena/page/${id}`));
   await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["новое у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
 });
-// чьё: слова владельца 24 дек. — «увидел схему и мне понравилось … сказал ок теперь это наш вижн», «вижн … лежит где то в этой иерархичной карте»; вид принял code-front
+// чьё: владелец, 24 дек. — одобренная схема дизайна ведёт сессии и лежит у своего места карты; его слов под ней нет: без разговора вокруг они ничего не говорят
 /** Схема на экране: чья она, куда ведёт нажатие, что под ней сказано. */
-const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say b")!.textContent, x.querySelector(".scheme-say small")!.textContent.split(" · ")[0]]);
+const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say")!.textContent]);
 it("куда идём: у области — её схема сверху, у записи — своя первой справа, нет своей — фраза области, чья она; в «О ней» вид записи зовётся «Как сейчас»", async () => {
   docs("/docs/arena/at/fight");
-  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", "бой без смертей на любой карте", "владелец: «ок»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", expect.stringMatching(/^бой без смертей на любой карте\d+ [а-я]+\.?$/)]]));
   // показан только рисунок дизайна: миниатюра страницы, от которой остался он один
   expect(new URL(one<HTMLIFrameElement>(".scheme iframe")!.src).searchParams.get("thumb")).toBe("scheme");
   await go("/docs/arena/page/fork");
-  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "сперва тот, кто бьёт издалека", "владелец: «да, делай»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", expect.stringMatching(/^сперва тот, кто бьёт издалека\d+ [а-я]+\.?$/)]]));
   expect([parts()[0], all('.tforms [role="tab"]').map((x) => x.textContent)]).toEqual(["Куда идём", ["Как сейчас", "Текст", "Сведения"]]);
   await go("/docs/arena/page/rewind");
   await waitFor(() => expect([scheme(), one(".aim-up")?.textContent, one(".aim-up")?.getAttribute("href")]).toEqual([[], "бой без смертей на любой картевся область «Бой»", "/docs/arena/at/fight"]));
