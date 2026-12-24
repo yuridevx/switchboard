@@ -5,18 +5,42 @@ import { create } from "zustand";
 export { applyFrame, emptyPicture };
 export type { Picture, You };
 
-type Store = Picture & { link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
+/** Место строки: под кем и какая по счёту. */
+type Seat = Pick<SessionRow["spec"], "under" | "at">;
+const seatOf = ({ spec }: SessionRow): Seat => ({ under: spec.under, at: spec.at });
+/** Места, которые человек назвал, а машина ещё не записала: строка стоит на новом сразу. was — прежнее: кадр с ним ушёл раньше просьбы и строку назад не ставит. */
+type Putting = Record<string, { was: Seat; now: Seat }>;
+/** Кадр пришёл: у строки прежнее место — она остаётся на названном; другое — машина место записала, дальше оно её. */
+function seated({ sessions: before, putting }: Pick<Store, "sessions" | "putting">, after: Picture["sessions"]): Pick<Store, "sessions" | "putting"> {
+  const sessions = { ...after }, waits: Putting = {};
+  for (const [c, put] of Object.entries(putting)) {
+    const row = after[c], at = row && seatOf(row);
+    if (at && row !== before[c] && at.under === put.was.under && at.at === put.was.at) sessions[c] = { ...row, spec: { ...row.spec, ...put.now } };
+    else if (row !== before[c]) continue;
+    waits[c] = put;
+  }
+  return { sessions, putting: waits };
+}
+
+type Store = Picture & { putting: Putting; /** строка встала на место до ответа машины; ответ — вернуть прежнее, если машина отказала */ seat(c: string, now: Seat): () => void; /** открытый разговор прочитан: не прочитанным строка не показывается ни на кадр */ read(c: string): void; link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
 
 export const useFleet = create<Store>((set, get) => ({
   ...emptyPicture,
+  putting: {},
   link: "connecting",
   stale: false,
   apply: (f) => {
     const r = applyFrame(get(), f);
     // негодный кадр картины: картина прежняя, отказ — в консоль страницы, человеку — строка «Вышла новая версия»
     if (r.error) (console.error(r.error, r.why), set({ stale: true }));
-    else set(r.picture);
+    else set({ ...r.picture, ...seated(get(), r.picture.sessions) });
   },
+  seat: (c, now) => {
+    const put = { was: seatOf(get().sessions[c]), now }, at = (seat: Seat, putting: Putting) => set((f) => ({ putting, sessions: { ...f.sessions, [c]: { ...f.sessions[c], spec: { ...f.sessions[c].spec, ...seat } } } }));
+    at(now, { ...get().putting, [c]: put });
+    return () => { const { [c]: mine, ...rest } = get().putting; if (mine === put) at(put.was, rest); };
+  },
+  read: (c) => set((f) => ({ sessions: { ...f.sessions, [c]: { ...f.sessions[c], unread: f.sessions[c].unread?.filter((p) => p !== f.you?.person) } } })),
   setLink: (link) => set({ link }),
 }));
 
