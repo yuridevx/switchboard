@@ -4,10 +4,16 @@ package main
 
 // Значение не остаётся после команды сейфа ни на диске, ни в выводе; о чём она промолчала бы — говорит. Все значения случайные.
 import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -60,5 +66,53 @@ func TestSecretFileLeavesWithTheCommand(t *testing.T) {
 				t.Errorf("файл с ключом остался: %d", len(left))
 			}
 		})
+	}
+}
+
+// чьё: дизайн, «Чего он не держит»: точки ставятся на само значение и его base64.
+func TestSecretBasicHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	for n := 20; n < 23; n++ { // длина решает, на каком знаке base64 кончится значение
+		for _, user := range []string{`$TOKEN:`, `x-access-token:$TOKEN`, `api:$TOKEN`, `me:$TOKEN`} { // «имя:» перед значением и «:» после
+			v := random(n)
+			secretStand(t, map[string]map[string]string{"k": {"TOKEN": v}})
+			_, out, err := sbSecret(t, "", "run", "k", "--", fmt.Sprintf(`curl -sv -u "%s" %s`, user, srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range strings.Split(out, "\n") {
+				if _, b, ok := strings.Cut(l, "Basic "); ok {
+					raw, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(b))
+					if bytes.Contains(raw, []byte(v)) {
+						t.Errorf("-u %s, значение в %d знаков: из заголовка читается целиком", user, len(v))
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSecretBase64Wrapped(t *testing.T) {
+	v := random(90)
+	secretStand(t, map[string]map[string]string{"k": {"TOKEN": v}})
+	_, out, _ := sbSecret(t, "", "run", "k", "--", `printf %s "$TOKEN" | base64`)
+	raw, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(out, "\n", ""))
+	if string(raw) == v {
+		t.Error("base64 с переносами: значение читается целиком")
+	}
+}
+
+// значение одного — начало другого, вывод пришёл двумя кусками
+func TestSecretMaskPieces(t *testing.T) {
+	a := random(12)
+	b := a + random(20)
+	var out bytes.Buffer
+	m := newMask(&out, []string{a, b})
+	m.Write([]byte(b[:len(a)+3]))
+	m.Write([]byte(b[len(a)+3:] + "\n"))
+	m.end()
+	if strings.Contains(out.String(), b[len(a)+3:]) {
+		t.Errorf("хвост длинного значения вышел: %q", out.String())
 	}
 }
