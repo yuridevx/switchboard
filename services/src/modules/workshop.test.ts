@@ -550,9 +550,9 @@ describe("мастерская: доски и тикет", () => {
     it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, страницы сайтов флота адресом до пути, каждое один раз; прочие адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
       const { s } = await shop();
       await apply(s);
-      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д. Бот: Target.cs, src/Ui/Target.xaml; зовёт keys.set и board.do. Прототип: https://fork-a1b2c3d4e5f6g7h8-s.site.app/#/work, он же https://fork-a1b2c3d4e5f6g7h8-s.site.app." });
+      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д. Бот: Target.cs, src/Ui/Target.xaml; зовёт keys.set и board.do. Страницы: https://bare-a1b2-t.sites.test https://slash-a1b2-t.sites.test/ https://path-a1b2-t.sites.test/#/work, [вид](https://mark-a1b2-t.sites.test/a/b.html) и https://dot-a1b2-t.sites.test. Чужие: https://docs-t.example.com/ и https://evil-t.sites.test.evil.com/." });
       const none = await post(s, "Проверить связь", { gist: "Смотри web/src/a.ts" });
-      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork", "Target.cs", "src/Ui/Target.xaml", "https://fork-a1b2c3d4e5f6g7h8-s.site.app"];
+      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork", "Target.cs", "src/Ui/Target.xaml", ...["bare", "slash", "path", "mark", "dot"].map((x) => `https://${x}-a1b2-t.sites.test`)];
       expect([row(await read(s, { full: true }), id)!.refs, row(await read(s, { full: true }), none)!.refs]).toEqual([names, undefined]);
       expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: names } });
       expect(row(await read(s), id)).not.toHaveProperty("refs");
