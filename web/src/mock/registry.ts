@@ -363,8 +363,8 @@ export function useOf(T: number, me: string, own: boolean): UseRow[] {
   const by = (person: string, n: number, days: number, phone = 0) => ({ person, n, days, phone, last });
   const all: UseRow[] = [
     { page: "talk-input", sign: "ok", ...none, stuck: 3, refused: 3, stuckAt: last, people: [by(me, 1840, 21, 412), by(anya, 96, 9, 96)] }, { page: "questions", sign: "ok", ...none, people: [by(me, 44, 14, 20)] },
-    { page: "session-open", sign: "stuck", ...none, stuck: 7, refused: 4, left: 3, stuckAt: T - 26 * 3_600_000, people: [by(me, 21, 12)] }, { page: "model-switch", sign: "ok", ...none, stuck: 1, again: 1, stuckAt: T - 5 * DAY, people: [by(me, 51, 13, 4)] },
-    { page: "rewind", sign: "stuck", ...none, stuck: 3, refused: 1, slow: 2, stuckAt: T - 3 * DAY, people: [by(me, 6, 3), by(anya, 1, 1, 1)] }, { page: "work-list", sign: "ok", ...none, people: [by(me, 320, 22, 60), by(anya, 41, 11, 41)] },
+    { page: "session-open", sign: "stuck", ...none, stuck: 7, refused: 4, left: 3, stuckAt: T - 26 * 3_600_000, words: { bad_dir: 1, open_failed: 3 }, people: [by(me, 21, 12)] }, { page: "model-switch", sign: "ok", ...none, stuck: 1, again: 1, stuckAt: T - 5 * DAY, people: [by(me, 51, 13, 4)] },
+    { page: "rewind", sign: "stuck", ...none, stuck: 3, refused: 1, slow: 2, stuckAt: T - 3 * DAY, words: { no_checkpoint: 1 }, people: [by(me, 6, 3), by(anya, 1, 1, 1)] }, { page: "work-list", sign: "ok", ...none, people: [by(me, 320, 22, 60), by(anya, 41, 11, 41)] },
     ...["fork", "voice", "spend", "telegram"].map((page): UseRow => ({ page, sign: "none", ...none, people: [] })),
   ];
   return own ? all.map((r) => { const people = r.people.filter((p) => p.person === me); return people.length ? { ...r, people } : { page: r.page, sign: "none", ...none, people }; }) : all;
