@@ -1,10 +1,11 @@
 // Машина в раскатке: назначена ли ей сборка, встала ли на неё и что мешает — словами. Правило «встала» — договора (behind), его же зовёт выкладка.
-import { behind, buildParts, type BuildFile, type buildsList, type keeperState, type MachineRow, type OutputOf, partIn } from "@sb/protocol";
+import { behind, buildParts, type Build, type BuildFile, type buildsList, type keeperState, type MachineRow, type OutputOf, partIn } from "@sb/protocol";
 import { partWord } from "../common.tsx";
 import { hostDown, keeperOn } from "../store/fleet.ts";
 
 export type Keeper = OutputOf<typeof keeperState>;
-type Catalog = OutputOf<typeof buildsList>;
+/** Каталог, спрошенный целиком. */
+export type Catalog = Omit<OutputOf<typeof buildsList>, "builds"> & { builds: Build[] };
 export type RollState = { lamp: "idle" | "busy" | "failed" | "off"; word: string; done: boolean };
 
 export const filesOf = (c: Pick<Catalog, "builds"> | undefined, build: number): BuildFile[] | undefined => c?.builds.find((x) => x.build === build)?.parts;

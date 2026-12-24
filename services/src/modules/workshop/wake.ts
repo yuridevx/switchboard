@@ -14,7 +14,7 @@ import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
-import { cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
+import { AWAITS, cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -88,7 +88,7 @@ const stopped = (x: Worker) => x.row?.state === "stopped";
 const alive = (x: Worker) => !!x.row && x.row.state !== "failed" && x.row.state !== "stopped";
 /** Работники роли от держащего меньше тикетов: побудку получает менее занятый; при равенстве порядок прежний — по именам. */
 async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
-  const held = new Map((await sh.d.all<{ holder: string; c: number }>("SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' GROUP BY holder")).map((x) => [x.holder, x.c]));
+  const held = new Map((await sh.d.all<{ holder: string; c: number }>(`SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' AND NOT ${AWAITS} GROUP BY holder`)).map((x) => [x.holder, x.c]));
   const load = (x: Worker) => held.get(x.row?.serial ?? "") ?? 0;
   return workersOf(sh.project, role, sh.def.roles[role]!, await sh.sessions()).sort((a, b) => load(a) - load(b));
 }
@@ -144,8 +144,8 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
 
 type Mark = { who: string; line: number; ticket: number };
 /** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов, слова соседей первыми: строк сверх предела в сводке нет; said — есть ли среди них слова, сказанные,
- *  когда он тикет уже держал: прежние он прочёл, когда брал; board — новое на досках, fresh — сколько там новых тикетов. Взятое: done — машина приняла, undo — отказала. */
-type News = { waits: string[]; held: number; own: string[]; said: boolean; board: string[]; fresh: number; done: Op[]; undo: Op[] };
+ *  когда он тикет уже держал: прежние он прочёл, когда брал; board — новое на досках, fresh — сколько там новых тикетов, calls — есть ли там повод для хода: новый тикет, строка службы или человека; слова соседней сессии — не повод. Взятое: done — машина приняла, undo — отказала. */
+type News = { waits: string[]; held: number; own: string[]; said: boolean; board: string[]; fresh: number; calls: boolean; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
  *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть.
@@ -157,7 +157,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   const keys = JSON.stringify(serial ? [serial, who] : [who]);
   /** Отметка: ?1 — позывной, id — место номера среди параметров запроса. */
   const mark = (what: "line" | "ticket", id: string) => `coalesce((SELECT ${what} FROM seen WHERE who = ${id}), (SELECT ${what} FROM seen WHERE who = ?1), 0)`;
-  const free = "t.state = 'free' AND t.board IN (SELECT value FROM json_each(?2))", text = "SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n";
+  const free = "t.state = 'free' AND t.board IN (SELECT value FROM json_each(?2))", text = `SELECT l.n, l.by, l.text, t.title, max(l.sys <> ${LINE.words} OR l.by LIKE '~%') OVER () AS calls FROM lines l JOIN tickets t ON t.n = l.n`;
   const [, , was, box, own, made, lines, top] = await sh.d.batch([
     ...back(`CAST(${SENT} AS INTEGER) < ?`, now - SEND_MS),
     ["SELECT who, line, ticket FROM seen WHERE who IN (SELECT value FROM json_each(?))", keys],
@@ -178,7 +178,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   const more = (rows: string[]) => (rows.length > NEWS_MAX ? [...rows.slice(0, NEWS_MAX), "— и ещё: доски — board_get"] : rows);
   const told = (word: string, rows: unknown) => more((rows as { n: number; by: string; text: string; title: string }[]).map((l) => `— ${word} ${idOf(sh.project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`));
   return {
-    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), said: (own as { said: number }[]).some((l) => l.said), fresh: made!.length,
+    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), said: (own as { said: number }[]).some((l) => l.said), fresh: made!.length, calls: made!.length > 0 || !!(lines as { calls: number }[])[0]?.calls,
     board: [
       ...more((made as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${sh.def.boards[t.board]?.title ?? t.board}»: ${idOf(sh.project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
       ...told("свободный", lines),
@@ -207,17 +207,11 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
   if ((me.role && stopped(me)) || (await paused(sh.d))) return { to };
   const n = await news(sh, me, boards, true), lines = [...aside.lines, ...n.waits, ...n.own, ...n.board], text = lines.join("\n");
   if (!lines.length) return { to };
-  // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель. Точного имени нет —
+  // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель и уровень. Точного имени нет —
   // побудка уходит без документа: живой работник будится как есть, причина — в журнале
   const name = sessionName(to), x = me.r && !me.taken ? await exact(sh, me.r) : undefined;
   if (x && "why" in x) sh.w.log.warn("побудка без документа роли: точного имени её модели нет", { ...at, why: x.why });
   const spec = x && "model" in x ? { spec: openSpec(name, sh.project, { ...me.r!, ...x }) } : {};
-  // уровень держит роль, как и модель: документ на побудке Host сверяет только с моделью, поэтому уровень живому ставит своя правка — до побудки, чтобы
-  // ход шёл уже на нём. Работник ещё на другой модели — уровень встанет следующей побудкой, когда модель сменится. Отказ побудке не мешает
-  if (x && "model" in x && x.effort && me.row?.spec.key === me.r!.key && me.row.spec.model === x.model && me.row.spec.effort !== x.effort) {
-    const set = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "session.update", to, patch: { effort: x.effort } });
-    if (!set.ok) sh.w.log.warn("уровень усилия роли работнику не поставлен", { ...at, why: set.why });
-  }
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name, ...spec, text });
   await sh.d.batch(r.ok ? [...n.done, ...aside.marks] : n.undo);
   if (!r.ok) sh.w.log.warn("сессия не разбужена", { ...at, why: r.why });
@@ -251,8 +245,8 @@ export async function toHolder(sh: Shop, holder: string | null | undefined, sour
  *  работнику на новый свободный тикет, от менее занятого: очередного будят, пока новых тикетов в его списке больше, чем уже разбужено
  *  ради досок; каждому — весь список. Кого доски не разбудили, отметку о тикетах не двигает: кусок остался свободным — услышит следующим
  *  тактом. Ждущее событие и слова соседа в тикете работника будят и без нового на досках; работнику, с которым говорит человек, — только они:
- *  новое на досках не его. Число вне цели само такт не будит. Сказать нечего — такт тихий: ни запроса
- *  машине, ни хода модели. heldOnly — роль без такта на снятии паузы: ей говорят ждавшее, а новое на досках без стука — нет. */
+ *  новое на досках не его. Слова соседней сессии в свободном тикете сами хода не начинают. Число вне цели само такт
+ *  не будит. Сказать нечего — такт тихий: ни запроса машине, ни хода модели. heldOnly — роль без такта на снятии паузы: ей говорят ждавшее, а новое на досках без стука — нет. */
 export async function tick(sh: Shop, role: string, heldOnly = false): Promise<void> {
   // сессию убрали — события, ждавшие её по имени, сняты: адресата нет
   await sh.d.run(`DELETE FROM pending WHERE role GLOB '${SERIAL_GLOB}' AND role NOT IN (SELECT value FROM json_each(?))`, JSON.stringify((await sh.sessions()).flatMap((x) => x.serial ?? [])));
@@ -260,8 +254,8 @@ export async function tick(sh: Shop, role: string, heldOnly = false): Promise<vo
   for (const me of (await byLoad(sh, role)).filter((x) => x.row?.state === "idle")) {
     const his = withHuman(me), all = await news(sh, me, !his, false), boards = !his && (!told || all.fresh > told || all.held > 0);
     if (heldOnly && !all.held) continue;
-    if (!all.held && !all.said && !(boards && all.board.length)) continue;
-    if ((await wake(sh, me, "tick", boards)).sent && boards && all.board.length) told++;
+    if (!all.held && !all.said && !(boards && all.calls)) continue;
+    if ((await wake(sh, me, "tick", boards)).sent && boards && all.calls) told++;
   }
 }
 /** Пауза снята: накопленное сказано. Такт каждой роли раздаёт новое на досках и ждавшие события свободным работникам; потом каждой
@@ -280,10 +274,11 @@ async function word(sh: Shop, to: string, source: string, text: string): Promise
   await history(sh, { msg: "wake", kind: r.ok ? source : "failed", who: to, text: r.ok ? text : r.why, data: { worker: to, source, lines: 1 } });
   return r.ok;
 }
-/** Дождался тикет себе: ожидание поставила сессия, а не мастерская, и пауза его не держит. Сессия стоит или машина не взяла — придёт со сводкой. */
-export async function awoke(sh: Shop, holder: string | null, text: string): Promise<void> {
-  const me = workerOf(sh, bySerial(await sh.sessions(), holder));
-  if (me && !(await word(sh, me.callsign, "term", text))) await put(sh, boxOf(me), text);
+/** Дождался тикет себе: ожидание поставила сессия, а не мастерская, и пауза его не держит. Сессия стоит или машина не взяла — придёт со сводкой.
+ *  Своё (by) ей не пересказывается. */
+export async function awoke(sh: Shop, t: { n: number; title: string; holder: string | null }, by: string, said: string): Promise<void> {
+  const me = workerOf(sh, bySerial(await sh.sessions(), t.holder)), text = `— твой ${idOf(sh.project, t.n)} «${t.title}»: ${by} — ${cut(said)}`;
+  if (me && me.callsign !== by && !(await word(sh, me.callsign, "term", text))) await put(sh, boxOf(me), text);
 }
 
 /** Срок паузы: час, что тогда сделают и кого разбудить — номер сессии или адрес человека. */

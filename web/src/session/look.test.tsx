@@ -69,7 +69,7 @@ describe("низ ленты", () => {
 });
 
 describe("размышление и печать", () => {
-  const draw = (v: View) => render(<MantineProvider env="test"><Rows rows={v.rows} view={v} /><Tail view={v} /></MantineProvider>);
+  const draw = (v: View) => render(<MantineProvider env="test"><Rows rows={v.rows} /><Tail view={v} /></MantineProvider>);
   const said = () => document.body.textContent.match(/Размышляет…/g)?.length ?? 0;
   afterEach(cleanup);
 
@@ -107,7 +107,7 @@ describe("размышление и печать", () => {
 it("вопрос человеку стоит в ленте один раз — карточкой; строка вызова говорит, чем кончилось", () => {
   const q = { id: "q1", kind: "question", text: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] };
   const call: Ev[] = [say("Выложи", T), reply([{ t: "call", id: "q1", tool: "AskUserQuestion", kind: "ask", input: { questions: [{ question: "Какую ветку?", options: q.options }] } }], T)];
-  const draw = (v: View) => { render(<MantineProvider env="test"><Rows rows={v.rows} view={v} /></MantineProvider>); return [document.querySelectorAll(".tool-body").length, document.querySelector(".tool")!.textContent]; };
+  const draw = (v: View) => { render(<MantineProvider env="test"><Rows rows={v.rows} /></MantineProvider>); return [document.querySelectorAll(".tool-body").length, document.querySelector(".tool")!.textContent]; };
   expect(draw(folded(...call))).toEqual([0, expect.stringContaining("ждёт ответа")]);
   cleanup();
   expect(draw(folded(...call, { kind: "mark", what: "answer", id: "q1", by: "pult~yuri@example.com", asked: { q, answer: "release" }, at: T }))).toEqual([0, expect.stringContaining("отвечено: release")]);
@@ -162,7 +162,8 @@ describe("разговор живёт, пока открыта страница"
     to(C);
     expect(feed()).toContain("Оба варианта лежат рядом");
     await screen.findByText("Ответ без меня");
-    expect(calls.filter((x) => x.name === sessionHistory.name)).toEqual([]);
+    // спрошено только то, что было после последней прочитанной записи
+    expect(calls.filter((x) => x.name === sessionHistory.name && x.input.after === undefined)).toEqual([]);
   });
 
   // чьё: замер 23 дек. — «не ушло» пропадало вместе с экраном: человек вернулся, а сообщения нет нигде

@@ -8,7 +8,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import type { Event } from "../chat/fold.ts";
+import { type Event, fold } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
@@ -118,7 +118,7 @@ describe("лента страницы по местам записей", () => {
     };
     const { result } = renderHook(() => useTalk(C));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
-    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 40, limit: 200 }]);
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 39, limit: 200 }]);
     expect(asked("session.watch")).toEqual([{ to: C, after: 40 }, { to: C, after: 47 }]);
     expect(result.current.error).toBeNull();
   });
@@ -714,7 +714,7 @@ describe("история отказала", () => {
     await news(24);
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 24)));
     expect(result.current.error).toBeNull();
-    expect(asked("session.history").slice(1).every((i) => i.after === 20)).toBe(true);
+    expect(asked("session.history").slice(1).every((i) => i.after === 19)).toBe(true);
   });
 
   it("пока недостающее прошлое читается, живая лента его не ждёт, и второй запрос не уходит", async () => {
@@ -822,15 +822,17 @@ describe("история отказала", () => {
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
     const mine = { local: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
-    expect(insert([mine, lost, b, c], [a, b], 0)).toEqual([a, b, lost, c]);
+    expect(insert([mine, lost, b, c], [a, b], 0)).toEqual([a, lost, b, c]);
   });
 
   // чьё: взгляд на дев-флот 23 дек. (w1136) — история вернулась, и под конченным ходом снова «шёл» его же ответ
   it("отрезок истории уносит и куски ответа, чьи записи заменил; куски после них — идущий ответ — остаются", () => {
-    const [a, b] = seated([say("раз", 1), say("два", 2)], C, 0) as TalkRecord[], piece = (text: string) => ({ t: "delta", part: "text", text }) as Event, run = { t: "run", id: "t1" } as Event;
-    expect(insert([piece("дв"), run, piece("а"), b, piece("тр")], [a, b], 0)).toEqual([a, b, run, piece("тр")]);
+    const [a, b] = seated([say("раз", 1), reply([text("два")], 2)], C, 0) as TalkRecord[], piece = (text: string) => ({ t: "delta", part: "text", text }) as Event;
+    const shown = (list: Event[]) => fold(list).rows.map((r) => (r.k === "reply" ? r.parts.map((p) => (p.k === "text" ? `${p.text}${p.live ? "…" : ""}` : p.k)).join() : r.k === "me" ? r.text : r.k));
+    expect(shown(insert([piece("дв"), piece("а"), b, piece("тр")], [a, b], 0))).toEqual(["раз", "два", "тр…"]);
+    expect(shown(insert([a, piece("дв"), piece("а")], [b], 1))).toEqual(["раз", "два"]);
     // отрезок до них не дошёл — ответ ещё идёт
-    expect(insert([piece("дв")], [a], 0)).toEqual([a, piece("дв")]);
+    expect(shown(insert([piece("дв")], [a], 0))).toEqual(["раз", "дв…"]);
   });
 
   // чьё: факт — чтение w743: второй разрыв во время перечитывания оставил дыру 12…14 без слов. Случай здесь — любой порядок: машина, история и

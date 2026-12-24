@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
+import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -155,6 +155,29 @@ it("копия с неотправленной правкой не сносит�
   expect(aside!.files).toEqual(["memory/code/stand.md"]);
   expect(existsSync(a.dir)).toBe(false);
   expect(readFileSync(join(aside!.dir, "memory/code/stand.md"), "utf8")).toContain("адрес стенда");
+});
+
+// чьё: проба 24 дек. 2026 — в копии без файлов запись видела их удаление, и ветка теряла папки всех проектов
+it("копия оборвана на полпути: её папки нет, пока она не целая; следующая попытка её заводит, правок в ней нет", async () => {
+  const c = { ...a, dir: join(root, "a", "next"), roots: ["sbdev", "shared"] }, stop = new AbortController(), had = remoteTip();
+  sh(c.clone, "worktree", "add", "--no-checkout", "--detach", `${c.dir}.new`, "origin/main");
+  sh(c.clone, "worktree", "lock", `${c.dir}.new`);
+  await expect(addCopy({ ...c, ran: (op) => { if (op === "git sparse-checkout") throw new Error("обрыв"); } })).rejects.toThrow("обрыв");
+  expect([existsSync(c.dir), existsSync(`${c.dir}.new`)]).toEqual([false, false]);
+  // остановка, пришедшая посреди сборки, её не обрывает
+  await addCopy({ ...c, ran: (op) => void (op === "git worktree" && stop.abort()) }, stop.signal);
+  expect(existsSync(`${c.dir}.new`)).toBe(false);
+  expect(await write(c, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
+  expect(remoteTip()).toBe(had);
+});
+
+// чьё: взгляд code-trim-coder-2, 24 дек. (w1412): move в готовую папку кладёт копию внутрь неё с кодом 0
+it("папка копии уже стоит: второй отказано, первая цела, рядом ничего не осталось", async () => {
+  const c = { ...a, dir: join(root, "a", "twice"), roots: [""] };
+  await addCopy(c);
+  await expect(addCopy(c)).rejects.toThrow(GitError);
+  expect([existsSync(`${c.dir}.new`), existsSync(join(c.dir, "twice.new"))]).toEqual([false, false]);
+  expect(await write(c, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
 });
 
 // видимое · чьё: слово code-chief 23 дек. о потерянной правке; компьютер уничтожают вместе с копией, сессия продолжает на новом
@@ -674,27 +697,22 @@ describe("устройство записи: копия своих коммит�
     await expect(fetch(a)).rejects.toThrow(/bad object worktrees\/half\/HEAD/);
   });
 
+  // чьё: журнал рабочего флота 22 и 23 дек. 2026 — ссылку ветки тем временем сдвинул другой git той же папки, и правка не дошла до всех сессий машины
+  it("ссылку ветки посреди получения сдвинул другой git той же папки: получение берётся снова", async () => {
+    put(b, "memory/code/new.md", record("new", "новое\n"));
+    await write(b, { message: () => "запись b", judge: yes });
+    // соседний git успевает, пока удалённая сторона собирает пакет: прежнее место ссылки уже прочитано, новое ещё не записано
+    const once = join(root, "once"), hook = join(root, "pack.sh"), q = (p: string) => JSON.stringify(p.replaceAll("\\", "/"));
+    writeFileSync(hook, `#!/bin/sh\nif [ ! -e ${q(once)} ]; then touch ${q(once)}; (unset GIT_DIR; cd ${q(a.clone)} && git fetch -q origin main) >&2; fi\nexec "$@"\n`, { mode: 0o755 });
+    sh(root, "config", "--file", join(root, "gitconfig"), "uploadpack.packObjectsHook", hook.replaceAll("\\", "/"));
+    expect(await fetch(a)).toBe(remoteTip());
+    expect(existsSync(once)).toBe(true);
+  });
+
   it("запись без правок сети не трогает: одна команда git", async () => {
     const ops: string[] = [];
     expect(await write({ ...a, ran: (op) => void ops.push(op) }, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
     expect(ops).toEqual(["git status"]);
-  });
-
-  it("новые тексты уходят в ветку без рабочей копии: чужая правка другого места цела, спор — отказ с файлом", async () => {
-    const { dir: _, ...r } = b;
-    put(a, NOTE, PORTS.replace("порт 443", "порт 8443"));
-    await write(a, { message: () => "запись a", judge: yes });
-    const say = (text: string) => putFiles(r, { files: new Map([[NOTE, PORTS.replace("порт 8080", text)]]), words: "слово", judge: yes });
-    expect((await say("порт 1")).state).toBe("sent");
-    expect(remoteFile(NOTE)).toContain("порт 1");
-    expect(remoteFile(NOTE)).toContain("порт 8443");
-    expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("b: слово");
-    // то же место тем временем поправила копия другого клона: этот о ней ещё не знает
-    await recv(a);
-    put(a, NOTE, get(a, NOTE).replace("порт 1", "порт 2"));
-    expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
-    expect(await say("порт 3")).toMatchObject({ state: "conflict", why: expect.stringContaining(NOTE) });
-    expect(remoteFile(NOTE)).toContain("порт 2");
   });
 });
 

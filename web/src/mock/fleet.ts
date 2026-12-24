@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, KIMI, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
+  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isReady, isUp, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
   changedWhat, UNDELIVERED,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -662,12 +662,30 @@ export function createMock(o: MockOptions = {}) {
     if (v === undefined) throw new Refusal("not_found", why);
     return v;
   };
-  /** Как Host: режима, которого у программы провайдера нет, документ не держит. */
-  const hasMode = (key?: string, mode: Mode = "all") => { const can = modeOn(key, mode); if (can !== true) throw new Refusal("not_supported", can); };
+  /** Документ сессии, как его сверяет Host: при открытии и при правке одинаково. named — поля, которые назвал запрос. Папку, которой на машине нет,
+   *  мок узнаёт по имени. */
+  const checkDoc = (doc: Partial<SessionRow["spec"]>, named: Partial<Record<keyof SessionRow["spec"], unknown>> = doc, mkdir = false) => {
+    if (named.cwd != null && !mkdir && /nope|нет-такой/.test(String(named.cwd))) throw new Refusal("bad_dir", `папки ${String(named.cwd)} нет`);
+    if (named.project != null && !projects.some((p) => p.id === named.project)) throw new Refusal("no_project", `проекта ${String(named.project)} нет`);
+    const can = named.mode || named.key ? modeOn(doc.key, doc.mode ?? "all") : true;
+    if (can !== true) throw new Refusal("not_supported", can);
+    if (named !== doc && !named.key && !named.model && named.effort == null) return;
+    if (!doc.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
+    if (!doc.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
+    const models = catalogs[doc.key]?.models ?? [], own = effortsOf(models, doc.model).filter((e) => e.model === doc.model).map((e) => e.level);
+    if (!models.some((x) => x.id === doc.model)) throw new Refusal("no_model", `у провайдера ${doc.key} нет модели ${doc.model}`);
+    if (doc.effort !== undefined && !own.includes(doc.effort)) throw new Refusal("bad_effort", own.length ? `у ${doc.model} уровни: ${own.join(", ")} — ${doc.effort} нет` : `у ${doc.model} усилие параметром не задаётся`);
+  };
   const sess = (f: Frame) => {
     const c = String(f.to);
     const s = need(sessions[c], `сессии ${c} нет`);
     if (!machines[machineOf(c)!]?.online) throw new Refusal("offline", `машина ${machineOf(c)} не на связи`);
+    return { c, s };
+  };
+  /** Как Host: к процессу обращаются, только когда он готов. */
+  const ready = (f: Frame) => {
+    const { c, s } = sess(f);
+    if (!isReady(s.state)) throw new Refusal("stopped", `${c}: сессия ${s.state} — запустите её и повторите`);
     return { c, s };
   };
   const mach = (f: Frame) => {
@@ -681,16 +699,16 @@ export function createMock(o: MockOptions = {}) {
     return { items: rest.slice(0, limit), cut: rest.length > limit };
   };
 
-  /** Сессия с прошлым разговора встаёт на машине: документ, первый свободный номер к имени, строка в картине. */
-  const seat = (m: string, spec: SessionRow["spec"], o: { number?: boolean; title?: string }): string => {
-    let name = spec.name;
+  /** Сессия встаёт на машине: документ сверен, первый свободный номер к имени, строка в картине. row — чем строка отличается от свободной сессии
+   *  с прошлым разговора. */
+  const seat = (m: string, spec: SessionRow["spec"], o: { number?: boolean; mkdir?: boolean }, row: Partial<SessionRow>): string => {
+    let name = String(spec.name);
     if (o.number) for (let i = 1; sessions[`${name}@${m}`]; i++) name = `${spec.name}-${i}`;
     const c = `${name}@${m}`;
     if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
-    // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
-    if (!spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
-    if (!spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-    sessions[c] = { callsign: c, serial: nextSerial(), state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(spec.key) ? { account: pickAccount(m, spec) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
+    checkDoc(spec, spec, o.mkdir);
+    const { title, ...rest } = row;
+    sessions[c] = { callsign: c, serial: nextSerial(), state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), ...(isAccount(spec.key) ? { account: pickAccount(m, spec) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...rest, ...(title ? { title } : {}) };
     delta({ sessions: [{ callsign: c, row: sessions[c] }] });
     return c;
   };
@@ -711,7 +729,7 @@ export function createMock(o: MockOptions = {}) {
       // документ копии — документ источника с названными отличиями; место — рядом с исходной, сразу после неё
       const { title: _title, under: _under, at: _at, ...same } = here.spec, mates = rowsIn(here.spec.project), top = overOf(mates)(here), peers = peersOf(mates, top), next = peers[peers.indexOf(here) + 1];
       const place: Place = f.place ?? (next ? { before: next.callsign } : { under: top?.callsign ?? null });
-      const c = seat(m, { ...same, ...given, ...spotOf(place, given.project ?? here.spec.project), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
+      const c = seat(m, { ...same, ...given, ...spotOf(place, given.project ?? here.spec.project), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name }, { last: now(), title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
       // как на флоте: история нового разговора отстаёт от событий машины — первое чтение истории копии пусто
       lagging.add(c);
@@ -735,7 +753,7 @@ export function createMock(o: MockOptions = {}) {
     const was = rowOf(src);
     const name = given.name ?? src.callsign.split("@")[0]!;
     const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
-    const c = seat(m, doc, { number: f.number, title: title ?? was?.title });
+    const c = seat(m, doc, { number: f.number }, { last: now(), title: title ?? was?.title });
     // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
     const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
     if (gone && !source.point) {
@@ -814,19 +832,9 @@ export function createMock(o: MockOptions = {}) {
         if (f.prompt) H.message!({ to: opened.callsign, text: f.prompt });
         return opened;
       }
-      let name = String(f.spec.name);
-      if (f.number) for (let i = 1; sessions[`${name}@${m}`]; i++) name = `${f.spec.name}-${i}`;
-      const c = `${name}@${m}`;
-      if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
-      if (!f.mkdir && /nope|нет-такой/.test(String(f.spec.cwd))) throw new Refusal("bad_input", `spec.cwd: папка не найдена — ${f.spec.cwd}`);
-      // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
-      if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
-      if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      hasMode(f.spec.key, f.spec.mode);
       // как Host: час последней работы встаёт с концом первого хода; открытая остановленной — запись без процесса
-      const title = f.spec.title ?? (f.prompt ? String(f.prompt).slice(0, 60) : undefined);
-      sessions[c] = { callsign: c, serial: nextSerial(), state: f.stopped ? "stopped" : "starting", ...(f.stopped ? { fresh: true as const } : {}), spec: { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}), name }, by: MY_ADDR, since: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(title ? { title } : {}) };
-      delta({ sessions: [{ callsign: c, row: sessions[c] }] });
+      const c = seat(m, { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}) }, f,
+        { state: f.stopped ? "stopped" : "starting", ...(f.stopped ? { fresh: true as const } : {}), cache: filled(0.02, 0, windowOf(f.spec)), title: f.spec.title ?? (f.prompt ? String(f.prompt).slice(0, 60) : undefined) });
       crownOnly(f.spec.project);
       if (f.stopped) return { callsign: c };
       setTimeout(() => {
@@ -845,19 +853,18 @@ export function createMock(o: MockOptions = {}) {
       const patch = { ...f.patch };
       // как Host: место проверено до правки и ложится вместе с ней
       const spot = f.place && spotOf(f.place, patch.project === undefined ? s.spec.project : patch.project ?? undefined, s);
-      hasMode(patch.key ?? s.spec.key, patch.mode ?? s.spec.mode);
+      const given = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== null)), { effort: was, ...held } = s.spec;
+      checkDoc({ key: CLAUDE, ...held, ...(patch.effort === null || was === undefined ? {} : { effort: was }), ...given }, patch);
       if (patch.project !== undefined && patch.project !== (s.spec.project ?? null)) keepRoot(s);
-      // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
+      // как Host: сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
-        if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
         if (harnessOf(key) === harnessOf(s.spec.key)) setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
       // как Host: папка и модель другого харнеса — одна смена «после тишины». Новая правка дополняет ждущую: названа модель — от прежней остаётся папка,
       // названа папка — остаётся модель; назвали нынешнее — ждать его больше не нужно
       const said: { now: string[]; later: string[] } = { now: [], later: [] };
       if ("model" in patch || "key" in patch || "cwd" in patch) {
-        if (patch.cwd !== undefined && /nope|нет-такой/.test(String(patch.cwd))) throw new Refusal("bad_dir", `папки ${String(patch.cwd)} нет`);
         const own = { key: s.spec.key ?? CLAUDE, model: s.spec.model ?? "" }, named = "model" in patch || "key" in patch, up = isUp(s.state);
         const want = named ? { key: String(patch.key ?? own.key), model: String(patch.model ?? own.model) } : { key: s.next?.key ?? own.key, model: s.next?.model ?? own.model };
         const cwd = String(patch.cwd ?? s.next?.cwd ?? s.spec.cwd), swaps = harnessOf(want.key) !== harnessOf(own.key), moves = cwd !== s.spec.cwd;
@@ -871,20 +878,11 @@ export function createMock(o: MockOptions = {}) {
         if (patch.cwd !== undefined) said[sessions[c]!.next?.cwd ? "later" : "now"].push("cwd");
         delete patch.cwd;
       }
-      // как Host: усилие — уровень из каталога модели, параметром; у модели без уровней-параметров (линия Antigravity, ключ без уровней) — отказ
-      if (patch.effort != null || "model" in patch) {
-        const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
-        const effort = patch.effort === null ? undefined : (patch.effort ?? s.spec.effort);
-        const own = effortsOf(catalogs[key]?.models ?? [], model).filter((e) => e.model === model).map((e) => e.level);
-        if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
-      }
       const keys = Object.keys(patch);
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
       const gone = (["project", "style", "title", "effort", "persist", "ram"] as const).filter((key) => patch[key] === null);
       const mode = persistPatch(s, patch.persist as number | null | undefined, now());
       for (const key of gone) delete patch[key];
-      // как Host: проект — номер из списка проектов флота
-      if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);
       setRow(c, { spec: { ...sessions[c]!.spec, ...patch }, ...mode });
       if (gone.length) {
         const spec = { ...sessions[c]!.spec };
@@ -893,26 +891,24 @@ export function createMock(o: MockOptions = {}) {
       }
       // как Host: имя, данное человеком, — заголовок строки; снятое уходит, следующий заголовок даст разговор
       if (patch.title !== undefined || gone.includes("title")) setRow(c, { title: patch.title as string | undefined });
-      // как Host: проект живой сессии ждёт нового процесса; посреди хода — ещё модель, усилие, аккаунт и настройки.
-      // Перезапуска правка не ставит: что ждёт, стоит в строке сессии, пока не встанет новый процесс
-      const live = s.state !== "stopped" && s.state !== "failed";
-      const slow = keys.filter((k) => (live && k === "project") || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
+      // как Host: проект и снятый стиль живой сессии ждут нового процесса, остальное процесс берёт на ходу. Перезапуска правка не ставит: что ждёт,
+      // стоит в строке сессии, пока не встанет новый процесс
+      const slow = isUp(s.state) ? keys.filter((k) => k === "project" || (k === "style" && gone.includes("style") && !!s.spec.style)) : [];
       if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
       if (sessions[c]!.spec.project !== s.spec.project) for (const p of [s.spec.project, sessions[c]!.spec.project]) crownOnly(p);
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...said.now, ...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: [...said.later, ...slow] };
     },
     "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", halt: { why: "stop", by: MY_ADDR }, doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", halt: undefined, error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
+    "session.start": (f) => (setRow(sess(f).c, { state: "idle", halt: undefined, error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
     "session.remove": (f) => {
-      const c = String(f.to);
-      if (sessions[c]) keepRoot(sessions[c]);
-      if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
-      const home = sessions[c]?.spec.project;
-      return setRow(c, null), crownOnly(home), {};
+      const { c, s } = sess(f);
+      keepRoot(s);
+      if (f.after_turn && inTurn(s.state)) return removeAfter.add(c), { after_turn: true };
+      return setRow(c, null), crownOnly(s.spec.project), {};
     },
     "session.rewind": (f) => {
-      const { c, s } = sess(f);
+      const { c, s } = ready(f);
       const all = visible(talk(c));
       // upto — номер сообщения: входящее с этим номером и всё после него уходит
       const gone = f.upto ? all.find((r) => r.kind === "in" && r.id === f.upto) : all[0];
@@ -933,7 +929,7 @@ export function createMock(o: MockOptions = {}) {
       return out;
     },
     "session.call": (f) => {
-      const { c, s: seat } = sess(f);
+      const { c, s: seat } = ready(f);
       // как Host: чего программа модели не умеет, то отказ её словами
       if (seat.unable?.[f.method as string]) throw new Refusal("not_supported", seat.unable[f.method as string]);
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
@@ -1066,7 +1062,7 @@ export function createMock(o: MockOptions = {}) {
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */
     "session.watch": (f) => {
-      const c = String(f.to);
+      const { c } = sess(f);
       watched.add(c);
       const all = talk(c), seq = all.length;
       const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
@@ -1078,14 +1074,13 @@ export function createMock(o: MockOptions = {}) {
     "session.read": (f) => (sessions[String(f.to)]?.unread?.includes(ME) && setRow(String(f.to), { unread: (sessions[String(f.to)].unread ?? []).filter((p) => p !== ME) }), {}),
     answer: (f) => {
       const { c, s } = sess(f);
-      if (!s.ask || s.ask.id !== f.ask) throw new Refusal("already_answered", "на этот вопрос уже ответили");
+      if (!s.ask || s.ask.id !== f.ask) throw talk(c).some((r) => r.kind === "mark" && r.what === "answer" && r.id === f.ask) ? new Refusal("already_answered", "на этот вопрос уже ответили") : new Refusal("unknown_question", "ждущего вопроса с таким номером нет");
       if (s.ask.gone) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
       const a = f.answer as any;
       // итог вопроса — отметкой разговора: кто ответил и чем
       emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a }, at: now() }]);
       const denied = a === "deny" || a?.action === "deny";
-      // отказ человека — в записи результата вызова, как его ставит движок: denied и причина его словами
-      if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, denied: true, ...(a?.message ? { why: String(a.message) } : {}), at: now() }]);
+      if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, at: now() }]);
       if (denied || a?.action === "decline" || a?.action === "cancel") (setRow(c, { state: "idle", ask: null, unread: [] }), turnover(c));
       else {
         startLive(c, s.title ?? "задача");
@@ -1099,8 +1094,8 @@ export function createMock(o: MockOptions = {}) {
       const path = f.path ?? "~/projects";
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
-    "builds.list": () => ({ ...builds, programs: [] }),
-    "reach.devices": () => ({ devices }),
+    "builds.list": (f) => (f.full ? { ...builds, programs: [] } : { ...builds, builds: builds.builds.map(({ build, at, commit }) => ({ build, at, commit })) }),
+    "reach.devices": () => ({ devices, key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),
     "use.get": () => ({ of: 30, rows: useOf(T, ME, false) }),
@@ -1213,10 +1208,9 @@ export function createMock(o: MockOptions = {}) {
       "session.open": (f: Frame) => {
         const name = hire.asleep(String(f.to));
         if (!name) return open!(f);
-        if (!catalogs[String((f.spec as { key?: string }).key)]?.models.some((x) => x.id === (f.spec as { model?: string }).model)) throw new Refusal("no_model", "такой модели у провайдера нет");
         if (f.number) throw new Refusal("asleep", `${name} спит: имя называйте сами — занятые знает только машина`);
         const callsign = `${(f.spec as { name: string }).name}@${name}`;
-        hire.wake(name, () => void open!(f), callsign);
+        hire.wake(name, () => void open!({ ...f, mkdir: true }), callsign);
         return { callsign, queued: true };
       },
       message: (f: Frame) => {
@@ -1233,10 +1227,7 @@ export function createMock(o: MockOptions = {}) {
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
   // словарь документов — из определения мастерской; определения нет — словарь пуст
-  H["work.dictionary"] = (f: { project?: string }) => {
-    if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
-    return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
-  };
+  H["work.dictionary"] = (f: { project?: string }) => DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
 
   const SPANS: Record<string, string[]> ={ session: ["host", "platform", "services"], machine: ["host", "platform", "services"], fleet: ["platform", "services"] };
   const call = async (f: Frame): Promise<Reply> => {
@@ -1251,9 +1242,11 @@ export function createMock(o: MockOptions = {}) {
     try {
       if (!h) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
       // ввод — тот, что отдаёт обработчику вход служб: поля мимо договора до него не доходят, негодный — отказ
-      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, asked = contract.request(f.type)?.input.safeParse(fields);
+      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, def = contract.request(f.type), asked = def?.input.safeParse(fields);
       if (asked && !asked.success) throw new Refusal("bad_input", asked.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
-      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = contract.request(f.type)?.output.safeParse(result);
+      // как у служб (services/src/project.ts): проект называют тот, что есть во флоте, — отказ перечисляет все
+      if (f.project !== undefined && ["workshop", "book", "secrets"].includes(def?.owner ?? "") && !projects.some((p) => p.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет: ${projects.map((p) => `${p.id} — ${p.name}`).join(", ")}`);
+      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = def?.output.safeParse(result);
       // ответ мимо договора — ошибка мока, а не страницы: отказ называет поле, и краснеет любой тест, который об этом спросил
       if (shape && !shape.success) throw new Error(`мок: ответ ${f.type} не по договору — ${shape.error.issues.map((i) => `${i.path.join(".") || "ответ"}: ${i.message}`).join("; ")}`);
       r = ok(f.id!, result);
