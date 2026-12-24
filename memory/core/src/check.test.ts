@@ -224,3 +224,16 @@ describe("запись отменяет чужую правку целиком",
     ["правка только пустых строк", { was: A, text: `${A}\n` }, `${A}\n`, A, false],
   ] as const)("%s", (_, e, base, now, is) => expect(undoes(e, base, now)).toBe(is));
 });
+
+// чьё: page/d-aim, «Договор» — строку пишет сессия, а ошибку в ней иначе увидит только человек: пустым местом на карте
+test("строка aim в шапке: место, запись и будущая запись в названном месте — молчит; не прочитана, ведёт в никуда, рисунка нет — замечание «схема», запись проходит", () => {
+  const D = "memory/design/d-fork.md", FEAT = at("memory/system/run/fork.md", file("Форк.")), draw = `<svg viewBox="0 0 360 200"><g data-tip="Копия берёт разговор до этого места."><text>нажал</text></g></svg>`;
+  const say = (to: string, body = draw, more: Entry[] = []) => ok(put([FEAT], [FEAT, at(D, file(body).replace("\n---\n", `\naim: ${to}\n---\n`)), ...more])).notes.filter((n) => n.sign === "схема").map((n) => n.text);
+  const said = "2026-12-23 владелец «ок» Одно нажатие — и копия";
+  expect(["page/fork", "at/system/run", "at/system", "at/", "at/system/run page/soon"].map((to) => say(`${to} ${said}`))).toEqual([[], [], [], [], []]);
+  expect(say("page/fork владелец «ок» Копия")).toEqual([expect.stringContaining("не прочитана")]);
+  expect(say(`page/soon ${said}`)).toEqual([expect.stringContaining("такой записи нет")]);
+  expect(say(`at/sistem page/soon ${said}`)).toEqual([expect.stringContaining("at/sistem, а такого места нет")]);
+  expect(say(`page/fork ${said}`, "Рисунка нет.")).toEqual([expect.stringContaining("рисунка нет")]);
+  expect([draw, `<div class="way" data-pic><span>нажал</span></div>`].map((pic) => say(`page/fork ${said}`, "Рисунок — на странице.", [at(D.replace(".md", ".html"), `<!doctype html><title>Форк</title><h1>Форк</h1>${pic}`)]))).toEqual([[], []]);
+});

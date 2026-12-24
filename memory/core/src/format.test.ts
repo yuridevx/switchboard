@@ -155,6 +155,28 @@ test("«память изменилась»: слова направления �
   expect(said([own], [redrawn])).toBe("");
 });
 
+// чьё: слово владельца 24 дек. — «сказал ок теперь это наш вижн и сессии формируют код под него»; место строки и слова прошли пробу на трёх моделях (page/d-aim)
+const AIMED = (name: string, to: string, say: string, at = "2026-12-20"): Entry => ({ path: `site/memory/plans/${name}.md`, text: record("Дизайн", "design", "дизайн", "Текст.").replace("\n---\n", `\naim: ${to} ${at} владелец «ок» ${say}\n---\n`) });
+const WAYS = "- «→ куда идём» в строке индекса — схема, на которую человек сказал «ок»", FORK: Entry = { path: "site/memory/run/fork.md", text: record("Форк", "feature", "код") };
+const ROW = (name: string, to: string) => `- site/memory/plans/${name}.md — Дизайн: О чём «Дизайн» → куда идём ${to}`;
+
+test("запись, чья схема ведёт место, идёт в индекс каждому, мимо тегов, и говорит, куда идём; ведёт последняя по дню; общая папка флота мест не ведёт; схем нет — нет и объяснения", () => {
+  const all = (records: Entry[]) => memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records, tags: ["ops"] }), shared = AIMED("d-common", "at/run", "Чужое", "2026-12-23");
+  const text = all([...FOLDER, FORK, AIMED("d-fork", "page/fork", "Одно нажатие — и копия"), AIMED("d-old", "at/run", "Прежний ход", "2026-12-01"), AIMED("d-run", "at/run", "Ничто не обрывает само"), { ...shared, path: "fleet/memory/d-common.md" }]);
+  expect(text).toContain(`\n## Индекс\n- ops/backup.md — Копии: О чём «Копии»\n${ROW("d-fork", "at/run page/fork: Одно нажатие — и копия")}\n${ROW("d-run", "at/run: Ничто не обрывает само")}\n</fleet>`);
+  expect(text).toContain(WAYS);
+  expect(all([...FOLDER, FORK])).not.toMatch(/куда идём/i);
+});
+
+test("«память изменилась»: схему одобрили — строка записи с фразой, первая — с объяснением; сменила другая — у прежней фразы больше нет", () => {
+  const said = (was: Entry[], now: Entry[]) => memoryChanged({ writes: true, was, now, tags: ["дизайн"] }).split("\n").slice(2, -2);
+  const run = AIMED("d-run", "at/run", "Ничто не обрывает само"), bare = { ...run, text: run.text.replace(/^aim:.*\n/m, "") }, row = (l: string) => `- Строка записи в индексе изменена: ${l.slice(2)}`;
+  const first = said([bare], [run]);
+  expect([first.length, first[0]!.startsWith(WAYS), first[1]]).toEqual([2, true, row(ROW("d-run", "at/run: Ничто не обрывает само"))]);
+  const next = AIMED("d-stop", "at/run", "Обрывает только человек", "2026-12-23");
+  expect(said([run], [run, next])).toEqual([row("- site/memory/plans/d-run.md — Дизайн: О чём «Дизайн»"), `- Новая запись: ${ROW("d-stop", "at/run: Обрывает только человек").slice(2)}`]);
+});
+
 test("«память изменилась»: инструкции с другими словами — новый текст целиком под путём файла, новые — тоже, убранные — «сняты»; те же — молчит", () => {
   const file = (path: string, text: string): Entry => ({ path, text });
   const said = (was: Entry[], now: Entry[]) => memoryChanged({ writes: true, was: FOLDER, now: FOLDER, instructions: { was, now } }).split("\n").slice(2, -2).join("\n");

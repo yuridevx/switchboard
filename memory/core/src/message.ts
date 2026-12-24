@@ -1,8 +1,9 @@
 // Текст сообщения памяти: память целиком (начало разговора, после сжатия) и «память изменилась» (новый шаг).
 // Слова — вариант 4 евала дизайна «память проекта — папка в git»: каждая строка «как пользоваться» закрывает промах, найденный на сессиях.
 // Кто читает, пишет ли, его теги и путь папки приходят параметрами: сессий, моделей и флота ядро не знает.
-import { isDirection } from "./layout.ts";
-import { type Head, parse, wordsOf } from "./record.ts";
+import { aimsOf } from "./direction.ts";
+import { FLEET, isDirection } from "./layout.ts";
+import { type Aim, type Head, parse, wordsOf } from "./record.ts";
 
 /** Файл памяти: путь от папки памяти и текст. */
 export type Entry = { path: string; text: string };
@@ -24,6 +25,8 @@ const HOW = [
 /** Что такое направление — строкой, когда оно у читателя есть: ориентир, который читают, а не правило, за которым следят. Когда его правят,
  *  говорят только пишущей модели. */
 const DIRECTION = (writes: boolean) => `- «Направление» ниже — куда человек ведёт проект и что ему важно. Это ориентир, а не приказ: выбирая путь, бери тот, что ближе к нему; дело требует другого — делай, как лучше делу, и скажи человеку одной строкой, где отошла и почему. Новое слово человека сильнее направления.${writes ? " Запись меняешь, когда человек назвал её сам — направление, видение, гайдлайн: сразу и коротко; другое его «запомни» — поправка или обычная запись." : ""} Расхождений с ней не ищи и правок не предлагай: разбирать их ему некогда.`;
+/** Что такое «→ куда идём» в строке индекса — строкой, когда схемы у читателя есть. Слова прошли пробу на трёх моделях (page/d-aim, «Проба»). */
+const AIMS = "- «→ куда идём» в строке индекса — схема, на которую человек сказал «ок»: место проекта и ход одной фразой, нарисована она в этой записи. Работаешь над этим местом — веди код к его схеме; своей строки нет — ведёт ближайшая сверху. Схема — общий ход, а не задание: подробности решаешь сама, разница в них — не нарушение. Код разошёлся со схемой по недосмотру — поправь или заведи тикет, человеку об этом не пиши. Дело требует другого хода — делай, как лучше делу, и нарисуй новую схему в дизайне: человек увидит её там, вопроса ему не задавай.";
 /** Правило читающей модели: сама она в память не пишет, новое отдаёт строкой. */
 const FOR_MEMORY = "- Человек сказал в разговоре новое, что пригодится и в следующих разговорах, — поправку, постоянное предпочтение («на будущее», «у нас принято», «всегда»), проверенный факт, решение с причиной — закончи ответ строкой «Для памяти: …». Это единственный путь новому попасть в память: строку запишет сильная модель, без неё сказанное пропадёт вместе с разговором. Строка нужна и в коротком ответе. То, что ты узнала из самой памяти, в неё не клади: оно уже записано.";
 const FEEDBACK_FIRST = "Поправки человека — действуют на каждый ответ ему, открывать их для этого не нужно:";
@@ -31,28 +34,32 @@ const CHANGED = "Память проекта изменилась:";
 const OPEN = `<fleet kind="memory">`, CLOSE = "</fleet>";
 const END = "Конец памяти. Дальше — сообщение, на которое нужно ответить.";
 
-type Listed = { path: string; text: string; head: Head };
+type Listed = { path: string; text: string; head: Head; /** её схема ведёт место проекта */ leads?: Aim & { place: string } };
 
-/** Записи с шапкой, которые идут читателю с этими тегами, по порядку путей. Теги не названы — все; запись без тегов идёт каждому. Направления здесь нет:
- *  оно приходит целиком. */
+/** Записи с шапкой, которые идут читателю с этими тегами, по порядку путей. Теги не названы — все; запись без тегов идёт каждому, и запись, чья
+ *  схема ведёт место, — тоже: код места правят и те, кому тег дизайна не назван. Направления здесь нет: оно приходит целиком. */
 function listed(records: Entry[], tags: string[] | undefined): Listed[] {
+  // общая папка флота мест проекта не ведёт
+  const leads = new Map(aimsOf(records.filter((r) => !r.path.startsWith(`${FLEET}/`))).map((a) => [a.path, a]));
   return records
     .filter((r) => !isDirection(r.path))
-    .map((r) => ({ ...r, head: parse(r.text).head }))
-    .filter((r): r is Listed => !!r.head && (!tags || !r.head.tags.length || r.head.tags.some((t) => tags.includes(t))))
+    .flatMap((r): Listed[] => { const { head } = parse(r.text); return head ? [{ ...r, head, leads: leads.get(r.path) }] : []; })
+    .filter((r) => !tags || r.leads || !r.head.tags.length || r.head.tags.some((t) => tags.includes(t)))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /** Сколько знаков описания записи идёт в строку индекса: мера «описание» проверки записи — то же число. */
 export const ABOUT_MAX = 200;
-/** Строка записи в индексе: путь, имя и описание из шапки; описание длиннее меры обрезано — целиком оно в файле. */
-export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description.length > ABOUT_MAX ? `${r.head.description.slice(0, ABOUT_MAX)}…` : r.head.description}`;
+/** Строка записи в индексе: путь, имя и описание из шапки; описание длиннее меры обрезано — целиком оно в файле. Схема записи ведёт место — ещё и куда. */
+const line = (r: Listed) => `- ${r.path} — ${r.head.name}: ${r.head.description.length > ABOUT_MAX ? `${r.head.description.slice(0, ABOUT_MAX)}…` : r.head.description}${r.leads ? ` → куда идём at/${r.leads.place}${r.leads.page ? ` page/${r.leads.page}` : ""}: ${r.leads.say}` : ""}`;
 /** Направления папок читателя — общей и своей: идут целиком и мимо тегов, в индексе не повторяются. */
 const directionsOf = (records: Entry[]): Entry[] => records.filter((r) => isDirection(r.path)).map((r) => ({ path: r.path, text: wordsOf(r.text).replace(/^#{1,2} /gm, "### ") }));
 
 /** Индекс: строка на запись из её шапки. Поправки человека — первой группой: они действуют на каждый ответ. */
 export function index(records: Entry[], tags?: string[]): string[] {
-  const all = listed(records, tags);
+  return indexOf(listed(records, tags));
+}
+function indexOf(all: Listed[]): string[] {
   const first = all.filter((r) => r.head.type === FEEDBACK);
   if (!first.length) return all.map(line);
   return [FEEDBACK_FIRST, ...first.map(line), "Остальные записи:", ...all.filter((r) => r.head.type !== FEEDBACK).map(line)];
@@ -80,7 +87,7 @@ export type Memory = {
 
 /** Сообщение «память целиком»: как пользоваться, инструкции, направление, индекс из шапок, список скилов. */
 export function memoryMessage(m: Memory): string {
-  const directions = directionsOf(m.records);
+  const directions = directionsOf(m.records), all = listed(m.records, m.tags);
   return [
     OPEN,
     `# Память проекта «${m.project}»`,
@@ -90,12 +97,13 @@ export function memoryMessage(m: Memory): string {
     "## Как пользоваться",
     ...HOW,
     ...(directions.length ? [DIRECTION(m.writes)] : []),
+    ...(all.some((r) => r.leads) ? [AIMS] : []),
     m.writes ? COLORS : FOR_MEMORY,
     ...(m.instructions ? ["", "## Инструкции", ...m.instructions.map((f) => `### ${f.path}\n${f.text.trim()}`)] : []),
     ...directions.flatMap((d) => ["", `## Направление (запись ${d.path})`, d.text]),
     "",
     "## Индекс",
-    ...index(m.records, m.tags),
+    ...indexOf(all),
     ...(m.skills ? ["", "## Скилы", ...skillsOf(m.skills).map((k) => `- ${skillLine(k)}`)] : []),
     CLOSE,
     END,
@@ -133,6 +141,8 @@ export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; 
   // первое направление читателю объясняют: в его памяти строки о нём нет
   if (!led.length && leads.length) lines.push(DIRECTION(c.writes));
   lines.push(...texts(led, leads, { came: "Направление появилось", changed: "Направление изменено", gone: "Направление снято", at: "запись" }));
+  // и первую схему — тоже
+  if (!mine.some((r) => r.leads) && now.some((r) => r.leads)) lines.push(AIMS);
   for (const r of now) {
     if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
     else if (had.get(r.path) !== line(r)) lines.push(`- Строка записи в индексе изменена: ${line(r).slice(2)}`);

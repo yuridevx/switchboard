@@ -59,6 +59,18 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect((await screen.findAllByText("Анна Сергеевна")).length).toBeGreaterThan(0);
   });
 
+  // чьё: дизайн «Единый API», вторая пачка — на каждый вход чужой страницы все открытые перечитывали людей и проекты
+  it("вошла чужая страница или сменила связь машина — перечитаны только пропуска: список людей и проектов прежний", async () => {
+    show(<People />);
+    await screen.findAllByText("Аня");
+    await settled();
+    const calls = spyCalls();
+    staleBy({ type: "changed", from: ".fleet", what: "presence" }, false);
+    await waitFor(() => expect(calls.count("passes")).toBe(1));
+    await settled();
+    expect(calls.names()).toEqual(["passes"]);
+  });
+
   it("кадр во время первой загрузки: запрос ушёл до записи — его ответ снят, чтение взято заново", async () => {
     const anya = mock.state.people.find((p) => p.name === "Аня")!;
     const calls = spyCalls();
