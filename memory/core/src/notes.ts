@@ -17,10 +17,7 @@ export const TEXT_MAX = 300;
 export const SERVICE = /(?:~|\.{1,2})?\/[\w.-]+(?:\/[\w.-]+)+|(?<![\w-])[\w-]+(?:\/[\w.-]+)+\.[a-z]{1,5}(?![\p{L}\d])|(?<![\p{L}\d_])[a-z]+(?:_[a-z]+)+(?![\p{L}\d_])|(?<![\p{L}\d-])(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{4,}-w?\d+(?![\p{L}\d-])/u;
 /** Ширина колонки записи на странице: рисунок шире — замечание. */
 const WIDTH = 760;
-const SIGNS: [sign: string, re: RegExp, say: string][] = [
-  ["нажим", /(?:^|[^\p{L}])(ВАЖНО|НИКОГДА|ВСЕГДА|ОБЯЗАТЕЛЬНО|ОБЯЗАН[АЫ]?|НЕЛЬЗЯ|КРИТИЧНО|MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)(?![\p{L}])|!!/u, "скажи ровно и с причиной"],
-  ["подпорка", /думай по шагам|шаг за шагом|step by step|не ленись|будь внимател|будь тщател/i, "сильная модель делает это сама"],
-];
+const PRESSED = /(?:^|[^\p{L}])(ВАЖНО|НИКОГДА|ВСЕГДА|ОБЯЗАТЕЛЬНО|ОБЯЗАН[АЫ]?|НЕЛЬЗЯ|КРИТИЧНО|MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)(?![\p{L}])|!!/u;
 
 /** Во сколько раз рисунок ужмётся в поле шириной to: одна цифра после запятой. */
 const shrink = (wide: number, to: number) => (wide / to).toFixed(1).replace(".", ",");
@@ -29,17 +26,19 @@ const cut = (s: string) => (s.length > 90 ? `${s.slice(0, 90)}…` : s);
 const said = (s: string) => s.replace(/«[^»]*»/g, "");
 const ban = (l: string) => /^(?:[-*·]\s*)?(?:не|нельзя|никогда|запрещено)(?![\p{L}])/iu.test(l.trim());
 
-/** Строки текста, как их читает человек: абзац файла — одна строка, пункт списка, заголовок и строка ограды кода — свои. */
+/** Текст без блоков кода в ограде: в них — чужие строки и образцы, а не речь автора. */
+function prose(text: string): string {
+  let fence = false;
+  return text.split("\n").filter((l) => { const edge = /^\s*(```|~~~)/.test(l); if (edge) fence = !fence; return !edge && !fence; }).join("\n");
+}
+/** Строки текста, как их читает человек: абзац файла — одна строка, пункт списка и заголовок — свои. */
 function paragraphs(text: string): string[] {
   const out: string[] = [];
-  let fence = false, joins = false;
-  for (const raw of text.split("\n")) {
-    const l = raw.trim(), edge = /^(```|~~~)/.test(l);
-    if (edge) fence = !fence;
-    if (!l) { joins = false; continue; }
-    const own = fence || edge || /^([-*+·|]|\d+[.)]|#{1,6})(\s|$)/.test(l);
-    if (joins && !own) out[out.length - 1] += " " + l; else out.push(l);
-    joins = !fence && !edge;
+  let joins = false;
+  for (const raw of prose(text).split("\n")) {
+    const l = raw.trim();
+    if (l && joins && !/^([-*+·|]|\d+[.)]|#{1,6})(\s|$)/.test(l)) out[out.length - 1] += " " + l; else if (l) out.push(l);
+    joins = !!l;
   }
   return out;
 }
@@ -47,12 +46,15 @@ function paragraphs(text: string): string[] {
 /** Видимые строки секции: у рисунка — пояснения «· …» и подписи. */
 const linesOf = (s: Section): string[] => [s.title, ...pieces(s.body).flatMap((p) => (typeof p === "string" ? paragraphs(p) : p.lines.map((l) => l.trim())))].filter(Boolean);
 
-/** Отменяет ли запись base → now правку файла was → text целиком: строки, которые правка положила, в base стоят, а в now их нет; строки, которые она
- *  убрала, вернулись. Так ложится старый текст, записанный поверх свежего. Пустые строки не в счёт. */
+/** Отменяет ли запись base → now правку файла was → text целиком: каждой строки, которую правка положила, стало меньше; каждой, которую убрала, —
+ *  больше. Так ложится старый текст, записанный поверх свежего. Строки считаются, а не сличаются: одинаковые («}», «"every": "6h"») стоят в файле
+ *  по многу раз. Пустые не в счёт. */
 export function undoes(edit: { was: string; text: string }, base: string, now: string): boolean {
-  const [was, text, had, has] = [edit.was, edit.text, base, now].map((t) => new Set(t.split("\n").map((l) => l.trim()).filter(Boolean))) as [Set<string>, Set<string>, Set<string>, Set<string>];
-  const put = [...text].filter((l) => !was.has(l)), cut = [...was].filter((l) => !text.has(l));
-  return put.length + cut.length > 0 && put.every((l) => had.has(l) && !has.has(l)) && cut.every((l) => !had.has(l) && has.has(l));
+  const count = (t: string) => t.split("\n").reduce((m, l) => (l.trim() ? m.set(l.trim(), (m.get(l.trim()) ?? 0) + 1) : m), new Map<string, number>());
+  const [was, text, had, has] = [edit.was, edit.text, base, now].map(count) as [Map<string, number>, Map<string, number>, Map<string, number>, Map<string, number>];
+  const step = (a: Map<string, number>, b: Map<string, number>, l: string) => Math.sign((b.get(l) ?? 0) - (a.get(l) ?? 0));
+  const moved = [...new Set([...was.keys(), ...text.keys()])].filter((l) => step(was, text, l));
+  return moved.length > 0 && moved.every((l) => step(had, has, l) === -step(was, text, l));
 }
 
 /** Что проверка записи знает о папке вокруг записи. */
@@ -68,16 +70,13 @@ export function recordNotes(path: string, rec: MemoryRecord & { head: Head }, o:
   const notes: Note[] = [], note = (sign: string, text: string) => notes.push({ sign, text, path });
   const all = [rec.lead, ...rec.sections], names = rec.sections.map((s) => s.name).filter(Boolean);
   for (const name of new Set(names.filter((x, i) => names.indexOf(x) !== i))) note("имя", `имя {#${name}} стоит у двух секций записи: по имени секцию находят ссылки и комментарии — дай второй своё`);
-  for (const dest of new Set(all.flatMap((s) => [...s.body.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!)))) {
+  for (const dest of new Set(all.flatMap((s) => [...prose(s.body).replace(/`[^`\n]*`/g, "").matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!)))) {
     if (!o.known(dest)) note("ссылка", `${dest} — ${dest.startsWith("page/") ? "такой записи" : "такого места"} нет`);
   }
   for (const f of all.flatMap((s) => pieces(s.body))) if (typeof f !== "string" && f.wide > WIDTH) note("ширина", `рисунок с viewBox шириной ${f.wide}: колонка страницы записи — ${WIDTH}, шире рисунок ужмётся в ${shrink(f.wide, WIDTH)} раза и подписи помельчают. Поставь viewBox шириной не больше ${WIDTH}: блоки, которые не входят рядом, — столбцом`);
   // признак называется один раз, по первому месту
-  const work = all.flatMap(linesOf);
-  for (const [sign, re, say] of SIGNS) {
-    const hit = work.find((l) => re.test(said(l)));
-    if (hit) note(sign, `«${cut(hit)}» — ${say}`);
-  }
+  const work = all.flatMap(linesOf), hit = work.find((l) => PRESSED.test(said(l)));
+  if (hit) note("нажим", `«${cut(hit)}» — скажи ровно и с причиной`);
   // три запрета подряд: строки списка или абзацы, которые начинаются с отрицания
   const at = work.findIndex((_, i) => ban(work[i]!) && ban(work[i + 1] ?? "") && ban(work[i + 2] ?? ""));
   if (at >= 0) note("запреты", `три запрета подряд, начиная с «${cut(work[at]!)}» — скажи, что делать`);

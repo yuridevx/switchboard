@@ -87,7 +87,7 @@ function Open({ onClose, title, name = "step", wide, whole, children }: Props) {
 /** Страница раздела со своим адресом (#/new, #/find…): тот же вид, «Назад» — по истории, без истории — на главный экран или на свой раздел (home). */
 export function RoutePage({ title, wide, whole, home, children }: { title: ReactNode; wide?: boolean; /** заголовок читают целиком: на узком экране он переносится, а не обрезается */ whole?: boolean; home?: string; children: ReactNode }) {
   const go = useNavigate();
-  const back = () => ((history.state as { idx?: number } | null)?.idx ? go(-1) : go(home ?? "/"));
+  const back = () => ((history.state as { idx?: number } | null)?.idx ? go(-1) : go(home ?? "/work"));
   return <Sheet title={title} whole={whole} wide={wide} onBack={back}>{children}</Sheet>;
 }
 

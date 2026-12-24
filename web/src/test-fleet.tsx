@@ -10,6 +10,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import * as apiModule from "./api.ts";
 import { usePending, useUi } from "./common.tsx";
 import { wipeDevice } from "./lib/local.ts";
+import { useList } from "./lib/worklist.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { reads } from "./reads.ts";
 import { Steps } from "./shell/Page.tsx";
@@ -23,6 +24,7 @@ export async function fleetUp(feed: "empty" | "sample" = "empty"): Promise<Mock>
   localStorage.clear();
   usePending.setState({ items: {} });
   useUi.setState({ inspector: false });
+  useList.setState(useList.getInitialState(), true);
   apiModule.connect();
   const real = apiModule.api.call.bind(apiModule.api);
   // пусто у обоих, кто отдаёт прошлое: у истории флота и у подписки — та досылает записи после места, которое назвала страница

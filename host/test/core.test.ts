@@ -52,14 +52,14 @@ describe("ядро Host", () => {
       name: "host-accounts",
       spec: {
         key(v) {
-          if (v !== "main" && v !== "work") throw new Refusal("unknown_account", `очереди ${String(v)} нет`);
+          if (v !== "main" && v !== "work") throw new Refusal("no_account", `очереди ${String(v)} нет`);
         },
       },
     };
     st = await stand({ modules: [owner] });
     const { s } = await st.open("site", { key: "main" });
     const bad = await st.request("session.update", { to: "site@laptop", patch: { key: "nope", effort: "high" } });
-    expect(bad).toMatchObject({ ok: false, error: "unknown_account" });
+    expect(bad).toMatchObject({ ok: false, error: "no_account" });
     expect(s.rec.spec).toMatchObject({ key: "main" });
     expect(s.rec.spec.effort).toBeUndefined();
     const good = await st.request("session.update", { to: "site@laptop", patch: { key: "work", effort: "high" } });

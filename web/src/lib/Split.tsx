@@ -1,7 +1,7 @@
 // Перетаскиваемая граница двух панелей — одна на все экраны «список + подробности» и на инспектор.
 // Тянется мышью и пальцем, двигается стрелками, двойное нажатие возвращает ширину по умолчанию; ширину помнит устройство — у каждой границы свой ключ.
 // Ширина — точками или долей контейнера: долей панели сохраняют отношение, когда меняется окно.
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useLocal } from "./local.ts";
 
 export type Split = {
@@ -30,31 +30,24 @@ export function useSplit(o: Split, on = true, shared?: RefObject<HTMLDivElement 
   const own = useRef<HTMLDivElement>(null), box = shared ?? own;
   const [saved, set] = useLocal<number>(o.key, o.initial);
   const [pull, setPull] = useState<number | null>(null);
-  const [, redraw] = useState(0);
   const total = () => box.current?.clientWidth ?? 1280;
   const fit = (w: number) => clampSplit(w, total(), o.min, o.rest);
   const save = (w: number) => set(o.ratio ? w / total() : w);
-  const w = fit(pull ?? (o.ratio ? saved * total() : saved));
-  // доля пересчитывается в точки по ширине контейнера: после первой отрисовки и при смене окна
-  useEffect(() => {
-    if (!o.ratio || !on) return;
-    const again = () => redraw((n) => n + 1);
-    again();
-    addEventListener("resize", again);
-    return () => removeEventListener("resize", again);
-  }, [o.ratio, on]);
+  const now = () => fit(pull ?? (o.ratio ? saved * total() : saved));
+  // пределы держит сам стиль: ширину контейнера знает браузер. Измеренная при отрисовке врала бы — до первого показа, при смене окна и у экрана, скрытого под страницей шага
+  const w = `max(${o.min}px, min(${pull !== null ? `${pull}px` : o.ratio ? `${saved * 100}%` : `${saved}px`}, 100% - ${o.rest}px))`;
   const at = (x: number) => {
     const r = box.current?.getBoundingClientRect();
     return fit(o.right ? (r?.right ?? total()) - x : x - (r?.left ?? 0));
   };
   const edge = on ? (
-    <div className="pane-edge" role="separator" aria-orientation="vertical" aria-label={o.label} tabIndex={0} aria-valuenow={w} aria-valuemin={o.min} style={{ [o.right ? "right" : "left"]: w - 5 }} data-edge={o.key}
-      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setPull(w); }}
+    <div className="pane-edge" role="separator" aria-orientation="vertical" aria-label={o.label} tabIndex={0} aria-valuenow={Math.round(pull ?? (o.ratio ? saved * total() : saved))} aria-valuemin={o.min} style={{ [o.right ? "right" : "left"]: `calc(${w} - 5px)` }} data-edge={o.key}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setPull(now()); }}
       onPointerMove={(e) => pull !== null && setPull(at(e.clientX))}
       onPointerUp={() => { if (pull !== null) save(pull); setPull(null); }}
       onPointerCancel={() => setPull(null)}
       onDoubleClick={() => set(o.initial)}
-      onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0; if (d) save(fit(w + (o.right ? -d : d))); }} />
+      onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0; if (d) save(fit(now() + (o.right ? -d : d))); }} />
   ) : null;
-  return { box, style: on ? ({ [o.cssVar]: `${w}px` }) : undefined, pulling: pull !== null, edge };
+  return { box, style: on ? ({ [o.cssVar]: w }) : undefined, pulling: pull !== null, edge };
 }

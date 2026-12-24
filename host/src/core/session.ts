@@ -43,6 +43,8 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
  *  ввода: второй раз ему они не отдаются. */
 type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+/** Кусок вывода держателя и сколько записей он уже дал. Новое соединение считает заново: пришедший повторно кусок даёт те же номера. */
+type Unit = { run: Run; start: number; seq: number; i: number };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
 const UNFIT_MAX = 2;
 /** Кто держит ввод: каждый отпускает только своё. */
@@ -230,7 +232,9 @@ export class Session {
   private views = new Map<Module, SessionApi>();
   private readonly boundary: Boundary;
   /** кусок вывода держателя, шаг которого сейчас разбирается: по нему узнаётся запись куска, пришедшего повторно */
-  private unit: { start: number; seq: number; i: number } | undefined;
+  private unit: Unit | undefined;
+  /** последний кусок этого соединения: следующий его шаг продолжает счёт записей, а не начинает заново */
+  private last: Unit | undefined;
 
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
@@ -984,6 +988,8 @@ export class Session {
     const { after } = this.rec;
     // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
     if (!after || this.holds.has("rewind") || this.changing) return;
+    // сама сессия уходит, прочитав всё принятое: пришедшее после её последней сверки начнёт ход, и просьба сработает с его концом
+    if (after.remove?.by === this.callsign && this.state === "idle" && this.messages().length) return;
     const move = !after.remove && !!after.move;
     this.changing = move;
     // с этого места ввод — новой модели: и сообщения, и приказы
@@ -1271,7 +1277,8 @@ export class Session {
     try {
       // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
       this.k.disk.tx(() => {
-        this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
+        if (step.seq === undefined || start === undefined) this.unit = undefined;
+        else this.unit = this.last = this.last?.run === run && this.last.seq === step.seq ? this.last : { run, start, seq: step.seq, i: 0 };
         try {
           this.apply(run, step);
         } finally {

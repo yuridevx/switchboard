@@ -368,6 +368,71 @@ describe("непрерывный режим", () => {
   });
 
   // чьё: слово владельца — «остановили — стоит до вашего слова»
+  // чьё: рабочий флот, 23 дек. 2026, за 8 часов — письмо соседа посреди отдыха стёрло 31 названный отдых из 237 (pmx6r0757-w1202); закреплено: «сессия
+  // отдыхает до названного часа», снимает отдых тот, кто прервал ход
+  describe("названный отдых стоит, пока не кончился или не назван другой", () => {
+    const letter = async (n: number, text: string, more = {}) => {
+      expect((await st!.request("message", { to: CS, text, ...more }, "docs@laptop")).ok).toBe(true);
+      await taken(claude, n);
+    };
+    const napping = async (term: string, text: string, when?: unknown) => {
+      await going();
+      await rest(term, text, when);
+      await claude.answer("отдыхаю");
+      return now();
+    };
+
+    it("пришло письмо соседа, ход о нём отдыха не назвал: час и дело прежние", async () => {
+      const at = await napping("15m", "сборка");
+      st!.clock.advance(5 * MIN);
+      await letter(2, "спасибо, приняла");
+      await claude.answer("хорошо");
+      expect(row().rest).toEqual({ until: at + 15 * MIN, text: "сборка" });
+      st!.clock.advance(10 * MIN);
+      await taken(claude, 3);
+      expect(claude.inputs()[2]).toContain("Проверить: сборка");
+    });
+
+    it("отдых до условия: после письма его спрашивают и дальше, и оно будит", async () => {
+      let code = 75;
+      await napping("3h", "следующий кусок", { run: "merged 412", for: "30s", every: "5m", title: "запрос #412 слит" });
+      st!.services.handlers["shell.run"] = () => ({ run: "r1", started: now(), state: code ? "failed" : "done", code, out: "", files: [] });
+      await letter(2, "спасибо");
+      await claude.answer("хорошо");
+      code = 0;
+      await st!.clock.due(5 * MIN);
+      await taken(claude, 3);
+      expect(claude.inputs()[2]).toContain("условие «запрос #412 слит» выполнено");
+    });
+
+    it("час прошёл посреди хода о письме: с его концом сессия узнаёт, что собиралась сделать, — один раз", async () => {
+      await napping("15m", "сборка");
+      await letter(2, "посмотри страницу");
+      st!.clock.advance(40 * MIN);
+      await claude.answer("посмотрела");
+      st!.clock.advance(0);
+      await taken(claude, 3);
+      expect(claude.inputs()[2]).toContain("Проверить: сборка");
+      await claude.answer("собралась");
+      await quiet(claude, 59 * MIN);
+    });
+
+    it.each(["срочное письмо соседа", "смерть процесса"])("ход о письме прервали: %s — отдых прежний", async (what) => {
+      const at = await napping("3h", "снять мерку");
+      await letter(2, "спасибо");
+      if (what === "смерть процесса") {
+        const was = st!.proc(CS);
+        st!.proc(CS).send({ type: "assistant", uuid: "a-cut", user_message_uuids: [was.inputs.at(-1)!.uuid], message: { id: "m-cut", role: "assistant", content: [{ type: "text", text: "сейчас" }] } });
+        await until(() => !!s().rec.turn?.since, "ход идёт");
+        was.exit(null, "", "SIGKILL");
+        await until(() => { const next = st!.holders.procs.get(CS); return !!next && next !== was && next.inputs.length === 1; }, "весть у нового процесса");
+        await taken(claude, 1);
+      } else await letter(3, "стой", { priority: "now" });
+      await claude.answer("поняла");
+      expect(row().rest).toEqual({ until: at + 3 * HOUR, text: "снять мерку" });
+    });
+  });
+
   it("7 · ход прервали: отдыха нет, ввода нет до самого срока; сообщение — и отдых снова ставится концом хода", async () => {
     await going(claude, 48 * HOUR);
     await rest("10m", "а");
