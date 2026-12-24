@@ -14,9 +14,9 @@ import { Md, Mermaid } from "./Md.tsx";
 /** Вид показа файла — по его имени: правило одно на всю ленту. */
 const kindOf = (name: string) => showKind(extOf(name));
 
-/** Картинка из байтов: свой адрес страницы на время показа. */
+/** Картинка из байтов: свой адрес страницы на время показа. svg — документ, а не точки: у него адрес data:. */
 function Picture({ name, bytes, full }: { name: string; bytes: ArrayBuffer; full: boolean }) {
-  const url = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: IMAGE_TYPES[extOf(name).toLowerCase()] })), [bytes, name]);
+  const type = IMAGE_TYPES[extOf(name).toLowerCase()], url = useMemo(() => (type === "image/svg+xml" ? `data:${type},${encodeURIComponent(new TextDecoder().decode(bytes))}` : URL.createObjectURL(new Blob([bytes], { type }))), [bytes, type]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
   return <img className={full ? "filepic" : "pic"} src={url} alt="" />;
 }

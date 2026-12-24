@@ -6,7 +6,7 @@ import type { Db } from "../../records.ts";
 import { applied, AWAITS, bare, boardIn, CITED, CLOSED_OF, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import { type Errand, own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
+import { type Deed, deeds as splitIn, deedsOf, linking, type Stand, standings, usualOf } from "./standing.ts";
 
 export const rowOf = (project: string, s: Row, sessions: SessionRow[], errand?: Errand): WsRow => ({
   id: idOf(project, s.n), board: s.board, title: s.title, state: s.state, ...(s.holder ? { holder: holderName(s.holder, sessions) } : {}), ...(s.urgent ? { urgent: true } : {}),
@@ -30,7 +30,7 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 }
 
 /** Сколько закрытых видит страница — за двое суток; сколько подошедших отдаёт поиск — самых свежих. */
-const DAY = 86_400_000, ENDED_MS = 2 * DAY, FOUND_MAX = 60;
+const DAY = 86_400_000, ENDED_MS = 2 * DAY, FOUND_MAX = 60, /** по каким делам судят об обычном сроке */ USUAL_MS = 30 * DAY;
 type Linked = Row & { links: string };
 
 /** Имя в части для машин: запись (page/имя), файл путём — с любым расширением — либо одним именем, когда расширение у него кода: одно имя с точкой
@@ -98,10 +98,11 @@ export const readHandlers: Bound[] = [
     // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было; списку проектов — только чем оно кончилось: дела за сутки и час последнего.
     // Номера недавних называет тот же счёт: второй проход по закрытым удвоил бы цену чтения
     const page = i.full && i.find === undefined, whole = kindOf(ctx.who.addr) === "device" && i.board === undefined && i.find === undefined, now = Date.now();
-    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number; late: string }>(
+    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number; late: string; past: string | null; self: string | null }>(
       // тикеты себе вычитаются своим счётом: условие у каждого закрытого удорожило бы чтение доски в полтора раза
-      `SELECT board, outcome, sum(c) AS c, max(late) AS late FROM (SELECT board, outcome, count(*) AS c, json_group_array(n) FILTER (WHERE moved > ?) AS late FROM tickets WHERE state = 'closed' GROUP BY board, outcome
-        UNION ALL SELECT board, outcome, -count(*), NULL FROM tickets WHERE +state = 'closed' AND ${AWAITS} GROUP BY board, outcome) GROUP BY board, outcome HAVING sum(c) > 0`, now - ENDED_MS);
+      `SELECT board, outcome, sum(c) AS c, max(late) AS late, max(past) AS past, max(self) AS self FROM (SELECT board, outcome, count(*) AS c, json_group_array(n) FILTER (WHERE moved > ?) AS late,
+          ${page && whole ? `json_group_array(json_array(n, moved, iif(outcome = 'done' AND key IS NULL AND moved > ${now - USUAL_MS}, links, '[]')))` : "NULL"} AS past, NULL AS self FROM tickets WHERE state = 'closed' GROUP BY board, outcome
+        UNION ALL SELECT board, outcome, -count(*), NULL, NULL, json_group_array(n) FROM tickets WHERE +state = 'closed' AND ${AWAITS} GROUP BY board, outcome) GROUP BY board, outcome HAVING sum(c) > 0`, now - ENDED_MS);
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
     const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, me = sessions.find((x) => x.callsign === ctx.who.addr)?.serial;
     // чужое ожидание — не дело спросившей: по номеру оно читается, а в списке его видит страница
@@ -119,9 +120,15 @@ export const readHandlers: Bound[] = [
       closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       ...(page ? { ended: ended.filter((s) => s.board === name).map(line) } : {}),
     }));
+    /** Обычный срок конца дела — по делам месяца и по тем, что идут: новых чтений нет, закрытые пришли со своим счётом. */
+    const usual = () => {
+      const self = new Set([...closed.flatMap((c) => JSON.parse(c.self ?? "[]") as number[]), ...[...errands].flatMap(([n, e]) => (own(e) ? n : []))]);
+      const past = closed.flatMap((c) => (JSON.parse(c.past ?? "[]") as [number, number, string][]).flatMap(([n, moved, links]) => (self.has(n) ? [] : { n, moved, links: JSON.parse(links) as string[], outcome: c.outcome }))), mine = linking(all, self);
+      return usualOf(splitIn([...past, ...mine], mine, { ended: past, rounds }, project), new Map(past.map((t) => [t.n, t.moved])), now);
+    };
     const size = (s: Row) => deeds.get(s.n)?.all?.length ?? 0, over = whole ? ended.filter((s) => s.outcome === "done" && s.moved > now - DAY && size(s)).sort((a, b) => size(b) - size(a) || b.moved - a.moved).map((s) => ({ id: idOf(project, s.n), at: s.moved })) : undefined;
     const rest = await paused(d), made = ended.find((s) => s.outcome === "done" && s.moved > now - ENDED_MS && def.boards[s.board]?.owner !== HUMAN)?.moved;
-    return { boards, ...(rest ? { paused: rest } : {}), ...(over ? { over, ...(made ? { made } : {}) } : {}) };
+    return { boards, ...(rest ? { paused: rest } : {}), ...(over ? { over, ...(made ? { made } : {}) } : {}), ...(page && whole ? { usual: usual() } : {}) };
   }),
 
   handle(panelGet, async (i, ctx) => {

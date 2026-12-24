@@ -1,6 +1,6 @@
 // Эталоны страницы (дизайн «Файлы сессии», 15–22): номер эталона — номер теста. Флот — мок; хранилище — его содержимое по хэшу.
 // Эталон 24 (дизайн «Gemini во флоте: один разговор, любые харнесы»), часть файлов: файл и сайт флота узнаются у любого харнеса.
-import { SEND_TOOL, type SessionRow, SITE_TOOL } from "@sb/protocol";
+import { CallError, SEND_TOOL, type SessionRow, SITE_TOOL } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import { Md, Rows } from "./Feed.tsx";
 import "./Markdown.tsx";
 import "./Mermaid.tsx";
 import type { Talk } from "./talk.ts";
+import { reads } from "../reads.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -102,6 +103,15 @@ describe("файлы: человек загружает", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  // чьё: приёмка code-triage, 24 дек. (w1461)
+  it("svg стоит адресом data:, остальные картинки — blob:", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', events = turn(), ask = events[0] as Extract<Rec, { kind: "in" }>;
+    BLOBS.set("f".repeat(64), new Blob([svg]));
+    feed([{ ...ask, files: [{ name: "схема.svg", hash: "f".repeat(64), size: svg.length }] }, ...events.slice(1)]);
+    const pic = await waitFor(() => { const img = document.querySelector<HTMLImageElement>('.me-pic[data-file="схема.svg"] img'); expect(img).toBeTruthy(); return img!; });
+    expect(pic.src).toBe(`data:image/svg+xml,${encodeURIComponent(svg)}`);
+  });
+
   it("эталон 16 · сообщение человека с файлами: превью картинки; документ строкой с размером и «скачать»", async () => {
     feed(turn());
     const pic = await waitFor(() => {
@@ -120,6 +130,24 @@ describe("файлы: человек загружает", () => {
 });
 
 describe("файлы: сессия отправила", () => {
+  // чьё: рабочий флот 19 и 22 дек. 2026 — картинку открыли через секунду после записи о ней, и «Такого файла нет» осталось в ленте
+  it("запись о файле пришла раньше самого файла — страница спросит ещё раз и покажет его; не пришёл — отказ словом", async () => {
+    const { hash } = answerOf(turn(), "out/latency.svg"), call = vi.mocked(apiModule.api.call).getMockImplementation() as any;
+    let late = 2;
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { if (def.name === "files.get" && input.hash === hash && late-- > 0) throw new CallError("no_file", "содержимого в хранилище нет"); return call(def, input, o); }) as never);
+    const { unmount } = feed(turn());
+    await waitFor(() => expect(late).toBe(1));
+    expect(sent("out/latency.svg").querySelector(".filefail")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(6_500));
+    await waitFor(() => expect(sent("out/latency.svg").querySelector("img.pic")).toBeTruthy());
+    unmount();
+    reads.clear();
+    late = Infinity;
+    feed(turn());
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    await waitFor(() => expect(sent("out/latency.svg").querySelector(".filefail")!.textContent).toBe("Такого файла нет"));
+  });
+
   it("эталон 17 · вызов отправки с ответом: файл в ленте под подписью; строки инструмента нет; «целиком» без второго чтения", async () => {
     feed(turn());
     const card = sent("out/latency.svg");
@@ -238,7 +266,8 @@ describe("файлы: сессия отправила", () => {
       got("t10", "no_index: out/пусто: в папке нет index.html (trace t2)", at, undefined, true),
     ];
     feed([...goneTurn(Date.now() - 60_000, "nightcheck@server", "Проверь флот.", "Три машины из четырёх на сборке 412."), ...refused]);
-    // ответ есть, содержимого в хранилище нет
+    // ответ есть, содержимого в хранилище нет: страница ждёт его четверть минуты — вдруг машина ещё отдаёт
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
     await waitFor(() => expect(sent("out/builds.png").querySelector(".filefail")?.textContent).toBe("Такого файла нет"));
     expect(sent("out/builds.png").textContent).toContain("Сборки по машинам");
     // вызов отказан словом — оно и стоит на месте файла и сайта

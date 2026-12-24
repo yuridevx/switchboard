@@ -1,6 +1,6 @@
 // Эталоны платформы, вторая волна: предел входа, картина для модели, пропуска и люди, вход внешнего клиента по OAuth.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Frame, type MachineRow, type PassRow, type PersonRow, READ_MS, type SessionRow } from "@sb/protocol";
+import { type Frame, type MachineRow, type PassRow, READ_MS, type SessionRow } from "@sb/protocol";
 import { fleetStub, HELLO_MS, machineStub, s256, shut } from "../src/env.ts";
 import { clientDoc } from "../src/index.ts";
 import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, platform, row, socket, tick, trio, YURI } from "./kit.ts";
@@ -140,14 +140,14 @@ describe("пропуска и люди", () => {
     expect(now.find((x) => x.addr === "pult" + ANYA)!.online).toBe(false);
   });
 
-  it("люди: устройства человека с метками «на связи» и «ждёт входа»", async () => {
+  it("устройства человека — его пропуска: «на связи» и «ждёт входа»; чужих не админ не видит", async () => {
     const fleet = newFleet(), yuri = await boot(fleet);
     await ask(fleet, yuri, { type: "invite", addr: "phone" + ANYA });
     const p = await page(fleet, yuri);
     await p.next((f) => f.type === "roster");
-    const people = ((await ask(fleet, yuri, { type: "people.list" })).result as { people: PersonRow[] }).people;
-    expect(people.find((x) => x.person === YURI)).toMatchObject({ online: true, devices: [{ addr: "pult" + YURI, wait: false, online: true }] });
-    expect(people.find((x) => x.person === ANYA)).toMatchObject({ online: false, devices: [{ addr: "phone" + ANYA, wait: true, online: false }] });
+    const anya = await pass(fleet, yuri, "pult" + ANYA), seen = async (key: string) => ((await ask(fleet, key, { type: "passes" })).result as { passes: PassRow[] }).passes.map((x) => [x.addr, x.wait, x.online]).sort();
+    expect(await seen(yuri)).toEqual([["phone" + ANYA, true, false], ["pult" + ANYA, false, false], ["pult" + YURI, false, true]]);
+    expect(await seen(anya)).toEqual([["phone" + ANYA, true, false], ["pult" + ANYA, false, false]]);
   });
 
   it("приглашение нового человека: уже во флоте — отказ exists; без пометки — второе устройство выдаётся", async () => {

@@ -23,7 +23,7 @@ import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
 /** Файл записи «Бота» текстом — то, что показывает вид для агента. */
-const mdOf = (name: string) => mock.text(`http://mock/${name}.md?site=bot&page=${name}`);
+const mdOf = (name: string) => String(mock.text(`http://mock/${name}.md?site=bot&page=${name}`));
 /** Ссылки отрисованного текста: [текст, адрес]. */
 const links = (root: Element | null) => [...(root?.querySelectorAll("a") ?? [])].map((a) => [a.textContent, a.getAttribute("href")]);
 /** Сообщения рабочей сессии мока «Бота». */
@@ -332,8 +332,8 @@ describe("словарь проекта — общим запросом рабо
   it("места и виды — из словаря мастерской проекта", async () => {
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
-    docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
+    docs("/docs/arena/at/move/doors");
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Проход через двери", "Правила: Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
     // вид документа назван словом словаря мастерской, записи — в порядке его видов
     expect(all("small.fc-use").map((x) => x.textContent.split(" · ")[0])).toEqual(["умение", "правила"]);
@@ -350,8 +350,8 @@ describe("словарь проекта — общим запросом рабо
     // чьё: слово владельца — определение не применено: словарь пуст, отказа нет
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
-    docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
+    docs("/docs/arena/at/move/doors");
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", ...DESIGNS, "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors", "Правила: Двери арены", "Проход через двери"]));
     await waitFor(() => expect(all(".fc")).toHaveLength(2));
     expect(all(".fc").map((x) => x.textContent).join()).not.toMatch(/rules|feature/);
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();

@@ -3,7 +3,7 @@
 // уже нет то ее можно скинуть обратно в борд»; остальное — дизайн, принятый по умолчанию: у владельца вето.
 import type { Frame, SessionRow, WsBoard } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
-import { act, apply, as, busy, HUMAN, post, refused, serial, session, shop, ticket, trail, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, busy, DEF, HUMAN, post, refused, serial, session, shop, ticket, trail, WORKERS } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 
 const LEAD = "move-owner@laptop", KID = "coder@laptop", KID2 = "coder-2@laptop", SIDE = "helper@laptop";
@@ -76,6 +76,25 @@ describe("поручение: дать, вернуть, принять", () => {
     expect(refused(await s.ask("board.do", { project: "site", do: "post", board: "problems", title: "От человека", ready: "готово", to: KID }))).toBe("bad_input");
     for (const more of [{ key: "k1" }, { in: "2h", or: "иначе" }]) expect(refused(await act(s, LEAD, { do: "post", board: "problems", title: "Лишнее", ready: "готово", to: KID, ...more }))).toBe("bad_input");
     expect(refused(await act(s, LEAD, { do: "post", board: "problems", title: "Себе", ready: "готово", to: LEAD }))).toBe("bad_input");
+  });
+
+  // чьё: дизайн «карта» (page/d-atlas), «Вижу так» — рисунок человека ответственному: тикет, а не сообщение: письмо человека сняло бы с роли побудки
+  it("человек назвал роль — тикет свободен на первой её доске, писем нет; роли нет — на доске событий; нет и её — отказ; рисунок и запись стоят в refs", async () => {
+    const human = (s: Stand, to: string, more: object = {}) => s.ask("board.do", { project: "site", do: "post", title: "Вижу так: «Доски»", to, ...more });
+    const { s } = await shop({ ...DEF, events: "service", boards: { ...DEF.boards, service: { title: "События", about: "Что сказали службы", owner: "move-owner" } } }, WORKERS);
+    await apply(s);
+    s.seen.delivered.length = 0;
+    const machine = `page/system-work\nsee/system-work.svg\nубрано: стрелка к памяти\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900"><g data-part="page/boards"/></svg>`;
+    const r = await human(s, "coder", { machine });
+    expect(r).toMatchObject({ ok: true, result: { state: "free", board: "problems" } });
+    expect(await ticket(s, (r.result as { id: string }).id)).toMatchObject({ state: "free", by: HUMAN });
+    const rows = ((await s.ask("board.get", { project: "site", board: "problems", full: true })).result as { boards: WsBoard[] }).boards[0]!.tickets;
+    expect(rows).toMatchObject([{ refs: ["page/system-work", "see/system-work.svg", "page/boards"] }]);
+    expect(await human(s, "keeper")).toMatchObject({ ok: true, result: { state: "free", board: "service" } });
+    expect(s.seen.delivered.filter((f) => f.type === "message" || f.type === "notice")).toEqual([]);
+    const bare = await errands();
+    expect(await human(bare, "keeper")).toMatchObject({ ok: false, error: "bad_input" });
+    expect(refused(await human(bare, KID, { ready: "готово" }))).toBe("bad_input");
   });
 
   it("эталон 2 · держатель не закрывает, не сливает и не переписывает условие; поручившая — может, пока тикет у него, и держатель это слышит", async () => {

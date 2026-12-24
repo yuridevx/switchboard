@@ -2,13 +2,13 @@
 import { under } from "@sb/protocol";
 import { Fragment, useLayoutEffect, useRef } from "react";
 import { Gallery } from "../shop/Gallery.tsx";
-import { Aim, Scheme } from "./aim.tsx";
+import { Aim, Drawn } from "./aim.tsx";
 import { Crumbs, parentOf, pathUp, useDocs, useRank } from "./shared.tsx";
 
 /** Где листали последнее место: открыли запись и вернулись любой дорогой — список стоит там же. */
 let left = { at: "", top: 0 };
-/** vision — корень карты: куда идёт весь проект, фразой «Направления»; under — телефон: «О ней» под документами. */
-export function Place({ at, vision, under: below }: { at: string; vision?: string; under?: React.ReactNode }) {
+/** vision — корень карты: куда идёт весь проект, фразой «Направления». */
+export function Place({ at, vision}: { at: string; vision?: string }) {
   const t = useDocs(), rank = useRank(), box = useRef<HTMLDivElement>(null), here = `${t.project}/${at}`;
   useLayoutEffect(() => { if (left.at === here) box.current!.scrollTop = left.top; }, [here]);
   const docs = t.rows.filter((r) => r.place === at).sort((a, b) => rank(a) - rank(b));
@@ -26,13 +26,12 @@ export function Place({ at, vision, under: below }: { at: string; vision?: strin
       </header>}
       <Aim place={at} say={vision && <button type="button" className="aim-say" onClick={() => t.toPage("direction")}>{vision}</button>} />
       <Gallery docs={docs} kinds={t.kinds} project={t.project} urlOf={t.urlOf} />
-      {soon.length > 0 && <section className="soon" aria-label="Будет"><h3>Будет <b>{soon.length}</b></h3><div className="aims">{soon.map((a) => <Scheme key={a.doc} aim={a} />)}</div></section>}
+      {soon.length > 0 && <section className="soon" aria-label="Будет"><h3>Будет <b>{soon.length}</b></h3><div className="aims">{soon.map((a) => <Drawn key={a.doc} aim={a} />)}</div></section>}
       {kids.length > 0 && (
         <section className="tkids" aria-label="Внутри">
-          {kids.map((g) => { /* своя — первой */ const own = t.aims.filter((a) => a.place === g.path).sort((a, b) => Number(!!a.page) - Number(!!b.page)); return <Fragment key={g.path}><button type="button" className="egroup" data-group={g.path} onClick={() => t.toPlace(g.path)}><span className="tkid trunc">{g.title}</span><span className="ecount">{g.n}</span></button>{own.length > 0 && <div className="aims">{own.map((a) => <Scheme key={a.doc} aim={a} of={a.page ? named(a.page) ?? "Будет" : "Вся область"} />)}</div>}</Fragment>; })}
+          {kids.map((g) => { /* своя — первой */ const own = t.aims.filter((a) => a.place === g.path).sort((a, b) => Number(!!a.page) - Number(!!b.page)); return <Fragment key={g.path}><button type="button" className="egroup" data-group={g.path} onClick={() => t.toPlace(g.path)}><span className="tkid trunc">{g.title}</span><span className="ecount">{g.n}</span></button>{own.length > 0 && <div className="aims">{own.map((a) => <Drawn key={a.doc} aim={a} of={a.page ? named(a.page) ?? "Будет" : "Вся область"} />)}</div>}</Fragment>; })}
         </section>
       )}
-      {below}
     </div>
   );
 }
