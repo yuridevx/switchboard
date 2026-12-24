@@ -233,8 +233,6 @@ export function codexEngine(a: CodexOpts): Engine {
       let allowed = o.mode === "all";
       /** усилие мысли: при запуске — вклад ядра из документа сессии, дальше — правка живому треду; идёт Codex с каждым ходом, как модель */
       let effort = typeof o.options.effort === "string" ? o.options.effort : undefined;
-      /** вложения, пришедшие, когда ход уже кончился: уходят с ближайшим сообщением */
-      let pending: unknown[] = [];
 
       /** счёт треда на последнем вызове: оборванному вызову и прерванному ходу Codex повторяет прежний — нового вызова за ним нет */
       let counted: number | undefined;
@@ -483,15 +481,14 @@ export function codexEngine(a: CodexOpts): Engine {
           stop();
         },
         fail: (why) => finish("error", why),
+        gave: (id, took) => conn.emit(took ? { taken: [id], moved: true } : { back: [id] }),
       });
 
-      /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. */
+      /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. Не взятое Codex движок у себя не держит: оно снова у ядра. */
       async function give(m: Input): Promise<void> {
-        const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
-        // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
-        const aside = () => (pending.push(...words), conn.emit({ taken: [m.id] }));
-        if (m.attach && !busy) return aside();
-        const input = m.attach ? words : [...pending.splice(0), ...words];
+        const input = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
+        // вложение само хода не начинает: ход успел кончиться — оно уйдёт с ближайшим сообщением
+        if (m.attach && !busy) return conn.emit({ back: [m.id] });
         // пустой ввод — не ход
         if (!input.length) return conn.emit({ taken: [m.id] });
         if (busy) {
@@ -499,13 +496,14 @@ export function codexEngine(a: CodexOpts): Engine {
           await conn.until(() => !busy || !!turnId);
           // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
           if (busy && turnId && m.priority !== "now" && !interrupted) {
-            const steered = await new Promise<boolean>((done) => conn.now("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, { done: () => (conn.emit({ taken: [m.id], moved: true }), done(true)), fail: () => done(false) }, m.id));
-            if (steered) return;
+            if (await conn.give("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, m.id)) return;
+            // ход ввода не берёт (сжатие) или кончается: следующий ввод — после его конца, и отвергнутое в очереди ядра снова первое
+            await conn.until(() => !busy);
+            return conn.heard();
           }
-          // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
+          // срочное либо ход кончился раньше, чем ему предложили ввод: сообщение начинает следующий ход — после конца идущего
           if (!(await conn.until(() => !busy))) return;
-          // ход успел кончиться, а вложения не взял
-          if (m.attach) return aside();
+          if (m.attach) return conn.emit({ back: [m.id] });
         }
         busy = true;
         head = m.id;
