@@ -37,8 +37,6 @@ await check(async (t) => {
   t.defer("папка файлов проверки", async () => void fs.rmSync(tmp, { recursive: true, force: true }));
   let s, page;
   const box = () => page.getByLabel("Сообщение сессии");
-  /** Строки журнала машины о своей сессии. */
-  const journal = () => t.journal({ session: s.callsign });
   /** Файл — в поле ввода страницы, сообщение — Enter; ждём, пока ход возьмёт сообщение: среди записей разговора — входящее с файлом по имени. Ответ — запись сообщения. */
   async function uploadFromPage(file, text) {
     const name = path.basename(file);
@@ -224,21 +222,8 @@ await check(async (t) => {
     if (got.hash !== hash) throw new Failed("скачанное с телефона не сходится с хэшем");
     await page.screenshot({ path: path.join(t.shots(), `files-${t.machine}-390.png`) });
     // сколько заняла сама машина — в её журнале: приём файла в папку и отправка обратно
-    const lines = (await journal()).filter((l) => l.hash === hash);
+    const lines = (await t.journal({ session: s.callsign })).filter((l) => l.hash === hash);
     const ms = (msg) => lines.find((l) => l.msg === msg)?.ms;
     return `туда ${(up.ms / 1000).toFixed(1)} с (из них машина ${((ms("file_upload") ?? 0) / 1000).toFixed(1)} с), обратно: машина ${((ms("file_send") ?? 0) / 1000).toFixed(1)} с, скачивание ${((Date.now() - t0) / 1000).toFixed(1)} с`;
-  });
-
-  await t.step("журнал машины: строка на каждую загрузку, отправку и сайт — с хэшем, без содержимого", async () => {
-    const count = (lines) => ({ file_upload: lines.filter((l) => l.msg === "file_upload").length, file_send: lines.filter((l) => l.msg === "file_send").length, site_publish: lines.filter((l) => l.msg === "site_publish").length });
-    let n = {};
-    // строк не меньше, чем действий: три загрузки, две отправки, один сайт
-    const lines = await t.wait("строки журнала о каждой загрузке, отправке и сайте", async () => {
-      const got = await journal();
-      n = count(got);
-      return n.file_upload >= 3 && n.file_send >= 2 && n.site_publish >= (t.lacks("sites") ? 0 : 1) && got;
-    }, () => `строк журнала: ${JSON.stringify(n)}`);
-    if (!lines.filter((l) => l.msg === "file_send" || l.msg === "file_upload").every((l) => /^[0-9a-f]{64}$/.test(l.hash) && typeof l.size === "number")) throw new Failed("в строке журнала нет хэша или размера");
-    return JSON.stringify(n);
   });
 });

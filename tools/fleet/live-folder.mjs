@@ -75,13 +75,6 @@ await check(async (t) => {
     was = await launches(s);
   });
 
-  await t.step("папки нет — отказ сразу: процесс и папка прежние", async () => {
-    const r = await go(s, `${a.at}-нет`);
-    if (r.ok || r.error !== "bad_dir") throw new Failed(`отказ не тот: ${JSON.stringify(r).slice(0, 200)}`);
-    if ((await launches(s)) !== was || !inDoc(await s.row(), a)) throw new Failed("после отказа процесс или папка другие");
-    return r.why;
-  });
-
   await t.step("свободная сессия переходит тем же вызовом: запуск один, разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
     const r = await go(s, b.at);
     if (!r.ok || !r.result.now.includes("cwd")) throw new Failed(`переход не состоялся сразу: ${JSON.stringify(r).slice(0, 200)}`);

@@ -5,12 +5,11 @@
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import { partIn, type TalkRecord } from "@sb/protocol";
-import { answerOf, callOf, callsOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, callOf, callsOf, check, Failed, short, TOOLS } from "./harness.mjs";
 import { last, say, tool, turn as script } from "./turn.mjs";
 
 /** Просьба родителю: один вызов message сервера fleet с задачей дочери — инструментом харнеса пробных сессий (SB2_HARNESS). */
 const give = (to: string, task: string) => script(TOOLS.fleet("message", { to, text: task }), say("задача отдана"));
-const short = (v: string, n = 60) => v.replace(/\s+/g, " ").slice(0, n);
 
 await check(async (t: any) => {
   const stepTalk = t.only("talk");
