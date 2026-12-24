@@ -53,21 +53,13 @@ describe("заголовок проекта — его корневая сесс
     fireEvent.click(within(head()).getByRole("button", { name: "Свернуть: Сайт" }));
     expect([rows(), path]).toEqual([[], `/work/${ROOT}`]);
   });
-  it("вопрос вам с доски — на месте тикета корневой; нажали на него — открылся вопрос, а не её разговор", async () => {
-    const call = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }, input: { project?: string }, o?: never) =>
-      def.name === "board.get" && input.project === "site" ? { boards: [{ name: "human", title: "Ждёт вас", owner: "human", tickets: [{ id: "site-w7", board: "human", title: "Сменить домен?", state: "free", since: 1, moved: 1 }] }] } : call(def as never, input as never, o)) as never);
-    await show(ROOT, "/:screen/:callsign?/*"); // адрес виден и после ухода с «Работы»
-    const sign = await waitFor(() => within(head()).getByRole("link", { name: "Вопросы вам: 1" }));
-    fireEvent.click(sign);
-    expect(path).toBe("/workshop/site/t/site-w7");
-  });
   it("строки корневой в проекте нет; на заголовке — её состояние, слова и клетки; кто под ней, стоит на верхнем уровне проекта первым", async () => {
     await show(ROOT);
     act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, [ROOT]: { ...f.sessions[ROOT], state: "busy", doing: "сверяет ссылки", now: undefined, unread: undefined, ask: undefined } } })));
     expect(rows().map((x) => x.replace(/^>+/, ""))).not.toContain(name(ROOT));
     expect(rows()[0]).toBe("site-tests");
-    expect([head().querySelector(".name")!.textContent, head().querySelector(".said")!.textContent]).toEqual(["Сайт", "сверяет ссылки"]);
+    // слова её стоят, когда прочитаны доски: тикетов у проекта нет, и строки о нём самом тоже
+    await waitFor(() => expect([head().querySelector(".name")!.textContent, head().querySelector(".said")?.textContent]).toEqual(["Сайт", "сверяет ссылки"]));
     expect(within(head()).getByRole("img", { name: "работает" })).toBeTruthy();
     expect(head().querySelectorAll(".end .ic")).toHaveLength(group().querySelector(".rowwrap .end")!.querySelectorAll(".ic").length);
   });
@@ -122,6 +114,17 @@ describe("заголовок проекта — его корневая сесс
     await show(ROOT);
     fireEvent.change(screen.getByLabelText("Поиск сессии"), { target: { value: name(ROOT) } });
     await waitFor(() => expect([...screen.getByLabelText("Работа").querySelectorAll<HTMLElement>(".rowwrap")].map((x) => x.dataset.dragId)).toContain(ROOT));
+  });
+  // чьё: мера 24 дек. — владелец искал ведущую sbdev, стоял фильтр «Мои», а корневую открыла другая сессия: поиск её не называл
+  it("корневая за фильтром, а проект её на экране — поиск находит и её", async () => {
+    const me = useFleet.getState().you!.person, other = Object.values(sessions()).filter((s) => s.spec.project === "site" && s.callsign !== ROOT);
+    act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, [ROOT]: { ...f.sessions[ROOT], by: "~anya@example.com", title: "ведущая" }, ...Object.fromEntries(other.map((s, i) => [s.callsign, { ...s, by: i ? s.by : me }])) } })));
+    setLocal("work.filter", "mine" as never);
+    await show(ROOT);
+    const listed = () => [...screen.getByLabelText("Работа").querySelectorAll<HTMLElement>(".rowwrap")].map((x) => x.dataset.dragId);
+    fireEvent.change(screen.getByLabelText("Поиск сессии"), { target: { value: "ведущая" } });
+    await waitFor(() => expect(listed()).toContain(ROOT));
+    expect(screen.queryByText(/вне фильтра/)).toBeNull();
   });
   it("корневой нет — нажатие сворачивает проект", async () => {
     delete apiModule.mock!.state.projects.find((p) => p.id === "site")!.root;

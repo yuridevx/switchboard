@@ -17,6 +17,16 @@
 .grp.target > .grp-acts { visibility: hidden; }
 .grp .name { font-weight: 700; }
 .grp .name .n { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+/* строка о проекте: нажимается всей высотой ряда, но не шире своих слов. Куску не хватило места — он переносится и уходит под обрез целиком; пустой ::before — чтобы так же ушёл и первый */
+.proj > .grp > .nm { height: calc(var(--rh) + 4px); }
+.grp > .nm > *, .proj-says > * { height: 100%; align-items: center; }
+.cl .proj-says { display: flex; flex-wrap: wrap; max-width: max-content; text-decoration: none; -webkit-touch-callout: none; }
+.proj-says::before { content: ""; height: 100%; }
+.proj-says > * { flex: none; display: flex; }
+.proj-says > span + span::before { content: "·"; margin: 0 5px; }
+.proj-says:hover { color: var(--mantine-color-text); } .proj-says:hover > span { text-decoration: underline; text-underline-offset: 3px; }
+/* Chrome отдаёт касание ближайшей ссылке, и край имени открывал бы проект: со своим :active имя для него — тоже цель */
+.grp .who:active { color: inherit; }
 /* действия проекта — под рукой, между словами и клетками: клетки видны и под мышью */
 .grp > .end { order: 2; }
 .grp-acts { order: 1; flex: none; width: 0; align-self: stretch; position: relative; margin-left: -6px; opacity: 0; }
@@ -46,7 +56,7 @@ button.chev:hover { color: var(--mantine-color-text); }
 .cl .modelmark { display: block; margin: 0; opacity: .7; }
 .cl .tm { flex: none; width: 38px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
 .cl .tm.hot { color: var(--mantine-color-text); }
-/* тикет: у сессии в руках и вопрос человеку с доски — один знак; янтарный — ждёт вас или встал */
+/* тикет в руках у сессии; янтарный — встал */
 .tk { display: block; color: var(--muted); }
 .tk.stands { color: var(--st-waiting); }
 /* под рукой справа одна кнопка: потянуть — перенести, нажать — меню. Она на месте клеток, и имя под ней не сдвигается */

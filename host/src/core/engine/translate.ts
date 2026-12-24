@@ -1,7 +1,7 @@
 // Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты.
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
-import { LIMIT_WORD, MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { MODES } from "../flags.ts";
 import { aborted, failed, failure, kindOf, named } from "./troubles.ts";
 
@@ -308,11 +308,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         if (e.type === "message_delta") records = spent(key, e.usage);
       } else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
       else if (m.type === "prompt_suggestion") live.push({ t: "hint", text: String(m.suggestion ?? "") });
-      else if (m.type === "rate_limit_event") {
-        // лимит на подходе — ход работы; об исчерпанном лимите говорит строка журнала
-        const i = m.rate_limit_info ?? {};
-        if (i.status === "allowed_warning") live.push({ t: "note", what: "limit", text: i.rateLimitType ? (LIMIT_WORD[i.rateLimitType] ?? String(i.rateLimitType)) : "", ...(i.resetsAt ? { at: i.resetsAt * 1000 } : {}) });
-      } else if (m.type === "result") {
+      else if (m.type === "result") {
         // прерванный ход называет сам итог: процесс снимает ход и без просьбы ядра, а просьба ядра может застать уже следующий ход
         const stop = aborted(m) ? "interrupted" : refused !== null ? "refused" : failed(m) ? "error" : "done";
         const why = stop === "error" ? failure(m) : stop === "refused" ? refused || undefined : undefined;

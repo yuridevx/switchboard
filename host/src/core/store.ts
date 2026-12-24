@@ -136,8 +136,9 @@ export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Часть памяти движка — строкой с этим началом имени. */
 export const PART = `${KEEP}/`;
 /** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
- *  сессию с тем же именем: по имени поднимают ту. */
-export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
+ *  сессию с тем же именем: по имени поднимают ту. talks — на одну сборку: прежняя читает его при каждом открытии, и без поля после отката на машине
+ *  не открылась бы ни одна сессия. */
+export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: never[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };

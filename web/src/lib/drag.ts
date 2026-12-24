@@ -32,7 +32,7 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
 
   /** Положить на строку: начало жеста. */
   const onPointerDown = (id: string) => (e: React.PointerEvent) => {
-    if (o.enabled === false || e.button !== 0 || (e.target as HTMLElement).closest("button:not([data-grab]), a, input, textarea, [role=menuitem]")) return;
+    if (o.enabled === false || e.button !== 0 || (e.target as HTMLElement).closest("button:not([data-grab]), a:not([data-grab]), input, textarea, [role=menuitem]")) return;
     const box = o.box.current;
     if (!box) return;
     const touch = e.pointerType !== "mouse";

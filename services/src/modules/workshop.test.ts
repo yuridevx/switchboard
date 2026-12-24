@@ -546,6 +546,37 @@ describe("мастерская: доски и тикет", () => {
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
     });
 
+    // чьё: приёмка договора 24 дек. — «кусок закрытого дела может ссылаться из открытого», закрытое больше суток назад не в счёт, сессиям поле не отдаётся
+    const pair = async (s: Stand, name: string, more: string[] = []) => { const links = [await post(s, `${name}: раз`), await post(s, `${name}: два`), ...more]; return { links, id: await post(s, name, { links }) }; };
+    /** Дела за сутки и час последнего сделанного, как их видит устройство; by — как их видит сессия. */
+    const lately = async (s: Stand, more: Record<string, unknown> = {}, by?: string) => { const { over, made } = (await (by ? as(s, by, "board.get", more) : s.ask("board.get", { project: "site", ...more }))).result as { over?: { id: string; at: number }[]; made?: number }; return { over, made }; };
+    it("дела за сутки: крупные первыми; кусок другого дела — открытого или закрытого — не дело, снятое и вчерашнее — тоже", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const small = await pair(s, "Звонок"), inner = await pair(s, "Засов"), big = await pair(s, "Дверь", [inner.id]), part = await pair(s, "Петли"), open = await pair(s, "Ворота", [part.id]), old = await pair(s, "Коврик"), cut = await pair(s, "Навес");
+      for (const x of [small, inner, big, part, old]) for (const id of [...x.links, x.id]) await close(s, id);
+      await close(s, cut.id, "dropped");
+      const at = Date.now() - 3_600_000;
+      for (const x of [small, big]) await movedAt(s, x.id, at);
+      await movedAt(s, old.id, Date.now() - 25 * 3_600_000);
+      expect((await ticket(s, open.id)).state).toBe("free");
+      const want = [{ id: big.id, at }, { id: small.id, at }];
+      expect([(await lately(s)).over, (await lately(s, { full: true })).over]).toEqual([want, want]);
+    });
+    // чьё: приёмка договора 24 дек. — «тикет себе не попадает ни в over, ни в made»; тикет числа — сверка открытых дел того же дня
+    it("дела за сутки и час последнего сделанного: тикет службы по ключу — не дело, тикет себе — ни дело, ни сделанное, ответ человека — не сделанное; отдаются устройству и только у чтения всех досок", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const at = Date.now() - 3_600_000, deed = await pair(s, "Дверь"), red = await post(s, "Красный main", { key: "number:red-main", links: [deed.id, await post(s, "Починка")] });
+      for (const id of [...deed.links, deed.id, red]) { await close(s, id); await movedAt(s, id, at); }
+      const own = (await act(s, "coder@laptop", { do: "post", to: "coder@laptop", title: "Жду починку", links: deed.links, ...TERM })).result as { id: string };
+      expect(refused(await act(s, "coder@laptop", { do: "close", ticket: own.id, outcome: "done", line: "дождалась" }))).toBe("ok");
+      await close(s, await post(s, "Какой срок?", { board: "human", ...TERM }));
+      const want = { over: [{ id: deed.id, at }], made: at }, none = { over: undefined, made: undefined };
+      expect([await lately(s), await lately(s, { full: true })]).toEqual([want, want]);
+      expect(await Promise.all([lately(s, { board: "problems", full: true }), lately(s, { find: "Дверь" }), lately(s, { ticket: deed.id }), lately(s, {}, "coder@laptop")])).toEqual([none, none, none, none]);
+    });
+
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
     it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, страницы сайтов флота адресом до пути, каждое один раз; прочие адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
       const { s } = await shop();
