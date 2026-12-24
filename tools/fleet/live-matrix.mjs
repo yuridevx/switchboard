@@ -9,7 +9,8 @@ import { check, Failed, HARNESS, Strayed } from "./harness.mjs";
 import { mark as latin, said, say, tool, turn as script } from "./turn.mjs";
 
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
-const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
+// уровень снимает тот, кто меняет модель, как страница: у новой сессии он записан, и чужого машина не принимает
+const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1), effort: null };
 
 /** Число для картинки по метке проверки: четыре цифры из 0, 1, 4 и 7, соседние разные. Знаки 3×5 у них расходятся на четыре точки и больше; у «2» и «3» —
  *  на две, и GPT прочла 3155 как 2155 (дев-флот 23 дек. 2026). */

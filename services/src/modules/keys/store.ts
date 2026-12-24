@@ -24,12 +24,15 @@ const SCHEMA = [
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
   // why — причина словами провайдера, если он её назвал; at — час последнего отказа: по нему машины делят пробы выбывшего
   "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
+  // обмен одноразового входа версии tail: at — с какого часа его ведёт один запрос, остальные ждут его итога; 0 — сервер входа не ответил tries раз
+  // подряд. until — до какого часа другого обмена не начинать
+  "CREATE TABLE IF NOT EXISTS swaps (name TEXT PRIMARY KEY, tail TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0)",
   // остаток кредитов аккаунта сверх подписки, один на флот: что последним назвал ответ провайдера любой машине
   "CREATE TABLE IF NOT EXISTS credits (name TEXT PRIMARY KEY, balance REAL NOT NULL, at INTEGER NOT NULL)",
 ];
 export const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 /** Таблицы, где строка принадлежит ключу по имени: с ним переименовываются и удаляются. */
-export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "credits", "subs", "pays"];
+export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "swaps", "credits", "subs", "pays"];
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
 export type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };
@@ -39,6 +42,8 @@ export type Sub = Omit<Bill, "account"> & { at: number };
 export type Route = { all?: true; pools?: string[] };
 export type PoolRow = { name: string; accounts: string };
 export const poolOf = (p: PoolRow): Pool => ({ name: p.name, accounts: JSON.parse(p.accounts) as string[] });
+/** Имя аккаунта в пулах: переезжает на новое; нового нет — уходит. */
+export const inPools = (name: string, to?: string): Op => ["UPDATE pools SET accounts = (SELECT json_group_array(iif(value = ?1, ?2, value)) FROM json_each(accounts) WHERE value <> ?1 OR ?2 IS NOT NULL) WHERE EXISTS (SELECT 1 FROM json_each(accounts) WHERE value = ?1)", name, to ?? null];
 export type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
 export type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
 export type Zero = Pick<Seen, "name" | "win" | "at">;

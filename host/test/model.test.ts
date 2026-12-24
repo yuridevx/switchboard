@@ -133,6 +133,24 @@ describe("пара сессии и снимок посреднику", () => {
 });
 
 describe("усилие — уровень из каталога модели", () => {
+  // чьё: слово code-chief 24 дек. — «при открытии усилие не названо, каталог своего уровня не говорит, а „высокий“ есть — Host пишет „высокое“ в документ»
+  it("новая сессия без уровня: высокий — в документе и у процесса; уровень назвал провайдер, высокого у модели нет или уровень назван — как есть", async () => {
+    await fleet();
+    const other = [{ id: "gpt-6.3-astra", efforts: ["low", "medium", "high"], effortDefault: "low" }, { id: "qwen-mini", efforts: ["low", "medium"] }], models = st!.services.handlers["keys.models"]!;
+    st!.services.handlers["keys.models"] = (f: any) => (f.name === "orca" ? { models: other } : models(f));
+    const opened = async (name: string, spec: Record<string, unknown>) => (await st!.open(name, spec)).s.rec.spec.effort;
+    const { s, q } = await st!.open("site", claude("claude-opus-5-5"));
+    expect([s.rec.spec.effort, q.options.effort]).toEqual(["high", "high"]);
+    expect(await opened("b", { key: "orca", model: "gpt-6.3-astra" })).toBeUndefined();
+    expect(await opened("c", { key: "orca", model: "qwen-mini" })).toBeUndefined();
+    expect(await opened("d", claude(HAIKU))).toBeUndefined();
+    expect(await opened("e", { ...claude("claude-opus-5-5"), effort: "low" })).toBe("low");
+    // правка живой сессии уровня не ставит: снятый рукой остаётся снятым
+    expect(await st!.request("session.update", { to: CS, patch: { effort: null } })).toMatchObject({ ok: true });
+    expect(await st!.request("session.update", { to: CS, patch: { model: "claude-opus-4-5" } })).toMatchObject({ ok: true });
+    expect(s.rec.spec.effort).toBeUndefined();
+  });
+
   // эталоны 4 и 5 дизайна «Усилие у каждого харнеса» — чьё: слово владельца 21 дек. «добей неизвестности и делай»; сверка покрытия 21 дек.:
   // оба пути — открытие и правка; смена модели без снятия уровня — отказ; effort: null снимает
   it("5 · уровня нет у модели — отказ bad_effort со списком при открытии и правке; смена модели без effort: null — отказ, с ним — уровень снят", async () => {
@@ -158,9 +176,9 @@ describe("усилие — уровень из каталога модели", (
   it("4 · у модели без уровней и у линии Antigravity усилие параметром не задаётся — отказ словами", async () => {
     await fleet();
     const open = (spec: object) => st!.request("session.open", { to: "@laptop", spec: { name: "x", cwd: st!.dir, ...spec } });
-    expect(await open({ ...claude(HAIKU), effort: "low" })).toMatchObject({ ok: false, error: "bad_effort", why: `у ${HAIKU} усилие параметром не задаётся` });
+    expect(await open({ ...claude(HAIKU), effort: "low" })).toMatchObject({ ok: false, error: "bad_effort", why: `у ${HAIKU} усилие параметром не задаётся: снять уровень — effort: null` });
     expect(await open({ key: "gemini", model: "gemini-4-neon-high", effort: "low" })).toMatchObject({ ok: false, error: "bad_effort",
-      why: "у gemini-4-neon-high усилие параметром не задаётся: уровень — модель линии Gemini 4 Neon (gemini-4-neon-low, gemini-4-neon-high)" });
+      why: "у gemini-4-neon-high усилие параметром не задаётся: уровень — модель линии Gemini 4 Neon (gemini-4-neon-low, gemini-4-neon-high); снять уровень — effort: null" });
     await st!.open("site", claude(HAIKU));
     expect(await st!.request("session.update", { to: CS, patch: { effort: "low" } })).toMatchObject({ ok: false, error: "bad_effort" });
   });
