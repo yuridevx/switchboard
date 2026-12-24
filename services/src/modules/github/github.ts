@@ -221,13 +221,14 @@ export const github: Module = {
     handle(githubApp, async (_i, ctx) => {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
-      const auth = jwt(app);
+      const auth = jwt(app), given = await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list);
       const repos: string[] = [];
-      for (const { id } of await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list)) {
+      for (const { id } of given) {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }
-      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
+      // создано — ещё не установлено: доступ к репозиториям человек даёт на GitHub вторым шагом
+      return { installed: given.length > 0, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
     }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.

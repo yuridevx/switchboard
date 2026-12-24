@@ -21,7 +21,8 @@ const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : sayWord(r
 /** Путь отказанного запроса: причина первой строкой, отрезки по частям — подписанной полосой; отказ — у последней части. */
 function Path({ r }: { r: ObsRow }) {
   const go = useNavigate();
-  const spans = r.spans ?? [];
+  // отрезки приходят дорогой ответа: первым — кто отказал, дальше — кто ответ пронёс, и его время держит в себе прежние. Показ — дорогой запроса, у каждого своё
+  const spans = (r.spans ?? []).map((s, i, all) => ({ ...s, ms: Math.max(0, s.ms - (all[i - 1]?.ms ?? 0)) })).reverse();
   const total = Math.max(1, spans.reduce((a, s) => a + s.ms, 0));
   const machine = r.to ? machineOf(r.to) : null;
   if (r.type === "report") return <Stack gap={4} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}><Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{r.why}</Text><Text size="xs" className="muted">прислал <span className="mono">{r.from}</span></Text></Stack>;

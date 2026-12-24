@@ -172,7 +172,7 @@ export function Gate({ children }: { children: ReactNode }) {
   );
   if (shown.screen === "revoked") return (
     <Frame title="Пропуск больше не действует">
-      <Text ta="center">Пропуск <span className="mono">{shown.kid}</span> отозван или не принят. Новый выдаёт любой человек флота в разделе «Настройки → Пропуска».</Text>
+      <Text ta="center">Пропуск <span className="mono">{shown.kid}</span> отозван или не принят. Новый выдаст админ флота — или вы сами с другого своего устройства: «Настройки → Пропуска».</Text>
       <Paste onInvite={(i) => void enter(i)} />
       <Wipe />
     </Frame>

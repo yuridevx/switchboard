@@ -81,7 +81,7 @@ export function People() {
       </StackTable>
       {admin && (
         <Group align="end" gap="sm">
-          <TextInput label="Пригласить человека" placeholder="почта" value={mail} onChange={(e) => setMail(e.currentTarget.value)} w={240} error={known ? "Уже во флоте: выдайте ему ссылку в «Пропусках»" : undefined} />
+          <TextInput label="Пригласить человека" placeholder="почта" value={mail} onChange={(e) => setMail(e.currentTarget.value)} w={240} error={known ? "Уже во флоте: ссылка на устройство — «Ещё» в его строке" : undefined} />
           <NameInput label="Его устройство" value={device} onName={setDevice} w={120} />
           <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !okName(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />
