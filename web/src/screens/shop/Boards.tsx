@@ -1,4 +1,4 @@
-// «Доски»: на виду — разговор: что ждёт человека, что стоит и что в работе; тихое — одной строкой со счётом. Сверху — поиск по всем тикетам за всё время и отбор.
+// «Доски»: на виду — что стоит и что в работе; тихое — одной строкой со счётом. Сверху — поиск по всем тикетам за всё время и отбор.
 // Одна доска — страница линии: кто на ней, скорость, её числа, что её держит, дела и все тикеты.
 import { boardDo, boardGet, type BookNumber, HUMAN, type OutputOf, type WorkshopDef, type WsBoard } from "@sb/protocol";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -21,8 +21,8 @@ import { DAY } from "./words.ts";
 const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
 const PICKS: Array<[string, string, Fate, (x: Item, now: number) => boolean]> = [
-  ["you", "ждёт вас", "you", (x) => x.fate === "you"], ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
-  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["done", "сделано за сутки", "done", (x, now) => x.fate === "done" && x.at! > now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
+  ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
+  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["done", "сделано за сутки", "done", (x, now) => x.fate === "done" && x.at! > now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 
 /** Тихие тикеты доски — те, кому сейчас ничего не нужно: одной строкой, сколько и когда; нажал — списком. */
@@ -56,10 +56,12 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
   useEffect(() => { if (q.has("new")) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
   const on = useCall(boardGet, find ? { project, find } : null, { keep: true }), got = on.data?.boards, mine = [...s.items.values()].filter((x) => !board || x.t.board === board), chosen = PICKS.find(([p]) => p === pick);
-  const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : mine.filter((x) => (chosen ? chosen[3](x, s.now) : x.t.state !== "closed"));
+  // вопросы владельцу сами его не встречают: их открывают счёт в шапке, отбор и поиск
+  const open = mine.filter((x) => x.t.state !== "closed" && (x.fate !== "you" || !!board));
+  const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : chosen ? mine.filter((x) => chosen[3](x, s.now)) : open;
   const sort = (a: Item, b: Item) => Number(!!b.t.urgent) - Number(!!a.t.urgent) || RANK.indexOf(a.fate) - RANK.indexOf(b.fate) || (a.t.state === "closed" ? b.at! - a.at! : (a.at ?? Infinity) - (b.at ?? Infinity)) || (b.t.behind ?? 0) - (a.t.behind ?? 0) || a.t.since - b.t.since;
   const roles = boards.filter((b) => b.owner !== HUMAN), one = !find && roles.find((b) => b.name === board), of = one && s.of(board), whole = !!find || !!chosen || !!board, link = (b: string, p = "") => `?${new URLSearchParams({ b, ...(p ? { p } : {}) })}`, here = hands.filter((h) => boardOf(h, def) === board);
-  const groups = [...boards.filter((b) => b.owner === HUMAN), ...roles].map((b) => ({ b, list: list.filter((x) => x.t.board === b.name).sort(sort) })).filter((g) => g.list.length);
+  const groups = [...roles, ...boards.filter((b) => b.owner === HUMAN)].map((b) => ({ b, list: list.filter((x) => x.t.board === b.name).sort(sort) })).filter((g) => g.list.length);
   /** Нашлось — открыть первое; не нашлось — на кнопку первой доски: заводит второе нажатие. Ответа на набранное ещё нет — ничего. */
   const enter = () => { if (!find || find !== text.trim() || !got || on.isPlaceholderData) return; const hit = groups[0]?.list[0]; if (hit) return void go(ticketPath(hit.t.id)); document.querySelector<HTMLElement>(".bd-post button")?.focus(); };
   return (
@@ -74,7 +76,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
       <div className="bd-bar">
         <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
         <div className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
-          <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{mine.filter((x) => x.t.state !== "closed").length}</b></button>
+          <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{open.length}</b></button>
           {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
       </div>
@@ -82,7 +84,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
         const quiet = whole || l.length < 9 ? [] : (["free", "wait"] as const).map((f) => ({ f, list: l.filter((x) => x.fate === f && !x.t.urgent) })).filter((x) => x.list.length > 2), hidden = new Set(quiet.flatMap((x) => x.list));
         return (
           <section key={b.name} aria-label={b.title}>
-            {!one && <h3 title={b.about}><Link to={link(b.name)}>{b.title}</Link><b>{b.owner === HUMAN && !whole ? l.filter((x) => x.fate === "you").length : l.length}</b><span className="trunc">{b.owner === HUMAN ? "" : def.roles[b.owner]?.title ?? b.owner}</span></h3>}
+            {!one && <h3 title={b.about}><Link to={link(b.name)}>{b.title}</Link><b>{l.length}</b><span className="trunc">{b.owner === HUMAN ? "" : def.roles[b.owner]?.title ?? b.owner}</span></h3>}
             {l.filter((x) => !hidden.has(x)).map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}
             {quiet.map((x) => <Quiet key={x.f} list={x.list} fate={x.f} now={s.now} to={link(b.name, x.f)} />)}
           </section>
