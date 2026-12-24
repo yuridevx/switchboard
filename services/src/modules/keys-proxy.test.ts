@@ -77,7 +77,7 @@ describe("ключи флота: выход с токеном аккаунта �
     const s = fleet(), bad = "bad.example.com:1080";
     for (const [name, host] of [["a", bad], ["b", HOST]] as const) expect(await s.ask("keys.set", { name: `${kind}/${name}@example.com`, protocol: kind, value, base: PROVIDER, proxy: `socks5://box:pass@${host}` })).toMatchObject({ ok: true });
     s.state.answer = (f) => ((f as Fetch).proxy.includes(bad) ? fail(f.id!, "upstream", `через прокси ${bad}: соединения нет`) : served(f));
-    expect((await s.ask("keys.models", { name: kind }, "kanya1")).result).toMatchObject({ models: [{ id }] });
+    expect((await s.ask("keys.models", { name: kind })).result).toMatchObject({ models: [{ id }] });
     expect(direct(s)).toEqual([]);
   });
 
@@ -108,6 +108,9 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
     const [laptop, server, anya, oleg] = s.machines;
     Object.assign(laptop!, { since: 30 }), Object.assign(server!, { online: false }), Object.assign(anya!, { since: 20 }), Object.assign(oleg!, { online: true, since: 10 });
+    // Олег — не админ: аккаунт дан его проекту
+    s.state.projects = [{ id: "app", name: "Приложение", members: ["~oleg@example.com"] }];
+    expect(await s.ask("keys.route", { project: "app", all: true })).toMatchObject({ ok: true });
     for (const as of ["kyura1", "kolegm", "klaptop"]) expect((await s.ask("keys.models", { name: "claude" }, as)).ok).toBe(true);
     expect(asks(s).map(([to]) => to)).toEqual(["@laptop", "@laptop", "@laptop"]);
     laptop!.online = false;
