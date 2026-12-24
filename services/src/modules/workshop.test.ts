@@ -180,12 +180,12 @@ describe("мастерская: доски и тикет", () => {
         said.mockRestore();
       }
     };
-    const cost = async () => ({ ticket: await read("board.get", { ticket: id }), panel: await read("panel.get", { project: "site" }), definition: await read("workshop.get", { project: "site" }), board: await read("board.get", { project: "site" }) });
+    const cost = async () => ({ ticket: await read("board.get", { ticket: id }), panel: await read("panel.get", { project: "site" }), definition: await read("workshop.get", { project: "site" }), board: await read("board.get", { project: "site" }), page: await read("board.get", { project: "site", full: true }) });
     const few = await cost();
     await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
       INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
-    const { board, ...rest } = await cost();
-    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 2 });
+    const { board, page, ...rest } = await cost(), more = (now: number, was: number) => Math.round((now - was) / 1000);
+    expect({ ...rest, board: more(board, few.board), page: more(page, few.page) }).toEqual({ ...few, board: 2, page: 2 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
@@ -575,6 +575,26 @@ describe("мастерская: доски и тикет", () => {
       const want = { over: [{ id: deed.id, at }], made: at }, none = { over: undefined, made: undefined };
       expect([await lately(s), await lately(s, { full: true })]).toEqual([want, want]);
       expect(await Promise.all([lately(s, { board: "problems", full: true }), lately(s, { find: "Дверь" }), lately(s, { ticket: deed.id }), lately(s, {}, "coder@laptop")])).toEqual([none, none, none, none]);
+    });
+
+    // чьё: page/d-project-map, «Правда о сроках» — вопрос владельца 22 дек. «какой прогноз по времени»: срок по истории проекта, без неё — ничего
+    it("обычный срок конца дела — по делам месяца; тикет себе, тикет службы и старое не в счёт; только устройству и только у страницы", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const usual = async (more: Record<string, unknown> = { full: true }, by?: string) => ((await (by ? as(s, by, "board.get", more) : s.ask("board.get", { project: "site", ...more }))).result as { usual?: number[] }).usual;
+      expect(await usual()).toEqual([]);
+      const H = 3_600_000, base = Date.now() - 10 * 24 * H;
+      /** Закрытое дело i-го десятка: части закрыты в base и часом позже, само — ещё через hours. */
+      const past = (i: number, hours: number, { at = base, key = null as string | null } = {}) => [[i, at, "[]", null], [i + 1, at + H, "[]", null], [i + 2, at + (1 + hours) * H, JSON.stringify([`site-w${i}`, `site-w${i + 1}`]), key]] as const;
+      const rows = [
+        ...Array.from({ length: 25 }, (_, i) => past(1000 + 10 * i, i + 1)),
+        ...Array.from({ length: 25 }, (_, i) => past(2000 + 10 * i, 0, { key: `number:n${i}` })), ...Array.from({ length: 25 }, (_, i) => past(3000 + 10 * i, 0, { at: Date.now() - 31 * 24 * H })), ...Array.from({ length: 25 }, (_, i) => past(4000 + 10 * i, 0)),
+      ].flat();
+      await shopDb(s).run("INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev, key) SELECT value ->> 0, 'problems', 'т', '', '', '', value ->> 2, 'closed', 'done', 0, '~a@b.c', 0, value ->> 1, 'r', value ->> 3 FROM json_each(?)", JSON.stringify(rows));
+      await shopDb(s).run("INSERT INTO errands (n, asker, passes, told) SELECT n, 's-x', 0, 0 FROM tickets WHERE n > 4000 AND n % 10 = 2");
+      // из 25 дел 80 % — двадцатое: кончилось через 20 часов после второй части и через 21 после первой
+      expect(await usual()).toEqual([20 * H, 21 * H]);
+      expect([await usual({}), await usual({ board: "problems", full: true }), await usual({ find: "т", full: true }), await usual({ full: true }, "coder@laptop")]).toEqual([undefined, undefined, undefined, undefined]);
     });
 
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте

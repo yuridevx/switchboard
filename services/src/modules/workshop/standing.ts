@@ -145,15 +145,36 @@ export function deeds(asked: Linking[], open: (Pick<Open, "n" | "state"> & Waits
     return [[t.n, { pieces, ...(ns.length > 1 && !t.key && !inner.has(t.n) ? { all: ns } : {}) }]];
   }));
 }
+/** Доля дел, к чьему концу назван обычный срок; меньше стольких случаев — говорить рано; дальше трёх оставшихся частей история не подсказывает. */
+const USUAL = 0.8, CASES = 20, LEFT = 3;
+/** Обычный срок: за сколько мс кончается дело, когда у него осталось столько частей, — по числу частей, с нуля. of — дела, at — когда закрыт тикет: у дела
+ *  без этого часа конец впереди. Счёт обрывается там, где случаев мало: дальше их не больше. */
+export function usualOf(of: ReadonlyMap<number, Deed>, at: ReadonlyMap<number, number>, now: number): number[] {
+  const left: { ms: number; over: boolean }[][] = Array.from({ length: LEFT + 1 }, () => []), usual: number[] = [];
+  for (const [n, { all = [] }] of of) {
+    const end = at.get(n), ends = all.flatMap((x) => at.get(x) ?? []).filter((x) => x <= (end ?? now)).sort((a, b) => a - b);
+    for (const [i, x] of ends.entries()) left[all.length - 1 - i]?.push({ ms: (end ?? now) - x, over: end !== undefined });
+  }
+  for (const l of left) {
+    // Каплан — Майер: дело, которое ещё идёт, говорит только «дольше, чем уже прошло»
+    let going = 1;
+    const ms = l.sort((a, b) => a.ms - b.ms).find((x, i) => x.over && (going *= 1 - 1 / (l.length - i)) <= 1 - USUAL + 1e-9)?.ms;
+    if (ms === undefined || l.length < CASES) break;
+    usual.push(ms);
+  }
+  return usual;
+}
 /** Те же куски у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
 export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: (Omit<Linking, "links"> & { links: string })[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
   const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
   if (!ns.length) return new Map();
   // тикет себе ждёт чужие тикеты, а не делится на них: ни делом, ни хозяином кусков он не бывает
   const [ended, own] = await d.batch([[`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns)], [`SELECT value AS n FROM json_each(?) WHERE value IN (SELECT n FROM errands WHERE passes = 0)`, JSON.stringify([...asked, ...all.open].map((t) => t.n))]]) as unknown as [Ended[], { n: number }[]];
-  const waits = new Set(own.map((x) => x.n)), split = (t: { n: number }) => !waits.has(t.n);
-  return deeds(mine.filter(split), all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)!, ...(split(t) ? {} : { links: [] }) })), { ended, rounds }, project);
+  const waits = new Set(own.map((x) => x.n));
+  return deeds(mine.filter((t) => !waits.has(t.n)), linking(all, waits), { ended, rounds }, project);
 }
+/** Открытые тикеты со своими ссылками; own — тикеты себе: их ссылки — не куски. */
+export const linking = (all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, own: ReadonlySet<number>) => all.open.map((t) => ({ ...t, ...all.waits.get(t.n)!, links: own.has(t.n) ? [] : JSON.parse(t.links) as string[] }));
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
 export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], errands: ReadonlyMap<number, { asker: string }>, now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
