@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { type FileHandle, open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, TALK_FILE, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, TALK_FILE, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within, wordOf } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -309,9 +309,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       },
     },
     on: {
-      // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки
+      // конец хода и слово человека — досылка сразу: читатель истории, перевод на другой харнес и тикет, куда это слово ложится, не ждут такта отправки
       record(_s, r) {
-        if (r.kind !== "end" || behind || stopped) return;
+        if ((r.kind !== "end" && !wordOf(r)) || behind || stopped) return;
         if (shipping) return void (again = true);
         host.clock.clearTimeout(shipTimer);
         go();
