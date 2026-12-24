@@ -64,18 +64,18 @@ export type RowActs = { open: (c: string) => void; fold: (id: string, self?: boo
 export type RowProps = {
   s: SessionRow; st: St; label: string; /** чем тёзки различаются */ tag?: string; depth: number; says?: string; time: string; shows: Shows; on: RowActs;
   /** состояния всех, кто под ней: она верхняя */ under?: St[]; /** у неё или у кого-то под ней стоит тикет */ jam?: boolean; shut?: boolean;
-  selected?: boolean; dragging?: boolean; /** на неё кладут */ target?: boolean; /** строку можно взять */ free?: boolean; group?: string; stuck?: WsRow[]; holds?: WsRow[]; /** что это за тикеты и почему стоят — подсказкой знака */ tells?: string;
+  selected?: boolean; dragging?: boolean; /** на неё кладут */ target?: boolean; /** строку можно взять */ free?: boolean; group?: string; stuck?: WsRow[]; holds?: WsRow[];
   /** под рукой у строки ручка: потянуть — перенести, нажать — меню */ acts?: boolean; /** меню открыто — его пункты */ menu?: ReactNode;
 };
 /** Куда ведут тикеты сессии: один — на свою страницу, несколько — на доски проекта. */
 export const ticketsPath = (project: string | undefined, all: WsRow[]): string => (all.length > 1 ? `/workshop/${project ?? ""}/boards` : ticketPath(all[0].id));
-const Ticket = ({ s, stuck = [], holds = [], tells }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[]; tells?: string }) => {
+const Ticket = ({ s, stuck = [], holds = [] }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[] }) => {
   const all = stuck.length ? stuck : holds;
-  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} title={tells} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
+  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
 };
 
 /** Имя, слова и клетки: одни у строки сессии и у заголовка проекта, где стоит его корневая; нет сессии — нет и её слов и клеток. */
-export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, tells, brief }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** подсказка знака тикета */ tells?: string; /** слово о проекте — вместо её слов и у свёрнутого; null — ещё не известно */ brief?: ReactNode }) {
+export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shut, stuck, holds, brief }: { s?: SessionRow; st?: St; name: ReactNode; tag?: string; says?: string; time?: string; shows: Shows; /** состояния всех, кто под ней */ under?: St[]; jam?: boolean; shut?: boolean; stuck?: WsRow[]; holds?: WsRow[]; /** слово о проекте — вместо её слов и у свёрнутого; null — ещё не известно */ brief?: ReactNode }) {
   const folder = !!s && isFolder(s), lit = under.length > 0 && !!shut;
   return (
     <>
@@ -85,14 +85,14 @@ export function Face({ s, st, name, tag, says, time, shows, under = [], jam, shu
       </span>
       {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
       <span className="end">
-        {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic">{s && <Ticket s={s} stuck={stuck} holds={holds} tells={tells} />}</span>}{shows.model && <span className="ic">{s && !folder && <ModelIcon model={s.spec.model} />}</span>}</>}
+        {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic">{s && <Ticket s={s} stuck={stuck} holds={holds} />}</span>}{shows.model && <span className="ic">{s && !folder && <ModelIcon model={s.spec.model} />}</span>}</>}
         {(shows.when || lit) && <span className={`tm${st && TIMED.has(st) ? " hot" : ""}`}>{lit ? under.length : folder ? "" : time}</span>}
       </span>
     </>
   );
 }
 
-export const Row = memo(function Row({ s, st, label, tag, depth, says, time, shows, on, under, jam, shut, selected, dragging, target, free, group, stuck, holds, tells, acts, menu }: RowProps) {
+export const Row = memo(function Row({ s, st, label, tag, depth, says, time, shows, on, under, jam, shut, selected, dragging, target, free, group, stuck, holds, acts, menu }: RowProps) {
   const c = s.callsign, folder = isFolder(s), colon = label.indexOf(": "), role = colon > 0 && colon < 48 ? colon + 1 : 0;
   const Shape = under && !shut ? IconFolderOpen : IconFolder;
   return (
@@ -101,7 +101,7 @@ export const Row = memo(function Row({ s, st, label, tag, depth, says, time, sho
         style={{ "--d": Math.min(depth, 8) } as CSSProperties} onClick={() => on.open(c)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && on.open(c)}>
         {under ? <button type="button" className="chev" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${label}`} onClick={(e) => (e.stopPropagation(), on.fold(branchId(s), true))}>{shut ? <IconChevronRight /> : <IconChevronDown />}</button> : <span className="chev" />}
         {folder ? <Shape stroke={1.9} className="st fold" role="img" aria-label="папка" /> : <StateMark st={st} />}
-        <Face s={s} st={st} name={role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label} tag={tag} says={says} time={time} shows={shows} under={under} jam={jam} shut={shut} stuck={stuck} holds={holds} tells={tells} />
+        <Face s={s} st={st} name={role ? <><b>{label.slice(0, role)}</b>{label.slice(role)}</> : label} tag={tag} says={says} time={time} shows={shows} under={under} jam={jam} shut={shut} stuck={stuck} holds={holds} />
         {acts && <Handle c={c} label={label} on={on} menu={menu} />}
       </div>
     </div>
