@@ -1,6 +1,6 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
-import { boardGet, HUMAN, forHuman, linkOf, type WsTicket } from "@sb/protocol";
+import { boardGet, HUMAN, forHuman, linkOf, memoryBook, sitesFresh, type WsTicket } from "@sb/protocol";
 import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
@@ -20,8 +20,10 @@ import { nameOf } from "./words.ts";
 import { URL_AT, Words } from "./Words.tsx";
 import "./shop.css";
 
-/** Ссылки, которые сессии назвали в тикете: посмотреть сделанное. Поздние — первыми, каждая один раз. */
-const linksIn = (t: WsTicket) => [...new Set([...t.lines].reverse().flatMap((l) => l.text.match(URL_AT) ?? []).concat(t.gist.match(URL_AT) ?? []))].slice(0, 6);
+/** Что посмотреть: страницы, которые тикет назвал в части для машин, за ними адреса из его строк — поздние первыми, каждый раз один. */
+const linksIn = (t: WsTicket) => [...new Set([...(t.refs ?? []).filter((r) => r.startsWith("https:")), ...[...t.lines].reverse().flatMap((l) => l.text.match(URL_AT) ?? []), ...(t.gist.match(URL_AT) ?? [])].map((u) => u.replace(/\/$/, "")))].slice(0, 6);
+/** Имя страницы без её секрета: сайт флота зовут «имя-секрет-s». */
+const hostOf = (u: string) => u.replace(/^https?:\/\//, "").replace(/^([\w-]+?)-[a-z0-9]{12,}-s\..*$/, "$1");
 
 const Node = ({ x }: { x: Item }) => <Link to={`../${x.t.id}`} relative="path" className={`ch-node ${x.fate}`} data-ticket={x.t.id}><i className={`tmk ${x.fate}`} /><span className="clamp2">{x.t.title}</span></Link>;
 /** Цепочка: чего ждёт — это дело — кто ждёт за ним. */
@@ -44,12 +46,13 @@ function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: I
 
 export function WorkshopTicket() {
   const { project = "", id = "" } = useParams(), got = useCall(boardGet, { project, ticket: id, full: true }), { s, def, boards, refused, retry, home, name } = useShop(project), t = got.data?.ticket, broken = got.error ?? refused, holder = t?.holder ?? "", seat = useFleet((f) => { const r = f.sessions[holder]; return r && stIn(f, r); });
+  const docs = useCall(memoryBook, { project }, { quiet: true }).data?.docs, sites = useCall(sitesFresh, { project }, { quiet: true }).data?.sites;
   if (broken) return <RoutePage title={t?.title ?? id} home={home}><Failed error={broken} retry={() => (void got.refetch(), retry())} /></RoutePage>;
   if (!t || !s || !def || !boards) return <RoutePage title={name ?? ""} home={home}>{null}</RoutePage>;
   const closed = t.state === "closed", me: Item = s.items.get(t.id) ?? { t, fate: closed ? (t.outcome === "done" ? "done" : "cut") : "wait" }, board = boards.find((b) => b.name === t.board), human = !closed && !!board && forHuman(board, t);
   const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), crew = [...new Set(left.flatMap((x) => (x.t.holder && !x.t.holder.startsWith("~") ? [x.t.holder] : [])))], done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
-  const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
+  const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), told = (t.refs ?? []).flatMap((r) => docs?.find((d) => !d.shared && r === `page/${d.id}`) ?? []).slice(0, 3), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
   const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, seat }) : "";
   return (
@@ -73,7 +76,7 @@ export function WorkshopTicket() {
             {!!t.count && t.count > 1 && <span title="сколько раз пришло событие">×{t.count}</span>}
           </div>
           {closed ? t.fact && <blockquote><Words text={t.fact} /></blockquote> : spoken && <blockquote><Words text={spoken.text} /><cite>{nameOf(spoken.by)}, {lasts(spoken.at, s.now)}</cite></blockquote>}
-          {links.length > 0 && <div className="tp-links">{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>)}</div>}
+          {links.length + told.length > 0 && <div className="tp-links">{told.map((d) => <Link key={d.id} to={docsPath(project, `page/${d.id}`)}><IconFileText size={15} stroke={1.8} />{d.title}</Link>)}{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{sites?.find((x) => x.url.startsWith(u))?.title ?? hostOf(u)}</a>)}</div>}
           {!closed && <Chain t={t} me={me} s={s} checks={def.checks} human={human} />}
           {parts.length > 0 && <section><h3>{left.length ? `${done.length} из ${done.length + left.length} частей сделано` : done.length ? "Все части сделаны" : "Части сняты"}</h3>{[...left, ...done, ...cut].map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}</section>}
           {(t.gist || t.ready) && <div className="tp-what">{t.gist && <section><h3>Суть</h3><p><Words text={t.gist} /></p></section>}{t.ready && <section><h3>Готово, когда</h3><p><Words text={t.ready} /></p></section>}</div>}

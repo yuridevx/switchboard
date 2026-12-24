@@ -130,7 +130,7 @@ let unrevoked;
   }
   // проект docs — та же общая запись: папка его памяти и применённое определение мастерской. Их читают проверки памяти
   // проекта, поручения, точки хода и действия над разговором сьюта движка; ставит и применяет запуск списка, сами проверки — нет
-  if (LIST.some((c) => /^live-(memory-|errand)/.test(c[1]) || ["acts", "points"].includes(c[3]?.SB2_PART))) {
+  if (LIST.some((c) => /^live-(memory-|errand)/.test(c[1]) || ["acts", "points", "memory"].includes(c[3]?.SB2_PART))) {
     const repo = (await must("repos.get")).repos[0];
     if (repo) {
       await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });

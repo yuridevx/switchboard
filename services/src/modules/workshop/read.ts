@@ -2,7 +2,7 @@
 import { boardGet, crewOf, forHuman, hasWords, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
@@ -37,9 +37,11 @@ type Linked = Row & { links: string };
 const NAME = /(?<![\w/.:~@-])(?:page\/[\w-]+|(?:[\w.-]+\/)+[\w.-]*\w\.[a-z]\w{0,4}|[\w-][\w.-]*\.(?:[cm]?[jt]sx?|css|html|vue|go|rs|py|sql|cs|kts?|java|swift|cpp|hpp|rb|php|lua|sh|ps1))(?![\w/-])/g;
 /** Что названо в тикете: каждое имя один раз, по порядку. К какому месту проекта это ложится, служба не знает — карту складывает страница. */
 const namesIn = (machine: string): string[] => [...new Set(machine.match(NAME))];
+/** Страницы, которые тикет назвал там же: сайты этого флота адресом до пути. */
+const sitesIn = (machine: string, host?: string): string[] => (host ? [...new Set(machine.match(/https:\/\/[\w-]+(?:\.[\w-]+)+/g))].filter((u) => u.endsWith(host)) : []);
 
 /** Что странице нужно сверх строки: у того, что ждёт человека, — о чём, кто завёл, кто спросил и что сказано последним после постановки; у закрытого — когда слит запрос из его ссылок. */
-async function pageOf(d: Db, def: WorkshopDef, rows: Linked[], sessions: SessionRow[]): Promise<(s: Linked) => Partial<WsRow>> {
+async function pageOf({ d, env }: Place, def: WorkshopDef, rows: Linked[], sessions: SessionRow[]): Promise<(s: Linked) => Partial<WsRow>> {
   const prs = (s: Linked) => (JSON.parse(s.links) as string[]).flatMap((l) => prOf(l) ?? []), mine = rows.filter((s) => s.state !== "closed" && forHuman({ owner: def.boards[s.board]?.owner ?? "" }, s));
   const ns = JSON.stringify(mine.map((s) => s.n));
   const [asks, facts, words, machines] = await d.batch([
@@ -48,7 +50,7 @@ async function pageOf(d: Db, def: WorkshopDef, rows: Linked[], sessions: Session
     [`SELECT n, at, by, text FROM lines WHERE rowid IN (SELECT max(l.rowid) FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by NOT LIKE '.%' AND l.at > t.since GROUP BY l.n)`, ns],
     ["SELECT n, machine FROM tickets WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(rows.map((s) => s.n))],
   ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[]];
-  const refsOf = new Map(machines.map((m) => [m.n, namesIn(m.machine)]));
+  const refsOf = new Map(machines.map((m) => [m.n, [...namesIn(m.machine), ...sitesIn(m.machine, env.SITES_HOST)]]));
   const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, said]));
   return (s) => {
     const a = askOf.get(s.n), refs = refsOf.get(s.n) ?? [], at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
@@ -78,7 +80,7 @@ export const readHandlers: Bound[] = [
       // закрытый без кусков открывается, не читая определения
       const errands = await errandsOf(d), alone = s.state === "closed" && !(JSON.parse(s.links) as string[]).some((l) => ownOf(project, l) !== undefined), def = alone ? undefined : (await applied(ctx.env, ctx.fleet, project)).def;
       const all = def && await standings(p, def, sessions, errands), rounds = await roundsOf(d, [s.n, ...(all?.open ?? []).map((t) => t.n)]);
-      const deeds = all && await deedsOf(p, [s], all, rounds), more = i.full ? await pageOf(d, def ?? (await applied(ctx.env, ctx.fleet, project)).def, [s], sessions) : undefined;
+      const deeds = all && await deedsOf(p, [s], all, rounds), more = i.full ? await pageOf(p, def ?? (await applied(ctx.env, ctx.fleet, project)).def, [s], sessions) : undefined;
       const ticket: WsTicket = {
         ...lineOf(project, sessions, errands, all, rounds, deeds, more)(s), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
         lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
@@ -96,7 +98,7 @@ export const readHandlers: Bound[] = [
     // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было
     const kin = i.full && !found ? [...(await deedsOf(p, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
     const ended = i.full && !found ? (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE state = 'closed' AND (moved > ? OR n IN (SELECT value FROM json_each(?))) ORDER BY moved DESC`, Date.now() - ENDED_MS, JSON.stringify(kin))).filter(here) : [];
-    const rows = found ?? live, deeds = await deedsOf(p, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(d, def, [...rows, ...ended], sessions) : undefined;
+    const rows = found ?? live, deeds = await deedsOf(p, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(p, def, [...rows, ...ended], sessions) : undefined;
     const line = lineOf(project, sessions, errands, all, rounds, deeds, more);
     const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
       name, title: b.title, about: b.about, owner: b.owner,
@@ -104,7 +106,8 @@ export const readHandlers: Bound[] = [
       closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       ...(i.full && !found ? { ended: ended.filter((s) => s.board === name).map(line) } : {}),
     }));
-    return { boards };
+    const rest = await paused(d);
+    return { boards, ...(rest ? { paused: rest } : {}) };
   }),
 
   handle(panelGet, async (i, ctx) => {
