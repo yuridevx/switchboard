@@ -77,6 +77,7 @@ describe("ключи флота: выход с токеном аккаунта �
     const s = fleet();
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
     const [laptop, server, anya] = s.machines;
+    s.state.admins = ["~yuri@example.com", "~anya@example.com"];
     Object.assign(laptop!, { since: 30 }), Object.assign(server!, { since: 10, kind: "scripts" }), Object.assign(anya!, { since: 20 });
     await s.ask("keys.models", { name: "claude" });
     expect(asks(s).map(([to]) => to)).toEqual(["@anya-pc"]);
@@ -87,6 +88,20 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(no).toMatchObject({ ok: false, error: "catalog_failed" });
     expect(String(no.why)).toContain(`через прокси ${HOST}: нет машины на связи`);
     expect([asks(s).length, direct(s)]).toEqual([2, []]);
+  });
+
+  // чьё: слово code-chief 24 дек. — просьбу о входе аккаунта исполняет машина админа флота
+  it("просьба идёт машине админа, кто бы ни спросил и кто бы ни был на связи дольше; её нет — отказ словами, просьба никому не ушла", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
+    const [laptop, server, anya, oleg] = s.machines;
+    Object.assign(laptop!, { since: 30 }), Object.assign(server!, { online: false }), Object.assign(anya!, { since: 20 }), Object.assign(oleg!, { online: true, since: 10 });
+    for (const as of ["kyura1", "kolegm", "klaptop"]) expect((await s.ask("keys.models", { name: "claude" }, as)).ok).toBe(true);
+    expect(asks(s).map(([to]) => to)).toEqual(["@laptop", "@laptop", "@laptop"]);
+    laptop!.online = false;
+    const no = await s.ask("keys.models", { name: "claude" });
+    expect([no.ok, String(no.why)]).toEqual([false, expect.stringContaining("нет машины на связи")]);
+    expect([asks(s).length, direct(s)]).toEqual([3, []]);
   });
 
 
