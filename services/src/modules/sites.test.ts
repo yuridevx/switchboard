@@ -146,6 +146,24 @@ describe("сайты: адрес", () => {
     expect(await list(CS)).toEqual([]);
   });
 
+  // чьё: приёмка code-front 23 дек. — тот же список из журнала читал 4,8 млн строк на каждый показ
+  it("sites.fresh — что проект выложил за три дня: свежее первым, сайт один раз, удалённого и чужого нет; не участнику — отказ", async () => {
+    const T0 = Date.UTC(2026, 11, 20, 12), s = await fleet(), ask = async (from = "kyura1") => s.ask("sites.fresh", { project: "site" }, from), list = async () => ((await ask()).result as { sites: { name: string; title?: string; url: string; by: string }[] }).sites;
+    vi.spyOn(Date, "now").mockReturnValue(T0);
+    await put(s, { name: "old" });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 2 * 86_400_000);
+    const { url } = (await put(s, { name: "map", title: "Карта" })).result!;
+    await put(s, { name: "bare" });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 2 * 86_400_000 + 1000);
+    await put(s, { name: "map", title: "Карта зала" });
+    expect((await list()).map((x) => x.name)).toEqual(["map", "bare", "old"]);
+    expect((await list())[0]).toMatchObject({ title: "Карта зала", url, by: CS });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 4 * 86_400_000);
+    expect((await list()).map((x) => x.name)).toEqual(["map", "bare"]);
+    expect(await s.ask("site.remove", { name: "map" }, "kyura1")).toMatchObject({ ok: true });
+    expect((await list()).map((x) => x.name)).toEqual(["bare"]);
+  });
+
   // чьё: код — адрес записей проекта ведёт служба памяти: выкладка папкой на имя с началом docs- не проходит
   it("имя docs-… занято записями проекта: sites.put — отказ taken, сайта под именем нет", async () => {
     const s = await fleet();

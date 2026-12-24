@@ -1,0 +1,33 @@
+// Строка тикета — одна на досках и у частей дела: знак, название с причиной, кто ведёт и до какого часа.
+import { IconFlagFilled } from "@tabler/icons-react";
+import { memo } from "react";
+import { Link } from "react-router";
+import { StateMark, stIn } from "../../lib/state.tsx";
+import { back, lasts } from "../../lib/time.ts";
+import { ticketPath } from "../../session/index.ts";
+import { useFleet } from "../../store/fleet.ts";
+import type { Item, Shop } from "./model.ts";
+import { dueWord, nameOf } from "./words.ts";
+import { OUTCOME } from "../../lib/tickets.ts";
+
+/** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
+export function Who({ holder }: { holder?: string }) {
+  // только состояние своей сессии: кадр о чужой строку не трогает
+  const st = useFleet((f) => { const r = f.sessions[holder ?? ""]; return r && stIn(f, r); });
+  return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
+}
+export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop }) {
+  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = [
+    // короткое — впереди причины: в конце строки оно уходило под многоточие. У вопроса человеку asker — кто спросил, а не поручение
+    !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
+    closed ? fate === "cut" && OUTCOME[t.outcome ?? "dropped"] : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
+  ].filter(Boolean).join(" · ");
+  return (
+    <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>
+      <i className={`tmk ${fate}`} />
+      <span className="tr-text"><span className="tr-name trunc">{t.urgent && <IconFlagFilled className="flagged" size={13} aria-label="срочно" />}{t.title}{!!t.count && t.count > 1 && <small> ×{t.count}</small>}</span>{why && <span className={`tr-why trunc${hot ? " hot" : ""}`}>{why}</span>}</span>
+      <Who holder={t.holder} />
+      <span className="tr-when">{closed ? back(at!, s.now) : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
+    </Link>
+  );
+});
