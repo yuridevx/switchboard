@@ -4,7 +4,6 @@ import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 import type { Broken } from "./broken.ts";
 export { type Broken, goes, KILLED } from "./broken.ts";
-export { sealed, unkeyed } from "./keyish.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };

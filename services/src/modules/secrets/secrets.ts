@@ -151,6 +151,13 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   return name;
 }
 
+/** Положить и сказать страницам: запрос человека и сосед по службам — о ключе, пришедшем словами. Ответ — имя секрета. */
+export async function keep(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
+  const name = await put(ctx, i);
+  await changed(ctx, NAME);
+  return name;
+}
+
 /* ===== Значение — единственные два места, где его читают наружу ===== */
 /** Значения секретов проекта по именам: у ссылки — источника. Нет такого или он ещё не положен — отказ словом. */
 async function valuesOf(d: Db, project: string, names: string[]): Promise<{ name: string; values: Record<string, string> }[]> {
@@ -198,11 +205,7 @@ export const secrets: Module = {
       return { secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })))) };
     }),
 
-    handle(secretPut, async (i, ctx) => {
-      const name = await put(ctx, i);
-      await changed(ctx, NAME);
-      return { name };
-    }),
+    handle(secretPut, async (i, ctx) => ({ name: await keep(ctx, i) })),
 
     handle(secretDeny, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet), project = (await safeOf(ctx, i.project))!, was = await find(d, project, i.name);
