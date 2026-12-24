@@ -149,10 +149,18 @@ export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
   return !had;
 }
 
+/** Ветка — в клон. Рядом заводят копию соседа, а git сверяет и её HEAD, ещё не дописанный: получение отказано на этот миг — берётся снова. */
+async function pull(g: Run, r: Repo): Promise<void> {
+  for (let round = 1; ; round++) {
+    const got = await g(["fetch", END, "origin", r.branch]);
+    if (got.code === 0) return;
+    if (round === ROUNDS || !got.out.includes("bad object worktrees/")) throw new GitError("git fetch", got.out.trim());
+  }
+}
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */
 export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
   const g = git(r, r.clone, signal);
-  await g.ok(["fetch", END, "origin", r.branch]);
+  await pull(g, r);
   return rev(g, tip(r));
 }
 
@@ -365,7 +373,7 @@ type Landed<V> = ({ state: "clean" } | { state: "sent"; commit: string; verdict:
  *  Файлов на диске не трогает: чья правка — копии сессии или слово человека, которому копия не нужна, — ему всё равно. */
 async function land<V extends { ok: boolean }>(r: Repo, g: Run, w: { from: string; mine: string; words: string; roots: string[]; judge: Judge<V> }): Promise<Landed<V> | { state: "torn"; base: string; tree: string; files: string[] }> {
   for (let round = 0; round < ROUNDS; round++) {
-    await g.ok(["fetch", END, "origin", r.branch]);
+    await pull(g, r);
     const [base, was] = (await g.ok(["rev-parse", tip(r), `${tip(r)}^{tree}`])).out.trim().split("\n") as [string, string];
     const { tree, files } = await merged(g, w.from, w.mine, base);
     if (files) return { state: "torn", base, tree, files };

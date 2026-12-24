@@ -19,7 +19,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, type Direction, directionOf, FLEET, home, inRoot, isDirection, layout, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, wordsOf } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, type TalkRecord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, replyLevel, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
@@ -98,10 +98,11 @@ export function make(o: { /** адрес репозитория для git; те
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
   const texts = new Map<string, Whole>();
   /** Очереди: своя у каждой вещи, которую две операции сразу испортили бы. Папка клона — его ссылки: получение ветки, запись и
-   *  уборка копии. Копии заводятся по одной, своей очередью, мимо клона: git ставит копию на названный коммит рядом с чужими отправкой, сведением и
-   *  получением (проба 24 дек. 2026, git 2.43: 577 копий рядом с двумя пишущими, плохих 0). Папка копии — её индекс и файлы. Операция копии ждёт очереди клона, обратного не
-   *  бывает. Остальное — чтение
-   *  объектов git на названном коммите: очередь ему не нужна. waits — ждущие по ключу: та же просьба ждёт их ответа, начатая уже не в счёт. */
+   *  уборка копии. Копии заводятся по одной, своей очередью, мимо клона: git ставит копию на названный коммит рядом с чужими
+   *  отправкой и сведением (проба 24 дек. 2026, git 2.43: 577 копий, плохих 0). Чужому получению недописанная копия изредка мешает —
+   *  3 отказа на 660; его пакет git берёт снова. Папка копии — её индекс и файлы. Операция копии ждёт очереди клона, обратного не
+   *  бывает. Остальное — чтение объектов git на названном коммите: очередь ему не нужна.
+   *  waits — ждущие по ключу: та же просьба ждёт их ответа, начатая уже не в счёт. */
   const lines = new Map<string, { tail: Promise<unknown>; waits: Map<string, Promise<unknown>> }>();
   function inLine<T>(what: string, fn: () => Promise<T>, key?: string): Promise<T> {
     const line = lines.get(what) ?? lines.set(what, { tail: Promise.resolve(), waits: new Map() }).get(what)!;
@@ -216,6 +217,8 @@ export function make(o: { /** адрес репозитория для git; те
     try {
       return await within(got, OUTER_MS, `ветка памяти не ответила за ${OUTER_MS / 1000} с`, host.clock);
     } catch (e) {
+      // не сбой, а отказ службы — права на память нет: прежняя копия его не обходит
+      if (e instanceof Refusal && replyLevel({ ok: false, error: e.word }) === "info") throw e;
       if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) return got;
       warn(s, "ветка не получена: копия памяти — на том, что у машины уже есть")(e);
       behind.add(s.callsign);

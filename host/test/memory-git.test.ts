@@ -931,6 +931,17 @@ describe("ключ, проект и копия", () => {
     expect(existsSync(late)).toBe(true);
   });
 
+  // чьё: приёмка code-triage, 24 дек. 2026 — права на ветку нет: прежняя копия на машине его не обходит
+  it("в доступе к памяти отказано, а клон на машине есть: новая сессия не открывается — отказ словами службы", async () => {
+    await fleet();
+    // срок токена вышел сразу: к открытию второй машина спрашивает его снова
+    st!.services.handlers["github.token"] = () => ({ token: "t", expires: 0 });
+    await open(CLAUDE);
+    st!.services.handlers["github.token"] = () => { throw new Refusal("forbidden", "память проекта не ваша"); };
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "next", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("память проекта не ваша") });
+    expect(told("start").some((l) => l.callsign === "next@laptop")).toBe(false);
+  });
+
   // чьё: тикет pmx6r0757-w477 — в сохранённых записях сессий остались ключи memory и pieces, хозяина у них больше нет
   it("запись прежней сборки с ключами memory и pieces: перезапуск, правка и копия идут; ключи из документа копии сняты, память есть", async () => {
     await fleet();
