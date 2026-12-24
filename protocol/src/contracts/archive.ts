@@ -19,8 +19,6 @@ export const ArchSession = z.object({
   /** постоянный номер сессии Host, которая клала точку: по нему страница находит строку этой сессии в картине, чтобы адресовать действия;
    *  «идёт» он не решает — это live */
   serial: Serial,
-  /** владелец машины: удалить сессию архива может он и админ */
-  owner: z.string().optional(),
 });
 export type ArchSession = z.infer<typeof ArchSession>;
 

@@ -45,7 +45,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   for (const k of keys) if (k.protocol === CLAUDE && ["yuri", "anya", "work", "core"].includes(resourceLabel(k.name))) k.keep = true;
   for (const k of keys) if (k.protocol === CLAUDE && resourceLabel(k.name) !== "bot") k.tier = ["night", "sales", "dev", "docs"].includes(resourceLabel(k.name)) ? "5x" : "10x";
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
-  for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   /** правила замены — запись службы rewrite, список целиком */
   let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },

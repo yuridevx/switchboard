@@ -207,7 +207,7 @@ describe("архив: взять память", () => {
     await save(s, "s1", "p1", ["а"], { callsign: "site@oleg-mac" }, "kolegm");
     s.machines.splice(s.machines.findIndex((m) => m.name === "oleg-mac"), 1);
     s.state.gone = { "oleg-mac": "~oleg@example.com" };
-    expect((await list(s, {}, "koleg1")).sessions).toMatchObject([{ sid: "s1", owner: "~oleg@example.com" }]);
+    expect((await list(s, {}, "koleg1")).sessions).toMatchObject([{ sid: "s1", machine: "oleg-mac" }]);
     expect(await get(s, { sid: "s1", move: true, by: "pult~oleg@example.com" }, "kolegm")).toMatchObject({ gone: true });
     expect((await remove(s, { sid: "s1" }, "koleg1")).ok).toBe(true);
   });
@@ -235,7 +235,7 @@ describe("архив: каталог", () => {
   });
 
   // чьё: тикет svcb-archive-5 — позывной занимает и другая сессия; факт переноса 15 нояб. — у прежних точек нет документа
-  it("строка: «идёт сейчас» — по постоянному номеру не остановленной сессии; хозяин машины; провайдер и модель — из документа, нет его — их нет", async () => {
+  it("строка: «идёт сейчас» — по постоянному номеру не остановленной сессии; провайдер и модель — из документа, нет его — их нет", async () => {
     const s = stand();
     await save(s, "one", "p1", ["а"], { spec: { name: "site", cwd: "~", key: "orca", model: "glm-5.3" } });
     await save(s, "two", "p1", ["а"], { serial: B });
@@ -243,7 +243,7 @@ describe("архив: каталог", () => {
     const rows = async () => Object.fromEntries((await list(s)).sessions.map((x) => [x.sid, x]));
     s.state.sessions = [row("busy")];
     const { one, two } = await rows();
-    expect([one!.live, one!.owner, one!.key, one!.model]).toEqual([true, "~yuri@example.com", "orca", "glm-5.3"]);
+    expect([one!.live, one!.key, one!.model]).toEqual([true, "orca", "glm-5.3"]);
     expect([two!.live, two!.key]).toEqual([undefined, undefined]);
     s.state.sessions = [row("stopped")];
     expect((await rows()).one!.live).toBeUndefined();
