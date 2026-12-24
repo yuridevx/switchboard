@@ -17,4 +17,4 @@
 /* рисунок области вырастает в сцену и сходит обратно */
 ::view-transition-group(at) { animation-duration: .42s; animation-timing-function: cubic-bezier(.4, 0, .2, 1); } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; } @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 @media (max-width: 860px) { .at-map { gap: 18px 8px; padding: 12px 10px; } .at-cell { grid-template-columns: minmax(0, 9fr) minmax(0, 11fr); font-size: 12.5px; line-height: 15px; gap: 3px 5px; } .at-name { font-size: 14px; line-height: 16px; } .at-pic { grid-row: 1; } .at-say { align-self: center; } .at-what { grid-column: 1 / -1; } .at-thing { font-size: 12.5px; line-height: 14.5px; } }
-@media (max-width: 860px) { .at-tour button { min-height: 40px; min-width: 40px; } .at-lead { min-height: 80px; } }
+@media (max-width: 860px) { .at-tour button { min-height: 40px; min-width: 40px; } .at-lead { min-height: 80px; } /* есть куда идти — слова «что это» ждут внутри: карта на телефоне и так длиннее экрана */ .at-cell:has(.at-goal) .at-what { display: none; } }
