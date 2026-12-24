@@ -67,7 +67,7 @@
 /* знак тикета */
 .tmk { flex: none; width: 9px; height: 15px; border-radius: 2.5px; box-sizing: border-box; display: block; border: 1.5px solid transparent; } a.tmk:hover { outline: 2px solid var(--mantine-color-text); outline-offset: 1px; }
 .tmk.done { background: var(--st-idle); } .tmk.cut { background: var(--surface-2); border-color: var(--line); } .tmk.work { background: var(--st-busy); } .tmk.wait { border-color: color-mix(in srgb, var(--st-busy) 82%, var(--surface)); } .tmk.free { border-style: dashed; border-color: var(--st-stopped); } .tmk.stuck { background: var(--st-waiting); } .tmk.you { border-color: var(--st-stopped); }
-.tmk.pack { width: auto; min-width: 21px; height: 18px; padding: 0 4px; border-radius: 4px; font-size: 12px; line-height: 15px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; } .shop a.tmk.pack:not(.wait, .free) { color: var(--surface); } .tmk.pack.stuck { background: var(--st-waiting-text); }
+.tmk.pack { width: auto; min-width: 21px; height: 18px; padding: 0 4px; border-radius: 4px; font-size: 12px; line-height: 15px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; } .shop a.tmk.pack:not(.wait, .free, .you) { color: var(--surface); } .tmk.pack.stuck { background: var(--st-waiting-text); }
 
 /* правка не удержала число: янтарная точка на знаке */
 .tmk.again { position: relative; } .tmk.again::after { content: ""; position: absolute; top: -4px; right: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--st-waiting); box-shadow: 0 0 0 1.5px var(--surface); }
