@@ -74,7 +74,7 @@ const CALM = new Set([
   // к Host не приходят: входа, плагинов, хук-событий и облачных файлов он у SDK не просит
   "auth_status", "system:plugin_install", "system:hook_response", "system:files_persisted", "system:mirror_error",
   // Служебные сообщения процесса claude вне объявлений типов SDK (@internal): их форма — в схемах самого claude закреплённой версии.
-  // command_lifecycle — путь сообщения ввода по очереди процесса (queued, started, completed, cancelled…): о взятом сообщении ядро узнаёт из хода.
+  // command_lifecycle — путь сообщения ввода по очереди процесса (queued, started, completed, cancelled…): по started движок узнаёт, что ход его взял.
   "command_lifecycle",
   // имя разговора: на старте процесса и после каждой смены — это имя, которое дал сам Host; заголовком владеет ядро и читает его в конце хода
   "system:session_title_changed",

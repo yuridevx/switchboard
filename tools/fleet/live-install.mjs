@@ -35,12 +35,8 @@ await check(async (t) => {
 
   const placed = path.join(home, win ? "keeper.exe" : "keeper");
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-  /** Процессы флота по записям папки флота: процесс и его держатель. */
-  const held = () => {
-    const procs = path.join(home, "procs");
-    return (fs.existsSync(procs) ? fs.readdirSync(procs) : []).filter((n) => n.endsWith(".json"))
-      .flatMap((n) => { const r = JSON.parse(fs.readFileSync(path.join(procs, n), "utf8")); return [r.pid, r.holder]; });
-  };
+  /** Записи папки флота о процессах: номер, процесс и его держатель. */
+  const procs = () => { const at = path.join(home, "procs"); return (fs.existsSync(at) ? fs.readdirSync(at) : []).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(at, n), "utf8"))); };
   const invite = await t.must("invite", { addr: "@" + machine });
   const again = await t.must("invite", { addr: "@" + machine + "b" });
   // убрать за собой при любом исходе: пропуска — с ними флот убирает и строки машин; машину с компьютера — только поставленную этим прогоном
@@ -90,7 +86,7 @@ await check(async (t) => {
   if (!win) await t.step("служба сменилась при живой сессии: снова на связи, процессы Host и сессии те же, память их групп считается", async () => {
     const s = await t.session({ name: "kept", machine });
     const unit = `switchboard2-keeper-${t.fleet}.service`, ctl = (...args) => execFileSync("systemctl", ["--user", ...args], { encoding: "utf8" }).trim();
-    const pids = () => Object.fromEntries(fs.readdirSync(path.join(home, "procs")).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(home, "procs", n), "utf8"))).map((r) => [r.id, r.pid]));
+    const pids = () => Object.fromEntries(procs().map((r) => [r.id, r.pid]));
     const main = () => ctl("show", "--property=MainPID", "--value", unit), before = pids(), was = main();
     if (Object.keys(before).length < 3) throw new Failed(`до смены службы записей о процессах: ${Object.keys(before).join(", ")}`);
     ctl("kill", "--signal=KILL", "--kill-whom=main", unit);
@@ -119,7 +115,7 @@ await check(async (t) => {
   });
 
   await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет, в списке флота её нет, имя свободно", async () => {
-    const pids = held();
+    const pids = procs().flatMap((r) => [r.pid, r.holder]);
     const rows = async () => (await t.must("fleet.list", {})).machines.map((m) => m.name);
     const before = await rows();
     const secret = fs.readFileSync(path.join(home, "machine.key"), "utf8").trim().split(":")[2];

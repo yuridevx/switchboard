@@ -1,9 +1,9 @@
 // Малые части экранов: лампа, имя модели, время, тост, текст ответа.
-import { modelFamily, modelVersion, type SessionRow, works } from "@sb/protocol";
+import { modelFamily, modelVersion, nameOfRow, type SessionRow, works } from "@sb/protocol";
 import { Children, isValidElement, lazy, memo, type ReactNode, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { type Lamp, titleOf, useFleet } from "./fleet.ts";
+import { type Lamp, useFleet } from "./fleet.ts";
 import { href, useRoute } from "./route.ts";
 import { useToast } from "./toast.ts";
 
@@ -83,7 +83,7 @@ export const Scheme = ({ code }: { code: string }) => {
 /** Позывной живой сессии в тексте — ссылка на её разговор; сессии нет — остаётся текстом. */
 function Call({ callsign }: { callsign: string }) {
   const s = useFleet().sessions[callsign], r = useRoute();
-  return s ? <a href={href({ at: "session", id: callsign, in: r.in })} title={titleOf(s)}>{callsign}</a> : <>{callsign}</>;
+  return s ? <a href={href({ at: "session", id: callsign, in: r.in })} title={nameOfRow(s)}>{callsign}</a> : <>{callsign}</>;
 }
 const CALL = /([a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_-]*)(?![\w-]|\.\w)/g;
 const linked = (kids: ReactNode): ReactNode => Children.map(kids, (k) => (typeof k === "string" ? k.split(CALL).map((x, i) => (i % 2 ? <Call key={i} callsign={x} /> : x)) : k));

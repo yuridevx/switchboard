@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { Steps } from "../shell/Page.tsx";
+import { Steps } from "../lib/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";

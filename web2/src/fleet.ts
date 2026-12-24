@@ -29,12 +29,10 @@ export function openFleet(): void {
   });
 }
 
-export const nameOf = (callsign: string) => callsign.split("@")[0];
 /** Кто просил — коротко: человек — именем из почты, сессия — позывным; сама машина не названа. */
 export const byWord = (by: string): string => { const person = personOf(by); return person ? person.slice(1).split("@")[0] : by.startsWith("@") ? "" : by; };
 /** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
 export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign) ?? ""]?.online !== false;
-export const titleOf = (s: SessionRow) => s.spec.title ?? s.title ?? nameOf(s.callsign);
 
 /** Чего сессия хочет от человека: ответа, починки, чтения. Это же — цвет её лампы. */
 export type Lamp = "ask" | "fail" | "new" | "busy" | "rest" | "idle" | "off";

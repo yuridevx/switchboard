@@ -9,7 +9,7 @@ import { stIn } from "../../lib/state.tsx";
 import { OUTCOME, titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
 import { back, byDay, hhmm, lasts, resetWord } from "../../lib/time.ts";
 import { docsPath, ticketPath } from "../../session/index.ts";
-import { RoutePage } from "../../shell/Page.tsx";
+import { RoutePage } from "../../lib/Page.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { Act } from "./Act.tsx";
 import { downWord, FATE_WORD, isOut, type Item, type Shop } from "./model.ts";
