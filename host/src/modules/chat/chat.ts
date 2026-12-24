@@ -426,7 +426,8 @@ export function make(): Module {
         if ((!isUp(state) || (state === "starting" && s.info.launch !== "attach")) && part(s).ended !== undefined) merge(s, { ended: undefined });
         if (state === "idle" && isBusy(was)) turnEnd(s);
         const { broken, launch } = s.info;
-        if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
+        // подключились к живому: о прежнем процессе сказал ему прежний Host — если успел, пока новый поднимался
+        if (broken && was === "starting" && isReady(state) && (launch !== "attach" || !broken.told)) revived(s, broken);
       },
       removed(cs) {
         viewers.delete(cs);
