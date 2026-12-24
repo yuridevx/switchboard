@@ -176,8 +176,11 @@ async function dismiss(c: World, name: string, why: string): Promise<void> {
 }
 const undelivered = (c: World, f: Frame, why: string) => tell(c, f.from ?? "", `${String(f.to)} не получил ${f.type}`, why);
 
+/** Отпускают: с этого мига его не поднимет ни такт, ни письмо. */
+const letGo = (c: World, name: string) => db(c.env, c.fleet).run("UPDATE orders SET dead = 1, why = 'его отпускают' WHERE name = ?", name);
 /** Заказа больше нет: запись, ожидание, пропуск и строка машины вместе со строками её сессий. */
 async function forget(c: World, o: Order, why: string): Promise<void> {
+  await letGo(c, o.name);
   const me = asService(o.owner), got = await fleetAsk(c, passes, { kind: "machine" }, me);
   for (const p of got.passes.filter((x) => x.addr === `@${o.name}`)) await fleetAsk(c, revoke, { kid: p.kid }, me);
   // запись — последней: объект флота не ответил — повтор просьбы доведёт
@@ -313,13 +316,11 @@ on(NAME, async (env, fleet, _input, w) => {
   const c: World = { ...w, env, fleet }, { now } = w, d = db(env, fleet), defs = await driversOf(c);
   // сначала списки провайдеров, потом записи: компьютер, заказанный между ними, в списке ещё не стоит и лишним не покажется
   const lists = new Map(await Promise.all([...defs].map(async ([name, def]) => [name, await driver.list(c, def).catch((e: unknown) => (c.log.warn("hire.list", { module: NAME, fleet, driver: name, ...errFields(e) }), null))] as const)));
-  const [[lost, orders, waits], machines, sessions] = await Promise.all([
-    d.batch([
-      ["DELETE FROM waiting WHERE sent < ? RETURNING frame", now - SENT_MS], ["SELECT * FROM orders"], [`SELECT name, count(*) AS n, count(*) FILTER (WHERE sent IS NULL AND ${LOUD}) AS due FROM waiting GROUP BY name`],
-    ]) as unknown as Promise<[{ frame: string }[], Order[], { name: string; n: number; due: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
+  const [[orders, waits], machines, sessions] = await Promise.all([
+    d.batch([["SELECT * FROM orders"], [`SELECT name, count(*) AS n, count(*) FILTER (WHERE sent IS NULL AND ${LOUD}) AS due FROM waiting GROUP BY name`]]) as unknown as Promise<[Order[], { name: string; n: number; due: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
   ]);
-  // отдававший такт прервался, не дождавшись ответа, — стоит компьютер или уже нет
-  const work: Promise<void>[] = lost.map((x) => undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было"));
+  // отдававший такт прервался, не дождавшись ответа, — стоит компьютер или уже нет. Списано — сразу сказано: между ними ждать больше некого
+  const work: Promise<void>[] = (await d.all<{ frame: string }>("DELETE FROM waiting WHERE sent < ? RETURNING frame", now - SENT_MS)).map((x) => undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было"));
   for (const [name, got] of lists)
     for (const x of got ?? [])
       if (!orders.some((o) => o.name === x.name && o.driver === name && o.state === "up")) {
@@ -415,9 +416,14 @@ export const hire: Module = {
         const { name, def } = i.driver, used = await d.all<{ name: string; size: string }>("SELECT name, size FROM orders WHERE driver = ?", name), lost = used.filter((o) => !def?.sizes[o.size]);
         if (lost.length) throw new Refusal("in_use", `провайдером ${name} держатся компьютеры: ${lost.map((o) => `${o.name} (${o.size})`).join(", ")} — сначала отпустите их`);
         for (const x of Object.values(def?.sizes ?? {})) allowed(ctx.env, x.price);
-        // провайдер отвечает и пускает — видно сразу, а не на первом заказе; убирают — его компьютеров уже нет: добивать их стало бы некому
-        const old = (await driversOf(ctx)).get(name), left = def ?? old ? await driver.list(world(ctx), (def ?? old)!) : [];
-        if (!def && left.length) throw new Refusal("in_use", `провайдер ${name} ещё не снял компьютеры: ${left.map((x) => x.name).join(", ")} — служба просит его раз в минуту, повторите позже`);
+        // провайдер отвечает и пускает — видно сразу, а не на первом заказе. Убирают или меняют его настройку — компьютеров, которых новая не увидит, у
+        // прежней нет: добивать их стало бы некому
+        const old = (await driversOf(ctx)).get(name), seen = def ? await driver.list(world(ctx), def) : [];
+        const left = (old ? await driver.list(world(ctx), old).catch((e: unknown) => {
+          if (def) return []; // прежняя не отвечает — её и чинят
+          throw new Refusal("in_use", `стоят ли у провайдера ${name} компьютеры, неизвестно: ${errFields(e).why}. Убрать его — после настройки, которая отвечает: hire_set с driver.def`);
+        }) : []).filter((x) => !seen.some((y) => y.name === x.name));
+        if (left.length) throw new Refusal("in_use", `у провайдера ${name} ещё стоят компьютеры: ${left.map((x) => x.name).join(", ")}. Отпущенные служба снимает раз в минуту, остальные — hire_release`);
         ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
       }
       if (i.limit && (i.limit.month !== null || !i.limit.project)) {
@@ -470,7 +476,10 @@ export const hire: Module = {
         // не заказан — записи нет: спросивший узнаёт сразу. Своя машина под этим именем остаётся; а отказал уже провайдер — остаётся и заказ: имя за ним
         if (!there) await forget(c, o, "заказ не вышел");
         else if ((await orderOf(c, name))?.state === "up") await broken(c, o, (e as Refusal).why ?? String(e));
-        else await d.run("DELETE FROM orders WHERE name = ?", name);
+        else {
+          await d.run("DELETE FROM orders WHERE name = ?", name);
+          await dismiss(c, name, "заказ не вышел");
+        }
         throw e;
       }
       return { name };
@@ -479,6 +488,7 @@ export const hire: Module = {
     handle(hireRelease, async ({ name }, ctx) => {
       const c = world(ctx), o = await mine(ctx, name);
       if (!o) throw new Refusal("no_order", `заказа ${name} нет`);
+      await letGo(c, name);
       if (o.state === "up") await putAway(c, o, Date.now());
       await forget(c, o, `отпустил ${ctx.who.addr}`);
       return {};
