@@ -196,10 +196,11 @@ describe("карта", () => {
   it("рядом с фразой — «Сказать проекту»: слово ложится тикетом и сразу стоит в «Вы просили», одним разом; на остальных разделах поля нет", async () => {
     open("/workshop/arena");
     const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.change(field, { target: { value: "сначала боссы" } });
+    const said = "сначала боссы: двери подождут";
+    fireEvent.change(field, { target: { value: said } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect([text(".asks .deed b")[0], text(".asks .deed small")[0], text(".asks .deed > span")[0]]).toEqual(["сначала боссы", "сказано сейчас", "никто не взял"]));
-    expect(spy.mock.calls.filter(([d]) => ["board.do", "message"].includes((d as { name: string }).name)).map((c) => c[1])).toEqual([{ do: "post", project: "arena", title: "сначала боссы", line: "сначала боссы" }]);
+    await waitFor(() => expect([text(".asks .deed b")[0], text(".asks .deed small")[0], text(".asks .deed > span")[0]]).toEqual([said, "сказано сейчас", "никто не взял"]));
+    expect(spy.mock.calls.filter(([d]) => ["board.do", "message"].includes((d as { name: string }).name)).map((c) => c[1])).toEqual([{ do: "post", project: "arena", title: said, line: said }]);
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
   });

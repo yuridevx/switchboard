@@ -45,7 +45,7 @@ export function Asked({ s, home, whole }: { s: Shop; home: string; whole?: boole
         const d = s.deeds.find((y) => y.deed === x), fate = d ? fateOf(d) : x.fate, { text } = x.t.asked!, end = x.t.state === "closed" ? x.t.said?.text : d ? leftOf(d, s, fate) : fate === "free" ? `сказано ${back(x.t.asked!.at, s.now)}` : s.why(x), /** тикет ещё зовётся его словами: второй раз их не пишут */ own = text.startsWith(x.t.title.replace(/…$/, ""));
         return (
           <div key={x.t.id} className={`deed ${fate}`}>
-            <Link to={ticketPath(x.t.id)} data-ticket={x.t.id} title={x.t.title}><i className={`tmk ${fate}`} /><b className="trunc">{nameParts(x.t.title)[0]}</b><small className="trunc" title={text}>{[!own && `«${text.length > CUT ? `${text.slice(0, CUT).trimEnd()}…` : text}»`, end].filter(Boolean).join(" — ")}</small></Link>
+            <Link to={ticketPath(x.t.id)} data-ticket={x.t.id} title={x.t.title}><i className={`tmk ${fate}`} /><b className="trunc">{own ? text : nameParts(x.t.title)[0]}</b><small className="trunc" title={text}>{[!own && `«${text.length > CUT ? `${text.slice(0, CUT).trimEnd()}…` : text}»`, end].filter(Boolean).join(" — ")}</small></Link>
             <span>{(x.fate === "done" && liveWord(x, s)) || FATE_WORD[fate]}</span>
           </div>
         );
