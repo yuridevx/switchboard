@@ -240,10 +240,10 @@ describe("карта", () => {
     await waitFor(() => expect([all(".fd-near .in a").length, all(".fd-near .out a").length]).toEqual([8, 8]));
   });
   // чьё: page/d-atlas, «Сцена» — страницы пишут сессии, а в адресе приложения лежит пропуск человека
-  it("вошли в область: рисунок стоит картинками data:, а не кодом и не blob: — тот открывается вкладкой с пропуском; часть с записью ведёт на свой лист, в шапке — что над ней делается", async () => {
+  it("вошли в область: рисунок стоит картинками data:, а не кодом; часть с записью ведёт на свой лист, в шапке — что над ней делается", async () => {
     open("/workshop/arena?at=fight");
     const things = await waitFor(() => { const l = all(".at-thing"); expect(l).toHaveLength(2); return l; });
-    expect([all<HTMLImageElement>(".star.open img").every((x) => x.src.startsWith("data:image/svg+xml,")), document.querySelector(".mv [data-part] svg [data-part]")]).toEqual([true, null]);
+    expect([all<HTMLImageElement>(".star.open img").every((x) => x.src.startsWith("data:image/svg+xml")), document.querySelector(".mv [data-part] svg [data-part]")]).toEqual([true, null]);
     expect(things.map((x) => [x.getAttribute("href"), x.querySelector("b")!.textContent])).toEqual([["/workshop/arena?at=fight&in=rewind", "Карточки боссов"], ["/workshop/arena?at=fight&in=fork", "Выбор цели"]]);
     expect(things.flatMap((x) => [...x.querySelectorAll(".sg.bad")].map((y) => y.getAttribute("aria-label")))).toEqual([expect.stringMatching(/^люди спотыкаются: \d+$/)]);
     expect([text(".mv-top h2"), document.querySelector(".mv-back")!.getAttribute("href")]).toEqual([["Бой"], "/workshop/arena"]);

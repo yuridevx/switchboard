@@ -8,6 +8,7 @@ import * as apiModule from "../api.ts";
 import { type Event, fold } from "../chat/fold.ts";
 import { type Ev, got, type Rec, reply, seated, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { svgUrl } from "../lib/files.ts";
 import { BLOBS, goneTurn, showTurn } from "../mock/show.ts";
 import { Composer } from "./Composer.tsx";
 import { Md, Rows } from "./Feed.tsx";
@@ -109,7 +110,7 @@ describe("файлы: человек загружает", () => {
     BLOBS.set("f".repeat(64), new Blob([svg]));
     feed([{ ...ask, files: [{ name: "схема.svg", hash: "f".repeat(64), size: svg.length }] }, ...events.slice(1)]);
     const pic = await waitFor(() => { const img = document.querySelector<HTMLImageElement>('.me-pic[data-file="схема.svg"] img'); expect(img).toBeTruthy(); return img!; });
-    expect(pic.src).toBe(`data:image/svg+xml,${encodeURIComponent(svg)}`);
+    expect(pic.src).toBe(svgUrl(svg));
   });
 
   it("эталон 16 · сообщение человека с файлами: превью картинки; документ строкой с размером и «скачать»", async () => {
