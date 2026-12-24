@@ -11,7 +11,8 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { all, at, called, docs, one } from "../test-docs.tsx";
+import { setLocal } from "../lib/local.ts";
+import { all, at, called, crown, docs, go, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -20,7 +21,7 @@ const LEAD = "arena@server", parts = () => all(".ab-part h3").map((x) => x.textC
 const lead = () => {
   const base = mock.state.sessions["docs@laptop"], serial = "s-33333333-3333-4333-8333-333333333333";
   mock.setRow(LEAD, { ...structuredClone(base), callsign: LEAD, serial, state: "idle", title: "Арена", spec: { ...base.spec, name: "arena", project: "arena" } });
-  mock.state.projects.find((p) => p.id === "arena")!.root = serial;
+  crown(mock, "arena", LEAD);
 };
 const phone = () => void vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
 beforeEach(async () => (void (mock = await fleetUp("sample")), lead()));
@@ -49,6 +50,16 @@ it("«Сказать» — сообщение корневой сессии пр
   fireEvent.keyDown(field, { key: "Enter" });
   await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой / Карточки боссов · page/rewind]\nкороче и без таблиц" }]));
   await waitFor(() => expect(field.value).toBe(""));
+});
+// чьё: дела владельца руками 24 дек. — «Разговор» ушёл одной сессии, а «Сказать о…» с той же страницы — другой
+// чьё: приёмка code-front 24 дек. — выбор помнится у устройства долго: кому уйдёт слово, видно до отправки
+it("рабочей выбрали другую сессию — поле называет её, и слово о записи идёт ей, а не корневой", async () => {
+  setLocal("docs.chat.arena", "docs@laptop");
+  docs("/docs/arena/page/rewind");
+  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать docs о «Карточки боссов»" });
+  fireEvent.change(field, { target: { value: "короче" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(called(spy, message).map((x) => x.to)).toEqual(["docs@laptop"]));
 });
 it("ушли на другую запись, не дописав, — слова ждут у своей; у другой поле своё", async () => {
   docs("/docs/arena/page/rewind");
@@ -117,6 +128,8 @@ it("область на телефоне: работа — под картинк
   docs("/docs/arena/at/fight");
   await waitFor(() => expect(one(".thub > .ab .ab-part")).toBeTruthy());
   expect([one(".tchat"), one(".tsess")]).toEqual([null, null]);
+  // над верхним местом — сами «Документы»: одна стрелка вела только на карту
+  expect(all(".sh-up a").map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Арена", "/workshop/arena"], ["Документы", "/docs/arena/at/"]]);
   expect(one(".tmain > .ab-say textarea")).toBeTruthy();
 });
 it("записей много, а видов мало — виды стоят заголовками со счётом; о ненарисованной — что это и когда правили", async () => {
@@ -126,6 +139,23 @@ it("записей много, а видов мало — виды стоят з
   await waitFor(() => expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 4", "Правила 3"]));
   expect([...new Set(all("small.fc-use").map((x) => x.textContent))]).toEqual(["3 ч"]);
   expect(one('.fc[data-page="a"] .fc-none')!.textContent).toBe("О a");
+});
+// чьё: дела владельца руками 24 дек. — из записи вернулся к списку, а тот снова с начала; пустые папки открывались ничем
+it("листали место, открыли запись и вернулись — список стоит там же; место без записей в структуре не стоит", async () => {
+  const real = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "work.dictionary" ? { ...r, places: [...r.places, { path: "empty", title: "Пусто", about: "" }] } : r; }) as never);
+  docs("/docs/arena/at/fight");
+  const box = () => one(".thub")!;
+  await waitFor(() => expect(one(".gal .fc")).toBeTruthy());
+  expect(all('nav[aria-label="Структура"] [data-place]').map((x) => x.dataset.place)).toEqual(["fight", "move", "farm"]);
+  fireEvent.scroll(Object.assign(box(), { scrollTop: 420 }));
+  await go("/docs/arena/page/rewind");
+  await waitFor(() => expect(one(".tmain iframe")).toBeTruthy());
+  await go("/docs/arena/at/fight");
+  await waitFor(() => expect(box().scrollTop).toBe(420));
+  await go("/docs/arena/at/move");
+  await waitFor(() => expect(box().dataset.at).toBe("move"));
+  expect(box().scrollTop).toBe(0);
 });
 it("карты у проекта нет — у места те же карточки, справа разговор", async () => {
   const real = apiModule.api.call.bind(apiModule.api);
@@ -141,7 +171,7 @@ it("телефон: «О ней» под страницей в той же пр�
   await waitFor(() => expect(one(".trec > .ab .ab-part")).toBeTruthy());
   expect([one(".tchat"), one(".ab-tabs")]).toEqual([null, null]);
   expect(one(".tmain > .ab-say textarea")).toBeTruthy();
-  fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Сведения" }));
   await waitFor(() => expect(one(".tinfo")).toBeTruthy());
   expect(one(".tmain > .ab-say textarea")).toBeTruthy();
 });
