@@ -6,7 +6,7 @@ import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { Cell, Head, Mark, Rest } from "./Grid.tsx";
 import { FATE_WORD, type Fate, isOut, type Item, type Line, type Shop } from "./model.ts";
-import { checkWord, DAY, nameOf, nameParts } from "./words.ts";
+import { checkWord, DAY, dueWord, HOUR, nameOf, nameParts } from "./words.ts";
 
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
 export const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
@@ -20,6 +20,8 @@ export function Row({ l, s, most, home, whole, to: link, area, is, aim, what }: 
   const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(area && { a: area }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = link ?? (d ? ticketPath(d.t.id) : pick()), pack = d ? to : pick, cap = aim === undefined ? 3 : 0, fate = d && fateOf(l);
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, s)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, s)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
   const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : l.board ? [l.board.owner] : [];
+  // час на строке один: рядом с обычным сроком час проверки читали бы вторым сроком
+  const when = d && (usualWord(l, s) || (d.at !== undefined && checkWord(d.at, now)));
   return (
     <div className={`rr${d ? "" : " flow"}`} data-line={l.id}>
       <Link to={to} className={`rr-name${tail ? "" : " whole"}${aim === undefined ? "" : " rr-area"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}{is}{aim ? <span className="rr-aim">{aim}</span> : what && <span className="rr-what">{what}</span>}</Link>
@@ -27,7 +29,7 @@ export function Row({ l, s, most, home, whole, to: link, area, is, aim, what }: 
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} cap={cap} to={() => pick("done", "made")} />}</span>
       <span className="rr-now"><Cell list={of(true)} cap={cap} to={pack} /></span>
       <Rest list={[...of(false), ...(ownWait(l) ? [d!] : [])]} cap={cap} to={pack} />
-      {aim === undefined && <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{d?.at !== undefined && checkWord(d.at, now)}{lead.length > 0 && <i>{d?.at !== undefined && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>}
+      {aim === undefined && <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{when}{lead.length > 0 && <i>{when && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>}
     </div>
   );
 }
@@ -42,8 +44,21 @@ export function leftOf(d: Line, s: Shop, fate: Fate): string {
   if (!d.open.length) return ownWait(d) ? "осталось: проверить итог" : "ждёт итога";
   if (you.length === d.open.length) return say("ждёт вас: ", you);
   // держит чужой тикет — он и назван: у пяти дел сразу это бывает одна выкладка
-  const own = new Set(d.open.map((x) => x.t.id)), held = [...new Set(d.open.flatMap((x) => (x.root && !own.has(x.root.t.id) ? x.root : [])))];
-  return held.length && d.open.every((x) => x.root) ? say("ждёт ", held, "«") : say("осталось: ", d.open);
+  const held = heldBy(d);
+  return held.length ? say("ждёт ", held, "«") : say("осталось: ", d.open);
+}
+/** Чужие тикеты, без которых не двинется ни одна из оставшихся частей. */
+function heldBy(d: Line): Item[] {
+  const own = new Set(d.open.map((x) => x.t.id)), held = d.open.flatMap((x) => (x.root && !own.has(x.root.t.id) ? x.root : []));
+  return d.open.every((x) => x.root) ? [...new Set(held)] : [];
+}
+/** Когда такие дела обычно кончаются — по истории проекта, с часа, когда осталось столько частей. Известно, что раньше дело не кончится, — считается от того часа, а не от нынешнего.
+ *  Стоит за чужим тикетом — конец у того, и здесь ничего. */
+export function usualWord(d: Line, s: Shop): string {
+  if (!s.usual || heldBy(d).length) return "";
+  // вверх до целого часа: минуты обещали бы точность, которой у оценки нет
+  const at = Math.ceil((Math.max(...(d.deed!.t.pieces?.all ?? []).flatMap((p) => { const x = s.items.get(p); return x?.t.state === "closed" ? x.at! : []; })) + (s.usual[d.open.length] ?? NaN)) / HOUR) * HOUR;
+  return !Number.isFinite(at) ? "срок — сказать рано" : at > Math.max(s.now, d.deed!.at ?? 0) ? `обычно до ${dueWord(at, s.now)}` : "дольше обычного";
 }
 
 /** Дела счётом — столько же, сколько знаков в сетке: части двух дел стоят в обеих строках; дело, у которого части кончились, а своя мера ещё идёт, — тоже остаток. */
