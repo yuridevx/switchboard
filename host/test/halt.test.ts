@@ -27,7 +27,7 @@ async function busy(before?: (x: Stand) => void): Promise<FakeProc> {
   await until(() => proc.inputs.length === 1, "задача у процесса");
   proc.send(running);
   proc.send({ type: "assistant", uuid: "11111111-1111-4111-8111-111111111111", user_message_uuids: [proc.inputs[0]!.uuid], message: { id: "m-1", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-  await until(() => !!session().rec.turn, "ход идёт");
+  await until(() => !!session().rec.turn?.since, "ход идёт");
   return proc;
 }
 /** Процесс снял ход сам. Прерванный по просьбе поддельный процесс кончает сам, как Claude. */
@@ -139,7 +139,7 @@ describe("прерванный ход", () => {
     await until(() => next.inputs.length > 0, "ввод у нового процесса");
     next.send(running);
     next.send({ type: "assistant", uuid: "22222222-2222-4222-8222-222222222222", user_message_uuids: [next.inputs.at(-1)!.uuid], message: { id: "m-2", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-    await until(() => !!session().rec.turn, "новый ход идёт");
+    await until(() => !!session().rec.turn?.since, "новый ход идёт");
     aborted(next);
     await until(() => logged("turn_stop").length > 0, "прерывание в журнале");
     expect(logged("turn_stop").at(-1)).toMatchObject({ word: "harness", by: ME });
