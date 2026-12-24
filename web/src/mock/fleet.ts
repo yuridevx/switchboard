@@ -54,7 +54,6 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   rewrite: ["rewrite.set"],
   obs: ["alerts.set"],
   analytics: ["prices.set"],
-  builds: ["builds.upload", "builds.deploy", "builds.link"],
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
@@ -461,8 +460,6 @@ export function createMock(o: MockOptions = {}) {
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
   const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], ...places.get(s.sid)?.[i] }));
-  /** Ревизия назначений сборки. */
-  let rev = 0;
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
@@ -1097,20 +1094,6 @@ export function createMock(o: MockOptions = {}) {
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
     "builds.list": () => ({ ...builds, programs: [] }),
-    "builds.deploy": (f) => {
-      if (f.machine) {
-        if (f.build === null) delete builds.pins[f.machine];
-        else builds.pins[f.machine] = f.build;
-      } else builds.stable = f.build;
-      ledger.unshift({ id: "e" + newId(), at: now(), what: "builds.deployed", who: MY_ADDR, text: f.machine ? `${f.machine} закреплена на сборке ${f.build ?? "флота"}` : `Сборка ${f.build} назначена флоту` });
-      const target = (f.machine ? f.build : builds.stable) ?? builds.stable;
-      const told = Object.values(machines).filter((m) => m.online && (f.machine ? m.name === f.machine : !(m.name in builds.pins))).map((m) => m.name);
-      told.forEach((name, i) => setTimeout(() => {
-        machines[name] = { ...machines[name], build: target ?? machines[name].build };
-        delta({ machines: [machines[name]] });
-      }, 1500 * (i + 1)));
-      return { told, rev: ++rev };
-    },
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),

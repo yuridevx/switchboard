@@ -1,9 +1,9 @@
-// Действия над всем флотом: сборка, перезапуск Host, удаление провайдера, приглашение машины. Опасное сперва спрашивает и называет, кого
+// Действия над всем флотом: перезапуск Host, удаление провайдера, приглашение машины. Опасное сперва спрашивает и называет, кого
 // коснётся; уходит ровно то, что названо.
 // чьё: разметка тестов pmx6r0757-w588 — до неё этих кнопок не нажимал ни один тест.
-import { buildsDeploy, buildsList, invite, keysList, keysRemove, keysSet, partRestart } from "@sb/protocol";
+import { invite, keysList, keysRemove, keysSet, partRestart } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
@@ -37,53 +37,13 @@ it("список машин называет ту, что на связи и н�
   expect(said.map((x) => within(x.closest(".card") as HTMLElement).getByText("anya-pc").textContent)).toEqual(["anya-pc"]);
 });
 
-describe("«Выпуски»", () => {
-  const rowOf = (text: string) => screen.getByText(text).closest("tr")!;
-  /** Сборки и закрепления флота, как их отдаёт служба: показ начинается с них. */
-  async function open() {
-    const { stable, pins, builds } = await waitFor(() => apiModule.api.call(buildsList, {}));
-    page(<Releases />, "/fleet/releases");
-    await screen.findByText(`Сборка ${stable}`);
-    return { stable: stable!, pins, older: builds.find((b) => b.build < stable!)!.build, names: Object.keys(useFleet.getState().machines) };
-  }
-
-  it("откат флота называет машины, которых коснётся, и закреплённые, которых нет; уходит сборка без машины", async () => {
-    const { older, pins, names } = await open();
-    expect(Object.keys(pins).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
-    press("Откатить флот сюда", (await screen.findByText(String(older))).closest("tr")!);
-    await asked(`Откатить флот на сборку ${older}?`);
-    const [touched, kept] = step().textContent.split("Не меняются, закреплены");
-    expect(names.filter((m) => touched.includes(`${m} · `)).sort()).toEqual(names.filter((m) => !(m in pins)).sort());
-    expect(Object.keys(pins).every((m) => kept.includes(m))).toBe(true);
-    expect(sent(buildsDeploy)).toEqual([]);
-    press("Откатить флот", step());
-    await waitFor(() => expect(sent(buildsDeploy)).toEqual([{ build: older }]));
-  });
-
-  it("закрепление пачкой — запрос на каждую выбранную машину и ни на какую другую; снять закрепление — сборка null этой машине", async () => {
-    const { older, pins } = await open();
-    const [held] = Object.keys(pins), free = ["laptop", "server"].filter((m) => !(m in pins));
-    for (const m of free) fireEvent.click(await screen.findByRole("checkbox", { name: `Выбрать ${m}` }));
-    press("Закрепить выбранные…");
-    fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`на сборке ${older}`) }));
-    await asked(`на сборке ${older}?`);
-    press("Закрепить", step());
-    await waitFor(() => expect(sent(buildsDeploy)).toEqual(free.map((machine) => ({ build: older, machine }))));
-    press("Снять закрепление", rowOf(held));
-    await asked(`Вернуть ${held} на сборку флота?`);
-    press("Вернуть", step());
-    await waitFor(() => expect(sent(buildsDeploy).at(-1)).toEqual({ build: null, machine: held }));
-  });
-
-  it("перезапуск Host спрашивает и уходит Keeper этой машины", async () => {
-    await open();
-    press("Перезапустить Host", rowOf("server"));
-    await asked("Перезапустить Host на server?");
-    expect(sent(partRestart)).toEqual([]);
-    press("Перезапустить", step());
-    await waitFor(() => expect(sent(partRestart)).toEqual([{ to: ".keeper@server", part: "host" }]));
-  });
+it("«Выпуски»: перезапуск Host спрашивает и уходит Keeper этой машины", async () => {
+  page(<Releases />, "/fleet/releases");
+  press("Перезапустить Host", (await screen.findByText("server")).closest("tr")!);
+  await asked("Перезапустить Host на server?");
+  expect(sent(partRestart)).toEqual([]);
+  press("Перезапустить", step());
+  await waitFor(() => expect(sent(partRestart)).toEqual([{ to: ".keeper@server", part: "host" }]));
 });
 
 // чьё: pmx6r0757-w1194, проба code-think 24 дек. — страница говорила «Провайдер сохранён», а стёртое оставалось

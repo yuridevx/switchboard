@@ -69,7 +69,6 @@ export const kilo = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace("
 export const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`;
 export const nPoints = (n: number) => count(n, "точка", "точки", "точек");
 export const nActions = (n: number) => count(n, "действие", "действия", "действий");
-export const nMachines = (n: number) => count(n, "машина", "машины", "машин");
 export const nSessions = (n: number) => count(n, "сессия", "сессии", "сессий");
 
 /** День словами для заголовка группы: «Сегодня», «Вчера», иначе «4 нояб.». */

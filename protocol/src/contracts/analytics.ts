@@ -91,7 +91,7 @@ export const USES = {
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
   // флот
-  "invite": "people", "revoke": "people", "people.set": "people", "people.remove": "people", "consent": "oauth", "builds.keeper": "keeper-install", "builds.deploy": "deploy", "part.restart": "keeper",
+  "invite": "people", "revoke": "people", "people.set": "people", "people.remove": "people", "consent": "oauth", "builds.keeper": "keeper-install", "part.restart": "keeper",
   "hire.order": { page: "hire", long: true }, "hire.release": "hire", "repos.set": "github", "github.setup": "github", "alerts.set": "alerts",
   // человек
   "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
