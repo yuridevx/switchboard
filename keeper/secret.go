@@ -160,7 +160,7 @@ func (c caller) list(out io.Writer) error {
 		switch {
 		case s.Ask != nil:
 			state = " · просит " + s.Ask.By
-		case s.No != nil:
+		case s.No != nil && s.Put == nil: // лежит, а отказали в замене — им работают
 			state = " · не дан"
 		case s.Until != 0:
 			state = " · до " + time.UnixMilli(s.Until).Format("02.01.2006")
@@ -222,7 +222,10 @@ func (c caller) put(edit bool, args []string, in io.Reader, out io.Writer) error
 			read[vars[0]] = strings.TrimRight(string(b), "\r\n")
 		} else {
 			for line := range strings.Lines(string(b)) {
-				k, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+				k, v, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+				if !ok && k != "" && k[0] != '#' {
+					return errors.New("ключ не сохранён: строка не вида ПЕРЕМЕННАЯ=значение. Значение в несколько строк клади отдельным секретом")
+				}
 				read[strings.TrimPrefix(k, "export ")] = strings.Trim(v, `"'`)
 			}
 		}
@@ -303,6 +306,9 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	}()
 	for _, s := range got.Secrets {
 		for k, v := range s.Values {
+			if slices.Contains(vars, k) {
+				return 2, fmt.Errorf("переменная %s — у двух секретов сразу: команда увидела бы один; запусти их врозь", k)
+			}
 			hide = append(hide, v)
 			if slices.Contains(files, k) {
 				if dir == "" {

@@ -116,3 +116,34 @@ func TestSecretMaskPieces(t *testing.T) {
 		t.Errorf("хвост длинного значения вышел: %q", out.String())
 	}
 }
+
+func TestSecretSameVar(t *testing.T) {
+	a, b := random(12), random(12)
+	secretStand(t, map[string]map[string]string{"secret": {"SECRET": a}, "secret-2": {"SECRET": b}})
+	t.Setenv("A", a)
+	code, out, err := sbSecret(t, "", "run", "secret,secret-2", "--", `test "$SECRET" = "$A"`)
+	if err == nil {
+		t.Errorf("два секрета в одной переменной: запуск прошёл молча, код %d %s", code, out)
+	}
+}
+
+// чьё: решение code-chief 24 дек. 2026 — новый ключ не теряется молча
+func TestSecretPutLines(t *testing.T) {
+	secrets := map[string]map[string]string{}
+	secretStand(t, secrets)
+	pem := "-----BEGIN KEY-----\n" + random(20) + "\n-----END KEY-----"
+	if _, _, err := sbSecret(t, "# вход\n\nLOGIN=yuri\nKEY="+pem+"\n", "put", "q", "--about", "x", "--var", "LOGIN", "--var", "KEY"); err == nil || strings.Contains(err.Error(), "BEGIN") || secrets["q"] != nil {
+		t.Errorf("ключ в несколько строк лёг первой строкой: %v", err)
+	}
+}
+
+func TestSecretListRefusedReplacement(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"type":"reply","ok":true,"result":{"secrets":[{"name":"cf","about":"Токен","vars":{"T":"Токен"},"put":{"by":"x","at":1},"no":{"by":"x","at":2}}]}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("SB_DOOR", strings.Replace(srv.URL, "http://", "http://s-1.sig@", 1))
+	if _, out, err := sbSecret(t, "", "list"); err != nil || strings.Contains(out, "не дан") {
+		t.Errorf("секрет лежит, отказали только в замене: %v %s", err, out)
+	}
+}
