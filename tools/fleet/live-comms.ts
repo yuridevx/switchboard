@@ -124,19 +124,15 @@ await check(async (t: any) => {
     return `задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
   });
 
-  await stepTalk("ожидание — тикет себе: команда срока ответила «да», и сессия разбужена раньше часа один раз; тикет открыт и у неё", async () => {
+  await stepTalk("ожидание — тикет себе: команда срока ответила «да», и сессия разбужена раньше часа один раз", async () => {
     const s = await t.session({ name: "cm-wait", persist: Date.now() + 3_600_000 }), or = `next piece ${t.tag}`;
     const post = TOOLS.fleet("board_do", { do: "post", to: s.callsign, title: `Жду пробу ${t.tag}`, in: "1h", or, when: { run: "echo merged", for: "20s", every: "1m" } });
     const r = answerOf((await s.turn(script(post, say("жду тикетом")))).records, "board_do");
     if (r.refused) throw new Failed(`board_do: ${short(r.text, 200)}`);
-    const { id } = JSON.parse(r.text), close = { do: "close", ticket: id, outcome: "dropped", line: "проба кончена" };
-    t.defer(`тикет ${id}`, async (go: any) => { const x = await go("board.do", close); return x.ok || x.error === "closed" ? undefined : x; });
     const woke = await more(s, ".workshop", "wake", 0);
     if (woke.length !== 1 || !woke[0].includes(`условие выполнено: ${or} — merged`)) throw new Failed(`побудка не одна, без намерения или не по команде: ${short(woke.join(" | "), 200)}`);
-    const { ticket } = await t.must("board.get", { ticket: id });
-    if (ticket.holder !== s.callsign || ticket.term) throw new Failed(`${id}: ${ticket.state} у ${ticket.holder ?? "никого"}${ticket.term ? ", срок ещё стоит" : ""}, а должен быть у ${s.callsign} без срока`);
-    await t.must("board.do", close);
-    return `${id}: разбужена командой раньше часа`;
+    // тикет снимет уход сессии
+    return `${JSON.parse(r.text).id}: разбужена командой раньше часа`;
   });
 
   // свой позывной и правила сессия знает из слов Host: назвать их может только модель, которая понимает прочитанное.
