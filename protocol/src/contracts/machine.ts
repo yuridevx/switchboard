@@ -1,8 +1,6 @@
 // Запросы машине: аккаунты, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
-
-const toMachine = z.object({ to: MachineAddr });
+import { KeeperState, MachinePart, Run, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 /* ===== Точки на машине (host-points) ===== */
 
@@ -30,11 +28,6 @@ export const shellWait = request("shell.wait", {
 export const shellKill = request("shell.kill", {
   owner: "keeper", target: "keeper", tool: "Снять запуск скрипта: run — номер запуска из shell_run.", example: {"to":"@server","run":"r3k1"},
   input: z.object({ to: MachineAddr, run: z.string() }), output: Run,
-});
-export const shellInfo = request("shell.info", {
-  owner: "keeper", target: "keeper", tool: "Что это за машина: ОС, оболочки, папка пользователя.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine,
-  output: ShellInfo,
 });
 
 /* ===== Машина (host-machine) ===== */

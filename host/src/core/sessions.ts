@@ -405,8 +405,8 @@ export function coreModule(k: Kernel): CoreModule {
       // задача своей — поручение: тикет сразу у неё, она вернёт его с ответом. От человека, в корень проекта, под другую сессию, вне проекта и в чужой
       // проект задача идёт тем же путём, что любое сообщение
       const give = async (text: string): Promise<string | undefined> => {
-        const { project, under } = s.rec.spec, by = bySession ? await mother() : undefined;
-        if (by && ownKid({ ...s.rec, under }, by) && project && by.spec.project === project) {
+        const { project } = s.rec.spec, by = bySession ? await mother() : undefined;
+        if (project && by && ownKid(s.rec, by)) {
           await k.known(s);
           return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
         }
