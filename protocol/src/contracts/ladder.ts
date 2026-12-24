@@ -1,5 +1,5 @@
 // Лестница аккаунтов: кто открыт, кто горяч и кого брать. Правило, а не договор: зовут его служба ключей, посредник и страница.
-import { type AccountKind, Channel, ChannelMode, ChannelUse, CLAUDE, EVERY, KIND_CHANNELS, Ladder, LadderChannel, Limit, Pool, ProjectRoute, WINDOWS } from "./keys.ts";
+import { type AccountKind, Channel, ChannelMode, ChannelUse, CLAUDE, EVERY, isProvider, type KeyRow, KIND_CHANNELS, KINDS, Ladder, LadderChannel, Limit, Pool, ProjectRoute, WINDOWS } from "./keys.ts";
 
 /** Факт лестницы — аккаунт в канале и проекте одной сессии: строка лестницы службы, уже отобранная под её канал и подключение её проекта.
  *  Открыт — режим не «выключен» и until не назван; горяч — назван hotUntil. Часы until и hotUntil, которые уже прошли, машина снимает сама:
@@ -104,6 +104,10 @@ const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): Channel
 
 /** Аккаунт выключен человеком: выключены все его каналы — его токеном к провайдеру не ходит никто. */
 export const accountOff = (a: Pick<AccountSeen, "kind" | "channels">): boolean => kindChannels(a).every((ch) => channelUse(a, ch).mode === "off");
+/** Провайдеры, из чьих каталогов выбирают модель: вид аккаунтов — один провайдер с общим каталогом, ключ провайдера — сам себе провайдер.
+ *  Вид, чьи аккаунты человек выключил все, — не провайдер. */
+export const providersOf = (keys: Pick<KeyRow, "name" | "protocol" | "channels">[]): string[] =>
+  [...KINDS.filter((kind) => keys.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...keys.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
 
 /** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса длинного окна канала (недели, у Kimi — месяца);
  *  окно не начато или флот ещё не видел ответа аккаунта — вся его длина от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
