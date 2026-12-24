@@ -121,6 +121,11 @@ const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e):
 const reach = (list: readonly Event[], at = firstRecord(list)?.seq === 1 ? 0 : undefined): number | undefined =>
   at === undefined ? at : list.reduce((n, e) => (!isLocal(e) && isRecord(e) && e.seq === n + 1 ? e.seq : n), at);
 
+/** Сессия открылась, а её первое сообщение не приняли — до того, как у разговора появилась лента: причину он покажет, когда откроется. */
+const refused = new Map<string, Pick<Local, "text" | "why">>();
+/** Текст встаёт в поле ввода неотправленным, в ленте — «не ушло» с причиной, как у обычного сообщения. */
+export const firstRefused = (callsign: string, text: string, why: string): void => (draft.set(callsign, text), void refused.set(callsign, { text, why }));
+
 let asideSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт дочитка до конца разговора: предел запроса истории. */
@@ -175,6 +180,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     const k = get, row = useFleet.getState().sessions[callsign];
     open();
     set({ unheard: online && !!row && isUp(row.state), lack: null, deaf: null });
+    const first = refused.get(callsign);
+    if (first) (refused.delete(callsign), change((l) => [...l, { local: crypto.randomUUID(), state: "lost", ...first }]));
 
     /** Лента стала такой. Её начало — отметка копии: выше встаёт разговор-источник, первая его страница — сразу. Ленты на экране ещё нет — она
      *  покажется вместе с ней: показанное раньше уехало бы вниз. */
@@ -301,7 +308,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       link.close();
       void leave().then((last) => last && quietly(sessionUnwatch, { to: callsign }));
     };
-  }, [callsign, online, get, set, open, loadMore]);
+  }, [callsign, online, get, set, open, change, loadMore]);
 
   /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт */
   const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice, local: string = crypto.randomUUID()) => {
