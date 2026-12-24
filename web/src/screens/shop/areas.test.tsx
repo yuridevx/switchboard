@@ -7,7 +7,7 @@ import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { shopOf } from "./model.ts";
 import { atlasOf, spotOf } from "./useMap.ts";
-import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
+import { all, open, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -192,21 +192,14 @@ describe("карта", () => {
     fireEvent.click(screen.getByRole("button", { name: "Что значат знаки карты" }));
     expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
   });
-  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
-  it("рядом с фразой — «Сказать проекту»: уходит корневой сессии; корневой нет — нет и поля; на остальных разделах его нет", async () => {
-    const { unmount } = open("/workshop/arena");
-    await row("fight");
-    expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull();
-    unmount();
-    seat("arena");
-    const m = apiModule.mock!;
-    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
-    reads.clear();
+  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; приёмка code-front 24 дек. — слово записано, есть у проекта корневая или нет
+  it("рядом с фразой — «Сказать проекту»: слово ложится тикетом и сразу стоит в «Вы просили», одним разом; на остальных разделах поля нет", async () => {
     open("/workshop/arena");
     const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
     fireEvent.change(field, { target: { value: "сначала боссы" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])).toEqual([{ to: "arena@server", text: "[Арена]\nсначала боссы" }]));
+    await waitFor(() => expect([text(".asks .deed b")[0], text(".asks .deed small")[0], text(".asks .deed > span")[0]]).toEqual(["сначала боссы", "сказано сейчас", "никто не взял"]));
+    expect(spy.mock.calls.filter(([d]) => ["board.do", "message"].includes((d as { name: string }).name)).map((c) => c[1])).toEqual([{ do: "post", project: "arena", title: "сначала боссы", line: "сначала боссы" }]);
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
   });

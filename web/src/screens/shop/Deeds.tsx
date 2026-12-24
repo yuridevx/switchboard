@@ -1,6 +1,7 @@
 // Дела и просьбы рядом с картой: что с каждым — знаком и строкой под именем, где посмотреть, сколько частей сделано. Состав, порядок и счёт — те же, что у раздела «Дела».
 import { IconEye } from "@tabler/icons-react";
 import { Link } from "react-router";
+import { back } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useCut } from "./Grid.tsx";
 import { FATE_WORD, type Line, liveWord, type Shop } from "./model.ts";
@@ -41,10 +42,10 @@ export function Asked({ s, home, whole }: { s: Shop; home: string; whole?: boole
     <section className="deeds asks" aria-label="Вы просили">
       <h2><Link to={`${home}/boards?p=asked`}><b>Вы просили</b> · {s.asked.filter((x) => x.t.state !== "closed").length} из {s.asked.length} ещё не готово</Link></h2>
       {seen.map((x) => {
-        const d = s.deeds.find((y) => y.deed === x), fate = d ? fateOf(d) : x.fate, { text } = x.t.asked!, end = x.t.state === "closed" ? x.t.said?.text : d ? leftOf(d, s, fate) : s.why(x);
+        const d = s.deeds.find((y) => y.deed === x), fate = d ? fateOf(d) : x.fate, { text } = x.t.asked!, end = x.t.state === "closed" ? x.t.said?.text : d ? leftOf(d, s, fate) : fate === "free" ? `сказано ${back(x.t.asked!.at, s.now)}` : s.why(x), /** тикет ещё зовётся его словами: второй раз их не пишут */ own = text.startsWith(x.t.title.replace(/…$/, ""));
         return (
           <div key={x.t.id} className={`deed ${fate}`}>
-            <Link to={ticketPath(x.t.id)} data-ticket={x.t.id} title={x.t.title}><i className={`tmk ${fate}`} /><b className="trunc">{nameParts(x.t.title)[0]}</b><small className="trunc" title={text}>«{text.length > CUT ? `${text.slice(0, CUT).trimEnd()}…` : text}»{end && ` — ${end}`}</small></Link>
+            <Link to={ticketPath(x.t.id)} data-ticket={x.t.id} title={x.t.title}><i className={`tmk ${fate}`} /><b className="trunc">{nameParts(x.t.title)[0]}</b><small className="trunc" title={text}>{[!own && `«${text.length > CUT ? `${text.slice(0, CUT).trimEnd()}…` : text}»`, end].filter(Boolean).join(" — ")}</small></Link>
             <span>{(x.fate === "done" && liveWord(x, s)) || FATE_WORD[fate]}</span>
           </div>
         );
