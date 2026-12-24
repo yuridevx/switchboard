@@ -43,7 +43,7 @@ export function Journal({ log, more, own }: { log: LogEntry[]; /** скольк�
 
 /** Журнал всего проекта. */
 export function LogPage() {
-  const t = useDocs(), q = useLog(t.project, { place: "" });
+  const t = useDocs(), q = useLog(t.project);
   return q.error ? <Failed error={q.error} retry={q.refetch} /> : <div className="scroll tlistp">{q.loaded && <Journal log={q.log} more={q.more} />}</div>;
 }
 

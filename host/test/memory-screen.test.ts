@@ -104,12 +104,12 @@ describe("машина читает память проекта из клона"
     const { log, more } = await ask(st, "memory.log", { record: "ports" });
     expect(more).toBeUndefined();
     expect(log).toEqual([
-      { id: `${edit}:ports`, at: at(1), doc: "ports", who: "design@laptop", what: "drew", text: "design@laptop: ports", session: "design@laptop" },
+      { id: `${edit}:ports`, at: at(1), doc: "ports", who: "design@laptop", what: "drew", text: "design@laptop: ports" },
       { id: `${start}:ports`, at: at(0), doc: "ports", who: "seed", what: "drew", text: "начало" },
     ]);
   });
 
-  it("журнал проекта и места: убранная запись, общая папка флота", async () => {
+  it("журнал проекта: убранная запись, общая папка флота", async () => {
     const st = await machine();
     const all = await ask(st, "memory.log");
     expect(all.log[0].id).toBe(`${gone}:old`);
@@ -117,12 +117,10 @@ describe("машина читает память проекта из клона"
       ["gone", "old", false], ["drew", "ports", false],
       ["drew", "queue", true], ["drew", "old", false], ["drew", "ports", false], ["drew", "plan", false],
     ]);
-    expect((await ask(st, "memory.log", { place: "ui" })).log.map((l: any) => l.doc)).toEqual(["plan"]);
-    expect((await ask(st, "memory.log", { shared: true })).log.map((l: any) => l.doc)).toEqual(["queue"]);
-    // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
+    // имя записи из папки памяти проекта не выводит: отказ словом, а не ошибка git
     // и шаблоном путей git не читаются: «*» вместо имени журнал всех записей не отдаёт; пустое имя — не «все» (чьё: находка совета 11 дек. 2026)
     // запросы идут разом: получение ветки у них одно
-    const odd = [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }, { record: "*" }, { record: "por?s" }, { record: "[op]orts" }, { record: "" }, { place: "u*" }, { place: "" }];
+    const odd = [{ record: "../../fleet/memory/queue" }, { record: ".." }, { record: "ui\\.." }, { record: "*" }, { record: "por?s" }, { record: "[op]orts" }, { record: "" }];
     await Promise.all(odd.map((bad) => expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" })));
   });
 
