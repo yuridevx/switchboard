@@ -116,7 +116,7 @@ export function Docs() {
   // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
   const spot = map !== undefined && !pageId ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
-  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} />;
+  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), aim = row && aimAt(aims, row.place, row.id) && <Aim place={row.place} page={row.id} />, told = row ? <>{wide && aim}<About row={row} /></> : <AboutArea at={at} project={ctx.project} />;
   // выбор помнится долго: слово уйдёт не корневой — поле называет кому, пока оно не отправлено
   const say = known && <Say key={addr} to={chat} at={`${pick}/${addr}`} ask={`Сказать ${chat && chat !== root ? `${sessionName(chat)} ` : ""}о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={choose} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше, у верхних — сами «Документы»

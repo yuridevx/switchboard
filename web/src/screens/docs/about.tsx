@@ -25,7 +25,7 @@ export function About({ row }: { row: MemoryDoc }) {
 }
 
 /** То же у области карты: вся работа над ней — в руках, стоит, дальше, сделано за сутки. */
-export function AboutArea({ at }: { at: string }) {
-  const { project } = useDocs(), a = useArea(project, at);
+export function AboutArea({ at, project }: { at: string; project: string }) {
+  const a = useArea(project, at);
   return <div className="ab">{a?.work.map(([word, list, p]) => list.length > 0 && <Part key={word} title={word}><TicketsSlim list={list} s={a.s} to={`${shopPath(project, "boards")}?${new URLSearchParams({ a: at, ...(p && { p }) })}`} /></Part>)}</div>;
 }

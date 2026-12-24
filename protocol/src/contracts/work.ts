@@ -12,7 +12,7 @@ export const KindDef = z.strictObject({
 });
 export type KindDef = z.infer<typeof KindDef>;
 /** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы. */
-export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional() });
+export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional(), /** роль: кто отвечает за место */ owner: z.string().optional() });
 export type PlaceDef = z.infer<typeof PlaceDef>;
 /** Тег проекта — словарь устава: имя (им помечают документы и его выбирает сессия), слово для людей и одна строка, что он значит.
  *  Записи тега стоят в индексе сессии с этим тегом; запись, нужная каждой

@@ -13,7 +13,7 @@ import { DAY } from "./words.ts";
 /** Запись под корнем карты: у sbdev — фича. use — чем пользуются люди; учёта о ней нет — людям она не видна. */
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; /** новое, которого на рабочем флоте может не быть: его день не кончился раньше всего, что туда дошло */ soon?: boolean; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт: фраза схемы, которую одобрил человек; нет такой — пусто. */
-export type Area = { path: string; title: string; /** что это — словами словаря проекта */ about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
+export type Area = { path: string; title: string; /** что это — словами словаря проекта */ about?: string; to: string; /** кто отвечает — имя роли; никто — пусто */ owner?: string; /** кому и что даёт: места и слова */ gives: Array<{ to: string; text: string }>; /** страница её записи: сцена */ page?: string; feats: Feat[]; done: Item[]; open: Item[] };
 export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
@@ -33,7 +33,10 @@ export function spotOf(def: WorkshopDef, book: Book) {
 const layOf = (def: WorkshopDef, book: Book) => spotter(onMap(def, book).map(({ doc }) => ({ id: doc.id, place: doc.place, code: doc.code ?? [] })), book.refs.map((r) => ({ from: r.from, to: r.to.replace(/^page\//, "") })), def.map ?? "", def.boards);
 export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
   const root = def.map ?? "", /* счёта ещё нет ни за один день — «никто» было бы неправдой */ used = new Map(use?.of ? use.rows.map((r) => [r.page, r]) : []);
-  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aimsIn(book).find((a) => !a.page && a.place === p.path)?.say ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
+  const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => {
+    const row = book.docs.find((d) => !d.shared && d.place === p.path && isPlace(d));
+    return { ...p, owner: def.roles[p.owner ?? ""]?.title, to: aimsIn(book).find((a) => !a.page && a.place === p.path)?.say ?? "", gives: book.refs.flatMap((r) => (r.from === row?.id && r.to.startsWith("at/") ? [{ to: r.to.slice(3), text: r.text ?? "" }] : [])), page: row?.page ?? undefined, feats: [], done: [], open: [] };
+  }), byPath = new Map(areas.map((a) => [a.path, a]));
   const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, soon: !!doc.news && s.prod !== undefined && doc.news.at + DAY > s.prod, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
   const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };

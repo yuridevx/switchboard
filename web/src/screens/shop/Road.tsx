@@ -1,6 +1,6 @@
 // Роадмап: одна сетка на дела и доски. Слева от «сейчас» — сделанное, кусок за куском: в проде и ещё нет; справа — что ждёт и чего никто не взял, а в конце
 // строки — что осталось и чего ждут. Прямоугольник — тикет, цвет — что с ним; янтарное — только стоит.
-import { memo, type ReactNode } from "react";
+import { memo } from "react";
 import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
@@ -16,18 +16,18 @@ const Bar = ({ n, most, to, what }: { n: number; most: number; to: string; what:
 /** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом; у всего проекта — и сколько стоит: число в янтарной клетке без слова не прочли. */
 const openWord = (l: Item[], whole?: boolean) => { const stuck = whole ? l.filter((x) => x.fate === "stuck").length : 0; return !l.length ? "" : l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}${stuck ? ` · стоит ${stuck}` : ""}`; };
 
-export function Row({ l, s, most, home, whole, to: link, area, is, aim, what }: { l: Line; s: Shop; /** у строки свой экран: туда ведёт её имя */ to?: string; /** строка карты — область: пачки ведут к её тикетам */ area?: string; /** что под этим именем есть */ is?: ReactNode; /** строка карты: куда область идёт, не сказано — пусто; последнего столбца нет, рядом стоят дела */ aim?: string; /** что это за область — пока о направлении не сказано */ what?: string; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
-  const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(area && { a: area }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = link ?? (d ? ticketPath(d.t.id) : pick()), pack = d ? to : pick, cap = aim === undefined ? 3 : 0, fate = d && fateOf(l);
+export function Row({ l, s, most, home, whole, area, slim }: { l: Line; s: Shop; /** строка карты — область: пачки ведут к её тикетам */ area?: string; /** строка карты: последнего столбца нет, рядом стоят дела */ slim?: boolean; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
+  const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(area && { a: area }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = d ? ticketPath(d.t.id) : pick(), pack = d ? to : pick, cap = slim ? 0 : 3, fate = d && fateOf(l);
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, s)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, s)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
   const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : l.board ? [l.board.owner] : [];
   return (
     <div className={`rr${d ? "" : " flow"}`} data-line={l.id}>
-      <Link to={to} className={`rr-name${tail ? "" : " whole"}${aim === undefined ? "" : " rr-area"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}{is}{aim ? <span className="rr-aim">{aim}</span> : what && <span className="rr-what">{what}</span>}</Link>
+      <Link to={to} className={`rr-name${tail ? "" : " whole"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}</Link>
       {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={pick("done", "live")} what="В проде" />}</span>}
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={pick("done")} what="Сделано" /> : <Cell list={fresh(made)} cap={cap} to={() => pick("done", "made")} />}</span>
       <span className="rr-now"><Cell list={of(true)} cap={cap} to={pack} /></span>
       <Rest list={[...of(false), ...(ownWait(l) ? [d!] : [])]} cap={cap} to={pack} />
-      {aim === undefined && <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{d?.at !== undefined && checkWord(d.at, now)}{lead.length > 0 && <i>{d?.at !== undefined && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>}
+      {!slim && <span className={`rr-when${fate === "stuck" ? " hot" : ""}`}><span>{fate ? leftOf(l, s, fate) : openWord(l.open, !l.board)}</span><small>{d?.at !== undefined && checkWord(d.at, now)}{lead.length > 0 && <i>{d?.at !== undefined && " · "}{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</i>}</small></span>}
     </div>
   );
 }
