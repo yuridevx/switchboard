@@ -8,7 +8,8 @@ import { areaPath } from "../../lib/map.ts";
 import { usePages } from "../../lib/thumb.ts";
 import { count, plural } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
-import { Canvas, type Named, type Place, Region } from "../atlas/Canvas.tsx";
+import { Field, type Named, type Place } from "../atlas/Field.tsx";
+import { Region } from "../atlas/Canvas.tsx";
 import { Scheme } from "../docs/aim.tsx";
 import { Part } from "../docs/shared.tsx";
 import { Gallery } from "./Gallery.tsx";
@@ -37,13 +38,14 @@ export const Areas = memo(function Areas({ s, map, home, project, kinds, vision,
     const made = (n: number, word: string, q: Record<string, string>) => n > 0 && <Link to={`${home}/boards?${new URLSearchParams({ a: a.path, p: "done", ...q })}`}>{word}<b>{n}</b></Link>;
     return <><span className="ar-n">{is("work", "в работе")}{is("stuck", "стоит", "стоят")}{is("wait", "ждёт", "ждут")}{is("free", "не взят", "не взяты")}</span>{/* выложенное в «за сутки» не входит: те же два числа, что у всего проекта */}{day.length > 0 && <span className="ar-n day">за сутки:{made(day.length - out, "", s.prod === undefined ? {} : { d: "made" })}{made(out, "в проде ", { d: "live" })}</span>}</>;
   };
-  if (open) return <div className="road"><Region p={places.find((p) => p.path === open.path)!} places={places} back={home} names={namesOf(open, map, project)}>{/* сцены нет — записи карточками */ !open.page && <Gallery docs={open.feats.map((f) => f.doc)} kinds={kinds} project={project} urlOf={urlOf} />}</Region></div>;
+  // сцены нет — внутрь не приблизиться: записи карточками
+  if (open && !open.page) return <div className="road"><Region p={places.find((p) => p.path === open.path)!} places={places} back={home} names={namesOf(open, map, project)}><Gallery docs={open.feats.map((f) => f.doc)} kinds={kinds} project={project} urlOf={urlOf} /></Region></div>;
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
-      <Head prod={s.prod} day say={areas.some((a) => a.feats.some((f) => f.use)) && <Link to={docsPath(project, "page/use")}>чем пользуются</Link>} />
-      <Row l={all} {...same} />
-      <Canvas places={places} wide={wide} pics={areas.some((a) => a.page)} say={wide ? undefined : vision} facts={facts} />
-      {rest.open.length > 0 && <Row l={line("rest", "Вне областей", rest)} {...same} area={REST} />}
+      {!open && <Head prod={s.prod} day say={areas.some((a) => a.feats.some((f) => f.use)) && <Link to={docsPath(project, "page/use")}>чем пользуются</Link>} />}
+      {!open && <Row l={all} {...same} />}
+      <Field places={places} open={open?.path} wide={wide} say={wide ? undefined : vision} facts={facts} names={open && namesOf(open, map, project)} back={home} />
+      {!open && rest.open.length > 0 && <Row l={line("rest", "Вне областей", rest)} {...same} area={REST} />}
     </div>
   );
 });
