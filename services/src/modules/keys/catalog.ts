@@ -2,7 +2,7 @@
 import { type AccountKind, ANTIGRAVITY, BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIMI, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { catalogBy } from "../workshop/contract.ts";
-import { granted, seenAll } from "./ladder.ts";
+import { granted, visible } from "./ladder.ts";
 import { current, ownGpt } from "./login.ts";
 import { inTime, out, type Out, OUT_MS } from "./out.ts";
 import { db, egress, isOff, keyOf, kindOf, markOf, marksOf, NAME, NOT_MODEL, SELECT, type Stored } from "./store.ts";
@@ -136,7 +136,7 @@ export async function catalog(ctx: Out, base: string, headers: Record<string, st
 async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   const d = db(ctx.env, ctx.fleet), asked = ctx.who && { ...ctx, who: ctx.who };
   if (!isAccount(name)) {
-    if (asked) await granted(d, asked, name);
+    if (asked) await granted(asked, name);
     const s = await keyOf(d, name);
     const kind = s && kindOf(s.provider);
     if (!s || kind) throw new Refusal("no_key", kind ? `${name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${name} нет`);
@@ -146,7 +146,7 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
     return r;
   }
   const who = KIND_WORD[name];
-  const all = asked && !asked.who.admin ? (await seenAll(d, asked)).rows.filter((s) => s.provider === name) : await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, name);
+  const see = asked && (await visible(asked)), all = (await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, name)).filter((s) => !see || see(s.name));
   if (!all.length) throw new Refusal("no_account", `аккаунтов ${who} ${asked && !asked.who.admin ? `проектам ${asked.who.person} не дано` : "у флота нет"}`);
   // токеном выключенного аккаунта к провайдеру не ходит никто
   const accounts = all.filter((a) => !isOff(a));

@@ -87,16 +87,22 @@ on(CURE, async (env, fleet, input, w) => {
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 const ladder = async (d: Db, ctx: Asked): Promise<Ladder> => (await seenAll(d, ctx, ctx.who.foreign)).ladder;
-type Asked = Pick<Ctx, "platform" | "fleet" | "who">;
+type Asked = Pick<Ctx, "env" | "platform" | "fleet" | "who">;
 /** Чьи аккаунты видит спросивший — человек, его машина и её сессии: админ — все (null), прочие — своих проектов. */
 async function circle(ctx: Asked): Promise<Set<string> | null> {
   const { admin, person } = ctx.who;
   if (admin) return null;
   return new Set((await projects(ctx, ctx.fleet)).filter((p) => p.members.includes(person)).map((p) => p.id));
 }
+/** Видит ли спросивший ключ с этим именем — тем же отбором, что его список: и соседу по службам. */
+export async function visible(ctx: Asked): Promise<(name: string) => boolean> {
+  if (ctx.who.admin) return () => true;
+  const { rows } = await seenAll(db(ctx.env, ctx.fleet), ctx);
+  return (name) => rows.some((s) => s.name === name);
+}
 /** Ключ дан проектам спросившего — отказ один, есть ли такой ключ у флота, он не говорит. */
-export async function granted(d: Db, ctx: Asked, name: string): Promise<void> {
-  if (!ctx.who.admin && !(await seenAll(d, ctx)).rows.some((s) => s.name === name)) throw new Refusal("no_key", `${name}: проектам ${ctx.who.person} такой ключ не дан`);
+export async function granted(ctx: Asked, name: string): Promise<void> {
+  if (!(await visible(ctx))(name)) throw new Refusal("no_key", `${name}: проектам ${ctx.who.person} такой ключ не дан`);
 }
 /** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей.
  *  Не админу и его машине — только аккаунты, данные его проектам, и о прочих проектах и пулах в ответе ничего.
@@ -163,7 +169,7 @@ export const ladderHandlers: Bound[] = [
    *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
   handle(keysLimits, async (i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
-    await granted(d, ctx, i.name);
+    await granted(ctx, i.name);
     const s = await keyOf(d, i.name);
     if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
     const was = await d.all<Seen>(`${WINDOWS_OF} WHERE name = ?`, i.name);
