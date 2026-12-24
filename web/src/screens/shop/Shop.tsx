@@ -1,5 +1,5 @@
 // Разделы проекта из его мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство. Чтения на весь экран одни (useShop).
-import { bookHistory, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
+import { bookHistory, docsSite, peopleList, type Project, shopPath, siteGet, sitesFresh } from "@sb/protocol";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
@@ -18,6 +18,7 @@ import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Say } from "./Say.tsx";
+import { Seen, Vision } from "./Vision.tsx";
 import { Setup } from "./Setup.tsx";
 import { useMap } from "./useMap.ts";
 import { useShop } from "./useShop.ts";
@@ -46,6 +47,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
   const has = def?.map !== undefined, map = useMap(project, s, def);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
   const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.get("at") ?? ""} ${q.has("new")}`, !wait && (!!tab || !map.wait));
+  const site = useCall(siteGet, has ? { name: docsSite(project) } : null, { quiet: true }).data?.url;
   const area = map.atlas?.areas.find((a) => a.path === q.get("at"));
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
@@ -61,7 +63,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
         {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} open={area} />{!area && <Over s={s} home={home} />}</div>{area ? <div className="ar-side"><Say to={root} at={`at/${area.path}`} ask={`Сказать: ${area.title}`} head={`${area.title}, at/${area.path}`} /><AboutArea at={area.path} project={project} /></div> : <div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div>}</div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
+        {!tab && has ? map.atlas ? <><div className="mp"><div>{area && q.has("see") ? <div className="road"><Vision s={s} area={area} map={map.atlas} def={def} hands={hands} root={root} home={home} project={project} urlOf={(p) => (site ? new URL(p, new URL(site, location.href)).href : undefined)} /></div> : <Areas s={s} map={map.atlas} home={home} project={project} open={area} />}{!area && <Over s={s} home={home} />}</div>{area ? <div className="ar-side"><Say to={root} at={`at/${area.path}`} ask={`Сказать: ${area.title}`} head={`${area.title}, at/${area.path}`} draw={q.has("see") ? undefined : `${home}?${new URLSearchParams({ at: area.path, see: "" })}`} /><Seen s={s} area={area} map={map.atlas} /><AboutArea at={area.path} project={project} /></div> : <div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div>}</div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;

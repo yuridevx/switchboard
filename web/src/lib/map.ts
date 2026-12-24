@@ -54,3 +54,9 @@ const NONE: MemoryAim[] = [];
 export const aimsIn = (book: { aims?: MemoryAim[] } | undefined): MemoryAim[] => book?.aims ?? NONE;
 /** Чья схема ведёт место, а названа page — запись в нём: своя, а нет её — ближайшего места сверху. */
 export const aimAt = (aims: readonly MemoryAim[], place: string, page?: string): MemoryAim | undefined => aims.find((a) => (page ? a.page === page : !a.page && a.place === place)) ?? (page || place.includes("/") ? aimAt(aims, page ? place : place.slice(0, place.lastIndexOf("/"))) : undefined);
+
+/** Рисунок человека в части для машин: о какой части, чем отличается и сам он. Пишет и читает эту форму одно место. Адресов внутри рисунка нет: служба вынимает их
+ *  из текста, и тикет встал бы у каждой названной части. */
+export const seeText = (feat: string, lines: string[], svg?: string): string => [`page/${feat}`, ...(svg ? [`see/${feat}.svg — так нарисовал человек`] : []), ...lines.map((l) => `- ${l}`), ...(svg ? [svg] : [])].join("\n");
+export const isSee = (refs: string[] | undefined): boolean => !!refs?.some((r) => r.startsWith("see/"));
+export const seeSvg = (machine: string): string | undefined => /<svg[\s\S]*?<\/svg>/.exec(machine)?.[0];
