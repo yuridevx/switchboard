@@ -315,42 +315,6 @@
     "run": "x3k1a9",
     "wait": 30
    }
-  ],
-  "ShellInfo": [
-   {
-    "os": "linux amd64",
-    "shells": [
-     "bash"
-    ],
-    "home": "/home/u",
-    "found": [
-     {
-      "shell": "bash",
-      "path": "/usr/bin/bash",
-      "version": "5.2.21"
-     }
-    ]
-   },
-   {
-    "os": "windows amd64",
-    "shells": [
-     "powershell",
-     "node"
-    ],
-    "home": "C:\\Users\\u",
-    "found": [
-     {
-      "shell": "powershell",
-      "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      "version": null
-     },
-     {
-      "shell": "node",
-      "path": "C:\\node\\node.exe",
-      "version": "24.1.0"
-     }
-    ]
-   }
   ]
  },
  "frames": [

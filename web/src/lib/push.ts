@@ -1,5 +1,5 @@
 // Уведомления этого устройства: состояние, подписка браузера ключом флота, сервис-воркер.
-import { b64url, reachDevices, reachKey, reachSubscribe, type Api, type DeviceRow } from "@sb/protocol";
+import { b64url, reachDevices, reachSubscribe, Refusal, type Api, type DeviceRow } from "@sb/protocol";
 
 /** Состояние уведомлений на устройстве:
  *  install — iPhone вне экрана «Домой»: пуши там не работают, нужна установка; unsupported — браузер не умеет;
@@ -87,7 +87,8 @@ export async function enablePush(api: Api): Promise<PushState> {
   if (!reg || !("PushManager" in window) || typeof Notification === "undefined") return "unsupported";
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return permission === "denied" ? "denied" : "off";
-  const { key } = await api.call(reachKey, {});
+  const { key } = await api.call(reachDevices, {});
+  if (!key) throw new Refusal("no_vapid");
   await record(api, await subscriptionFor(reg.pushManager, key));
   return "on";
 }
@@ -97,16 +98,16 @@ export async function enablePush(api: Api): Promise<PushState> {
  *  браузер сменил адрес подписки сам: нынешняя подписка записывается как есть. Подписка есть, а записи нет — служба убрала её сама
  *  (служба пушей назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
  *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. Запись есть, а подписки нет — прошлая переподписка
- *  сняла старую и не сделала новую: делается снова. Нет ни записи, ни подписки — устройство выключено. */
+ *  сняла старую и не сделала новую: делается снова. Нет ни записи, ни подписки — устройство выключено.
+ *  Ключа у флота нет — сверять не с чем: рабочую подписку снимать нельзя. */
 export async function renewPush(api: Api, kid: string): Promise<void> {
   const state = await pushState();
   if (state !== "on" && !(state === "off" && Notification.permission === "granted")) return;
   const pm = (await registration())?.pushManager;
   if (!pm) return;
   const sub = await pm.getSubscription();
-  const mine = myPushDevices((await api.call(reachDevices, {})).devices, kid);
-  if (!sub && !mine.length) return;
-  const { key } = await api.call(reachKey, {});
+  const { devices, key } = await api.call(reachDevices, {}), mine = myPushDevices(devices, kid);
+  if (!key || (!sub && !mine.length)) return;
   if (sub && mine.length && madeBy(sub, key)) {
     if (!mine.some((d) => d.endpoint === sub.endpoint)) await record(api, sub);
     return;

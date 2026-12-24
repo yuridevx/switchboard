@@ -8,7 +8,7 @@
 // Поручение — тикет, который дала другая сессия: пока о нём нет решения, ход возвращается со словами мастерской. Что считать решением и
 // который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { boardTurn, fleetList, fleetTool, machineOf, panelGet, type PanelRow, Refusal, type SessionRow, sessionUpdate, type Spec, within, WORKSHOP } from "@sb/protocol";
+import { boardTurn, fleetList, fleetTool, machineOf, panelGet, type PanelRow, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, WORKSHOP } from "@sb/protocol";
 import { type Ctx, type HostApi, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -33,8 +33,8 @@ export function make(): Module {
   /** Позывные живых сессий, которые за этой числятся (правило ownKid): положенное под неё рукой — нет. Здешние называет ядро, остальные — картина флота. Здешних из картины не берём: дочь, убранная этим же ходом,
    *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. */
   async function kidsOf(s: SessionApi): Promise<string[]> {
-    const here = host.sessions().filter((x) => ownKid({ ...x.info, under: x.spec.under }, s)).map((x) => x.callsign);
-    const away = ((await host.call(fleetList, { full: true })).sessions as SessionRow[]).filter((x) => ownKid({ ...x, under: x.spec?.under }, s) && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
+    const here = host.sessions().filter((x) => ownKid({ ...x.info, spec: x.spec }, s)).map((x) => x.callsign);
+    const away = ((await host.call(fleetList, { under: s.callsign, fold: true, full: true })).sessions as SessionRow[]).filter((x) => ownKid(x, s) && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
     return [...here, ...away];
   }
 
@@ -84,6 +84,24 @@ export function make(): Module {
     }
   }
 
+  /** Живой работник — на модели и уровне своей роли, их точно называет её документ: обе встают на ходу одной правкой, процесс тот же. Роль уровня не
+   *  назвала — остаётся поставленный рукой. Не вышло или провайдер другой — причина в журнал. */
+  async function fit(s: SessionApi, want: Spec, trace: string | undefined): Promise<void> {
+    const { callsign, spec: was } = s, swap = want.model !== was.model;
+    const [name, what] = swap ? ["model", `модель роли ${want.model}, у работника ${was.model}`] : ["effort", `уровень роли ${want.effort}, у работника ${was.effort ?? "не назван"}`];
+    if (!swap && (want.effort === undefined || want.effort === was.effort)) return;
+    if (want.key !== was.key) return host.log.info("work", { callsign, kind: `${name}_kept`, why: `${what} — не ставится: работник на провайдере ${was.key}, у роли — ${want.key}` });
+    try {
+      // уровень, которого у модели нет, снимает правило договора. Модель та же — пары в правке нет: она сняла бы другую смену, которая ждёт конца хода
+      const set = host.module<ModelApi>(MODEL_MODULE)!.move({ effort: want.effort ?? was.effort }, want.key!, want.model!)
+        .then(({ effort, ...pair }) => host.call(sessionUpdate, { to: callsign, patch: { ...(swap && pair), ...(effort !== undefined && { effort }) } }, { from: callsign, trace }));
+      const { later } = await (swap ? set : within(set, READ_MS, `не встал за ${READ_MS / 1000} с`, host.clock));
+      host.log.info("work", { callsign, kind: `${name}_${later.includes(name) ? "later" : "set"}`, why: what });
+    } catch (e) {
+      host.log.warn("work", { callsign, kind: `${name}_kept`, word: (e as Refusal).word ?? "failed", why: `${what} — не встало: ${(e as Error).message}` });
+    }
+  }
+
   return {
     name: "host-work",
     start(h) {
@@ -103,20 +121,8 @@ export function make(): Module {
           if (s.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
           if (s.state === "stopping") throw new Refusal("stopped", `${cs} останавливается`);
           if (s.state === "failed") throw new Refusal("failed", `${cs}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
-          // роль держит свою модель: документ роли несёт её точное имя — последнюю версию семейства. Живой работник на другой модели того же
-          // провайдера переходит на неё на ходу, процесс тот же; не вышло или провайдер другой — причина в журнал, побудка идёт
-          const was = s.spec.model;
-          if (want?.model && want.model !== was) {
-            if (want.key !== s.spec.key) host.log.info("work", { callsign: cs, kind: "model_kept", why: `модель роли ${want.model} не поставлена: работник на провайдере ${s.spec.key}, у роли — ${want.key}` });
-            else
-              // смену не ждём: разговору больше окна новой модели сначала нужно сжатие — побудка встаёт во ввод сразу
-              // уровень усилия, которого у модели роли нет, снимается правилом договора: иначе машина откажет bad_effort
-              void (host.module<ModelApi>(MODEL_MODULE)?.move(s.spec, want.key!, want.model) ?? Promise.resolve({ key: want.key, model: want.model }))
-                .then((patch) => host.call(sessionUpdate, { to: cs, patch }, { from: cs, trace: ctx.trace })).then(
-                (r) => host.log.info("work", { callsign: cs, kind: r.later.includes("model") ? "model_later" : "model_set", why: `модель роли: ${was} → ${want.model}${r.later.includes("model") ? " — отложена" : ""}` }),
-                (e: unknown) => host.log.warn("work", { callsign: cs, kind: "model_kept", word: (e as Refusal).word ?? "failed", why: `модель роли ${want.model} не поставлена — ${(e as Error).message}` }),
-              );
-          }
+          // смены модели побудка не ждёт: разговору больше окна новой сначала нужно сжатие; один уровень ждёт, чтобы ход шёл уже на нём
+          if (want?.model) await (want.model === s.spec.model ? fit(s, want, ctx.trace) : void fit(s, want, ctx.trace));
         }
         // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
         // Не снялась — ход её уже взял: новая придёт следующей

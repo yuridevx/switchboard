@@ -126,10 +126,6 @@ describe("строка", () => {
     draw({ stuck: [ticket("w1")], holds: [ticket("w3")] });
     expect([at(".tk")!.getAttribute("aria-label"), at(".tk")!.classList.contains("stands"), line().querySelectorAll(".tk").length]).toEqual(["тикет стоит", true, 1]);
   });
-  it("подсказка знака — готовые слова о тикетах", () => {
-    draw({ stuck: [ticket("w1")], tells: "«Дело w1» — стоит" });
-    expect(at(".tk")!.getAttribute("title")).toBe("«Дело w1» — стоит");
-  });
   it("нажатие и Enter открывают; шеврон только сворачивает", () => {
     const on = draw({ under: ["idle"], shut: true });
     fireEvent.click(line());

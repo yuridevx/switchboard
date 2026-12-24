@@ -161,14 +161,21 @@ func TestExitSavedButNotAckedIsConfirmedAndHostRaised(t *testing.T) {
 	}
 }
 
-// Скрипт без названной оболочки идёт в bash, в Windows — в PowerShell; «~» — папка пользователя; незнакомая оболочка — отказ no_shell.
+// Скрипт без названной оболочки идёт в bash, в Windows — в PowerShell; «~» — папка пользователя; незнакомая оболочка — отказ no_shell со списком тех, что есть.
 func TestShellDefaultsAndUnknownShell(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"script": "echo hi", "cwd": "~", "wait": 600}))
 	if r["state"] != "done" || strings.TrimSpace(fmt.Sprint(r["out"])) != "hi" {
 		t.Fatalf("запуск без названной оболочки (%s): %v", runtime.GOOS, r)
 	}
-	refusedWith(t, s.shellAsk("shell.run", person, map[string]any{"shell": "zsh9", "script": "true"}), "no_shell")
+	no, own := s.shellAsk("shell.run", person, map[string]any{"shell": "zsh9", "script": "true"}), "bash"
+	if onWindows {
+		own = "powershell"
+	}
+	refusedWith(t, no, "no_shell")
+	if _, have, _ := strings.Cut(fmt.Sprint(no["why"]), "есть: "); !strings.Contains(have, own) {
+		t.Fatalf("отказ не назвал оболочки машины: %v", no["why"])
+	}
 }
 
 // Пределы ответа: от вывода — последние 200 000 знаков, файл больше 256 КиБ — именем и размером без содержимого. Конец запуска, которого

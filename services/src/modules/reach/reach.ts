@@ -1,11 +1,12 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
 import { send } from "../../machine.ts";
+import { sessionsOf } from "../../project.ts";
 import { type Db, records } from "../../records.ts";
 import { encrypt, MAX_PLAIN, publicKey, unb64u, vapid } from "./webpush.ts";
 
@@ -383,14 +384,9 @@ export const reach: Module = {
     handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
       const from = ctx.who.addr, own = kindOf(from) === "session";
-      const title = i.title ?? ((own && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === from)?.title) || from);
+      const title = i.title ?? ((own && (await sessionsOf(ctx, ctx.fleet)).find((s) => s.callsign === from)?.title) || from);
       // открытую страницу проверяет только зов машины: сессия и человек назвали адресата нарочно
       return sendTo(ctx, { ...i, title, force: kindOf(from) !== "machine", ...(i.callsign === undefined && own ? { callsign: from } : {}) });
-    }),
-
-    handle(reachKey, async (_i, ctx) => {
-      if (!ctx.env.VAPID_PRIVATE) throw new Refusal("no_vapid", "ключ веб-пуша не задан");
-      return { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) };
     }),
 
     handle(reachSubscribe, async (i, ctx) => {
@@ -408,7 +404,7 @@ export const reach: Module = {
 
     handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
-      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })) };
+      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })), ...(ctx.env.VAPID_PRIVATE ? { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) } : {}) };
     }),
 
     handle(reachRemove, async (i, ctx) => {
