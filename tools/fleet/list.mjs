@@ -194,7 +194,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // переход в другую папку: правила и скилы рядом с кодом читает сама программа модели — у каждой свои файлы, поэтому на трёх. Строки — последние:
   // долей прежних не сдвигают
   ["папка", "live-folder.mjs", [fleet, device, machine], {}, "коробка руками", HEAVY],
-  ["папка: agy", "live-folder.mjs", [fleet, device, machine], AGY, "коробка руками", HEAVY, ["agy"]],
+  ["папка: agy", "live-folder.mjs", [fleet, device, machine, second], AGY, "коробка руками", NOISY, ["agy"]],
   ["папка: codex", "live-folder.mjs", [fleet, device, machine], CODEX, "коробка руками", HEAVY, ["codex"]],
   // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
   // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят

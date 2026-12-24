@@ -172,7 +172,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   /** База сайта: комментарии страницы — те запросы, что шлёт панель сайта. */
   let noteSeq = 0;
   const siteDb = (s: Site, page: string, sql: string, a: unknown[]): unknown[] => {
-    if (/^INSERT INTO sb_comments/.test(sql)) return c.changed("sites"), s.notes.push({ id: ++noteSeq, page, block: String(a[0]), el: String(a[1]), label: String(a[2]), quote: (a[3] as string | null) ?? null, text: String(a[4]), at: Number(a[5]), ticket: null, reply: null }), [];
+    if (/^INSERT INTO sb_comments/.test(sql)) return c.changed("sites"), s.notes.push({ id: ++noteSeq, page, block: String(a[0]), el: String(a[1]), label: String(a[2]), quote: (a[3] as string | null) ?? null, text: String(a[4]), at: Number(a[5]), ticket: null, reply: null }), [{ id: noteSeq }];
     if (/^DELETE FROM sb_comments/.test(sql)) return c.changed("sites"), (s.notes = s.notes.filter((n) => !(n.id === a[0] && !n.ticket))), [];
     return s.notes.filter((n) => n.page === page).map(({ page: _page, ...n }) => n);
   };

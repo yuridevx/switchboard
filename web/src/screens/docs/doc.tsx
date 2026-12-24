@@ -86,7 +86,7 @@ const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc[
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
+export function DocView({ row, bind, wrote, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -103,10 +103,11 @@ export function DocView({ row, bind, unsent, under, say }: { row: MemoryDoc; bin
       else if (m.sb === "size" && m.h) setH(m.h);
       // листается колонка, а не рамка: пузырь у места страница сама на вид не подвинет
       else if (m.sb === "see" && box.current) { const at = frame.current.offsetTop, { scrollTop, clientHeight } = box.current, top = at + (m.top ?? 0) - 8, bottom = at + (m.bottom ?? 0) + 8; if (bottom > scrollTop + clientHeight) box.current.scrollTop = bottom - clientHeight; else if (top < scrollTop) box.current.scrollTop = top; }
+      else if (m.sb === "note" && m.id) wrote(m.id);
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]);
+  }, [row.id, wrote]);
   useEffect(() => {
     if (!url) return;
     bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));

@@ -74,8 +74,8 @@ export async function fire(env: Env, fleet: string, now: number, send: (ticks: T
   if (due.length) {
     await send(due.map((t) => ({ fleet, id: t.id, kind: t.kind, ...(t.input ? { input: JSON.parse(t.input) } : {}), now, late: now - t.at })));
     await d.batch(
-      // следующий срок — от now, а не от прошлого срока: пропущенное не догоняется
-      due.map((t): Op => (t.every ? ["UPDATE timers SET at = ? WHERE id = ?", now + t.every, t.id] : ["DELETE FROM timers WHERE id = ?", t.id])),
+      // следующий срок — от now, а не от прошлого срока: пропущенное не догоняется. Работа уже могла поставить своему правилу новый срок — он остаётся
+      due.map((t): Op => (t.every ? ["UPDATE timers SET at = ? WHERE id = ? AND at = ?", now + t.every, t.id, t.at] : ["DELETE FROM timers WHERE id = ? AND at = ?", t.id, t.at])),
     );
   }
   await arm(d);
