@@ -9,14 +9,18 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import * as git from "@memory/git";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OUTER_MS } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { Refusal } from "@sb/protocol";
-import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
+import { callEnd, FakeHolders, signal, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
+
+// настоящий git; конец получения правок в копию — сигнал стенда
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, receive: vi.fn((...a: Parameters<typeof git.receive>) => real.receive(...a).finally(signal)) }; });
 
 const stands: Stand[] = [];
 /** сайты, которым двойник службы уже дал адрес */
@@ -72,8 +76,11 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
 }
 
 /** Сессия стенда: позывной, копия памяти и то, что о ней пишет журнал модуля. */
-async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE) {
+async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE, wait = true) {
+  const dealt = () => vi.mocked(git.receive).mock.settledResults.filter((r) => r.type !== "incomplete").length, had = dealt();
   const { s } = await st.open(name, { project: "site", tags: ["ui"], ...spec }, PULT);
+  // раздача, которой вставшая сессия догоняет ветку, позади: дальше копию двигает только тест
+  if (wait) await until(() => dealt() > had, `${name} догнала ветку`);
   const cs = s.callsign, dir = join(st.home, "memory", "copies", st.kernel.sessions.get(cs)!.rec.serial);
   /** коммит, который сессии дан: до него копия дошла */
   const at = () => st.stored("host-memory").sessions[cs]?.at;
@@ -727,7 +734,7 @@ describe("гонка правок и остановка", () => {
     const seen = watch(root, () => signal());
     await m.turn(a.cs, [called("toolu_w", "Bash", { command: "echo" }), callEnd(), result("toolu_w")]);
     await until(() => existsSync(at("pushing")), "отправка стоит");
-    const opening = open(m, "b");
+    const opening = open(m, "b", CLAUDE, false);
     // срок внешнего: ветку держит чужая отправка
     await until(() => m.clock.pending().includes(OUTER_MS), "открытие ждёт ветку");
     m.clock.advance(OUTER_MS);
@@ -786,6 +793,20 @@ describe("гонка правок и остановка", () => {
     expect(st.journal().filter((l) => l.msg === "memory" && (l as Record<string, unknown>).word === "stuck")).toHaveLength(0);
     expect(a.told("write", { state: "conflict" })).toHaveLength(0);
   });
+});
+
+// чьё — у пяти следующих: пробы 24 дек. 2026
+it("ветка ушла вперёд, пока процесс новой сессии поднимался: разница ей приходит без нового сигнала", async () => {
+  const holders = new FakeHolders(), st = await machine("laptop", { holders });
+  holders.failInitNext = 1;
+  const opening = st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
+  const cs = "a@laptop";
+  await until(() => st.journal().some((l) => l.msg === "memory" && l.why === "prepared") && !!st.proc(cs), "процесс поднимается");
+  commit(["seed", "чужая правка", { "site/memory/late.md": record("late", ["ui"], "Пришло, пока вставала.") }]);
+  st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+  st.proc(cs).init();
+  expect(await opening).toMatchObject({ ok: true });
+  await until(() => st.stored("host-memory").sessions[cs].at === tip(), "разница дошла");
 });
 
 // чьё: прототип code-think 23 дек. (pmx6r0757-w1107) — снимок отказанной правки менялся от чужого файла, и автор получал то же письмо снова: 1 → 4

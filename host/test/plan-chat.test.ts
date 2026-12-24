@@ -1,8 +1,5 @@
 // План тестов v2, разговор сессии: отказы словом, ответы на вопросы, вести и откат — свойства, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», закрытый список веток) и код (помечено «чьё: код»).
-import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
@@ -56,28 +53,6 @@ describe("план v2: сообщения", () => {
     expect(r).toMatchObject({ ok: false, error: "sdk_error" });
     expect(String((r as any).why)).toContain(CS);
     expect((await st.request("session.watch", { to: CS }, PHONE)).result).toMatchObject({ live: [{ t: "queue", id: uuid, status: "queued" }] });
-  });
-
-  // чьё: код — подсказка файлов для «@»: в git скрытое .gitignore не показывается, новое — показывается
-  it("файлы папки в git: новый файл есть, скрытого .gitignore нет", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site");
-    execFileSync("git", ["init", "-q"], { cwd: st.dir });
-    writeFileSync(join(st.dir, ".gitignore"), "secret-Notes.txt\n");
-    writeFileSync(join(st.dir, "secret-Notes.txt"), "x");
-    writeFileSync(join(st.dir, "release-NOTES.md"), "x");
-    const r = await st.request("session.files", { to: CS, q: "notes" }, PULT);
-    expect((r.result as { files: string[] }).files).toEqual(["release-NOTES.md"]);
-  });
-
-  // чьё: находка совета — список файлов папки, которой уже нет, выключал модуль разговора в сессии
-  it("файлы папки, которой уже нет: отказ словом bad_dir, модуль разговора в сессии включён", async () => {
-    st = await stand({ modules: [chat()] });
-    const cwd = join(st.dir, "ушла");
-    mkdirSync(cwd, { recursive: true });
-    await st.open("site", { cwd });
-    rmSync(cwd, { recursive: true });
-    expect(await st.request("session.files", { to: CS, q: "notes" }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
   });
 
   // чьё: код
@@ -160,7 +135,7 @@ describe("план v2: вопросы и разрешения", () => {
       const name = `s${++n}`, tool = kind === "plan" ? "ExitPlanMode" : "Bash";
       const { asked } = await ask(name, tool, kind === "plan" ? { plan: "1. Меню" } : { command: "npm test" }, `p-${n}`, kind === "plan" ? {} : { suggestions: RULE }, kind === "plan" ? "plan" : "ask");
       expect((await called(`${name}@laptop`)).options).toEqual(labels);
-      expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label, via: "push" }, PULT)).ok).toBe(true);
+      expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label }, PULT)).ok).toBe(true);
       expect(await asked).toMatchObject({ behavior: i === 2 ? "deny" : "allow" });
     }
     const { proc: form } = await st.open("form"), { proc: url } = await st.open("url");

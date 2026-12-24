@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Человек действует сам, и мок отвечает по правилам службы: слово закрывает вопрос сессии, дело — «сделано».
-import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type sitesFresh, termMs, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { briefDef, MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type sitesFresh, termMs, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -238,9 +238,9 @@ export function workshopHandlers(c: MockCtx): H {
       // вышло в прод три сотни минут назад: «Кувырок» слит позже и ещё не там
       return { now: T, numbers, connections, prod: at(300) };
     },
-    "workshop.get": (f: { project?: string }): OutputOf<typeof workshopGet> => {
+    "workshop.get": (f: InputOf<typeof workshopGet>): OutputOf<typeof workshopGet> => {
       shop(f.project);
-      return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, paused, def };
+      return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, paused, def: f.full ? def : briefDef(def) };
     },
     "workshop.pause": (f: { project?: string; on: boolean }): { paused: boolean } => {
       shop(f.project);

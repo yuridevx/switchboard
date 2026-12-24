@@ -1,7 +1,5 @@
 // Свойства плана тестов v2, у которых не было теста: отказы словом и ожидаемые ветки запросов сессии.
 // Источник свойств — устав («система ловит»: отказ словом с причиной) и код (помечено «чьё: код»).
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -53,17 +51,6 @@ describe("план v2: запросы сессии", () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     expect(await st.request("session.read", { to: CS }, "docs@server")).toMatchObject({ ok: false, error: "not_client" });
-  });
-
-  // чьё: код — подсказка файлов для «@» в поле ввода
-  it("файлы папки сессии по слову: пути от папки со слешами «/», без учёта регистра", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site");
-    mkdirSync(join(st.dir, "src", "Menu"), { recursive: true });
-    writeFileSync(join(st.dir, "src", "Menu", "TopBar.tsx"), "x");
-    writeFileSync(join(st.dir, "readme.md"), "x");
-    const r = await st.request("session.files", { to: CS, q: "topbar" }, PULT);
-    expect((r.result as { files: string[] }).files).toEqual(["src/Menu/TopBar.tsx"]);
   });
 
   // чьё: факт прода 15 нояб. — документы прежней системы несут ключи, которых в договоре больше нет (slot, remote): пара и подъём точки отказывали bad_spec.

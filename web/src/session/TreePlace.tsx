@@ -5,7 +5,7 @@ import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { act, sayError } from "../api.ts";
-import { Undo } from "../common.tsx";
+import { undoable } from "../common.tsx";
 import { bySeat, rootsNow, seated, useRoots } from "../lib/roots.ts";
 import { NO_PROJECT } from "../lib/work.ts";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -40,13 +40,12 @@ export async function putAt(c: string, place: Spot, how = "на новом ме�
   // строка стоит на новом месте сразу, число места — то же, что поставит машина; отказала — на прежнем
   const peers = peersOf(rows.filter((x) => x.spec.project === s.spec.project), top).filter((x) => x !== s), restore = useFleet.getState().seat(c, { under: top?.serial, at: next ? atBefore(peers, next) : atLast(peers, Date.now()) });
   if (!(await put(c, place))) return restore();
-  const id = "place:" + c, back = () => {
+  const back = () => {
     const now = rowsNow(), mate = was.next && rowNow(was.next.callsign), over = was.top && rowNow(was.top.callsign);
     // соседа на прежнем месте уже нет — последней под прежней верхней; нет и её — в корень
     void put(c, mate && overOf(now)(mate) === over ? { before: mate.callsign } : { under: over?.callsign ?? null });
   };
-  notifications.hide(id);
-  notifications.show({ id, autoClose: 6000, message: <Undo label={`${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "на верхнем уровне проекта"}`} onUndo={() => (notifications.hide(id), back())} /> });
+  undoable("place:" + c, `${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "на верхнем уровне проекта"}`, back);
 }
 /** На строку выше или ниже среди соседей, которых видно: спрятанный фильтром шагом не считается. */
 export function shift(c: string, d: -1 | 1, seen: (s: SessionRow) => boolean = () => true): void {

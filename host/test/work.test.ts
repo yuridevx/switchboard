@@ -22,11 +22,15 @@ const take = async (p: FakeProc) => {
 };
 const lines = (s: Stand) => s.journal().filter((l) => l.msg === "work");
 const projects = (s: Stand) => void (s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] }));
-/** Картина флота: сессии, которые design открыла и которые стоят под ней, и рядом чужая. */
+/** Картина флота: сессии, которые design открыла и которые стоят под ней. */
 const away = (s: Stand, ...names: string[]) => {
   const project = s.kernel.sessions.get("design@laptop")?.rec.spec.project;
   const row = (callsign: string, by: string, under?: string) => ({ callsign, serial: serialOf(callsign), state: "idle", since: 1, by, ...(under ? { under: by } : {}), spec: { name: callsign.split("@")[0]!, cwd: "~", ...(project ? { project } : {}), ...(under ? { under } : {}) } });
-  s.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [row("other@server", "lead@server"), ...names.map((n) => row(n, "design@laptop", s.kernel.sessions.get("design@laptop")?.rec.serial))] });
+  s.services.handlers["fleet.list"] = (f) => {
+    // дети — только своей ветки: полный список флота ради них не читают
+    expect(f).toMatchObject({ under: "design@laptop", fold: true });
+    return { machines: [], people: [], sessions: names.map((n) => row(n, "design@laptop", s.kernel.sessions.get("design@laptop")?.rec.serial)) };
+  };
 };
 /** Сессия design проекта site, вне ролей мастерской: за ней ничего не числится. */
 const design = (s: Stand) => {
@@ -110,6 +114,18 @@ describe("сессия убирает себя", () => {
     expect((await remove()).deny).toBe(`Сессия не убрана — за тобой: ${kid("far@server")}. Сдай названное и вызови session_remove ещё раз.`);
     away(st);
     expect((await remove()).deny).toBeUndefined();
+  });
+
+  // чьё: дизайн «иерархия сессий» — проекты врозь: верхняя из другого проекта не в счёт; задача такой ушла сообщением, и ответа она не должна
+  it("дочь в другом проекте не держит, в своём — держит", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await design(st);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: ["site", "shop"].map((id) => ({ id, name: id, members: [] })) });
+    const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
+    await st.open("abroad", { project: "shop" }, "design@laptop");
+    expect((await remove()).deny).toBeUndefined();
+    await st.open("near", { project: "site" }, "design@laptop");
+    expect((await remove()).deny).toMatch(/за тобой: сессия near@laptop — убери/);
   });
 
   // чьё: сверка проверяющей с продом 23 дек. — переехавшая ушла и бросила открытую ею сессию

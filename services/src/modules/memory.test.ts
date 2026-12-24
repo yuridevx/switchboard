@@ -112,6 +112,22 @@ describe("память проекта: запросы экрана — маши�
     expect(asked(s, "memory.book")).toHaveLength(2);
   });
 
+  // чьё: слово code-chief 24 дек. — о проекте отвечает машина его участника или админа флота
+  it("запрос о проекте идёт машине участника или админа, где бы ни жили его сессии и кто бы ни был на связи дольше; их нет — отказ словом, никого не спросили", async () => {
+    const s = await fleet();
+    answers(s);
+    const [laptop, server, anya, oleg] = s.machines;
+    Object.assign(oleg!, { online: true, since: 0 }), Object.assign(server!, { online: false });
+    s.state.sessions = [session("old@oleg-mac", 5)];
+    const to = async () => (await s.ask("memory.book", { project: "site" }), asked(s, "memory.book").at(-1)?.to);
+    expect(await to()).toBe("@laptop");
+    laptop!.online = false;
+    expect(await to()).toBe("@anya-pc");
+    anya!.online = false;
+    expect(await s.ask("memory.book", { project: "site" })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("нет машины на связи") });
+    expect(asked(s, "memory.book")).toHaveLength(2);
+  });
+
   it("эталон 9 · спрашивает участник проекта: чужому — отказ, машину не спрашивают; отказ машины идёт спросившему тем же словом", async () => {
     const s = await fleet();
     answers(s);

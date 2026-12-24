@@ -55,7 +55,7 @@ describe("ввод: вложения и возврат текста", () => {
     page(<Composer ref={ref} s={session("docs@laptop")} talk={fakeTalk()} />);
     const box = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     fireEvent.change(box, { target: { value: "уже пишу" } });
-    flush(() => ref.current!.giveBack("проверь ссылки"));
+    flush(() => ref.current!.put("проверь ссылки"));
     expect(box.value).toBe("уже пишу\nпроверь ссылки");
     expect(screen.queryByRole("button", { name: "Команды сессии" })).toBeNull();
   });

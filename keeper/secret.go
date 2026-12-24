@@ -160,7 +160,7 @@ func (c caller) list(out io.Writer) error {
 		switch {
 		case s.Ask != nil:
 			state = " · просит " + s.Ask.By
-		case s.No != nil:
+		case s.No != nil && s.Put == nil: // лежит, а отказали в замене — им работают
 			state = " · не дан"
 		case s.Until != 0:
 			state = " · до " + time.UnixMilli(s.Until).Format("02.01.2006")
@@ -222,7 +222,10 @@ func (c caller) put(edit bool, args []string, in io.Reader, out io.Writer) error
 			read[vars[0]] = strings.TrimRight(string(b), "\r\n")
 		} else {
 			for line := range strings.Lines(string(b)) {
-				k, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+				k, v, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+				if !ok && k != "" && k[0] != '#' {
+					return errors.New("ключ не сохранён: строка не вида ПЕРЕМЕННАЯ=значение. Значение в несколько строк клади отдельным секретом")
+				}
 				read[strings.TrimPrefix(k, "export ")] = strings.Trim(v, `"'`)
 			}
 		}
@@ -291,6 +294,14 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err := c.ask(f, &got); err != nil {
 		return 1, err
 	}
+	// сигнал слушается раньше, чем файл ляжет на диск: ушёл терминал или закрылся вывод (… | head) — команда кончается, а не этот процесс, и файл уходит с ней
+	sig := make(chan os.Signal, 4)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE} {
+		if !signal.Ignored(s) { // заглушил тот, кто пустил: nohup, фон оболочки
+			signal.Notify(sig, s)
+		}
+	}
+	defer signal.Stop(sig)
 	env, vars, hide, dir := os.Environ(), []string{}, []string{}, ""
 	defer func() {
 		if dir != "" {
@@ -298,9 +309,11 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 		}
 	}()
 	for _, s := range got.Secrets {
-		pair := []string{}
 		for k, v := range s.Values {
-			hide, pair = append(hide, v), append(pair, v)
+			if slices.Contains(vars, k) {
+				return 2, fmt.Errorf("переменная %s — у двух секретов сразу: команда увидела бы один; запусти их врозь", k)
+			}
+			hide = append(hide, v)
 			if slices.Contains(files, k) {
 				if dir == "" {
 					var err error
@@ -317,9 +330,6 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 			}
 			env, vars = append(env, k+"="+v), append(vars, k)
 		}
-		if len(pair) == 2 { // «имя:пароль» в заголовке Basic
-			hide = append(hide, base64.StdEncoding.EncodeToString([]byte(pair[0]+":"+pair[1])), base64.StdEncoding.EncodeToString([]byte(pair[1]+":"+pair[0])))
-		}
 	}
 	if line != "" {
 		argv = shellLine(line, vars)
@@ -330,15 +340,12 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err := cmd.Start(); err != nil {
 		return 127, err
 	}
-	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for s := range sig {
 			cmd.Process.Signal(s)
 		}
 	}()
 	err := cmd.Wait()
-	signal.Stop(sig)
 	so.end()
 	se.end()
 	var exit *exec.ExitError
@@ -348,13 +355,16 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if code := cmd.ProcessState.ExitCode(); code >= 0 {
 		return code, nil
 	}
+	if ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus); ws.Signal() == syscall.SIGPIPE { // вывод закрыл тот, кто его читал: … | head
+		return 141, nil
+	}
 	return 1, errors.New("команда снята: " + cmd.ProcessState.String())
 }
 
-// mask — вывод команды, где на месте значений точки. Значение может прийти двумя кусками: хвост, с которого оно могло начаться, ждёт следующего куска.
+// mask — вывод команды, где на месте значений точки. Значение может прийти двумя кусками: хвост, который ещё может стать им, ждёт следующего куска.
 type mask struct {
 	to   io.Writer
-	hide [][]byte
+	hide [256][]string // виды значения по первому байту
 	rest []byte
 }
 
@@ -362,17 +372,25 @@ func newMask(to io.Writer, values []string) *mask {
 	m := &mask{to: to}
 	add := func(s string) {
 		if len(s) >= maskMin {
-			m.hide = append(m.hide, []byte(s))
+			m.hide[s[0]] = append(m.hide[s[0]], s)
 		}
 	}
 	for _, v := range values {
 		js, _ := json.Marshal(v)
-		for _, f := range []string{v, base64.StdEncoding.EncodeToString([]byte(v)), base64.URLEncoding.EncodeToString([]byte(v)), url.QueryEscape(v), string(js[1 : len(js)-1])} {
-			add(strings.TrimRight(f, "="))
+		add(v)
+		add(url.QueryEscape(v))
+		add(string(js[1 : len(js)-1]))
+		for line := range strings.Lines(v) { // файл печатают построчно
+			add(strings.TrimSpace(line))
 		}
-		if strings.Contains(v, "\n") { // файл печатают построчно
-			for line := range strings.Lines(v) {
-				add(strings.TrimSpace(line))
+		// base64 пишет тройками байт, и вид значения зависит от того, сколько их перед ним: само, «имя:значение» в заголовке Basic. Прячутся знаки,
+		// которые целиком его; base64 переносит строку на 76-м
+		for before := range 3 {
+			b := base64.StdEncoding.EncodeToString(append(make([]byte, before), v...))[(before*8+5)/6 : (before+len(v))*8/6]
+			add(b)
+			add(strings.NewReplacer("+", "-", "/", "_").Replace(b))
+			for line := range slices.Chunk([]byte(b), 76) {
+				add(string(line))
 			}
 		}
 	}
@@ -388,33 +406,27 @@ func (m *mask) end() { m.flush(true) }
 
 func (m *mask) flush(all bool) error {
 	var out bytes.Buffer
-	for len(m.rest) > 0 {
-		at, size := -1, 0
-		for _, h := range m.hide {
-			if i := bytes.Index(m.rest, h); i >= 0 && (at < 0 || i < at || i == at && len(h) > size) {
-				at, size = i, len(h)
+	rest := string(m.rest)
+	for rest != "" {
+		size, waits := 0, false
+		for _, h := range m.hide[rest[0]] { // из видов, что начались здесь, — самый длинный: он мог прийти не весь
+			if strings.HasPrefix(rest, h) {
+				size = max(size, len(h))
 			}
+			waits = waits || !all && len(rest) < len(h) && strings.HasPrefix(h, rest)
 		}
-		if at < 0 {
+		if waits {
 			break
 		}
-		out.Write(m.rest[:at])
-		out.WriteString(sealed)
-		m.rest = m.rest[at+size:]
-	}
-	keep := 0
-	if !all {
-		for _, h := range m.hide {
-			for n := min(len(h)-1, len(m.rest)); n > keep; n-- {
-				if bytes.HasSuffix(m.rest, h[:n]) {
-					keep = n
-					break
-				}
-			}
+		if size > 0 {
+			out.WriteString(sealed)
+		} else {
+			size = 1
+			out.WriteByte(rest[0])
 		}
+		rest = rest[size:]
 	}
-	out.Write(m.rest[:len(m.rest)-keep])
-	m.rest = append([]byte(nil), m.rest[len(m.rest)-keep:]...)
+	m.rest = []byte(rest)
 	_, err := m.to.Write(out.Bytes())
 	return err
 }

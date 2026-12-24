@@ -2,7 +2,7 @@
 // чьё: слово владельца 23 дек. 2026 — «часто у сессий появляется стоп и не понятно почему»
 import { describe, expect, it } from "vitest";
 import type { WsRow } from "@sb/protocol";
-import { ticketLines, ticketsSay, waitHuman, whyStands } from "./tickets.ts";
+import { ticketLines, waitHuman, whyStands } from "./tickets.ts";
 import type { St } from "./state.tsx";
 import { resetWord } from "./time.ts";
 import { handsOf } from "./worklist.ts";
@@ -38,10 +38,10 @@ describe("тикет словами", () => {
   it("стоящие — первыми и с часом; держатель взялся за дело — тикет уже не стоит, хотя доска ещё помнит", () => {
     const stuck = row("w1", { holder: "a@m", stands: NOW }), holds = row("w2", { holder: "a@m", waits: ["site-w9"] }), free = row("w3", { holder: "a@m" });
     const board = { name: "work", title: "", about: "", owner: "lead", closed: {}, tickets: [holds, stuck, free] };
-    const say = (state: "idle" | "busy") => ticketsSay(handsOf([board], { "a@m": { state } as never }).get("a@m")!, titles).split("\n");
-    expect(say("idle")).toEqual([`«Дело w1» — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал`, "«Дело w2» — ждёт: Склад переезжает", "«Дело w3» — в работе"]);
-    expect(say("busy")).toEqual(["«Дело w2» — ждёт: Склад переезжает", "«Дело w1» — в работе", "«Дело w3» — в работе"]);
-    expect(ticketsSay({ stuck: [stuck], holds: [] }, titles, "stopped")).toBe(`«Дело w1» — стоит с ${at}: держит остановленная сессия`);
+    const say = (state: "idle" | "busy") => ticketLines(handsOf([board], { "a@m": { state } as never }).get("a@m")!, titles).map((x) => x.text);
+    expect(say("idle")).toEqual([`Дело w1 — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал`, "Дело w2 — ждёт: Склад переезжает", "Дело w3"]);
+    expect(say("busy")).toEqual(["Дело w2 — ждёт: Склад переезжает", "Дело w1", "Дело w3"]);
+    expect(ticketLines({ stuck: [stuck], holds: [] }, titles, "stopped")[0].text).toBe(`Дело w1 — стоит с ${at}: держит остановленная сессия`);
     expect(ticketLines({ stuck: [stuck], holds: [holds, free] }, titles)).toEqual([
       { id: "w1", stuck: true, text: `Дело w1 — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал` }, { id: "w2", stuck: false, text: "Дело w2 — ждёт: Склад переезжает" }, { id: "w3", stuck: false, text: "Дело w3" }]);
   });

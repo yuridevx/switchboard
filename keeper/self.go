@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
@@ -105,9 +107,10 @@ func (k *Keeper) secondName(me string) error {
 
 func (k *Keeper) binDir() string { return filepath.Join(k.home, "bin") }
 
-// environ — окружение всего, что Keeper запускает: команда sb — на пути.
+// environ — окружение всего, что Keeper запускает: команда sb — на пути. Строка пути одна: Windows зовёт её Path, и из двух взял бы прежнюю.
 func (k *Keeper) environ() []string {
-	return append(os.Environ(), "PATH="+k.binDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path := func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "PATH=") }
+	return append(slices.DeleteFunc(os.Environ(), path), "PATH="+k.binDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // clearOld — убрать прежние файлы, отставленные подменой dst: занятый остаётся до следующего старта.

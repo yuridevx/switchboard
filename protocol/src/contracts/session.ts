@@ -394,12 +394,6 @@ export const messageCancel = request("message.cancel", {
   output: z.object({ cancelled: z.boolean() }),
 });
 
-export const sessionFiles = request("session.files", {
-  owner: "host-chat", target: "session",
-  input: z.object({ to: Callsign, q: z.string() }),
-  output: z.object({ files: z.array(z.string()) }),
-});
-
 /** Отправить человеку файл из папки сессии: Host считает хэш, кладёт содержимое в хранилище флота (если его там ещё нет) и отвечает именем, хэшем и размером.
  *  В разговоре остаются вызов и ответ; содержимое в контекст сессии не попадает. Файла нет — no_file. */
 export const fileSend = request("file.send", {
@@ -437,7 +431,7 @@ export const siteCheck = request("site.check", {
 
 /** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
  *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
- *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. talk — номер разговора: тот же позывной
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты, напечатанное начало ответа. talk — номер разговора: тот же позывной
  *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
@@ -459,8 +453,7 @@ export const sessionRead = request("session.read", { owner: "host-chat", target:
 
 export const answer = request("answer", {
   owner: "host-chat", target: "session", wakes: true,
-  /** via: "push" — ответ дан кнопкой уведомления, а не на странице */
-  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown(), via: z.literal("push").optional() }),
+  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown() }),
   output: Done,
 });
 

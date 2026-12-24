@@ -1,6 +1,7 @@
 // Лестница аккаунтов — кто открыт какому каналу — из окон лимитов, которые называют машины; само правило — в договоре.
-import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, Refusal, resourceLabel, utcWord, type Who, WINDOWS } from "@sb/protocol";
-import { type Bound, changed, handle } from "../../env.ts";
+import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, reachable, Refusal, resourceLabel, utcWord, WINDOWS } from "@sb/protocol";
+import { type Bound, changed, type Ctx, handle } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { drop, list, on, set } from "../clock/contract.ts";
@@ -85,18 +86,36 @@ on(CURE, async (env, fleet, input, w) => {
 });
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
-export async function ladder(d: Db, who: Pick<Who, "foreign">): Promise<Ladder> {
-  return (await seenAll(d, who.foreign)).ladder;
+const ladder = async (d: Db, ctx: Asked): Promise<Ladder> => (await seenAll(d, ctx, ctx.who.foreign)).ladder;
+type Asked = Pick<Ctx, "env" | "platform" | "fleet" | "who">;
+/** Чьи аккаунты видит спросивший — человек, его машина и её сессии: админ — все (null), прочие — своих проектов. */
+async function circle(ctx: Asked): Promise<Set<string> | null> {
+  const { admin, person } = ctx.who;
+  if (admin) return null;
+  return new Set((await projects(ctx, ctx.fleet)).filter((p) => p.members.includes(person)).map((p) => p.id));
+}
+/** Видит ли спросивший ключ с этим именем — тем же отбором, что его список: и соседу по службам. */
+export async function visible(ctx: Asked): Promise<(name: string) => boolean> {
+  if (ctx.who.admin) return () => true;
+  const { rows } = await seenAll(db(ctx.env, ctx.fleet), ctx);
+  return (name) => rows.some((s) => s.name === name);
+}
+/** Ключ дан проектам спросившего — отказ один, есть ли такой ключ у флота, он не говорит. */
+export async function granted(ctx: Asked, name: string): Promise<void> {
+  if (!(await visible(ctx))(name)) throw new Refusal("no_key", `${name}: проектам ${ctx.who.person} такой ключ не дан`);
 }
 /** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей.
+ *  Не админу и его машине — только аккаунты, данные его проектам, и о прочих проектах и пулах в ответе ничего.
  *  foreign — спросила машина со своим адресом выхода: ей аккаунтов без своего прокси нет. */
-export async function seenAll(d: Db, foreign?: true): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
-  const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
+export async function seenAll(d: Db, ctx: Asked, foreign?: true): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
+  const [all, seen, given, dead, stock, zeros, mine] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
     marksOf(d), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
-    d.all<Zero>("SELECT name, win, at FROM zeros"),
+    d.all<Zero>("SELECT name, win, at FROM zeros"), circle(ctx),
   ]);
+  const routes = given.map(routeOf).filter((r) => !mine || mine.has(r.project)), pools = stock.map(poolOf).filter((p) => !mine || routes.some((r) => r.pools?.includes(p.name)));
+  const rows = all.filter((s) => !mine || (kindOf(s.provider) && reachable({ routes, pools }, s.name)));
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
     const kind = kindOf(s.provider);
@@ -110,7 +129,7 @@ export async function seenAll(d: Db, foreign?: true): Promise<{ rows: Stored[]; 
       })),
     };
   }
-  return { rows, accounts, ladder: ladderOf(accounts, routes.map(routeOf), pools.map(poolOf), Date.now()) };
+  return { rows, accounts, ladder: ladderOf(accounts, routes, pools, Date.now()) };
 }
 
 export const ladderHandlers: Bound[] = [
@@ -138,7 +157,7 @@ export const ladderHandlers: Bound[] = [
   }),
 
   /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
-  handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet), ctx.who)),
+  handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet), ctx)),
 
   /** Окна аккаунта от машины: по окну остаётся последнее по времени. Ответ — свежая лестница. Обычные числа не рассылаются никому; сменился срок сброса окна — «изменилось» страницам.
    *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
@@ -150,6 +169,7 @@ export const ladderHandlers: Bound[] = [
    *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
   handle(keysLimits, async (i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
+    await granted(ctx, i.name);
     const s = await keyOf(d, i.name);
     if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
     const was = await d.all<Seen>(`${WINDOWS_OF} WHERE name = ?`, i.name);
@@ -171,7 +191,7 @@ export const ladderHandlers: Bound[] = [
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
     const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
     // новый вход отвергнут в тот же час — следующий обмен через час
-    const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), project = i.dead?.project;
+    const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), said = i.dead?.project, mine = said && (await circle(ctx)), project = mine && !mine.has(said) ? undefined : said;
     const c: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };
     if (now && hasLogin(s.provider) && before?.tail !== i.dead!.tail) await (soon ? later(ctx, due, { ...c, since: due, tries: 0 }) : plan(ctx, Date.now() + pauseOf(1), c));
     const fresh = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
@@ -198,6 +218,6 @@ export const ladderHandlers: Bound[] = [
       const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${hasLogin(s.provider) ? "вход" : "токен"} во «Флоте»`}`;
       await fell(ctx, i.name, why, project, ctx.who.addr);
     }
-    return ladder(d, ctx.who);
+    return ladder(d, ctx);
   }),
 ];
