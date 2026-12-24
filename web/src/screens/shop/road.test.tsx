@@ -81,6 +81,14 @@ describe("сетка", () => {
     await waitFor(() => expect(says().textContent).toBe("Ничего не стоит"));
     expect([text(".sh-word"), word()]).toEqual([["идёт"], "/workshop/arena/people"]);
   });
+  // чьё: взгляд на дев-флот 24 дек. — в шапке «стоит», а под ней «Ничего не стоит»
+  it("открыт один вопрос человеку, работы нет — «всё сделано», и под ним ничего не стоит", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.owner === "human" ? b.tickets.filter((t: any) => t.id === "arena-w41") : [] })) } : r));
+    open("/workshop/arena/deeds");
+    await screen.findByRole("link", { name: "1 вопрос вам" });
+    await still();
+    expect([text(".sh-word"), text('.ps[aria-label="Стоит"] h2')]).toEqual([["всё сделано"], ["Ничего не стоит"]]);
+  });
   it("слово о проекте ведёт к ответу на «почему»: стоит — к тому, что держит, сделано всё — к сделанному", async () => {
     const { unmount } = open("/workshop/arena/deeds");
     await row("all");
