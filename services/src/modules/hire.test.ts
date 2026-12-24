@@ -420,7 +420,7 @@ describe("сон и подъём", () => {
     const w = await world(), answer = w.s.state.answer, { name } = (await w.order({})).result as { name: string };
     for (const n of names) await w.s.ask("session.open", { to: "@" + name, spec: { name: n, cwd: "~", key: "k", model: "m" } });
     // строка новой сессии в картину ещё не пришла: о ней говорит только ответ Host
-    w.s.state.answer = (f) => (f.type !== "session.open" || !w.machine(name)!.online ? answer(f) : (f.spec as { name: string }).name === "bad" ? fail(f.id!, "bad_model", "модели нет") : ok(f.id!, { callsign: "good@" + name }));
+    w.s.state.answer = (f) => (f.type !== "session.open" || !w.machine(name)!.online ? answer(f) : (f.spec as { name: string }).name === "bad" ? fail(f.id!, "no_model", "модели нет") : ok(f.id!, { callsign: "good@" + name }));
     w.join(name);
     await w.tick();
     await w.tick();
@@ -451,7 +451,7 @@ describe("сон и подъём", () => {
         // пока Host отказывал, на компьютере открыли другую напрямую — или на нём пошёл скрипт
         if (more.row) w.row("other@" + name);
         w.running = more.running ?? 0;
-        return fail(f.id!, "bad_model", "модели нет");
+        return fail(f.id!, "no_model", "модели нет");
       };
       w.join(name);
       await w.tick();
