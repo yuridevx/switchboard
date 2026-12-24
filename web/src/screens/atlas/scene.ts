@@ -10,6 +10,8 @@ export type Scene = { things: Thing[]; /** «это там, где…» */ mark?
 export const CUT = 1.5;
 /** Рамка сцены. */
 export const W = 1200, H = 900;
+/** Земля сцены тише предметов с самого начала: контур светлее, тени почти нет — цвет и плотность у того, что значит. */
+const QUIET = "svg:root { --art-ink: light-dark(#a9b5c4, #3d4b68); --art-shade: light-dark(rgb(20 34 60 / .05), rgb(0 0 0 / .12)); --art-steel: light-dark(#dbe6ef, #1c2c4d); --art-land: light-dark(#edf1f3, #17233c); --art-near: light-dark(#e6ecf0, #1a2844); --art-lite: transparent; }";
 /** Издали предмет меньше этого — сор: остаются силуэт и крупное. */
 const SMALL = 110;
 
@@ -31,7 +33,7 @@ export function sceneOf(page: string, inks: string): Scene | undefined {
   const paint = (dark: boolean, near: boolean) => draw(`${dark} ${near}`, dark, near ? "" : `${far} { display: none; }`);
   return {
     things, mark: svg.getAttribute("aria-label") ?? undefined, paint,
-    bare: (dark) => draw(`${dark} bare`, dark, things.map((t) => part(t.id)).join() + "{ display: none; }"),
+    bare: (dark) => draw(`${dark} bare`, dark, things.map((t) => part(t.id)).join() + `{ display: none; } ${QUIET}`),
     one: (dark, t) => draw(`${dark} ${t.id}`, dark, `* { visibility: hidden; } ${part(t.id)}, ${part(t.id)} * { visibility: visible; }`, `${t.x - t.r * CUT} ${t.y - t.r * CUT} ${2 * t.r * CUT} ${2 * t.r * CUT}`),
   };
 }
