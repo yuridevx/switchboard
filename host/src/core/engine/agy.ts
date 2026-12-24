@@ -14,11 +14,11 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANSWER_BUDGET, ANTIGRAVITY, Refusal, type Action, type EngineRecord, type Live, type Mode, type Usage, within } from "@sb/protocol";
-import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Wire } from "./engine.ts";
+import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Filled, type Input, type StartOpts, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { Reply } from "./reply.ts";
-import { connect } from "./rpc.ts";
+import { type Conn, connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
 
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
@@ -247,7 +247,7 @@ type Reread = { silent?: true; helped?: true; at?: string; gone: number; user: b
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
  *  closed — разговоры, которые закрыла очистка: их поздние события — не записи нового; commands — команды, которые agy объявил: называет он их
  *  с первым ходом и после смены настроек, новому Host сам не повторит. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
-type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string; closed?: string[]; commands?: Command[] };
+type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string; closed?: string[]; commands?: Command[]; /** занятость окна контекста, как её последней назвал agy */ filled?: Filled };
 type Command = { name: string; about?: string };
 
 export function agyEngine(a: AgyOpts): Engine {
@@ -294,15 +294,7 @@ export function agyEngine(a: AgyOpts): Engine {
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as Record<string, string | undefined>;
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env });
 
-      /** память движка на границе: куски после неё новый Host разберёт заново и сам дойдёт до нынешнего. Вне куска — правкой того, что
-       *  сменил хук. Отдаётся ядру, только когда изменилась */
-      let kept: Kept = { v: 1, running: [], bg: [], tail: false };
-      if (o.start === "attach" && (o.kept as Kept | undefined)?.v === 1) kept = o.kept as Kept;
-      const remember = (now: Partial<Kept>): { keep?: Kept } => {
-        const was = JSON.stringify(kept);
-        kept = { ...kept, ...now };
-        return JSON.stringify(kept) === was ? {} : { keep: kept };
-      };
+      const held = o.kept as Kept | undefined, kept: Kept = o.start === "attach" && held?.v === 1 ? held : { v: 1, running: [], bg: [], tail: false };
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -318,9 +310,9 @@ export function agyEngine(a: AgyOpts): Engine {
       /** срок запросов движка к живому agy: очистка, перечитывание */
       const limit = { ms: RPC_MS, timer: a.clock };
       /** может ли agy сжать разговор по просьбе: команду сжатия он объявил */
-      const compacts = () => !!kept.commands?.some((c) => c.name === "compact");
+      const compacts = () => !!conn.kept().commands?.some((c) => c.name === "compact");
       /** занятость окна контекста, как её последней назвал agy */
-      let filled: { used: number; size: number } | undefined;
+      let { filled } = kept;
       /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько ходов уйдёт;
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
       let reread: Reread | undefined;
@@ -448,9 +440,10 @@ export function agyEngine(a: AgyOpts): Engine {
         conn.turned();
       }
 
-      const conn = connect(hold, "agy", o, {
+      const conn: Conn<Kept> = connect(hold, "agy", o, {
         busy: () => busy,
-        edge: () => (reply.empty ? remember({ running: [...running], bg: [...bg], tail, prompt: conn.prompt() }) : undefined),
+        kept,
+        state: (): Kept | undefined => (reply.empty ? { ...conn.kept(), running: [...running], bg: [...bg], tail, prompt: conn.prompt(), filled } : undefined),
         words: () => reply.out(),
         note(method, params) {
           // о закрытом разговоре очистка уже всё сказала: поздний итог его работы — не запись нового
@@ -480,7 +473,7 @@ export function agyEngine(a: AgyOpts): Engine {
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
-          if (u.sessionUpdate === "available_commands_update") conn.emit(remember({ commands: ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : [])) }));
+          if (u.sessionUpdate === "available_commands_update") conn.emit(conn.remember({ commands: ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : [])) }));
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
           else if (u.sessionUpdate === "agent_message_chunk") conn.emit({ live: chunk("text", String(u.content?.text ?? ""), u.messageId) });
           else if (u.sessionUpdate === "agent_thought_chunk") conn.emit({ live: chunk("think", String(u.content?.text ?? ""), u.messageId) });
@@ -536,11 +529,11 @@ export function agyEngine(a: AgyOpts): Engine {
         const blocks = [link(m.id), ...(long ? said : [...carried, ...said])];
         // хвост хода: ответ модели уже кончен — ход закрывается здесь, новый prompt agy примет сразу
         // слова прежнего хода уже записаны: куски с ними названы обработанными, иначе новый Host приклеил бы их к ответу этого хода
-        if (busy && tail) finish("end_turn", undefined), conn.emit(remember({ tail })), conn.settle();
+        if (busy && tail) finish("end_turn", undefined), conn.emit(conn.remember({ tail })), conn.settle();
         busy = true;
         conn.turn("session/prompt", { sessionId: sid, prompt: blocks }, m.id);
         // номер запроса уходит ядру тем же шагом, что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого
-        conn.emit({ ...remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy", moved: true, ...(lines.length ? { lines } : {}) });
+        conn.emit({ ...conn.remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy", moved: true, ...(lines.length ? { lines } : {}) });
       }
 
       /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
@@ -568,7 +561,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
         const gone: Live[] = [...bg].map((id) => ({ t: "task", id, end: "gone" }));
         bg.clear(), running.clear(), (attached = []);
-        conn.emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
+        conn.emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...conn.remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => conn.emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
         await moded().catch((e: Error) => conn.emit({ lines: [failed(`в новом разговоре agy не поставил режим ${mode}: ${e.message} — о каждом действии он спрашивает`)] }));
       }
@@ -581,7 +574,7 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = true;
         conn.turn("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id);
         // номер запроса уходит ядру тем же шагом, что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого
-        conn.emit({ ...remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy" });
+        conn.emit({ ...conn.remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy" });
       }
 
       const mcpServers = serversOf(o.servers);
@@ -693,7 +686,7 @@ export function agyEngine(a: AgyOpts): Engine {
         },
         // действия живого разговора; чего agy не умеет (ABLE), сюда не приходит
         async act(method) {
-          if (method === "commands") return formed(method, kept.commands ?? []);
+          if (method === "commands") return formed(method, conn.kept().commands ?? []);
           if (method === "contextUsage") return filledOf("agy", filled);
           await this.interrupt();
           return formed("interrupt", {});
@@ -719,7 +712,7 @@ export function agyEngine(a: AgyOpts): Engine {
             // у первого обращения хода к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после инструментов — больше
             if (Number(event.invocationNum ?? 0) > 0) {
               // модель снова работает в этом ходе (кончилась фоновая задача): это уже не хвост
-              if (tail) (tail = false), conn.emit(remember({ tail }));
+              if (tail) (tail = false), conn.emit(conn.remember({ tail }));
               if (!busy || interrupted || conn.ended()) return {};
               // PreInvocation принимает userMessage только строкой. Блоки (например, картинку) и всё за ними оставляем для prompt.
               // Конверт флота уже в тексте. Ни сообщения, ни вложения не становятся системными инструкциями.
@@ -760,7 +753,7 @@ export function agyEngine(a: AgyOpts): Engine {
               // вызовы без итога к концу ответа идут фоном — фоновые работы сессии
               const fresh = [...running].filter(([id]) => !bg.has(id));
               for (const [id] of fresh) bg.add(id);
-              conn.emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() })), ...remember({ bg: [...kept.bg, ...fresh.map(([id]) => id)], tail }) });
+              conn.emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() })), ...conn.remember({ bg: [...conn.kept().bg, ...fresh.map(([id]) => id)], tail }) });
               conn.nudge();
             }
             return {};
