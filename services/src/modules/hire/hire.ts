@@ -4,7 +4,7 @@
 import { env as bound } from "cloudflare:workers";
 import {
   awake, canReach, contract, errFields, fail, type Frame, HIRE, type HireDriver, type HireKeep, type HireOrder, hireGet, hireOrder, hireRelease, hireSet, invite, keeperState, kindOf, machineOf,
-  machineSleep, message, messageCancel, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
+  machineSleep, message, messageCancel, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type RefusalWord, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
 import { ask, asleep, knock, onAsleep } from "../../machine.ts";
@@ -352,7 +352,7 @@ function opensAs(f: Frame): string | undefined {
 onAsleep(async (w, fleet, f) => {
   const env = bound as unknown as Env, name = machineOf(f.to)!, d = db(env, fleet), o = await d.first<Order>("SELECT * FROM orders WHERE name = ?", name);
   if (!o) return null;
-  const id = f.id ?? "", no = (word: string, why: string) => fail(id, word, why), def = contract.request(f.type);
+  const id = f.id ?? "", no = (word: RefusalWord, why: string) => fail(id, word, why), def = contract.request(f.type);
   const c: World = { env, fleet, platform: w.platform, fetch: outbound, log };
   if (o.state === "asleep" && o.dead) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
   const rows = (await w.platform.sessions(fleet)).filter((s) => machineOf(s.callsign) === name);

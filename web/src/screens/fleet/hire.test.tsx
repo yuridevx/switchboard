@@ -13,7 +13,7 @@ vi.hoisted(() => {
 import * as apiModule from "../../api.ts";
 import { Conversation } from "../../session/Conversation.tsx";
 import { NewForm, repoOf } from "../../shell/NewSession.tsx";
-import { isPlace, outOf, useFleet } from "../../store/fleet.ts";
+import { isPlace, linkOf, useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { useParams } from "react-router";
 import { Machines } from "./Machines.tsx";
@@ -62,7 +62,7 @@ describe("заказанные: счёт и связь", () => {
 describe("спящая машина", () => {
   it("потерянной не считается: строка сессии и разговор без «нет связи», поле ввода на месте", async () => {
     const { machines } = useFleet.getState();
-    expect([lost(machines.night), lost(machines.base2), outOf({ machines }, "train@night"), outOf({ machines }, "backup@base2")]).toEqual([false, true, false, true]);
+    expect([lost(machines.night), lost(machines.base2), linkOf(machines, "train@night"), linkOf(machines, "backup@base2")]).toEqual([false, true, "asleep", "off"]);
     at("/work/train@night");
     expect(await screen.findByLabelText("Сообщение сессии")).toBeTruthy();
     expect(screen.queryByText(/без связи|нет связи/)).toBeNull();
@@ -231,7 +231,7 @@ describe("новая сессия на отдельном месте", () => {
     await waitFor(() => expect(sent(spy, hireRelease)).toEqual([{ name }]));
     expect((await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение")).value).toBe("Долгая задача");
     expect(screen.getByLabelText<HTMLInputElement>("Имя").value).toBe("stuck");
-    expect(screen.getByLabelText<HTMLInputElement>("Репозиторий", { selector: "input" }).value).toBe("acme/site");
+    expect((await screen.findByLabelText<HTMLInputElement>("Репозиторий", { selector: "input" })).value).toBe("acme/site");
     expect((await screen.findByRole<HTMLInputElement>("radio", { name: /^aws/ })).checked).toBe(true);
   });
 
@@ -258,7 +258,7 @@ describe("новая сессия на отдельном месте", () => {
       expect(await screen.findByText(word)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Вернуться к форме" }));
       expect((await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение")).value).toBe("Долгая задача");
-      expect([screen.getByLabelText<HTMLInputElement>("Папка").value, screen.getByRole<HTMLInputElement>("radio", { name: /^night/ }).checked]).toEqual(["~/train", true]);
+      expect([(await screen.findByLabelText<HTMLInputElement>("Папка")).value, screen.getByRole<HTMLInputElement>("radio", { name: /^night/ }).checked]).toEqual(["~/train", true]);
       expect(sent(spy, hireRelease)).toEqual([]);
       fleetDown();
       vi.restoreAllMocks();

@@ -129,7 +129,7 @@ test("отказ отправки остаётся строкой с причи�
   await settle();
   fireEvent.change(screen.getByLabelText("Написать"), { target: { value: "почини" } });
   await act(async () => void fireEvent.click(screen.getByText("Отправить")));
-  expect(screen.getByText("Сессия остановлена")).toBeTruthy();
+  expect(screen.getByText("Остановлено")).toBeTruthy();
   expect(screen.getAllByText("почини").length).toBe(1);
 
   wire.state.on.message = () => ({ uuid: "own" });
@@ -137,7 +137,7 @@ test("отказ отправки остаётся строкой с причи�
   await act(async () => wire.feed(word(1, "own", "почини")));
   expect(wire.asked("message").map((f) => f.text)).toEqual(["почини", "почини"]);
   expect(screen.getAllByText("почини").length).toBe(1);
-  expect(screen.queryByText("Сессия остановлена")).toBeNull();
+  expect(screen.queryByText("Остановлено")).toBeNull();
   expect(screen.queryByText("Ещё раз")).toBeNull();
 });
 

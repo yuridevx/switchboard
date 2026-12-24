@@ -912,14 +912,14 @@ describe("очередь сессии: правки документа по од
 
   // hostcore-sessions-8
   it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
-    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => void (keys.includes("tags") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
+    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => void (keys.includes("tags") && (() => { throw new Refusal("changed", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
     const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
     expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
     const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", tags: ["ui"] } }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "nope" });
+    expect(r).toMatchObject({ ok: false, error: "changed" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);
     expect(st.kernel.disk.records().find((x) => x.callsign === CS)!.spec).toEqual(before);

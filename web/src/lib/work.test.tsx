@@ -82,7 +82,7 @@ describe("«Работа»", () => {
 
 describe("порядок строк", () => {
   const ME = "~yuri@example.com", row = (n: string, since: number, o: Partial<SessionRow> = {}, spec: Partial<SessionRow["spec"]> = {}): SessionRow => ({ callsign: `${n}@m`, serial: `s-${n}`, state: "idle", by: "pult" + ME, since, last: 1, spec: { name: n, cwd: "~/p", ...spec }, ...o });
-  const order = (rows: SessionRow[]) => rowsOf({ you: { addr: "pult" + ME, person: ME, admin: true }, sessions: Object.fromEntries(rows.map((s) => [s.callsign, s])) }, BUILTIN[1]).map((s) => s.spec.name);
+  const order = (rows: SessionRow[]) => rowsOf({ machines: {}, you: { addr: "pult" + ME, person: ME, admin: true }, sessions: Object.fromEntries(rows.map((s) => [s.callsign, s])) }, BUILTIN[1]).map((s) => s.spec.name);
   // чьё: слово владельца 23 дек. — занятость есть визуал поверх сессии, а не её место; место — часть документа сессии
   it("по месту из документа, не названо — по часу открытия; занятость и время работы ничего не двигают", () => {
     const rows = (o: Partial<SessionRow> = {}) => [row("new", 30, o), row("old", 10), row("put", 40, o, { at: 20 })];

@@ -1,5 +1,5 @@
 // Уведомления этого устройства: состояние, подписка браузера ключом флота, сервис-воркер.
-import { reachDevices, reachKey, reachSubscribe, type Api, type DeviceRow } from "@sb/protocol";
+import { b64url, reachDevices, reachKey, reachSubscribe, type Api, type DeviceRow } from "@sb/protocol";
 
 /** Состояние уведомлений на устройстве:
  *  install — iPhone вне экрана «Домой»: пуши там не работают, нужна установка; unsupported — браузер не умеет;
@@ -45,11 +45,10 @@ export function keyBytes(b64url: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
-const b64url = (buf: ArrayBuffer | null) => (buf ? btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "");
-
+const keyOf = (b: ArrayBuffer | null): string => b64url(new Uint8Array(b ?? new ArrayBuffer(0)));
 /** Поля подписки браузера для запроса reach.subscribe. */
 export function subscriptionFields(sub: { endpoint: string; getKey(name: "p256dh" | "auth"): ArrayBuffer | null }): { endpoint: string; p256dh: string; auth: string } {
-  return { endpoint: sub.endpoint, p256dh: b64url(sub.getKey("p256dh")), auth: b64url(sub.getKey("auth")) };
+  return { endpoint: sub.endpoint, p256dh: keyOf(sub.getKey("p256dh")), auth: keyOf(sub.getKey("auth")) };
 }
 
 /** Имя устройства для списка: что за браузер и где. */
@@ -62,7 +61,7 @@ export function deviceLabel(ua: string): string {
 /** Подписка сделана этим ключом флота. Браузер, который ключ подписки не называет, — считается сделанной им. */
 const madeBy = (sub: PushSubscription, key: string): boolean => {
   const made = sub.options?.applicationServerKey;
-  return !made || b64url(made) === b64url(keyBytes(key).buffer as ArrayBuffer);
+  return !made || keyOf(made) === b64url(keyBytes(key));
 };
 
 const subscribe = (pm: PushManager, key: string) => pm.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource });
