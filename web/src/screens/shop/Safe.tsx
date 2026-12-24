@@ -36,7 +36,7 @@ function One({ s, now }: { s: SecretRow; now: number }) {
             {s.where && <><dt>берут</dt><dd><a href={s.where} target="_blank" rel="noreferrer">{new URL(s.where).host}</a></dd></>}
           </dl>
           <div className="safe-uses">{s.used?.map((u) => <div key={u.at + u.by} style={{ display: "contents" }}><span>{who(u.by)}</span><span className="mono trunc">{u.run}</span><time>{back(u.at, now)}</time></div>)}</div>
-          {put ? <div className="safe-put"><Seal row={s} go={s.put ? "Сменить" : "Положить"}><button type="button" onClick={() => setPut(false)}>Отмена</button></Seal></div>
+          {put ? <div className="safe-put"><Seal row={s} go={s.put ? "Сменить" : "Положить"} done={() => setPut(false)}><button type="button" onClick={() => setPut(false)}>Отмена</button></Seal></div>
             : <div className="sec-acts">{!s.same && <button type="button" onClick={() => setPut(true)}>{s.put ? "Сменить" : "Положить"}</button>}<button type="button" onClick={drop}>Убрать</button></div>}
         </div>
       )}

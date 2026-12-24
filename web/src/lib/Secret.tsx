@@ -9,13 +9,13 @@ import { day, hhmm } from "./time.ts";
 import "./secret.css";
 
 /** Поля секрета: по переменной — закрытое поле. Подпись нужна паре: логин и пароль путают; слово дала та, кто просит. */
-export function Seal({ row, go, children }: { row: SecretRow; go: string; children?: ReactNode }) {
+export function Seal({ row, go, done, children }: { row: SecretRow; go: string; /** легло в сейф */ done?: () => void; children?: ReactNode }) {
   const [v, set] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [seen, setSeen] = useState(false), vars = Object.entries(row.vars), full = vars.every(([x]) => v[x]?.trim());
   const send = async () => {
     if (!full || busy) return;
     setBusy(true);
     const r = await act(secretPut, { project: row.project, name: row.name, values: Object.fromEntries(vars.map(([x]) => [x, v[x].trim()])) } satisfies InputOf<typeof secretPut>, "В сейфе");
-    if (r) set({});
+    if (r) (set({}), done?.());
     setBusy(false);
   };
   // проверка правописания и автозамена шлют набранное наружу или запоминают его: у закрытого поля их нет

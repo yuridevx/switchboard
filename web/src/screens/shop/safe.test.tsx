@@ -96,6 +96,8 @@ describe("просьба", () => {
     type(within(line).getByLabelText("Токен"), VALUE);
     fireEvent.click(within(line).getByRole("button", { name: "Положить" }));
     await waitFor(() => expect(out.at(-1)).toEqual(["secret.put", { project: "arena", name: "hetzner", values: { HCLOUD_TOKEN: VALUE } }]));
+    // легло — поле закрылось: раскрытое пустое читалось бы как «не вышло»
+    await waitFor(() => expect([line.querySelector("textarea"), !!within(line).queryByRole("button", { name: "Сменить" })]).toEqual([null, true]));
   });
 });
 
