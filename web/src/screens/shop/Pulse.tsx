@@ -108,7 +108,7 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
   }
 }
 /** Где видно, чем причина держит: сам тикет, машина, список стоящих. */
-const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hot && !c.list[0].down ? "stuck" : "wait"}`);
+const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hold === "free" || c.hold === "silent" ? "stuck" : "wait"}`);
 /** Слово о проекте ведёт к ответу на «почему»: идёт — кто и над чем, стоит — что держит, сделано — что именно. */
 export const wordTo = (s: Shop, { tone }: Verdict, home: string) => (tone === "go" ? `${home}/people` : tone === "ok" ? `${home}/boards?p=done` : s.causes[0] ? causeTo(s.causes[0], home) : `${home}/boards${s.you.length ? `?b=${HUMAN}` : ""}`);
 const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, now) : c.since !== undefined ? lasts(c.since, now) : "");

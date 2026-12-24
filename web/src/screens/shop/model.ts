@@ -83,7 +83,7 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
     const queue = (r: Item) => Math.max(l.filter((x) => x.root === r && x !== r).length, whole ? r.t.behind ?? 0 : 0);
     for (const x of l) {
       const r = x.root ?? x, stuck = r.fate === "stuck";
-      if (r.fate === "you" || r.t.state === "closed") continue;
+      if (x.fate === "you" || r.fate === "you" || r.t.state === "closed") continue;
       if (r.down) put(x, { key: `${r.down.hold}${r.down.machine ?? ""}`, ...r.down, hot: true });
       else if (queue(r) > 1) put(x, { key: r.t.id, hold: "ticket", x: r, at: r.at, since: r.since, hot: stuck });
       else if (stuck) put(x, r.t.holder ? { key: "silent", hold: "silent", hot: true } : { key: "free", hold: "free", hot: true });
