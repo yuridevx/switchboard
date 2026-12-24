@@ -99,7 +99,7 @@ on(CHECK, async (env, fleet, input, w) => {
     // незапущенная проверка не ответила: «рано» до неё остаётся последним ответом
     const early = was?.word === "early" || was?.word === "lost";
     const word = "why" in r ? (early ? "lost" : "failed") : r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no";
-    const text = cut("why" in r ? r.why : r.out[0] ?? r.end);
+    const text = cut("why" in r ? r.why : r.out[0] ?? (r.word === "fail" ? r.end : ""));
     const round = word === "no" && early, rounds = (was?.rounds ?? 0) + (round ? 1 : 0), { now } = w;
     const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET at = CASE WHEN word = ?3 AND text = ?4 THEN at ELSE ?5 END, word = ?3, text = ?4, rounds = ?6", t.n, check, word, text, now, rounds];
     if ("why" in r) w.log.warn("проверка тикета не запущена", { module: NAME, fleet, project, check, ticket: id, why: r.why });
