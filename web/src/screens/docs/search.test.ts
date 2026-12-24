@@ -9,6 +9,8 @@ describe("слово человека — шаблон поиска", () => {
       const re = new RegExp(asPattern(word), "iu");
       expect(re.test("до " + word + " после"), word).toBe(true);
     }
+    // «#тег» — строка тегов в шапке записи, а не слово в тексте
+    expect(["tags: [ядро, c++]", "tags: [c]\nпро c++"].map((x) => x.split("\n").some((l) => new RegExp(asPattern("#c++"), "iu").test(l)))).toEqual([true, false]);
     // точка — знак, а не «любой символ»
     expect(new RegExp(asPattern("a.b"), "iu").test("axb")).toBe(false);
     // без этого слово «(» шаблоном не является

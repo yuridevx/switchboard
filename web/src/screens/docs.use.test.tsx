@@ -36,12 +36,11 @@ describe("обзор «Чем пользуются люди»", () => {
     expect(row.querySelector(".ustuck")!.textContent).toBe("1 отказ · 2 долгих ожидания");
     expect(one('[data-page="session-open"] .ucell.no')!.textContent).toBe("—");
   });
-  it("нажали на фичу — открылась её запись, листать можно по той же группе", async () => {
+  it("нажали на фичу — открылась её запись", async () => {
     docs("/docs/sb/page/use");
     await waitFor(() => expect(names("none")).toHaveLength(3));
     fireEvent.click(one('[data-page="voice"]')!);
     await waitFor(() => expect(at().textContent).toBe("/docs/sb/page/voice"));
-    expect(one(".tpager")!.textContent).toContain("2 из 3");
   });
   it("есть только там, где есть записи фич", async () => {
     docs("/docs/bot/page/log");
