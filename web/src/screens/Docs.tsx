@@ -99,7 +99,7 @@ export function Docs() {
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
   const choose = (callsign: string) => { setPicked(callsign); take(); };
-  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), def = onDef.data?.def, map = def?.map;
+  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), map = onDef.data?.def.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
