@@ -313,6 +313,23 @@ describe("сон и подъём", () => {
     expect(w.got.map((f) => f.text)).toEqual(["раз", "два"]);
   });
 
+  // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — ради него компьютер не поднимают, и пропасть оно не может
+  it("письмо «к сведению» спящего не поднимает; подняло другое сообщение — приходят оба, по порядку", async () => {
+    const w = await world();
+    await up(w);
+    await w.tick(56 * MIN);
+    expect(await w.s.ask("message", { to: "site@box", text: "слито", priority: "quiet" })).toMatchObject({ ok: true, result: { queued: true } });
+    for (let i = 0; i < 3; i++) await w.tick();
+    expect(w.did()).toEqual(["create box", "destroy box"]);
+    await w.s.ask("message", { to: "site@box", text: "раз" });
+    await w.tick();
+    expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
+    w.join("box");
+    await w.tick();
+    await w.tick();
+    expect(w.got.map((f) => [f.text, f.priority])).toEqual([["слито", "quiet"], ["раз", undefined]]);
+  });
+
   // чьё: факт — дев-флот, 23 дек.: место на связи, а сообщение ждало ещё 19 секунд обычного такта
   it("спящего подняли сообщением — такты идут раз в 10 секунд, и ждавшее уходит на ближайшем после выхода на связь", async () => {
     const w = await world();

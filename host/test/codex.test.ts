@@ -740,6 +740,96 @@ describe("вложение и ход Codex, который его не берё�
   });
 });
 
+// чьё: тикет pmx6r0757-w1264 — проба подмены 24 дек.: сообщение, пришедшее во время сжатия, после смены Host стояло до нового процесса;
+// правило code-triage — отвергнутое харнесом снова у ядра, путь один для живого Host и для ответа, пришедшего новому
+describe("ввод, который ход Codex не взял", () => {
+  /** Сколько раз слово дошло до модели — ходом или вводом в ход. */
+  const got = (word: string) => [...st!.codex(CS).turns, ...st!.codex(CS).steers].flatMap((t) => t.input).filter((i) => i.text?.includes(word)).length;
+  const session = () => st!.kernel.sessions.get(CS)!, asked = () => st!.codex(CS).of("turn/steer").length;
+  const send = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+  async function compacting(): Promise<void> {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.say("ок");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончен");
+    cx.longCompact = true;
+    expect((await st!.request("session.call", { to: CS, method: "compact" }, PULT)).ok).toBe(true);
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
+  }
+  const swapped = async () => {
+    await swap();
+    await until(() => session().launched === "attach", "подключение к процессу Codex");
+  };
+
+  it.each([["прежний Host", false], ["новый Host", true]])("сжатие, сообщение, смена Host; отказ застал %s — после сжатия сообщение у модели один раз", async (_who, late) => {
+    await compacting();
+    const cx = st!.codex(CS);
+    cx.slowSteer = late;
+    await send("ПОСЛЕ");
+    await until(() => asked() === 1, "сообщение предложено ходу сжатия");
+    await cx.settle();
+    await swapped();
+    if (late) cx.answerSteer();
+    await cx.settle();
+    expect([got("ПОСЛЕ"), cx.turns.length]).toEqual([0, 1]);
+    cx.end();
+    await until(() => cx.turns.length === 2, "сообщение начало ход");
+    cx.say("беру");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    await say("ДАЛЬШЕ", 3);
+    expect([got("ПОСЛЕ"), got("ДАЛЬШЕ"), st!.talk().filter((r) => r.kind === "in" && r.text === "ПОСЛЕ").length]).toEqual([1, 1, 1]);
+  });
+
+  it("ход ввод взял, а ответ об этом застал новый Host: сообщение — в ленте, второй раз не уходит", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.slowSteer = true;
+    await send("ВДОГОНКУ");
+    await until(() => asked() === 1, "ввод посреди хода");
+    await swapped();
+    cx.answerSteer();
+    await until(() => st!.talk().some((r) => r.kind === "in" && r.text === "ВДОГОНКУ"), "сообщение в ленте");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    await cx.settle();
+    expect([got("ВДОГОНКУ"), asked(), cx.turns.length, session().messages()]).toEqual([1, 1, 1, []]);
+  });
+
+  it("отвергнута команда Host: она не теряется, а до конца хода ему больше ничего не предлагают", async () => {
+    await compacting();
+    const cx = st!.codex(CS);
+    session().input("КОМАНДА");
+    await until(() => asked() === 1, "команда предложена ходу сжатия");
+    await send("ВТОРОЕ");
+    await cx.settle();
+    // до конца хода, который ввода не берёт, ему больше ничего не предлагают
+    expect(asked()).toBe(1);
+    cx.end();
+    await until(() => got("КОМАНДА") === 1 && got("ВТОРОЕ") === 1, "оба у модели");
+    cx.end();
+    await until(() => session().state === "idle", "всё взято");
+    expect([got("КОМАНДА"), got("ВТОРОЕ")]).toEqual([1, 1]);
+  });
+
+  it("отвергнуты двое: порядок — как пришли", async () => {
+    await compacting();
+    const cx = st!.codex(CS);
+    await send("ПЕРВЫМ");
+    await until(() => asked() === 1, "предложено ходу сжатия");
+    await send("ВТОРЫМ");
+    await cx.settle();
+    cx.end();
+    await until(() => cx.turns.length === 2 && cx.steers.length === 1, "оба у модели");
+    expect([JSON.stringify(cx.turns[1]!.input).includes("ПЕРВЫМ"), JSON.stringify(cx.steers[0]!.input).includes("ВТОРЫМ")]).toEqual([true, true]);
+  });
+});
+
 describe("сессия на аккаунте ChatGPT, чей разговор вёл Claude Code", () => {
   // чьё: тикет pmx6r0757-w305 — прод 16 дек.: первый ход переведённой сессии не состоялся, вложение истории ушло с ним; памяти у Codex нет
   it("сессия Codex без памяти харнеса, а записи разговора флота есть: перезапуск начинает новый разговор с историей вложением", async () => {
