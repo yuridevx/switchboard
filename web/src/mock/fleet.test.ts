@@ -26,10 +26,10 @@ describe("мок флота", () => {
     const m = quiet();
     const api = createApi(m.transport);
     const was = await api.call(peopleList, {});
-    await api.call(peopleSet, { person: "~anya@example.com", projects: ["site", "infra"] });
+    await api.call(peopleSet, { person: "~anya@example.com", name: "Анна" });
     const now = await api.call(peopleList, {});
-    expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
-    expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
+    expect(was.people.find((p) => p.person === "~anya@example.com")!.name).toBe("Аня");
+    expect(now.people.find((p) => p.person === "~anya@example.com")!.name).toBe("Анна");
   });
   // чьё: факт — Host: host/src/core/sessions.ts, give; host/src/modules/chat/chat.ts, safe
   it("ключ в первой задаче: у сессии проекта он ушёл в сейф, вне проекта сессия открыта без задачи, причина — в failed", async () => {
