@@ -41,8 +41,8 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
 /** Один запуск — от просьбы до выхода процесса; события принимаются только от нынешнего. wire и held — процесс у движка и его держатель: есть
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
- *  ввода: второй раз ему они не отдаются. */
-type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+ *  ввода: второй раз ему они не отдаются, пока он не вернул их сам; у команды, снятой при отдаче, — она сама. */
+type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Map<string, Waiting | undefined>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
 /** Кусок вывода держателя и сколько записей он уже дал. Новое соединение считает заново: пришедший повторно кусок даёт те же номера. */
 type Unit = { run: Run; start: number; seq: number; i: number };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
@@ -776,7 +776,7 @@ export class Session {
 
   /** Поднять процесс: части запуска собираются вне очереди, их готовность — событие. */
   private raise(kind: Launch, given?: Parts): void {
-    const run: Run = (this.run = { kind, phase: "build", handed: new Set() });
+    const run: Run = (this.run = { kind, phase: "build", handed: new Map() });
     this.launches++;
     // новый процесс встаёт на движке ключа сессии — и части запуска, и способ собирает уже он
     // запуск, вытеснивший собираемый, продолжает его обещание: кто ждал прежний — открытие, запуск — получает исход нового
@@ -1142,7 +1142,7 @@ export class Session {
       });
       // команда снимается в момент отдачи: «ход взял» на неё не придёт
       if (w.cmd) this.waiting.delete(id);
-      else run.handed.add(id);
+      run.handed.set(id, w.cmd ? w : undefined);
       yield this.forEngine(id, w);
     }
   }
@@ -1160,9 +1160,17 @@ export class Session {
     const given = [...this.waiting].filter(([id, w]) => !w.opts?.attach && !this.ours(id, w));
     await waitOr(this.k.clock, Promise.all(given.map(async ([id]) => {
       if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.waiting.has(id)) return;
-      this.waiting.edit(id, { given: undefined });
-      this.run?.handed.delete(id);
+      this.returned(id);
     })), STEP_MS, () => undefined);
+  }
+
+  /** Отданное процессу и не взятое снова у ядра, на своём месте очереди; команда, снятая при отдаче, встаёт в неё заново. */
+  private returned(id: string): void {
+    const cmd = this.run?.handed.get(id);
+    this.run?.handed.delete(id);
+    if (cmd) this.waiting.set(id, cmd);
+    else if (this.waiting.has(id)) this.waiting.edit(id, { given: undefined });
+    this.wake();
   }
 
   /** Процесс снят по просьбе и назвал всё, что взял: отданное ему и не взятое снова ничьё. */
@@ -1375,6 +1383,7 @@ export class Session {
     }
     // итог хода, который сам называет взятое, хода не начинает
     const turn = this.rec.turn ?? (!step.ended && (step.answered || step.taken?.some((id) => this.waiting.get(id)?.rec)) ? this.turn() : undefined);
+    for (const id of step.back ?? []) this.returned(id);
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
