@@ -99,9 +99,9 @@ const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
 /** Память переводчика между сообщениями — то, от чего зависят записи следующих: придержанные записи ответов (held), род вызовов до их
- *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). Придержанное хранится по потокам — частями
+ *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused), последние слова модели в ходе (said). Придержанное хранится по потокам — частями
  *  (held у translator); здесь оно лежит только у памяти, записанной сборкой 135 и раньше. v — номер формы. */
-export type Kept = { v: 1; held?: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
+export type Kept = { v: 1; held?: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null; said?: string };
 export type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[]; /** который по счёту: конец хода отдаёт ответы потоков в этом порядке; у памяти сборки 135 его нет: её ответы — следом, как стоят в списке */ n?: number };
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
@@ -118,6 +118,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
   let compacted: { size?: number } | null = kept?.compacted ?? null;
   let refused: string | null = kept?.refused ?? null;
+  /** последние слова модели в ходе основного разговора: ход, оконченный вместе с последним вызовом, своих слов в итоге не несёт */
+  let said = kept?.said ?? "";
   /** фоновые работы, о которых сказано зрителям: по набору от SDK видно, какая кончилась молча */
   const background = new Set<string>();
   const known = new Set<string>();
@@ -155,6 +157,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     });
     if (m.message?.stop_reason === "refusal") refused = area(m.message?.stop_details?.category);
     if (!parts.length) return mark();
+    if (!key) said = parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") || said;
     const id = String(m.message?.id ?? m.uuid ?? "");
     const was = held.get(key);
     // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
@@ -275,7 +278,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
 
   return {
     /** Память переводчика сейчас, без придержанного; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
-    keep: (): Kept | null => (kinds.size || compacted || refused !== null ? { v: 1, kinds: [...kinds], compacted, refused } : null),
+    keep: (): Kept | null => (kinds.size || compacted || refused !== null || said ? { v: 1, kinds: [...kinds], compacted, refused, ...(said ? { said } : {}) } : null),
     /** Придержанное потоков, где оно изменилось с прошлого вопроса; null — у потока больше ничего нет. */
     held(): Array<[string, Held | null]> {
       const out = [...touched].map((key): [string, Held | null] => [key, held.get(key) ?? null]);
@@ -313,9 +316,11 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         // прерванный ход называет сам итог: процесс снимает ход и без просьбы ядра, а просьба ядра может застать уже следующий ход
         const stop = aborted(m) ? "interrupted" : refused !== null ? "refused" : failed(m) ? "error" : "done";
         const why = stop === "error" ? failure(m) : stop === "refused" ? refused || undefined : undefined;
+        const text = m.terminal_reason === "hook_stopped" ? said : m.result;
         refused = null;
+        said = "";
         live.push({ t: "status", compacting: false, thinking: null });
-        records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof m.result === "string" && m.result ? { text: m.result as string } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
+        records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
       }
       return { records, live };
     },

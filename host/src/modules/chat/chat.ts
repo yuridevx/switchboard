@@ -183,7 +183,7 @@ export function make(): Module {
     // харнес посреди хода их не взял: позовёт следующий ход, который подведёт итог. Побудкой от имени машины пишет только режим; прочие её
     // сообщения (память, сервер инструментов) ответа не заменяют
     const goes = s.spec.persist !== undefined || s.queue().some((q) => q.t === "queue" && q.from === `@${host.machine}` && q.tag?.kind === "wake");
-    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), ...(result ? { result } : {}) });
+    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), result: result || undefined });
     if (!goes) done(s, result);
     // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
     // имя снято из документа — заголовок снова отсюда
@@ -350,13 +350,20 @@ export function make(): Module {
       },
 
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
-      "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
+      "session.now"({ to, text }: { to: string; text: string }) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();
         return { at, ...(text.length > NOW_LONG ? { note: `длинно: ${text.length} знаков — панель работы читает человек, уложись в ${NOW_LONG}` } : {}) };
+      },
+
+      /** Сессия кончает ход тем же шагом: кончит его движок. Человек, чьё слово взято в этот ход, ждёт ответа словами. */
+      "turn.end"({ to }: { to: string }) {
+        const can = session(to).info.turnEnd;
+        if (can !== true) throw new Refusal("not_supported", can);
+        if (word(to)) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
+        return {};
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
