@@ -4,7 +4,7 @@ import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
@@ -189,7 +189,7 @@ export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { pro
     throw x instanceof Refusal ? lost(x.why) : x;
   });
   const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
-  const board = named ? def.roles[named]!.boards[0]! : def.events;
+  const board = deskOf({ def }, e.to);
   if (!board) throw lost(`доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}, затем workshop_apply {project}`);
   const owner = def.boards[board]!.owner;
   const { id, again } = await landed(shopOf(placeOf(env, w, fleet, e.project, e.trace), def), { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, people: e.people, by: e.by, source: "event" });

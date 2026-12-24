@@ -305,6 +305,8 @@ export const boardIn = ({ def }: Pick<Shop, "def">, name: string): string => {
   if (!def.boards[name]) throw new Refusal("no_board", `доски ${name} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
   return name;
 };
+/** Доска, на которую ложится адресованное роли без вручения: первая её; роли нет, или досок у неё нет — доска событий. */
+export const deskOf = ({ def }: Pick<Shop, "def">, role = ""): string | undefined => def.roles[role]?.boards[0] ?? def.events;
 /** Записи проекта из запроса. */
 export const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace, (work) => ctx.after(work));
 export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
