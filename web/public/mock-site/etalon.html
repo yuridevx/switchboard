@@ -5,9 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Эталон боя</title>
 <!-- Образец страницы эталона боя для прототипа «Правда». Эталон — запись игры (история) и «как должно быть» знатока; картинку из записи
-     строит код проекта, и она перестраивается, когда меняется запись или этот код. Закрепляется не картинка, а утверждение: карточка
-     «Должно» стоит за утверждением места (data-part), если оно есть; карточка «Есть» — за предложением «эта запись — образец», пока
-     запись ждёт слова человека. Что за эталон — в адресе: page, title, state, place, note. -->
+     строит код проекта, и она перестраивается, когда меняется запись или этот код. Что за эталон — в адресе: page, title, state, place, note. -->
 <link rel="stylesheet" href="/mock-site/page.css">
 <style>
 .arena { fill: var(--soft); stroke: var(--line); stroke-width: 1.5; }
@@ -49,16 +47,15 @@
   document.title = title;
   document.getElementById("title").textContent = title;
   document.getElementById("note").textContent = q.get("note") ?? "";
-  // утверждение места: у луж своё, у остального уклонения — общее; у других мест боя закреплённого пока нет
+  // утверждение места: у луж своё, у остального уклонения — общее
   const pool = place.endsWith("/pool"), dodge = place.includes("dodge");
   const st = pool ? "pool-1s" : dodge ? "out-before-end" : "";
   const should = pool ? "Бот не стоит в луже дольше секунды" : dodge ? "Из зоны удара бот выходит до его конца" : "Цель — ближайший враг, который бьёт по боту";
   const el = document.getElementById("should");
-  if (st) el.dataset.part = st;
+  if (st) el.dataset.sect = st;
   el.querySelector("span").textContent = should;
   el.querySelector(".who").textContent = state === "none" ? "подписи знатока нет" : "подпись: знаток";
   const f = document.getElementById("fact");
-  if (q.get("page")) f.dataset.part = "et-" + q.get("page");
   f.classList.toggle("bad", bad);
 
   // картинка из записи: своя у каждого эталона — зерно из имени
