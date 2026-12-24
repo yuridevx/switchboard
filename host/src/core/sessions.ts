@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -390,7 +390,6 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
-      const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${say(e)}`);
       let opened: { callsign: string };
       try {
         opened = source
@@ -399,7 +398,7 @@ export function coreModule(k: Kernel): CoreModule {
       } catch (e) {
         if (!(e instanceof OpenFailed)) throw e;
         opened = { callsign: e.session.callsign };
-        fell("процесс не поднялся", e);
+        failed = `процесс не поднялся: ${say(e)}`;
       }
       const s = session(opened.callsign);
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
@@ -416,7 +415,7 @@ export function coreModule(k: Kernel): CoreModule {
         await k.call(message, { to: s.callsign, text }, { from: ctx.from, trace: ctx.trace });
         return undefined;
       };
-      const ticket = prompt ? await give(prompt).catch((e: unknown) => fell("задача не доставлена", e)) : undefined;
+      const ticket = prompt ? await give(prompt).catch((e: unknown) => /* важнее сорванного запуска: его ядро повторит само, а слова повторит только человек */ void (failed = UNDELIVERED + say(e))) : undefined;
       return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
 
