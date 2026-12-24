@@ -2,7 +2,7 @@
 // кончит, а вопрос человеку никого не держит (слово владельца 22 дек. — слова не ждём, идём по рекомендации). чьё: дизайн, принятый по умолчанию 22 дек. (у владельца вето); 6 — повтор по ключу — в workshop-wake.test.ts.
 import { describe, expect, it } from "vitest";
 import { pileOf, utcWord, type WsBoard } from "@sb/protocol";
-import { act, apply, as, busy, github, HUMAN, MIN, NUMBERED, post, refused, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, busy, github, HUMAN, MIN, notes, NUMBERED, phones, post, refused, serial, session, shop, ticket, trail, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { outside } from "../../test/workshop.ts";
 import { drop } from "./clock/contract.ts";
@@ -328,5 +328,104 @@ describe("вопрос человеку", () => {
     const own = idOf(await s.ask("board.do", { project: "site", do: "post", board: "human", title: "Позвонить", in: "1h", or: "напомнить себе" }));
     await tick(s, (await ticket(s, own)).term!.at);
     expect(await ticket(s, own)).toMatchObject({ state: "free", lines: [{}, { text: "срок пришёл: напомнить себе" }] });
+  });
+});
+
+/** Чем машина отвечает команде срока: код и вывод; сменить на ходу — answer. runs — команды, которые до неё дошли. */
+function commanded(s: Stand, code: number, out = "") {
+  const answer = s.state.answer, is = { code, out, runs: [] as Record<string, unknown>[] };
+  s.state.answer = (f) => {
+    if (!f.id || f.type !== "shell.run") return answer(f);
+    is.runs.push(f);
+    return { type: "reply", id: f.id, ok: true, result: { state: is.code ? "failed" : "done", code: is.code, out: is.out } };
+  };
+  return is;
+}
+const WHEN = { run: "gh pr view 7 | grep -q MERGED || exit 75", for: "30s", every: "10m" };
+const WAIT = { do: "post", to: "coder@laptop", title: "Жду слияния", in: "3h", or: "начну второй кусок" };
+
+// чьё: слово владельца 24 дек. — «мыслитель не ждет - если надо что то ждать то это тикет которые ее сам разбудит», по времени или по команде
+describe("ждёт тикет, а не сессия", () => {
+  it("тикет себе одним вызовом: команда на машине держателя в его папке; «рано» — молча, «да» — одна побудка раньше часа, тикет открыт, в час второй нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    busy(s, "coder-2@laptop");
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, spec: { ...r.spec, cwd: "~/work/site", human: HUMAN } } : r));
+    s.seen.delivered.length = 0;
+    const cmd = commanded(s, 75), t0 = Date.now(), id = idOf(await act(s, "coder@laptop", { ...WAIT, when: WHEN }));
+    // письма себе нет
+    expect(s.seen.delivered).toEqual([]);
+    const { at } = (await ticket(s, id)).term!;
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop", board: "problems", lines: [{ text: `срок ${utcWord(at)} или раньше, по команде: начну второй кусок` }] });
+    await tick(s, t0 + 11 * MIN);
+    expect(cmd.runs).toMatchObject([{ to: ".keeper@laptop", script: WHEN.run, timeout: 30, cwd: "~/work/site" }]);
+    expect(wakes(s)).toEqual([]);
+    Object.assign(cmd, { code: 0, out: "MERGED\n" });
+    await tick(s, t0 + 22 * MIN);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие выполнено: начну второй кусок — MERGED`] }]);
+    await tick(s, at);
+    expect([wakes(s), cmd.runs.length, (await ticket(s, id)).state]).toEqual([[], 2, "taken"]);
+  });
+
+  it("«рано» до самого часа — будит час; сломанная команда — сразу, с кодом и выводом", async () => {
+    const { s } = await shop();
+    await apply(s);
+    busy(s, "coder-2@laptop");
+    wakes(s);
+    const cmd = commanded(s, 75), id = idOf(await act(s, "coder@laptop", { ...WAIT, when: WHEN })), { at } = (await ticket(s, id)).term!;
+    await tick(s, at);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — срок пришёл: начну второй кусок`] }]);
+    Object.assign(cmd, { code: 2, out: "gh: not found" });
+    await act(s, "coder@laptop", { do: "add", ticket: id, in: "3h", or: "начну второй кусок", when: WHEN });
+    await tick(s, at + 11 * MIN);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие сломано: начну второй кусок — код 2: gh: not found`] }]);
+  });
+
+  it("новый срок без команды или тикет отдан — прежнюю команду больше не спрашивают", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const cmd = commanded(s, 0), t0 = Date.now(), [again, given] = [idOf(await act(s, "coder@laptop", { ...WAIT, when: WHEN })), await taken(s, "Замер", { in: "3h", or: "снять замер", when: WHEN })];
+    await act(s, "coder@laptop", { do: "add", ticket: again, in: "4h", or: "посмотрю руками" });
+    await act(s, "coder@laptop", { do: "give", ticket: given, line: "дальше не я" });
+    await tick(s, t0 + 11 * MIN);
+    expect([cmd.runs, (await ticket(s, again)).term?.or]).toEqual([[], "посмотрю руками"]);
+  });
+
+  it("команду ставит только держатель и только к сроку; тикет себе без срока и ссылки — отказ", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder-2@laptop", "Переставить стойки"), term = { do: "add", ticket: id, in: "2h", or: "разобрать", when: WHEN };
+    expect(refused(await act(s, "move-owner@laptop", term))).toBe("not_yours");
+    expect(refused(await s.ask("board.do", term))).toBe("not_yours");
+    const bad = [{ ...WAIT, in: undefined, or: undefined }, { ...WAIT, in: undefined, or: undefined, when: WHEN, links: [id] }, { ...WAIT, when: { ...WHEN, every: "30s" } }];
+    for (const x of bad) expect(refused(await act(s, "coder@laptop", x))).toBe("bad_input");
+    expect(refused(await act(s, "coder@laptop", { ...WAIT, in: undefined, or: undefined, links: [id] }))).toBe("ok");
+  });
+
+  it("срок пришёл, решения нет — конец хода тикет себе не трогает; закрывает её слово, мимо счёта дел; в списке его видит только она", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = idOf(await act(s, "coder@laptop", WAIT)), listed = async (who: string) => JSON.stringify((await as(s, who, "board.get")).result).includes(id);
+    expect([await listed("coder@laptop"), await listed("coder-2@laptop"), (await rows(s)).has(id)]).toEqual([true, false, false]);
+    expect((await act(s, "coder-2@laptop", { do: "post", board: "problems", title: WAIT.title })).result).not.toHaveProperty("similar");
+    await tick(s, (await ticket(s, id)).term!.at);
+    const ended = async () => (await s.ask("board.turn", { project: "site", serial: serial(1) }, "klaptop", "@laptop")).result;
+    expect([await ended(), await ended()]).toEqual([{}, {}]);
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop" });
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done", line: "слито, второй кусок взят" }))).toBe("ok");
+    const own = trail(s).filter((l) => l.ticket === id);
+    expect(own.at(-1)).toMatchObject({ kind: "close", way: "self", fact: "слито, второй кусок взят" });
+    expect(own.filter((l) => "waits" in l)).toEqual([]);
+  });
+
+  it("проект без своих досок: тикет себе лежит на встроенной доске взятым, людей не зовёт, вопросом не считается — в час будит сессию", async () => {
+    const { s } = await shop();
+    await phones(s);
+    const id = idOf(await act(s, "coder@laptop", WAIT));
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", board: "human" });
+    await tick(s, (await ticket(s, id)).term!.at);
+    expect(notes(s)).toEqual([]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("срок пришёл: начну второй кусок")] }]);
+    expect((await ticket(s, id)).state).toBe("taken");
   });
 });

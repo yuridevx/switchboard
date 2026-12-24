@@ -2,11 +2,11 @@
 // сверка держателей с картиной флота и конец хода сессии. Кому что можно и куда тикет уходит, решают правила (errands.ts); правка тикета —
 // одна на всех, edit основы. Доставка — сразу за записью: машина отказала — тикет возвращается туда, где был. Пауза мастерской поручения не
 // держит: поручает сессия, а не мастерская.
-import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP, type WsTerm } from "@sb/protocol";
+import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
 import { ask } from "../../machine.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, waiting } from "./base.ts";
-import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, returned, turnEnd, turnWords, unfit } from "./errands.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { rouse, toHolder } from "./wake.ts";
 
 type Row = { n: number; asker: string; passes: number; told: number };
@@ -37,10 +37,10 @@ export async function deliver(sh: Shop, t: Body, p: Handing, o: Parcel): Promise
 }
 
 /** Что было у тикета до передачи: сюда он вернётся, если новому держателю поручение не дошло. */
-export type Was = { t: Stored; errand?: Errand; term?: WsTerm };
+export type Was = { t: Stored; errand?: Errand; term?: Term };
 export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand): Promise<Was> {
-  const x = await d.first<{ at: number; text: string }>("SELECT at, text FROM terms WHERE n = ?", t.n);
-  return { t, ...(errand ? { errand } : {}), ...(x ? { term: { at: x.at, or: x.text } } : {}) };
+  const term = await termOf(d, t.n);
+  return { t, ...(errand ? { errand } : {}), ...(term ? { term } : {}) };
 }
 /** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
  *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
@@ -120,7 +120,7 @@ export async function crew(p: Place): Promise<SessionRow[]> {
  *  читаются. Ушла — её поручения возвращаются, данные ею становятся обычными. Кончается ход: поручения без решения названы словами, и машина
  *  возвращает ход; названы уже были — тикет возвращается поручившей сам. С сессией говорит человек — слов нет. */
 export async function turn(p: Place, i: { serial: string; gone?: string }, machine: string): Promise<{ words?: string }> {
-  const all = (await p.d.all<Taken>(`${TAKEN} AND e.asker IS NOT NULL AND (t.holder = ?1 OR e.asker = ?1) ORDER BY t.n`, i.serial)), held = all.filter((t) => t.holder === i.serial);
+  const all = (await p.d.all<Taken>(`${TAKEN} AND e.asker IS NOT NULL AND (t.holder = ?1 OR e.asker = ?1) ORDER BY t.n`, i.serial)), held = all.filter((t) => t.holder === i.serial && !own(t));
   if (!(i.gone === undefined ? held : all).length) return {};
   const { def } = await applied(p.env, p.fleet, p.project), sessions = await sessionsOf(p.w, p.fleet), sh = shopOf(p, def, sessions), me = bySerial(sessions, i.serial);
   if (me && machineOf(me.callsign) !== machine) throw new Refusal("forbidden", `о ходе ${me.callsign} говорит её машина`);
