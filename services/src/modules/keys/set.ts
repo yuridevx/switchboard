@@ -24,7 +24,9 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
   if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
   if (await keyOf(d, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
-  await d.batch([...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
+  // идущий обмен пишет новый вход по прежнему имени: переименованный ключ потерял бы его, а долгий токен уже потрачен
+  const r = await d.batchUnless(["SELECT 1 AS busy FROM swaps WHERE name = ? AND at > 0 AND until > ?", s.name, Date.now()], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
+  if ("stopped" in r) throw new Refusal("busy", `${s.name}: идёт обмен входа — повторите через минуту`);
 }
 
 export const setHandlers: Bound[] = [
@@ -97,13 +99,18 @@ export const setHandlers: Bound[] = [
         ...(set.pull ? [{ file: NAME, msg: "account.use", account: i.name, kind: "pull", text: `${who} · ${CHANNEL_WORD[ch]}: все сюда · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
       ];
     });
-    await d.batch([
+    const to = base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null);
+    // значение не названо, а ключ удалили, пока шла правка: править нечего, и ключа без значения не бывает
+    const r = await d.batchUnless(["SELECT 1 AS gone WHERE ? AND NOT EXISTS (SELECT 1 FROM keys WHERE name = ?)", i.value === undefined ? 1 : 0, i.name], [
       // значение не названо — в записи остаётся то, что в ней сейчас: пока шла правка, вход мог сменить обмен, а долгий токен ChatGPT одноразовый
-      ["INSERT INTO keys (name, provider, value, base, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (name) DO UPDATE SET provider = ?2, value = coalesce(?3, value), base = ?4, at = ?5", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? null), base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
+      i.value === undefined
+        ? ["UPDATE keys SET provider = ?, base = ?, at = ? WHERE name = ?", i.protocol, to, now, i.name]
+        : ["INSERT INTO keys (name, provider, value, base, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (name) DO UPDATE SET provider = ?2, value = ?3, base = ?4, at = ?5", i.name, i.protocol, login ? JSON.stringify(login) : i.value, to, now],
       // запись значения, пусть и прежнего, снимает выбытие: человек говорит «вход годен» — посредник машины пробует аккаунт сразу
       ...(i.value !== undefined ? [["DELETE FROM refused WHERE name = ?", i.name] as Op] : []),
       Object.keys(opts).length ? putOpts(i.name, opts) : ["DELETE FROM keyopts WHERE name = ?", i.name],
     ]);
+    if ("stopped" in r) throw new Refusal("not_found", `ключа ${i.name} нет: его удалили`);
     await told(ctx);
     // тариф — своей записью: её же зовёт план подписок
     if (i.tier !== undefined) await setTier(ctx.env, ctx.fleet, ctx, i.name, i.tier);

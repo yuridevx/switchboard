@@ -632,12 +632,18 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     auth(late, () => new Response("upstream", { status: 503 }));
     expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
     late.state.net = () => Promise.reject(new Error("connect timeout"));
+    // сервер входа не ответил: следующая попытка — через минуту, до неё к нему не ходит никто
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("следующая попытка позже") });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
     expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
     // отказ ничего не записал: следующий обмен идёт прежним refresh-токеном
     const far = expOf(Date.now() + 240 * HOUR);
     auth(s, () => Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    vi.setSystemTime(Date.now() + 121_000);
     expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
     expect(asked(s).at(-1)!.refresh_token).toBe("rt-1");
+    vi.useRealTimers();
   });
 
   // эталон 2 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — файл моделей Codex 0.179.0: у gpt-6.3-astra семь уровней, среди них ultra и persistent
