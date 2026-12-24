@@ -77,6 +77,16 @@ describe("просьба и ответ на неё", () => {
     expect(await row(s)).toBeUndefined();
   });
 
+  // чьё: дизайн, «Как идёт секрет»: «Просившей приходит новость»
+  it("просившую переименовали или перенесли — новость у неё, а просьба не уходит второй", async () => {
+    const s = safe();
+    await by(s, BUILD, "secret.ask", { ...DNS, ...WHY });
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === BUILD ? { ...r, callsign: "deploy@server", spec: { ...r.spec, name: "deploy" } } : r));
+    expect((await by(s, CODER, "secret.ask", { ...DNS, ...WHY })).result).toMatchObject({ ask: { by: BUILD } });
+    await put(s);
+    expect(news(s).map(([to]) => to)).toEqual(["deploy@server"]);
+  });
+
   it("страницам — «изменилось» от сейфа на каждую перемену; запуск кадра не даёт", async () => {
     const s = safe();
     await by(s, CODER, "secret.ask", { ...DNS, ...WHY });
@@ -200,6 +210,41 @@ describe("кому и чем заперто", () => {
     const wires = JSON.stringify([s.seen.delivered, s.seen.broadcasts, s.seen.fleetCalls, s.seen.net]);
     expect(said.some((l) => l.includes("secret.put"))).toBe(true);
     for (const text of [...given, ...said, wires]) expect(text).not.toContain(VALUE);
+  });
+});
+
+describe("ссылка: перемены у источника", () => {
+  /** Ссылка «Инфры» на секрет «Арены» — и просьба её замены. */
+  const link = (s: Stand) => s.ask("secret.put", { project: "infra", name: "ssylka", about: "Тот же", vars: DNS.vars, same: { project: "arena", name: DNS.name } });
+  const bad = { name: "ssylka", about: "Тот же", vars: DNS.vars, ...WHY, bad: "ответ 401" };
+
+  // чьё: дизайн, «Договор»: «same — ссылка: сменили там — сменилось и здесь»; «Как идёт секрет»: «просившей приходит новость»
+  it("источник сменили — просьба у ссылки закрыта, просившая знает", async () => {
+    const s = safe();
+    await put(s); await link(s);
+    expect((await by(s, ALIEN, "secret.ask", bad)).result).toMatchObject({ ask: { by: ALIEN } });
+    await put(s, { values: { CLOUDFLARE_API_TOKEN: NEXT } });
+    expect(values(await value(s, ALIEN, ["ssylka"]))).toEqual([{ CLOUDFLARE_API_TOKEN: NEXT }]);
+    expect([(await row(s, "ssylka", "infra"))!.ask, news(s).map(([to]) => to)]).toEqual([undefined, [ALIEN]]);
+  });
+
+  // чьё: дизайн, «Договор»: «источник ссылки убран, а замену просят — остаётся просьба»
+  it("проект источника убран, а замену просят — остаётся просьба", async () => {
+    const s = safe();
+    await put(s); await link(s);
+    await by(s, ALIEN, "secret.ask", bad);
+    expect(word(await s.ask("project.remove", { project: "arena" }))).toBe("ok");
+    expect(await row(s, "ssylka", "infra")).toMatchObject({ ask: { by: ALIEN } });
+  });
+
+  // чьё: код — «ссылки на него уходят вместе с ним»: и их запуски
+  it("ссылка ушла с источником — новый секрет под её именем чужих запусков не показывает", async () => {
+    const s = safe();
+    await put(s); await link(s);
+    await value(s, ALIEN, ["ssylka"]);
+    await s.ask("secret.remove", { project: "arena", name: DNS.name });
+    await put(s, { project: "infra", name: "ssylka" });
+    expect((await row(s, "ssylka", "infra"))!.used).toBeUndefined();
   });
 });
 

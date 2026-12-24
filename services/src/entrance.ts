@@ -1,9 +1,9 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, replyLevel, type RequestDef,
+  actionOf, CALL_MS, canReach, changedWhat, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, peopleSet, projectRemove, projectSet, READ_MS, Refusal, type Reply, replyLevel, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
-import { log, outbound } from "./env.ts";
+import { changed, log, outbound } from "./env.ts";
 import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
 import { send } from "./machine.ts";
@@ -120,6 +120,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         const machines = await within(withLate(env, fleet, got.machines), READ_MS, "каталог сборок молчит").catch((e: unknown) => (log.warn("слов об отставших машинах в картине нет", { trace, fleet, ...errFields(e) }), got.machines));
         reply = { ...reply, result: { ...got, machines } };
       }
+      // сменились участники проекта или права человека — машинам другие ключи: их отбирает служба ключей по владельцу машины
+      if (reply.ok && ((def.name === projectSet.name && input.members) || (def.name === peopleSet.name && (input.projects || input.admin !== undefined))))
+        later.push(changed({ platform, fleet, trace }, "keys", changedWhat("keys")).catch((e) => log.error("машинам не сказано, что ключи сменились", { trace, fleet, ...errFields(e) })));
       // проект убран: модули служб стирают своё о нём — после ответа, каждый сам. Не стёрлось — строка журнала с модулем; повторный
       // project.remove админа стирает снова (объект флота на убранный проект отвечает «ок»), повторов в системе нет
       if (def.name === projectRemove.name && reply.ok)
@@ -128,8 +131,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     } else {
       // проект назван адресом или в документе сессии — открывают ли её в нём или переводят в него: спросивший — его участник
       const project = def.target === "project" ? String(input.project) : undefined, named = project ?? ((input.spec ?? input.patch) as { project?: string | null } | undefined)?.project;
-      if (named) await member({ platform, fleet, who: who! }, named);
-      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
+      const p = named ? await member({ platform, fleet, who: who! }, named) : undefined;
+      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, p!) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);

@@ -4,7 +4,7 @@ package main
 // Соединение: wss <адрес>/m/<флот>/<машина>, первым — hello с ролью keeper; флот отвечает hello.ok — только после него соединение принято
 // и Keeper спрашивает план. ping — текстом "ping" раз в такт, relay отвечает "pong"; pong не пришёл до следующего ping — соединение
 // мёртвое; обрыв или отказ при подключении — новое подключение с паузой от первой вдвое до предела, после принятого соединения — снова с
-// первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием; shell.run, shell.wait, shell.kill, shell.info — скрипты
+// первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием; shell.run, shell.wait, shell.kill — скрипты
 // (shell.go). Запросы: POST <адрес>/call с пропуском машины —
 // builds.plan при каждом принятом соединении и по plan.changed, один вопрос за раз; builds.link — ссылка на файл плана
 // по отпечатку, в момент скачивания; ledger.add — записи журнала флота.
@@ -230,7 +230,7 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 		} else {
 			reply(map[string]any{"ok": true, "result": map[string]any{}})
 		}
-	case "shell.run", "shell.wait", "shell.kill", "shell.info":
+	case "shell.run", "shell.wait", "shell.kill":
 		if f.ID == "" {
 			break
 		}

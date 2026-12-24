@@ -109,7 +109,8 @@ describe("точки: повтор, остановленная сессия", ()
 });
 
 describe("вопрос человеку", () => {
-  it("ответ кнопкой уведомления помечен в итоге вопроса; ответ со страницы — без пометки", async () => {
+  // чьё: слово пользователя 24 дек. — убрать кнопку ответа в уведомлении; телефон с прежним sw.js шлёт её поле via, пока не обновится
+  it("ответ с лишним полем via от прежнего телефона принят, в итоге вопроса поля нет", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     const PULT = "pult~yuri@example.com";
@@ -123,7 +124,8 @@ describe("вопрос человеку", () => {
     await a1;
     await st.clock.due(WINDOW_MS);
     const answered = (id: string) => events().find((e) => e.kind === "mark" && e.what === "answer" && e.id === id);
-    expect(answered("q-1")).toMatchObject({ by: PULT, asked: { answer: "main", via: "push" } });
+    expect(answered("q-1")).toMatchObject({ by: PULT, asked: { answer: "main" } });
+    expect(answered("q-1").asked).not.toHaveProperty("via");
     const a2 = ask("q-2");
     await until(() => lastRow("site@laptop").ask?.id === "q-2", "второй вопрос");
     await st.request("answer", { to: "site@laptop", ask: "q-2", answer: "release" }, PULT);

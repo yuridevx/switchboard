@@ -12,12 +12,12 @@ export const reachSend = request("reach.send", {
   /** devices — устройства, принявшие сообщение: у подписки браузера — её служба пушей приняла пуш */
   output: z.object({ online: z.boolean(), devices: z.array(z.string()) }),
 });
-export const reachKey = request("reach.key", { owner: "reach", target: "service", input: Empty, output: z.object({ key: z.string() }) });
 export const reachSubscribe = request("reach.subscribe", {
   owner: "reach", target: "service",
   input: z.object({ endpoint: z.string(), p256dh: z.string(), auth: z.string(), label: z.string().optional() }), output: z.object({ id: z.string() }),
 });
-export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow) }) });
+/** key — открытый ключ веб-пуша флота, им браузер делает подписку; поля нет — веб-пуш у флота не настроен. */
+export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow), key: z.string().optional() }) });
 /** device — номер устройства из reach.devices. Поле id здесь не работает: это имя занято конвертом кадра. */
 export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ device: z.string() }), output: Done });
 /** Код привязки чата Telegram: человек шлёт его боту, чат становится его устройством. */

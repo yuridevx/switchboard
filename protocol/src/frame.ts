@@ -233,6 +233,9 @@ export const canReach = (who: Pick<Who, "machines">, machine: string): boolean =
 /** Таймер предела: поставить и снять. Без него предел считает таймер среды; у кого свои часы — даёт их. */
 export type Timer = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
 
+/** Дольше этого таймер среды не держит: срок длиннее он кончает сразу. Кто ждёт дальнего часа, ставит таймер на столько и встаёт заново. */
+export const TIMER_MAX = 2 ** 31 - 1;
+
 const envTimer: Timer = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 
 /** Предел ожидания: успела — её ответ, нет — отказ timeout со словом why; функция why даёт свой отказ.
