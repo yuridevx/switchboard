@@ -57,8 +57,8 @@ export function check(w: Write): Verdict {
 
   const all = w.now.filter(isRecord).map((e) => layout(e.path) as { place: string; name: string });
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place === dest.slice(3) || r.place.startsWith(`${dest.slice(3)}/`)));
-  // файл вне раскладки запись не держит: автор узнаёт, что читатели его не получат
-  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
+  // текст вне раскладки могли принять за запись: автор узнаёт, что читатели его не получат. Данные и скрипты проекта (меры, рубежи) записью не бывают
+  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && /\.(md|html)$/i.test(p) && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
   if (w.shared) notes.push({ sign: "общая", path: w.paths[0]!, text: `правка в общей папке флота (${w.paths.join(", ")}): её получат сессии всех проектов. Знание своего проекта клади в его папку` });
   for (const r of records) {
     const head = r.rec.head!, place = (layout(r.path) as { place: string }).place;
