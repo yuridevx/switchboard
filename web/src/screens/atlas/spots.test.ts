@@ -15,8 +15,8 @@ it.each([624, 572])("телефон, поле высотой %i: знаки ка
     for (const [x, y] of points(d)) for (const s of [a, b]) expect(Math.abs(x - s.x) < s.say.w / 2 - 1 && y > s.y + s.h / 2 && y < under(s) - 1, `${a.p.title} → ${b.p.title} на «${s.p.title}»`).toBe(false);
   }
 });
-// чьё: vizmem-lead (w1477) — двенадцатая область poe2-act легла на вторую
-it.each([[true, 875, 746], [false, 390, 624], [false, 390, 572]])("шестнадцать областей, широкий экран %s: ни рисунки, ни подписи не перекрываются", (wide, w, h) => {
+// чьё: vizmem-lead (w1477, w1479) — двенадцатая область poe2-act легла на вторую, потом задела её знаки там, где поле ниже
+it.each([[true, 875, 746], [true, 1040, 640], [true, 1280, 760], [true, 1920, 1000], [false, 390, 624], [false, 390, 572]])("шестнадцать областей, широкий экран %s, поле %i×%i: ни рисунки, ни подписи не перекрываются", (wide, w, h) => {
   const spots = spotsOf([...NAMES, ...["Книга ударов", "Проверка и выпуск", "Карты и испытания", "Вещи и золото", "Бой: уйти и бить", "Рост героя"].map((title) => ({ title }))], { w, h }, wide);
   const boxes = spots.flatMap((s) => [{ s, x: s.x - s.w / 2, y: s.y - s.h / 2, w: s.w, h: s.h }, { s, x: s.x - s.say.w / 2, y: s.y + s.h / 2, w: s.say.w, h: s.say.h }]), over = boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap((b) => (a.s !== b.s && a.x + a.w > b.x && b.x + b.w > a.x && a.y + a.h > b.y && b.y + b.h > a.y ? [`${a.s.p.title} — ${b.s.p.title}`] : [])));
   expect(over).toEqual([]);

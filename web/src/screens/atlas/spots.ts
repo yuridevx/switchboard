@@ -3,13 +3,13 @@ import { H, W } from "./scene.ts";
 
 /** Места поля — доли его ширины и высоты: где область по счёту словаря, там она и стоит всегда; первая — посередине и крупнее, новая берёт следующее место, и прежние не
  *  сдвигаются. Ряды не ровные: по ровной сетке место не запоминают. Места кончились — поле растёт вниз рядами, и его возят. */
-const WIDE: Array<[number, number]> = [[50, 47], [13, 15], [36, 13], [64, 14], [87, 17], [11, 48], [88, 50], [14, 80], [37, 82], [63, 81], [86, 83], [31, 36], [70, 38], [31, 57], [69, 59]];
+const WIDE: Array<[number, number]> = [[50, 47], [13, 15], [36, 13], [64, 14], [87, 17], [11, 48], [88, 50], [14, 80], [37, 82], [63, 81], [86, 83], [31, 42], [70, 43]];
 const SLIM: Array<[number, number]> = [[50, 41], [18, 13], [50, 11], [82, 14], [16, 39], [84, 42], [17, 65], [50, 67], [83, 66], [32, 89], [69, 90]];
-const slot = (i: number, wide: boolean): [number, number] => { const own = wide ? WIDE : SLIM, cols = wide ? [14, 37, 63, 86] : [50, 18, 82], n = i - own.length; return own[i] ?? [cols[n % cols.length], (wide ? 107 : 113) + 24 * Math.floor(n / cols.length)]; };
+const slot = (i: number, wide: boolean): [number, number] => { const own = wide ? WIDE : SLIM, cols = wide ? [14, 37, 63, 86] : [50, 18, 82], n = i - own.length; return own[i] ?? [cols[n % cols.length], 113 + 29 * Math.floor(n / cols.length)]; };
 /** Ширина рисунка издали — доля поля. */
 const PIC = { wide: 14.5, slim: 23, first: 1.32 };
-/** Подпись, как её ставит .star-say: ширина строки, высота строки имени, ширина буквы, просвет между именем и знаками. */
-const SAY = { wide: { max: 190, line: 18, char: 8.5, gap: 3 }, slim: { max: 116, line: 15, char: 7.2, gap: 1 } }, UNDER = 3, SIGNS = { w: 92, h: 18 };
+/** Подпись, как её ставит .star-say: ширина строки, высота строки имени, ширина буквы, просвет между именем и знаками. Полоса знаков — на четыре: столько их у главной области. */
+const SAY = { wide: { max: 190, line: 18, char: 8.5, gap: 3 }, slim: { max: 116, line: 15, char: 7.2, gap: 1 } }, UNDER = 3, SIGNS = { w: 112, h: 18 };
 
 export type Spot<P = unknown> = { p: P; x: number; y: number; /** рисунок */ w: number; h: number; /** подпись под ним */ say: { w: number; h: number } };
 const sayOf = (title: string, wide: boolean) => { const s = SAY[wide ? "wide" : "slim"], len = title.length * s.char, rows = title.includes(" ") ? Math.ceil(len / s.max) : 1; return { w: Math.max(SIGNS.w, Math.min(s.max, rows > 1 ? (len / rows) * 1.2 : len)), h: UNDER + rows * s.line + s.gap + SIGNS.h }; };
