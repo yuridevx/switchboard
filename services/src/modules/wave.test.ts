@@ -1,7 +1,7 @@
 // Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
 // хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { b64url as b64u, type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex, READ_MS } from "@sb/protocol";
+import { b64url as b64u, type ArchPoint, type ArchSession, effortsOf, fail, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex, READ_MS } from "@sb/protocol";
 import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
@@ -1105,8 +1105,14 @@ describe("наблюдение: строка только об отказе", ()
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 
+  /** Сбой: машина на связи, а ответа нет — отказ offline. */
+  const broke = (s: Stand) => {
+    s.state.answer = (f) => fail(f.id!, "offline", "Host машины laptop ушёл со связи");
+    return () => s.ask("message", { to: "site@laptop", text: "нет" });
+  };
+
   // эталон 12 — слово пользователя 1 дек.: «пишет зачем, если всё норм?»; порог по умолчанию — замер прода, здесь он задан настройкой
-  it("12 · отказ — строка: что, кто, слово, причина, путь; отказов набралось — одно оповещение, до порога тихо", async () => {
+  it("12 · отказ — строка: что, кто, слово, причина, путь; сбоев набралось — одно оповещение; отказы на просьбу не в счёт", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");
     await s.ask("alerts.set", { min: 5 });
@@ -1114,26 +1120,30 @@ describe("наблюдение: строка только об отказе", ()
     const first = await refused();
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
     expect(rows).toMatchObject([{ trace: first.trace, type: "message", from: "pult~anya@example.com", word: "forbidden", why: "до машины oleg-mac вы не достаёте", spans: [{ part: "services" }] }]);
-    for (let i = 0; i < 3; i++) await refused();
-    expect(pushes(s)).toHaveLength(0);
+    // чьё: факт 24 дек. 2026 — четыре ложных «много отказов» за сутки: скрипты спрашивали о том, чего нет
+    for (let i = 0; i < 6; i++) await refused();
+    const broken = broke(s);
+    for (let i = 0; i < 4; i++) await broken();
     await refused();
+    expect(pushes(s)).toHaveLength(0);
+    await broken();
     expect(pushes(s)).toHaveLength(1);
     // та же причина в пределах получаса — молчит
-    await refused();
+    await broken();
     expect(pushes(s)).toHaveLength(1);
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «оповещения: умолчание сменили — действует новое»:
   // запись с одним адресатом порога не замораживает — его каждый раз берёт служба из своего числа MIN
-  it("оповещения: записан только адресат — порог отказов берётся у службы: до MIN отказов тихо, на MIN-м — оповещение адресату", async () => {
+  it("оповещения: записан только адресат — порог сбоев берётся у службы: до MIN сбоев тихо, на MIN-м — оповещение адресату", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");
     await subscribe(s, "kanya1");
     await s.ask("alerts.set", { to: ["~anya@example.com"] });
-    const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
-    for (let i = 0; i < MIN - 1; i++) await refused();
+    const broken = broke(s);
+    for (let i = 0; i < MIN - 1; i++) await broken();
     expect(pushes(s)).toHaveLength(0);
-    await refused();
+    await broken();
     expect(pushes(s)).toEqual(["kanya11"]);
   });
 

@@ -1,5 +1,5 @@
 // Чтения одного проекта — доски, определение, книга — и картина из них: ею пользуются экран и страница тикета.
-import { actingDef, boardGet, bookGet, CallError, peopleList, shopPath, workshopGet } from "@sb/protocol";
+import { actingDef, boardGet, bookGet, bySerial, CallError, peopleList, shopPath, workshopGet } from "@sb/protocol";
 import { useMemo } from "react";
 import { useCall, useNow, useShown } from "../../common.tsx";
 import { useFleet } from "../../store/fleet.ts";
@@ -16,8 +16,9 @@ export function useShop(project: string) {
   // кадров о чужих сессиях на рабочем флоте несколько в секунду: картина считается, когда сменилось состояние её держателей и работников, и раз в
   // минуту — в ней стоят «сколько ждёт» и «до какого часа»
   const seats = useMemo(() => seatsIn(boards && def ? seatsOf(boards, def) : []), [boards, def]), f = useFleet(seats), now = Math.floor(useNow(true, MIN) / MIN) * MIN;
+  const own = people.data?.projects.find((p) => p.id === project), root = useFleet((f) => bySerial(Object.values(f.sessions), own?.root)?.callsign);
   const s = useMemo(() => (boards && def ? shopOf(boards, f, now, { def, prod, paused }) : undefined), [boards, f, now, def, prod, paused]);
   /** картины не будет: доски или определение не прочитаны */
   const refused = onBoards.error ?? (none ? null : onDef.error), retry = () => { void onBoards.refetch(); void onDef.refetch(); };
-  return { s, def, boards, refused, retry, onBook, applied: onDef.data, home: shopPath(project), name: people.data?.projects.find((p) => p.id === project)?.name };
+  return { s, def, boards, refused, retry, onBook, applied: onDef.data, home: shopPath(project), name: own?.name, /** корневая сессия проекта: ей говорят, когда больше некому */ root };
 }

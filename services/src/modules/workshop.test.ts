@@ -591,6 +591,22 @@ describe("мастерская: доски и тикет", () => {
       expect(row(await read(s), q)).not.toHaveProperty("said");
     });
 
+    // чьё: первые слова владельца в 9 возвращениях из 14 за 10–23 дек. — «какой успех за ночь»; приёмка code-triage 24 дек. — слово только вместе с закрытием, служебное не отдаётся
+    it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём слова пусты, а кто закрыл — сказано; у закрытого молча и у обычного тикета их нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const deed = async (line?: string) => { const id = await post(s, "Вход на арену", { links: [await post(s, "Дверь арены")] }); await act(s, "coder@laptop", { do: "add", ticket: id, line: "на приёмке" }); await s.ask("board.do", { do: "close", ticket: id, outcome: "done", ...(line ? { line } : {}) }); return id; };
+      const over = await deed("Герой входит с первого раза: 50 заходов из 50"), mute = await deed(), coded = [await deed("Ведёт w983"), await deed("В main до b7eace6e8"), await deed("Правка в web/src/a.ts")];
+      const asked = ((await act(s, "coder@laptop", { do: "post", board: "human", title: "Брать второй сервер?", ...TERM })).result as { id: string }).id, plain = await post(s, "Звонок");
+      await act(s, "coder@laptop", { do: "close", ticket: asked, outcome: "dropped", line: "хватило первого" });
+      await s.ask("board.do", { do: "close", ticket: plain, outcome: "done", line: "звенит" });
+      const all = await read(s, { full: true }), said = (id: string) => row(all, id)!.said?.text;
+      expect([said(over), row(all, asked)!.said]).toEqual(["Герой входит с первого раза: 50 заходов из 50", { at: expect.any(Number), by: "coder@laptop", text: "хватило первого" }]);
+      expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, "", "", ""]);
+      // слова — своей строкой, служебная о закрытии их не повторяет
+      expect((await ticket(s, over)).lines.slice(-2).map((l) => l.text)).toEqual(["Герой входит с первого раза: 50 заходов из 50", "закрыл: сделано"]);
+    });
+
     // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»
     it("full: у закрытого слитым запросом — час слияния у GitHub, а не час ссылки: слит вчера, ссылка сегодня — вчерашний; без запроса поля нет", async () => {
       const { s } = await shop();
