@@ -263,7 +263,7 @@ export const strange = (init: { models?: Array<{ value: string; displayName: str
   model.startsWith("claude-") && !!init?.models?.some((m) => m.value === model && m.displayName === model);
 
 export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log: Pick<Logger, "warn">): Engine {
-  /** о каких незнакомых моделях уже сказано: строка — о машине, а не о сессии, и одна на модель */
+  /** о каких незнакомых моделях уже сказано: строка — о машине, а не о сессии, и одна на модель. Процесс, переживший подмену Host, — прежнего выпуска и о нынешнем не говорит */
   const told = new Set<string>();
   return {
     harness: "claude",
@@ -508,7 +508,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
           }
         })(),
         ready: () => q.initializationResult().then((init: unknown) => {
-          const model = o.model && procModel(o.model, o.window);
+          const model = o.start !== "attach" && o.model && procModel(o.model, o.window);
           if (model && !told.has(model) && strange(init as Parameters<typeof strange>[0], model)) {
             told.add(model);
             log.warn("engine.model", { word: "model_unknown", model, why: `Claude Code ${version} не знает модель ${model}: она вышла позже него. Окно ему называет флот, а цену, предел ответа и усилие он берёт общие — нужен новый выпуск` });

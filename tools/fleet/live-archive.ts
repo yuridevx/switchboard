@@ -53,7 +53,6 @@ await check(async (t) => {
     // записи новой машины — хвост её файла разговора после места, на котором прежняя остановилась: истории флота для этого не нужно
     const tail = await t.wait("ответ перенесённой сессии", async () => {
       const w = await t.must("session.watch", { to: moved.callsign, after: last.seq });
-      await t.must("session.unwatch", { to: moved.callsign });
       const got = ((w.events ?? []) as any[]).filter((e) => "kind" in e);
       const at = got.findIndex((x) => x.kind === "in" && x.id === asked);
       return at >= 0 && got.slice(at).some((x) => x.kind === "end") && got;

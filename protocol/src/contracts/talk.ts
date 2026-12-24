@@ -129,6 +129,15 @@ export type MarkRecord = z.infer<typeof MarkRecord>;
  *  начинается отметкой открытия с исходным разговором. Прошлое копии читается у источника: в свой разговор оно не копируется, и места у него чужие. */
 export const copiedFrom = (first: TalkRecord | undefined): { talk: string; before?: number } | undefined =>
   first?.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
+/** Какое слово человека: text — начало его сообщения или ответа дословно, нескольких слов хватит; session — чей это разговор, если не спросившей.
+ *  Запись находит служба среди последних его слов: регистр, знаки и «ё» не важны, слова — целиком; подошло несколько — новая. */
+export const WordAt = z.object({ text: z.string().min(2), session: Callsign.optional() });
+export type WordAt = z.infer<typeof WordAt>;
+/** Есть ли в словах человека said названные text — тем же правилом у всех, кто сверяет. */
+export function saysIt(said: string, text: string): boolean {
+  const plain = (s: string) => ` ${s.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `, want = plain(text);
+  return want.trim() !== "" && plain(said).includes(want);
+}
 /** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
  *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
  *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */

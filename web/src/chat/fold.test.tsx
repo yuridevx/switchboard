@@ -39,7 +39,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   const agy = () => feed(...turn("agy", "gemini-3.5-pro", "run_command", "edit_file"));
   /** Что видит человек: текст ленты с раскрытыми карточками. */
   const seen = (v: ReturnType<typeof fold>) => {
-    const { container, unmount } = render(<MantineProvider><Rows rows={v.rows} view={v} /></MantineProvider>);
+    const { container, unmount } = render(<MantineProvider><Rows rows={v.rows} /></MantineProvider>);
     for (const b of screen.queryAllByRole("button", { expanded: false })) fireEvent.click(b);
     const said = container.textContent ?? "";
     unmount();
@@ -50,7 +50,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   it("тот же ход от claude и от agy — те же строки и те же карточки: «команда» с командой и выводом, «правка» с диффом", () => {
     const a = claude(), b = agy();
     // чей ответ, строка помнит для выгрузки; на экране это не разнится
-    const plain = (v: ReturnType<typeof fold>) => v.rows.map((r) => (r.k === "reply" ? { ...r, model: undefined } : r));
+    const plain = (v: ReturnType<typeof fold>) => v.rows.map((r) => (r.k === "reply" ? { ...r, model: undefined, parts: r.parts.map((p) => (p.k === "tool" ? p.tool.id : p)) } : r));
     expect(plain(a)).toEqual(plain(b));
     expect(kinds(a.rows)).toEqual(["me", "reply", "reply", "reply", "res"]);
     const look = (v: ReturnType<typeof fold>) => Object.values(v.tools).map((t) => ({ ...toolLook(t), result: t.result }));
@@ -295,11 +295,11 @@ describe("живые куски", () => {
     // субагент: его работа привязана к вызову — строка у вызова, в ленте своей нет
     const agent = feed(say("Найди", T), reply([use("a1", "Agent", "agent", { description: "поиск" })], T), bg("t1", { call: "a1", title: "поиск", agent: true }), bg("t1", { end: "done", text: "нашёл три файла" }));
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
-    expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
+    expect([agent.tools.a1.task?.id, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
   });
   // чьё: находка на w864, 23 дек. — процесс умер посреди команды, и она стояла идущей часами
   it("вызов без итога идёт, только пока идёт его ход: конец хода и сессия без хода его кончают; фон и поздний итог — главнее", () => {
-    const call = reply([use("c1", "Bash", "command", { command: "npm test" })], T), at = (v: ReturnType<typeof fold>, id = "c1") => toolState(v.tools[id], v.tasks[v.tools[id].task ?? ""], false);
+    const call = reply([use("c1", "Bash", "command", { command: "npm test" })], T), at = (v: ReturnType<typeof fold>, id = "c1") => toolState(v.tools[id], v.tools[id].task, false);
     const still = (...e: Ev[]) => fold(seated(e, "site@laptop"), false);
     expect(at(feed(say("Прогони", T), call))).toBe("running");
     expect(at(feed(say("Прогони", T), call, say("И линтер", T)))).toBe("running");

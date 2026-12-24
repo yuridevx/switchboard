@@ -176,6 +176,11 @@ describe("сайты: хозяин", () => {
     await sql(s, url, "INSERT INTO votes VALUES (1)");
     return { s, url };
   }
+  it("сайт проекта по имени отдаётся его участникам и админу; чужому — отказ", async () => {
+    const { s, url } = await owned();
+    expect((await s.ask("site.get", { name: "inbox" }, "kanya1")).result).toMatchObject({ url });
+    expect(await s.ask("site.get", { name: "inbox" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
+  });
   const remove = (s: Stand, as: string, name = "inbox") => (as.includes("@") ? s.ask("site.remove", { name }, "klaptop", as) : s.ask("site.remove", { name }, as));
   /** Сайт цел: файлы, база и имя на месте. */
   async function intact(s: Stand, url: string): Promise<void> {

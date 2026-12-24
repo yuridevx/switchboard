@@ -130,9 +130,9 @@ describe("мастерская: доски и тикет", () => {
   });
 
   // чьё: закреплённая секция «Тикет: людям — коротко, машинам — всё»: «Сделано — только с фактом от машины… либо человек подтвердил»;
-  // решение сессии дизайна по находке совета (тикет pmx6r0757-830): слово сессии роли-хозяина доски — не факт
-  it("«сделано» от работника роли-хозяина доски без факта — no_fact: свободному тикету, чужому взятому и своему, отданному на доску; «снято» чужому взятому — принято", async () => {
-    const { s } = await shop();
+  // тикет w1429: за неделю 42 % закрытых «снято» были сделаны — роль-хозяин доски принимает чужую работу строкой, своя — только фактом
+  it("«сделано» роли-хозяина доски без машинного факта: чужому взятому — принято строкой, без неё отказ; никем не взятому и своему — no_fact; не хозяйке — not_yours", async () => {
+    const { s } = await shop({ ...DEF, checks: { seen: { title: "видно на странице", at: "@laptop", run: "true", for: "60s" } } });
     await apply(s);
     const OWNER = "move-owner@laptop";
     const close = (id: string) => act(s, OWNER, { do: "close", ticket: id, outcome: "done" });
@@ -140,15 +140,23 @@ describe("мастерская: доски и тикет", () => {
     expect(await close(free)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("ты не держишь") });
     const taken = await post(s, "Сведение правил в один документ");
     await act(s, "coder@laptop", { do: "take", ticket: taken });
-    expect(refused(await close(taken))).toBe("no_fact");
+    expect(refused(await close(taken))).toBe("bad_input");
+    expect(refused(await act(s, "coder-2@laptop", { do: "close", ticket: taken, outcome: "done", line: "проверила" }))).toBe("not_yours");
     // сам взял, отдал на доску и закрывает уже не держателем — самоприёмки нет
     const own = await post(s, "Доска проблем разобрана");
     await act(s, OWNER, { do: "take", ticket: own });
     expect(refused(await act(s, OWNER, { do: "give", ticket: own, line: "готово" }))).toBe("ok");
     expect(refused(await close(own))).toBe("no_fact");
     expect((await Promise.all([free, taken, own].map((id) => ticket(s, id)))).map((x) => x.state)).toEqual(["free", "taken", "free"]);
-    // права роли-хозяина на чужой взятый тикет прежние: «снято» со строкой
-    expect(await act(s, OWNER, { do: "close", ticket: taken, outcome: "dropped", line: "не будем: правила сведены раньше" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    // чужая работа: названное условие и открытое ожидание держат и её; машинный факт старше слова
+    const mine = async (links: string[], back = false) => { const id = await post(s, "Чужая работа " + links.join(), { links }); await act(s, "coder@laptop", { do: "take", ticket: id }); if (back) await act(s, "coder@laptop", { do: "give", ticket: id, line: "готово, проверьте" }); return id; };
+    const accept = (id: string) => act(s, OWNER, { do: "close", ticket: id, outcome: "done", line: "проверила в браузере" });
+    for (const link of [free, "check:seen", "number:idle-share"]) expect(refused(await accept(await mine([link])))).toBe("no_fact");
+    for (const id of [taken, await mine([], true)]) {
+      expect(refused(await accept(id))).toBe("ok");
+      expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: `принял хозяин доски ${OWNER}: проверила в браузере` });
+      expect(trail(s).findLast((l) => l.kind === "close" && l.ticket === id)).toMatchObject({ way: "owner", session: OWNER });
+    }
   });
 
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {
@@ -184,8 +192,10 @@ describe("мастерская: доски и тикет", () => {
     const few = await cost();
     await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
       INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
+    // и ответы их проверок: они копятся с историей проекта
+    await shopDb(s).run("INSERT INTO answers (n, name, word, text, at, rounds) SELECT n, 'after', 'early', '', 0, 1 FROM tickets WHERE state = 'closed'");
     const { board, page, ...rest } = await cost(), more = (now: number, was: number) => Math.round((now - was) / 1000);
-    expect({ ...rest, board: more(board, few.board), page: more(page, few.page) }).toEqual({ ...few, board: 2, page: 2 });
+    expect({ ...rest, board: more(board, few.board), page: more(page, few.page) }).toEqual({ ...few, board: 1, page: 1 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {

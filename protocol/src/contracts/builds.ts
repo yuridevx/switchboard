@@ -32,7 +32,8 @@ export function behind(state: Omit<KeeperState, "host"> | null, row: Pick<Machin
   if (!state) return "служба машины не отвечает";
   const part = (name: string) => partIn(state, name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
-  if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
+  const why = state.parts.find((p) => p.why)?.why;
+  if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})${why ? `: ${why}` : ""}`;
   if (part("keeper")?.print !== print("keeper")) return "файл Keeper не тот, что в сборке";
   // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
   if (row?.kind === "scripts") return "";

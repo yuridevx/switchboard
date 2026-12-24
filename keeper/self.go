@@ -6,6 +6,7 @@ package main
 // Сбой — строка в журнале машины и в журнале флота; тот же план в следующий раз пробует снова.
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,10 +41,9 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if err == errNoLink { // это не сбой: файл принесёт план флота
-		why := "файла Keeper плана нет, ссылку взять неоткуда — жду план флота"
-		k.locked(func() { k.selfWhy, k.selfWaits = why, true })
-		k.note("plan_waits", "build", build, "why", why)
+	if errors.Is(err, errNoFile) { // это не сбой: файл принесёт план флота, взятый снова
+		k.locked(func() { k.selfWhy, k.selfWaits = err.Error(), true })
+		k.note("plan_waits", "build", build, "why", err.Error())
 		return false
 	}
 	if err != nil {

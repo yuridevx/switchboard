@@ -597,7 +597,7 @@ export function make(o: { /** адрес репозитория для git; те
     }
     // куда идём — слово о своём проекте: общая папка флота его мест не ведёт
     const own = folders.find((f) => f.root === rootOf(p))!.entries.filter((e) => layout(e.path).kind === "record"), way = own.find((e) => isDirection(e.path));
-    return { docs, refs, aims: aimsOf(own).map(({ path, ...aim }) => ({ ...aim, doc: basename(path, ".md") })), ...(way ? { vision: visionOf(way.text) } : {}) };
+    return { docs, refs, aims: aimsOf(own).map(({ path, place, page, at, say }) => ({ doc: basename(path, ".md"), place, page, at, say })), ...(way ? { vision: visionOf(way.text) } : {}) };
   }
   /** Журнал памяти — история git путей: какой коммит запись положил, какой убрал. */
   async function journal(p: Place, r: Repo, i: { record?: string; shared?: boolean }): Promise<{ log: (LogEntry & { shared?: boolean })[]; more?: number }> {

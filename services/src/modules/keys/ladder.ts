@@ -1,5 +1,5 @@
 // Лестница аккаунтов — кто открыт какому каналу — из окон лимитов, которые называют машины; само правило — в договоре.
-import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, kindOf as addrKind, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, reachable, Refusal, resourceLabel, utcWord, WINDOWS } from "@sb/protocol";
+import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, reachable, Refusal, resourceLabel, utcWord, WINDOWS } from "@sb/protocol";
 import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import { projects } from "../../project.ts";
 import { type Db, type Op } from "../../records.ts";
@@ -87,19 +87,25 @@ on(CURE, async (env, fleet, input, w) => {
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 const ladder = async (d: Db, ctx: Asked): Promise<Ladder> => (await seenAll(d, ctx, ctx.who.foreign)).ladder;
-type Asked = Pick<Ctx, "platform" | "fleet" | "who">;
-/** Чьи аккаунты видит машина и её сессии: владелец — админ — все (null), прочим — проекты, где он участник. Человеку со страницы список виден целиком. */
+type Asked = Pick<Ctx, "env" | "platform" | "fleet" | "who">;
+/** Чьи аккаунты видит спросивший — человек, его машина и её сессии: админ — все (null), прочие — своих проектов. */
 async function circle(ctx: Asked): Promise<Set<string> | null> {
-  const { admin, addr, person } = ctx.who, kind = addrKind(addr);
-  if (admin || kind === "device" || kind === "person") return null;
+  const { admin, person } = ctx.who;
+  if (admin) return null;
   return new Set((await projects(ctx, ctx.fleet)).filter((p) => p.members.includes(person)).map((p) => p.id));
 }
-/** Ключ отдан машине спросившего — отказ один, есть ли такой ключ у флота, он не говорит. */
-export async function granted(d: Db, ctx: Asked, name: string): Promise<void> {
-  if (!ctx.who.admin && !(await seenAll(d, ctx)).rows.some((s) => s.name === name)) throw new Refusal("no_key", `${name}: проектам владельца машины ${ctx.who.addr} такой ключ не дан`);
+/** Видит ли спросивший ключ с этим именем — тем же отбором, что его список: и соседу по службам. */
+export async function visible(ctx: Asked): Promise<(name: string) => boolean> {
+  if (ctx.who.admin) return () => true;
+  const { rows } = await seenAll(db(ctx.env, ctx.fleet), ctx);
+  return (name) => rows.some((s) => s.name === name);
+}
+/** Ключ дан проектам спросившего — отказ один, есть ли такой ключ у флота, он не говорит. */
+export async function granted(ctx: Asked, name: string): Promise<void> {
+  if (!(await visible(ctx))(name)) throw new Refusal("no_key", `${name}: проектам ${ctx.who.person} такой ключ не дан`);
 }
 /** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей.
- *  Машине не админа — только аккаунты, данные проектам её владельца, и о прочих проектах и пулах в ответе ничего.
+ *  Не админу и его машине — только аккаунты, данные его проектам, и о прочих проектах и пулах в ответе ничего.
  *  foreign — спросила машина со своим адресом выхода: ей аккаунтов без своего прокси нет. */
 export async function seenAll(d: Db, ctx: Asked, foreign?: true): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [all, seen, given, dead, stock, zeros, mine] = await Promise.all([
@@ -130,6 +136,8 @@ export const ladderHandlers: Bound[] = [
   /** Лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново; у аккаунта вида без пробы
    *  (PROBED) записи выбранных окон сняты — он снова в выборе, а выбывшему служба меняет вход обменом. */
   handle(keysFresh, async (_i, ctx) => {
+    // слово о лимитах всех аккаунтов флота
+    if (!ctx.who.admin) throw new Refusal("forbidden", "лимиты всего флота сбрасывает админ");
     const d = db(ctx.env, ctx.fleet);
     // вид без пробы: запись «окно выбрано» отказом 429 машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
     // следующий вызов сессии измерит окно сам, отказ 429 закроет аккаунт снова
@@ -163,7 +171,7 @@ export const ladderHandlers: Bound[] = [
    *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
   handle(keysLimits, async (i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
-    await granted(d, ctx, i.name);
+    await granted(ctx, i.name);
     const s = await keyOf(d, i.name);
     if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
     const was = await d.all<Seen>(`${WINDOWS_OF} WHERE name = ?`, i.name);

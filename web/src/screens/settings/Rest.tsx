@@ -1,6 +1,6 @@
 // «Настройки»: GitHub, имена сессий и машин, это устройство.
 import { githubApp, githubSetup, parsePass, peopleList, reposGet, reposSet } from "@sb/protocol";
-import { Badge, Button, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { confirmDanger } from "../../lib/Page.tsx";
 import { act, isMock, keyStore } from "../../api.ts";
@@ -31,14 +31,13 @@ function submitForm(form: { action: string; manifest: unknown }) {
 
 /** Репозитории флота: из отмеченных берутся память и определения проектов, и только к ним машины получают токен. open — репозитории, к которым
  *  допущено приложение. */
-function Repos({ open, admin }: { open: string[]; admin: boolean }) {
+function Repos({ open }: { open: string[] }) {
   const q = useCall(reposGet, {});
   const people = useCall(peopleList, {});
   if (q.error) return <Failed error={q.error} retry={q.refetch} />;
   if (!q.data) return null;
   const on = q.data.repos, all = [...new Set([...open, ...on])].sort();
   if (!all.length) return <Text size="sm" className="muted">Репозиториев пока нет</Text>;
-  if (!admin) return <Group gap={6}>{on.map((r) => <Badge key={r} variant="default" className="mono">{r}</Badge>)}</Group>;
   // список меняется целиком: берётся нынешний, а не показанный — две отметки подряд не затрут друг друга
   const save = async (change: (now: string[]) => string[]) => { const now = await act(reposGet, {}); if (now) await act(reposSet, { repos: change(now.repos) }, "Список сохранён"); };
   const pick = (repo: string, yes: boolean) => {
@@ -82,7 +81,7 @@ export function GitHub() {
       {app.data?.installed ? (
         <div className="card">
           <Text>Приложение <a href={app.data.url} target="_blank" rel="noreferrer">{app.data.name}</a> установлено.</Text>
-          <Repos open={app.data.repos ?? []} admin={admin} />
+          {admin && <Repos open={app.data.repos ?? []} />}
           <Group>
             {app.data.url && <Button component="a" href={app.data.url} target="_blank" rel="noreferrer" size="xs" variant="default">Доступ на GitHub</Button>}
           </Group>

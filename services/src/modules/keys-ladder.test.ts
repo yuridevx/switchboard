@@ -667,6 +667,7 @@ describe("аккаунты флота для страницы — служба �
       await dead(s, "tok1");
       await hours(s, T + 2 * HOUR);
       const n = spent.length;
+      expect(await s.ask("keys.fresh", {}, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
       expect((await s.ask("keys.fresh", {})).ok).toBe(true);
       expect([spent.length - n, (await timers(s.env, s.fleet, "keys.cure")).map((x) => (x.at - Date.now()) / 60_000)]).toEqual([1, [1]]);
       expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } })).toMatchObject({ ok: true });

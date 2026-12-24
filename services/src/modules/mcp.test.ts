@@ -177,7 +177,7 @@ describe("сервер MCP", () => {
 
   it("вызов инструмента идёт тем же входом: ответ службы, права и отказ словом", async () => {
     const s = stand();
-    await s.ask("ledger.add", { what: "session_open", text: "открыта site@laptop" }, "klaptop");
+    await s.ask("ledger.add", { what: "session_open", machine: "laptop", text: "открыта site@laptop" }, "klaptop");
     const got = await rpc(s, "tools/call", { name: "ledger_read", arguments: {} });
     expect(got.body.result.isError).toBe(false);
     expect(JSON.parse(got.body.result.content[0].text).events).toMatchObject([{ what: "session_open" }]);

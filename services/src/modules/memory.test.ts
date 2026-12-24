@@ -42,6 +42,13 @@ describe("память проекта: события из сигнала о к�
   });
 
   // чьё: слово code-chief 23 дек. — о правке убранной сессии «кто-то живой обязан узнать»
+  it("о памяти проекта говорит машина его участника: машине чужого — отказ, событий и побудок нет", async () => {
+    const s = await fleet();
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD] }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy", files: [RECORD.path] }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
+    expect([wakes(s), await board(s)]).toEqual([[], []]);
+  });
+
   it("правка убранной сессии в ветку не ушла: тикет на доске событий и побудка её хозяйке; машина, папка и файлы — в части для машин", async () => {
     const s = await fleet();
     expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy-unsent-1", files: ["site/memory/plan.md"] }, "klaptop")).toMatchObject({ ok: true });

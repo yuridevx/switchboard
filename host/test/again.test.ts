@@ -116,10 +116,10 @@ describe("новый компьютер под прежним именем", () 
     await send(was, "второе из очереди");
     await snapshot(c, was);
     proc.send(answer("a2", "сделано после снимка"));
-    proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: [first] });
+    proc.play("tool", (m) => m.type === "result", { result: "первое сделано", user_message_uuids: [first] });
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     await until(() => s.state === "idle", "ход кончен");
-    await shipped(c, was, "первое из очереди");
+    await shipped(c, was, "первое сделано");
     const { serial, sessionId, talk } = s.rec, last = Math.max(...c.told.map((r) => r.seq));
     await c.dead(was);
 
