@@ -1,7 +1,7 @@
 // «Документы» — чтения экрана: реестр, журнал, поиск и текст записей памяти проекта — папки в git. Их читает и пишет машина проекта,
 // спрашивает служба памяти. Реестр есть у проекта, чья запись называет папку. Запись общей папки флота с именем записи проекта не
 // видна по той же причине, что и на сайте записей: по адресу отвечает запись проекта.
-import { memoryBook, memoryGrep, memoryLog, memoryText, type LogEntry, type MemoryDoc, type MemoryPart, type OutputOf, type Ref } from "@sb/protocol";
+import { memoryBook, memoryGrep, memoryLog, memoryText, type LogEntry, type MemoryDoc, type OutputOf, type Ref } from "@sb/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { getText } from "../../api.ts";
@@ -11,18 +11,18 @@ import type { DocsCtx } from "./shared.tsx";
 type Of = { shared?: boolean };
 const same = (a: Of, b: Of) => !!a.shared === !!b.shared;
 
-/** Реестр ответа — тем, что видно: записи проекта, за ними записи общей папки, чьих имён у проекта нет; секции и связи — своей записи. */
-export function shownOf(book: OutputOf<typeof memoryBook> | undefined): { rows: MemoryDoc[]; said: MemoryPart[]; refs: Ref[] } {
+/** Реестр ответа — тем, что видно: записи проекта, за ними записи общей папки, чьих имён у проекта нет; связи — своей записи. */
+export function shownOf(book: OutputOf<typeof memoryBook> | undefined): { rows: MemoryDoc[]; refs: Ref[] } {
   const docs = book?.docs ?? [], own = docs.filter((d) => !d.shared), rows = [...own, ...docs.filter((d) => d.shared && !own.some((o) => o.id === d.id))];
   const mine = (id: string, x: Of) => rows.some((r) => r.id === id && same(r, x));
-  return { rows, said: (book?.parts ?? []).filter((p) => mine(p.doc, p)), refs: (book?.refs ?? []).filter((r) => mine(r.from, r)) };
+  return { rows, refs: (book?.refs ?? []).filter((r) => mine(r.from, r)) };
 }
 
 /** Реестр проекта. Перечитывается по кадру «изменилось» службы памяти: опросов нет. loaded — служба ответила или отказала. */
 export function useBook(project: string | null) {
   const q = useCall(memoryBook, project ? { project } : null);
   const book = useMemo(() => shownOf(q.data), [q.data]);
-  return { ...book, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
+  return { ...book, /** куда идут места: строки «Направления» */ aims: q.data?.direction?.to, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
 }
 
 /** Журнал записи (row), места и ниже (place) или всего проекта, новое сверху. */

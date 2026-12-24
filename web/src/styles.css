@@ -3,19 +3,25 @@
   --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eaeeec; --line: #dce2df; --muted: #5e6b66;
   --st-busy: #2f6fde; --st-waiting: #c77700; /* слова: знаку хватает 3:1, тексту — нет */ --st-waiting-text: #985a00; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692; --tier-5x: #6b4fc4;
   --st-busy-weak: #e4edfc; --st-waiting-weak: #faeed8; --st-failed-weak: #f9e1df; --st-idle-weak: #dff1e8;
+  /* лента разговора: пузыри и код — на --surface-2, и фон под ними тот, на котором они видны */ --feed: var(--surface);
   --ic: 14px; --rail: 48px; --list: 384px; --insp: 336px;
-  --mantine-color-body: var(--bg);
 }
 [data-mantine-color-scheme="dark"] {
   --bg: #0f1413; --surface: #161d1b; --surface-2: #1d2624; --line: #26302d; --muted: #94a29c;
   --st-busy: #7aa7ff; --st-waiting: #e8b55e; --st-waiting-text: #e8b55e; --st-failed: #ff8a80; --st-idle: #62c897; --st-stopped: #6f7c77; --tier-5x: #b39dff;
   --st-busy-weak: #18294a; --st-waiting-weak: #3a2c12; --st-failed-weak: #3f1c19; --st-idle-weak: #14301f;
-  --mantine-color-body: var(--bg);
+  --feed: var(--bg);
 }
 html, body, #root { height: 100%; }
 body { overflow: hidden; }
 /* Голая кнопка — просто нажимаемый текст: рамку, фон и отступы даёт свой класс. Правило без веса: перебивает его любое */
 :where(button:not([class*="mantine-"])) { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+:where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+/* меню и списки выбора висят над поверхностью: в тёмной теме тени не видно, их отличает цвет */
+[data-mantine-color-scheme="dark"] [class*="mantine-"][class*="-dropdown"] { background: var(--surface-2); }
+/* переключатель стоит и на фоне, и на поверхности: дорожка — темнее обоих, выбранное — светлее дорожки */
+.mantine-SegmentedControl-root { background: var(--surface-2); }
+[data-mantine-color-scheme="dark"] .mantine-SegmentedControl-indicator { background: color-mix(in srgb, var(--muted) 30%, var(--surface-2)); }
 /* полосы прокрутки в цвет темы: тонкие, без дорожки, бегунок скруглён и под курсором плотнее */
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -39,6 +45,7 @@ body { overflow: hidden; }
 .rail a.active::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--mantine-color-text); }
 .dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--st-waiting); }
 .main, .pane, .conv { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane.detail { background: var(--feed); }
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); }
 .pane.list { border-right: 1px solid var(--line); background: var(--surface); container: list / inline-size; }
 /* узкий список: имя не теряется, лампа остаётся; время уходит первым */
@@ -57,6 +64,7 @@ body { overflow: hidden; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .page { padding: 18px 22px 40px; max-width: 1180px; width: 100%; }
 .banner { background: var(--st-waiting-weak); padding: 6px 14px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.banner.over { position: fixed; top: 9px; right: 12px; z-index: 290; border: 1px solid var(--st-waiting); border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / 14%); }
 .banner.bad { background: var(--st-failed-weak); overflow-wrap: anywhere; }
 .hole { flex: 1; display: grid; place-items: center; color: var(--muted); padding: 24px; text-align: center; }
 
@@ -134,7 +142,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .rail { display: none; }
   .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); }
-  .tabbar a, .tabbar button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; font-size: 10.5px; color: var(--muted); text-decoration: none; border: 0; background: none; position: relative; font-family: inherit; }
+  .tabbar > a, .tabbar > button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; font-size: 10.5px; color: var(--muted); text-decoration: none; border: 0; background: none; position: relative; font-family: inherit; }
   .tabbar a.active { color: var(--mantine-color-text); font-weight: 600; }
   .tabbar .dot { right: calc(50% - 16px); }
   .panes { grid-template-columns: minmax(0, 1fr); }
@@ -145,6 +153,11 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .feed { padding: 12px 14px 6px; }
   .page { padding: 12px 14px 32px; }
   .app.in-talk .tabbar { display: none; }
+  .banner.over { top: calc(env(safe-area-inset-top, 0px) + 62px); left: 8px; right: 8px; }
+  .tabbar, .tmain > .ab-say { position: relative; }
+  .feed-wrap > .banner.over { position: absolute; top: auto; bottom: 8px; }
+  .tabbar > .banner.over, .ab-say > .banner.over { position: absolute; top: auto; bottom: calc(100% + 8px); }
+  .feed-wrap:has(> .banner) .to-last { bottom: 60px; }
   /* уведомление — под шапкой: внизу оно на свои пять секунд закрывало бы поле ввода и ряд под ним */
   .mantine-Notifications-root[data-position="bottom-right"] { inset: calc(env(safe-area-inset-top, 0px) + 62px) 8px auto; width: auto; max-width: none; }
 
@@ -179,6 +192,9 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .panes.solo .pane.list > .pane-head { padding-inline: max(14px, calc((100% - 880px) / 2)); }
 
 
+/* знак ожидания — когда ждать уже долго: ответ приходит раньше, и знак только мелькнул бы */
+@keyframes late { from, to { visibility: hidden; } }
+.late { animation: late 1s step-end; }
 .linkbtn:disabled { color: var(--mantine-color-dimmed); text-decoration: none; cursor: default; }
 .linkbtn { font: inherit; color: var(--mantine-color-text); text-decoration: underline; }
 .hit-record { display: flex; flex-direction: column; gap: 12px; outline: 2px solid var(--st-waiting); outline-offset: 6px; border-radius: 6px; }

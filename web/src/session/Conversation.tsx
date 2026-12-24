@@ -1,20 +1,20 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { aboveOf, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
-import { Page } from "../shell/Page.tsx";
+import { confirmDanger, Page } from "../lib/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, MODES, useAble, useCall, useNow, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, Failed, MODES, useAble, useCall, useNow, usePower, usePress, useUi, useWide } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";
-import { isFolder, nameOfRow } from "../lib/work.ts";
+import { isFolder } from "../lib/work.ts";
 import { isPlace, machineOfCall, type Power, powerOf, useFleet, useLink } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -126,10 +126,11 @@ function CtxRing({ s }: { s: SessionRow }) {
   const pct = window && size !== undefined ? Math.min(100, Math.round((size / window) * 100)) : 0;
   // каталог ещё не ответил или окна в нём нет — занятое называется числом токенов
   const said = size === undefined ? "" : window ? `${pct}%` : kilo(size);
+  const press = usePress(() => act(sessionCall, { to: s.callsign, method: "compact" }), !!s.compacting);
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said ? `${said} ` : ""}· сжать`;
   return (
     <Tooltip label={word}>
-      <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
+      <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} {...press} {...able("compact")}>
         <Ring arc={pct / 100} dash={s.compacting ? "2.5 3" : undefined} />
         {(s.compacting || said) && <span>{s.compacting ? "сжимаю" : said}</span>}
       </button>
@@ -211,14 +212,13 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
  *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет. Знак у кнопки — тот же, что у полей: просьба ждёт либо новому процессу есть
  *  что принести — новую сборку, версию движка, правки. Сразу — остановить и запустить. */
 function SessionActs({ s }: { s: SessionRow }) {
-  const able = useAble(s)(), live = isUp(s.state);
+  const able = useAble(s)(), live = isUp(s.state), to = s.callsign;
   const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
+  const power = usePress(() => (live ? act(sessionStop, { to }) : act(sessionStart, { to }))), again = usePress(() => act(sessionCall, { to, method: "restart" }, "Перезапуск попросили"), !live);
   return (
     <>
-      {live
-        ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" {...able} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
-        : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" {...able} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={!live} {...able} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
+      <Tooltip label={live ? "Остановить сессию" : "Запустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label={live ? "Остановить сессию" : "Запустить сессию"} {...power} {...able}>{live ? <IconPower size={16} /> : <IconPlayerPlay size={16} />}</ActionIcon></Tooltip>
+      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" {...again} {...able}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={!live} {...able} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );
@@ -241,44 +241,38 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   return <button type="button" className="namebtn trunc" title="Назвать сессию" {...able} onClick={() => setV(s.spec.title ?? "")}>{shown}</button>;
 }
 
-/** Заказанный компьютер сессии, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
-function usePower(callsign: string): { power?: Power; at: number; driver?: string } {
-  const name = machineOfCall(callsign), away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true }), order = got.data?.orders.find((o) => o.name === name);
-  return { power: away ? powerOf(order, false, true) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
-}
-
 /** Эти состояния говорят сами: собственной фразы сессии «сейчас» рядом с ними нет. */
 const SELF = new Set<St>(["ask", "other", "failed", "limit", "rest", "pack", "off"]);
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   // путь верхних: шапка рисуется заново, когда сменилась одна из них, а не на каждый кадр картины
-  // открытый разговор прочитан: «не прочитано» мелькало бы в шапке с концом каждого хода
-  const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", link = useLink(s.callsign), roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
+  const st = useFleet((f) => stIn(f, s)), offline = st === "off", link = useLink(s.callsign), roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
-  const own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
+  const start = usePress(() => act(sessionStart, { to: s.callsign })), own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
       <StateMark st={st} />
       <div className="h-title">
-        {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
+        {title ?? <NameButton s={s} shown={nameOfRow(s)} />}
         <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
-      {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
+      {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} {...start}>Запустить</Button>}
       {more}
     </div>
   );
 }
 
 /** Карточки состояния: почему сессия стоит или чего ждёт. */
-function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
+function StateCards({ s, onWhy }: { s: SessionRow; /** журнал сессии в инспекторе; его здесь нет — нет и кнопки: причина стоит в карточке */ onWhy?: () => void }) {
+  const start = usePress(() => act(sessionStart, { to: s.callsign }));
   return (
     <>
       {s.state === "failed" && (
         <div className="statecard bad">
           <Text fw={600} size="sm">Сессия не запустилась</Text>
           {s.error && <Text size="sm">{s.error}</Text>}
-          <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
+          <Group gap="xs"><Button size="compact-xs" variant="default" {...start}>Запустить</Button>{onWhy && <Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button>}</Group>
         </div>
       )}
       {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
@@ -324,7 +318,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   );
 }
 
-function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk: Talk; insp: boolean; onInsp?: () => void; onWhy(): void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
+function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk: Talk; insp: boolean; onInsp?: () => void; onWhy?: () => void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
   const machine = machineOfCall(s.callsign);
   const m = useFleet((f) => f.machines[machine]);
   const me = useFleet((f) => f.you?.person);
@@ -352,7 +346,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   };
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
   // форка: страница называет только заголовок; место — рядом с исходной — ставит машина. Текст сообщения встаёт новой сессии черновиком поля ввода
-  const title = s.spec.title ?? s.title;
+  const { title } = s;
   const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element } = {}) => {
     const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: title ? { title } : {}, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;
@@ -400,7 +394,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             )}
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
-              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && !talk.more && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
+              {talk.loading ? <Loader size="sm" className="late" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && !talk.more && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
               {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
@@ -447,8 +441,8 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
 export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.ReactNode; title?: React.ReactNode; more?: React.ReactNode; wrap?: (text: string) => string };
 
 /** Один разговор: шапка и лента. */
-function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
-  const { power, at, driver } = usePower(s.callsign), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
+function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy?: () => void; slot?: Slot }) {
+  const { power, at, driver } = usePower(machineOfCall(s.callsign)), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   return (
@@ -494,7 +488,7 @@ function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void
 export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
   const s = useFleet((f) => f.sessions[callsign]);
   if (!s) return <NoSession callsign={callsign} />;
-  return <Column s={s} insp={false} onWhy={() => {}} slot={slot} />;
+  return <Column s={s} insp={false} slot={slot} />;
 }
 
 export function Conversation({ callsign, onBack }: { callsign: string; onBack?: () => void }) {

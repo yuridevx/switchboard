@@ -1,7 +1,7 @@
 // На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
 // который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
-import { bySerial, CALL_MS, forHuman, HUMAN, kindOf, linkOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
-import { idOf, ours, ownOf, type Place, ROW, type Row, type Stored, tookLine, waiting, type Waits } from "./base.ts";
+import { bySerial, CALL_MS, HUMAN, kindOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
+import { CLOSED_OF, idOf, OPEN, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
@@ -11,8 +11,8 @@ export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & 
 /** На ком стоящий: держатель, у поручения за ним поручившая, потом роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
 export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
- *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
-export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
+ *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку; due — раньше этого часа тикет не кончится. */
+export type Stand = { root?: number; behind: number[]; due?: number; stands?: number; limit?: number; steps?: Step[] };
 export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online" | "kind">[]; now: number };
 
 /** Каких открытых тикетов ждёт каждый открытый. */
@@ -22,7 +22,7 @@ function aheadOf(project: string, open: Pick<Open, "n" | "waits">[]): Map<number
 }
 
 /** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
- *  нет срока, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
+ *  нет срока, час проверки, которую он ждёт, прошёл или не назван, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
  *  проект час молчит; иначе сутки. */
 export function standing(open: Open[], { project, def, sessions, machines, now }: World): Map<number, Stand> {
   const of = new Map(open.map((t) => [t.n, t]));
@@ -63,8 +63,20 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   };
   const stands = (n: number, after: number): { at: number; limit: number } | undefined => {
     const t = of.get(n)!, limit = (t.state === "taken" && !t.waits.length) || after || silent ? HOUR : DAY;
-    return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
+    return t.term || Object.values(t.till ?? {}).some((at) => at > now) || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
   };
+
+  /** Раньше какого часа тикет не кончится: самый поздний из его срока и часов всех, кого он ждёт. Кто-то один часа не назвал — его работают, не
+   *  взяли, ждут слова или слияния — либо час прошёл: обещать нечего. */
+  const known = new Map<number, number | undefined>();
+  function due(n: number): number | undefined {
+    if (known.has(n)) return known.get(n);
+    known.set(n, undefined); // кольцо часа не называет
+    const t = of.get(n)!, hours = [...(t.term ? [t.term.at] : []), ...t.waits.map((w) => { const x = ownOf(project, w); return x === undefined ? t.till?.[w] : of.has(x) ? due(x) : undefined; })];
+    const at = hours.length && hours.every((h): h is number => h !== undefined && h > now) ? Math.max(...hours) : undefined;
+    known.set(n, at);
+    return at;
+  }
 
   /** Ступень сессии по её номеру или человека, который держит сам. */
   const one = (to: "holder" | "asker", serial: string | null | undefined): Step[] => {
@@ -86,8 +98,8 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   const since = new Map([...new Set([...rooted.values()].flat())].map((n) => [n, stands(n, after.get(n)!.length)]));
   return new Map(open.map((t) => {
     const mine = rooted.get(t.n)!, still = mine.filter((n) => since.get(n) !== undefined), root = oldest(still.length ? still : mine);
-    const at = root === t.n ? since.get(t.n) : undefined;
-    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...one("holder", t.holder), ...one("asker", t.asker === t.holder ? null : t.asker), ...owner(t)] }) }];
+    const at = root === t.n ? since.get(t.n) : undefined, till = due(t.n);
+    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(till === undefined ? {} : { due: till }), ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...one("holder", t.holder), ...one("asker", t.asker === t.holder ? null : t.asker), ...owner(t)] }) }];
   }));
 }
 
@@ -111,59 +123,39 @@ export function loop(open: ReadonlyMap<string, readonly string[]>, self: string,
   return null;
 }
 
-/** Что нужно счёту кусков кроме открытых тикетов: исходы закрытых, круги открытых и сколько шёл от «взял» до «сделано» каждый сделанный за сутки. */
+/** Что нужно счёту кусков кроме открытых тикетов: исходы закрытых и круги открытых. */
 export type Ended = { n: number; outcome: WsOutcome };
-export type Took = { board: string; ms: number };
-export type Past = { ended: Ended[]; took: Took[]; rounds: ReadonlyMap<number, number> };
-/** Куски тикета и, если он — дело, его дорога (WsPieces и WsRoad договора). */
-export type Deed = { pieces: WsPieces; road?: { left: number; pace?: number; on?: number } };
+export type Past = { ended: Ended[]; rounds: ReadonlyMap<number, number> };
+/** Куски тикета (WsPieces договора); all — номера кусков дела, открытого и закрытого. */
+export type Deed = { pieces: WsPieces; all?: number[] };
 /** Куски — тикеты этого проекта из ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски). Дело — тикет с двумя
- *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». Подряд — самая длинная цепочка от незакрытых кусков:
- *  срок чужого дела, которого ждут, — срок и этого. Проверка самого дела дороги не держит: она начинается, когда куски кончились. */
-export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open, "n" | "board" | "state" | "holder"> & Waits & { links: string[] })[], { ended, took, rounds }: Past, project: string, def: Pick<WorkshopDef, "boards">): Map<number, Deed> {
-  const of = new Map(open.map((t) => [t.n, t])), ahead = aheadOf(project, open), out = new Map(ended.map((t) => [t.n, t.outcome]));
+ *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». */
+export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open, "n" | "state"> & Waits & { links: string[] })[], { ended, rounds }: Past, project: string): Map<number, Deed> {
+  const of = new Map(open.map((t) => [t.n, t])), out = new Map(ended.map((t) => [t.n, t.outcome]));
   const partsOf = (t: { n: number; links: string[] }) => [...new Set(t.links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n && (of.has(n) || out.has(n))).sort((a, b) => a - b);
   const inner = new Set(open.map(partsOf).filter((ns) => ns.length > 1).flat());
-  /** ждёт того, что от темпа не зависит: слова человека, события, проверки или своего срока */
-  const endless = (n: number) => { const t = of.get(n)!; return !!t.term || forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) || t.waits.some((w) => ownOf(project, w) === undefined && linkOf(w).kind !== "pr"); };
-  type Road = { left: number; on?: number };
-  const longest = (ns: number[]): Road => ns.map(road).reduce((a, b) => { const on = a.on ?? b.on; return { left: Math.max(a.left, b.left), ...(on === undefined ? {} : { on }) }; }, { left: 0 });
-  const seen = new Map<number, Road>();
-  /** сколько подряд до конца этого тикета, считая его; кольцо, лёгшее двумя ссылками разом, второй раз не обходят */
-  function road(n: number): Road {
-    const was = seen.get(n);
-    if (was) return was;
-    seen.set(n, { left: 0 });
-    const before = longest(ahead.get(n)!), on = before.on ?? (endless(n) ? n : undefined), r = { left: before.left + 1, ...(on === undefined ? {} : { on }) };
-    seen.set(n, r);
-    return r;
-  }
-  const paceOn = (board: string): { pace?: number } => { const all = took.filter((t) => t.board === board).map((t) => t.ms).sort((a, b) => a - b); return all.length ? { pace: all[all.length >> 1]! } : {}; };
   return new Map(asked.flatMap((t): [number, Deed][] => {
-    const ns = partsOf(t), pieces: WsPieces = {}, mine = of.get(t.n);
+    const ns = partsOf(t), pieces: WsPieces = {};
     if (!ns.length) return [];
     for (const n of ns) { const k = out.get(n) ?? pileOf(of.get(n)!); pieces[k] = (pieces[k] ?? 0) + 1; }
-    const still = ns.filter((n) => of.has(n)), round = still.filter((n) => rounds.get(n)).map((n) => idOf(project, n));
+    const round = ns.filter((n) => of.has(n) && rounds.get(n)).map((n) => idOf(project, n));
     if (round.length) pieces.round = round;
-    return [[t.n, { pieces, ...(mine && ns.length > 1 && !inner.has(t.n) ? { road: { ...longest(still), ...paceOn(mine.board) } } : {}) }]];
+    return [[t.n, { pieces, ...(ns.length > 1 && !inner.has(t.n) ? { all: ns } : {}) }]];
   }));
 }
-/** Те же куски и дороги у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
-export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, def: WorkshopDef, asked: { n: number; links: string }[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"], now = Date.now()): Promise<Map<number, Deed>> {
+/** Те же куски у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
+export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: { n: number; links: string }[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
   const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
   if (!ns.length) return new Map();
-  const [ended, took] = await d.batch([
-    ["SELECT n, outcome FROM tickets WHERE state = 'closed' AND n IN (SELECT value FROM json_each(?))", JSON.stringify(ns)],
-    [`SELECT t.board, t.moved - min(l.at) AS ms FROM tickets t JOIN lines l ON l.n = t.n AND ${tookLine("l.sys")} WHERE t.state = 'closed' AND t.outcome = 'done' AND t.moved > ? GROUP BY t.n`, now - DAY],
-  ]) as unknown as [Ended[], Took[]];
-  return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, took, rounds }, project, def);
+  const ended = await d.all<Ended>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns));
+  return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, rounds }, project);
 }
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
 export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], errands: ReadonlyMap<number, { asker: string }>, now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
   const [[open, early], machines] = await Promise.all([
     d.batch([
-      [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
+      [`SELECT ${ROW}, links FROM tickets WHERE ${OPEN} ORDER BY urgent DESC, since, n`],
       ["SELECT n, max(at) AS at FROM answers WHERE word = 'early' GROUP BY n"],
     ]) as unknown as Promise<[(Row & { links: string })[], { n: number; at: number }[]]>,
     within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),

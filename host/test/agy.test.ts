@@ -5,10 +5,10 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort, type Mode, type TalkRecord, transcript as viewOf } from "@sb/protocol";
+import { ANTIGRAVITY, openPort, type Mode, RULES, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -17,7 +17,7 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
+import { AGY_BIN, crashed, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -88,6 +88,8 @@ describe("движок agy", () => {
     });
     expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
+    // чьё: факт опыта 23 дек. — инструкций сервера agy модели не показывает: правила флота несёт добавка
+    expect(opened._meta.antigravity.systemPrompt.append.split(RULES)).toHaveLength(2);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);
@@ -143,6 +145,67 @@ describe("движок agy", () => {
     expect((await next).s.state).toBe("idle");
     st!.agy(CS).releaseNew();
     expect((await stuck).s.state).toBe("idle");
+  });
+
+  /** Компьютер перезагружен: n сессий agy поднимаются разом. held — просьбы открыть разговор, на которые ответит тест. */
+  async function rebooted(n: number) {
+    await fleet();
+    for (let i = 0; i < n; i++) {
+      await st!.open(`g${i}`, GEMINI);
+      const a = st!.agy(`g${i}@laptop`);
+      mkdirSync(dirname(a.conversation(a.sid)), { recursive: true });
+      writeFileSync(a.conversation(a.sid), "");
+    }
+    const was = st!;
+    st = answering(await crashed(was, { modules: [chat(), model()], start: false }));
+    await was.holders.reboot();
+    const held: Array<() => void> = [];
+    was.holders.agyOpening = (answer) => (held.push(answer), signal());
+    const up = st.kernel.start();
+    await until(() => st!.holders.agys.size === n && [...st!.holders.agys.values()].every((a) => a.of("initialize").length), "процессы поднялись");
+    return { held, up, states: () => [...st!.kernel.sessions.values()].map((s) => s.state) };
+  }
+
+  // чьё: совет prod77 (Opus, 24 дек.) — 60 с готовности шли и у ждущих очереди: при 5 с на разговор из 24 снимались 15
+  it("компьютер перезагружен, 24 сессии agy, каждый разговор открывается 5 с: поднялись все, по пределу не снята ни одна", async () => {
+    const { held, up, states } = await rebooted(24);
+    for (let i = 0; i < 24; i++) {
+      await until(() => held.length === 1, `разговор просит ${i + 1}-я`);
+      st!.clock.advance(5_000);
+      held.shift()!();
+      // разговор открыт — дальше процесс отвечает сам: часы стоят, пока он не готов
+      await until(() => states().filter((x) => x === "idle").length === i + 1, `готова ${i + 1}-я`);
+    }
+    await up;
+    expect(st!.journal().filter((l) => l.msg === "initialize_late")).toEqual([]);
+    expect(st!.holders.agys.size).toBe(24);
+  }, 60_000);
+
+  // чьё: та же находка — снятый процесс из очереди не выходил и держал следующих ещё 10 с
+  it("сессию остановили, пока она ждала очереди: следующая просит разговор сразу за идущей", async () => {
+    const { held, states } = await rebooted(3);
+    await until(() => held.length === 1, "разговор просит первая");
+    const waits = [...st!.holders.agys].filter(([, a]) => !a.of("session/resume").length).map(([cs]) => cs);
+    expect(waits).toHaveLength(2);
+    expect((await st!.request("session.stop", { to: waits[0]! }, PULT)).ok).toBe(true);
+    held.shift()!();
+    // часы стоят: предел на зависшего ждать не нужно
+    await until(() => held.length === 1, "разговор просит третья");
+    held.shift()!();
+    await until(() => states().filter((x) => x === "idle").length === 2, "две другие свободны");
+    expect(states().sort()).toEqual(["idle", "idle", "stopped"]);
+  });
+
+  // чьё: слово пользователя 2 нояб. — «у всех операций должен быть лимит»
+  it("дождалась очереди, а agy открывать разговор завис: предел готовности идёт от её очереди и снимает её", async () => {
+    const { held } = await rebooted(2);
+    await until(() => held.length === 1, "разговор просит первая");
+    const [first] = [...st!.holders.agys].find(([, a]) => a.of("session/resume").length)!;
+    st!.clock.advance(59_000);
+    expect(st!.journal().some((l) => l.msg === "initialize_late")).toBe(false);
+    st!.clock.advance(1_000);
+    await until(() => st!.journal().some((l) => l.msg === "initialize_late"), "предел готовности");
+    expect(st!.journal().filter((l) => l.msg === "initialize_late").map((l) => l.callsign)).toEqual([first]);
   });
 
   // чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте», эталон 2 «тот же ход записями от любого харнеса»

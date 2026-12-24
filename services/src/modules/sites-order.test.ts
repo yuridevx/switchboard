@@ -7,12 +7,11 @@ import { gitSite, published } from "./sites/contract.ts";
 const A = "a".repeat(64), CS = "design@laptop", TAIL = "-t.sites.test";
 const session = (callsign: string, project?: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", ...(project ? { project } : {}) }, by: "~yuri@example.com", since: 1 });
 /** Флот, у которого чтение и запись хранилища и записи модулей проходят через названные помехи. */
-async function fleet(): Promise<Stand & { disk: { get?: (key: string) => Promise<void>; put?: (key: string) => Promise<void> }; rows: { fail?: (method: string, ops: unknown) => boolean } }> {
-  const disk: { get?: (key: string) => Promise<void>; put?: (key: string) => Promise<void> } = {}, rows: { fail?: (method: string, ops: unknown) => boolean } = {};
+async function fleet(): Promise<Stand & { disk: { put?: (key: string) => Promise<void> }; rows: { fail?: (method: string, ops: unknown) => boolean } }> {
+  const disk: { put?: (key: string) => Promise<void> } = {}, rows: { fail?: (method: string, ops: unknown) => boolean } = {};
   const base = stand().env;
   const through = (o: object, over: Record<string, (...a: any[]) => unknown>) => new Proxy(o, { get: (t, k) => over[String(k)] ?? ((v) => (typeof v === "function" ? v.bind(t) : v))((t as never as Record<PropertyKey, unknown>)[k]) });
   const FILES = through(base.FILES, {
-    get: async (key: string) => (await disk.get?.(key), base.FILES.get(key)),
     put: async (key: string, ...a: [never, never]) => (await disk.put?.(key), base.FILES.put(key, ...a)),
   }) as Stand["env"]["FILES"];
   const RECORDS = through(base.RECORDS, {
@@ -45,10 +44,10 @@ describe("сайты: одна запись — один путь", () => {
   it("пока шла выкладка папкой, коммит перевёл сайт на git: сайт остаётся на git, выкладке — отказ", async () => {
     const s = await fleet();
     await put(s);
-    // замечания читают страницу — в это время приходит сигнал о коммите
+    // запись сайта прочитана, новая ещё не встала — в это время приходит сигнал о коммите
     let came = false;
-    s.disk.get = async (key) => { if (!key.startsWith("files/") || came) return; came = true; await git(s); };
-    expect(await put(s)).toMatchObject({ ok: false, error: "taken" });
+    s.disk.put = async (key) => { if (!key.startsWith("sites/") || came) return; came = true; await git(s); };
+    expect(await put(s, { marks: true })).toMatchObject({ ok: false, error: "taken" });
     expect((await published(s.env, s.fleet, "report"))!.site.git).toEqual({ repo: "team/roles", folders: ["site"] });
   });
 
@@ -95,7 +94,7 @@ describe("сайты: одна запись — один путь", () => {
     await git(s);
     await s.ask("site.db", { name: "report", sql: "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '', 'x', 'Прежний', 1)" }, "klaptop", CS);
     s.rows.fail = once((m) => m === "wipe");
-    const push = (commit: string, gone: boolean) => s.ask("memory.pushed", { repo: "team/roles", commit, project: "site", by: CS, paths: [], records: [], sites: [{ name: "report", ...(gone ? { gone } : {}) }], fixed: [], dropped: [], broken: [], asked: [] }, "klaptop");
+    const push = (commit: string, gone: boolean) => s.ask("memory.pushed", { repo: "team/roles", commit, project: "site", by: CS, paths: [], records: [], sites: [{ name: "report", ...(gone ? { gone } : {}) }] }, "klaptop");
     await push("c1", true);
     // тот же сигнал машина повторяет с восстановлением связи
     await push("c1", true);

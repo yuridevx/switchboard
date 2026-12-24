@@ -1,10 +1,10 @@
 // Запись ключа: новое значение, настройки, каналы, прокси и новое имя.
-import { type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
+import { accountOff, type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
-import { curing } from "./ladder.ts";
+import { curing, replan } from "./ladder.ts";
 import { type Out } from "./out.ts";
 import { setTier } from "./plan.ts";
 import { channelsOf, db, egress, hasLogin, inPools, isOff, keyOf, kindOf, NAME, type Opts, optsOf, OWNED, putOpts, type Stored, tailOf, told } from "./store.ts";
@@ -27,17 +27,23 @@ async function rename(ctx: Out, d: Db, s: Stored, to: string): Promise<void> {
   if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
   if (await keyOf(d, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
   // вход, который меняется, держит своё имя: по нему идут и обмен, и назначенная попытка. Отметка «вход отвергнут» встаёт раньше их обоих; у планового
-  // обмена её нет — его видно по его строке. Вход сменился после чтения — отметка читана не о нём
+  // обмена её нет — его видно по его строке. Аккаунт сменился после чтения — отметку читали не о нём
   const cures = hasLogin(s.provider) && !isOff(s);
-  const r = await d.batchUnless([`SELECT marked AND NOT live AS idle FROM (SELECT ?4 AND EXISTS (SELECT 1 FROM refused WHERE name = ?1 AND tail = ?3) AS marked,
-    EXISTS (SELECT 1 FROM swaps WHERE name = ?1 AND at > 0 AND until > ?2) AS live) WHERE marked OR live OR NOT EXISTS (SELECT 1 FROM keys WHERE name = ?1 AND value = ?5)`,
-  s.name, Date.now(), tailOf(s), cures ? 1 : 0, s.value], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
+  const r = await d.batchUnless([`SELECT * FROM (SELECT EXISTS (SELECT 1 FROM keys WHERE name = ?1) AS there, ?4 AND EXISTS (SELECT 1 FROM refused WHERE name = ?1 AND tail = ?3) AS marked,
+    EXISTS (SELECT 1 FROM swaps WHERE name = ?1 AND at > 0 AND until > ?2) AS live) WHERE marked OR live OR NOT EXISTS (SELECT 1 FROM keys LEFT JOIN keyopts USING (name) WHERE keys.name = ?1 AND value = ?5 AND opts IS ?6)`,
+  s.name, Date.now(), tailOf(s), cures ? 1 : 0, s.value, s.opts], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
   if (!("stopped" in r)) return;
-  const why = !r.stopped[0]!.idle ? "идёт обмен входа — повторите через минуту"
+  const { there, live, marked } = r.stopped[0]!;
+  if (!there) throw new Refusal("not_found", `ключа ${s.name} нет: его удалили`);
+  const why = live ? "идёт обмен входа — повторите через минуту"
+    : !marked ? "запись только что сменилась — повторите"
     : (await curing(ctx, s.name)) ? "вход аккаунта отвергнут, служба его меняет — переименуйте, когда аккаунт вернётся, либо сначала замените вход или выключите аккаунт"
     : "вход аккаунта умер — сначала замените вход или выключите аккаунт";
   throw new Refusal("busy", `${s.name}: ${why}`);
 }
+
+/** Свойство записи после правки: названо — новое, пустое — снято, не названо — прежнее. */
+const given = <V extends object>(now: V | undefined, was: V | undefined): V | undefined => { const v = now ?? was; return v && Object.keys(v).length ? v : undefined; };
 
 export const setHandlers: Bound[] = [
   handle(keysSet, async (i, ctx) => {
@@ -66,7 +72,7 @@ export const setHandlers: Bound[] = [
     // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан; у Antigravity — так же, у Google
     // проверка входа идёт с адреса, с которого аккаунт будет работать: прокси из этой же записи, иначе — уже стоящий у аккаунта
     const via = i.proxy === undefined ? (was ? egress(was).proxy : undefined) : proxy;
-    const base = i.base ?? was?.base, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
+    const base = i.base === undefined ? was?.base : i.base || undefined, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
     const login = swap && (await exchange(ctx, i.name, swap, via));
     const before = was ? optsOf(was) : {};
     const now = Date.now();
@@ -82,9 +88,9 @@ export const setHandlers: Bound[] = [
       const pull = set?.pull ? now : old?.pull;
       return [[ch, { mode: set?.mode ?? old?.mode ?? "auto", ...(pull ? { pull } : {}) }]];
     })) as Partial<Record<Channel, ChannelUse>>;
+    const settings = given(i.settings, before.settings), env = given(i.env, before.env);
     const opts: Opts = {
-      ...(i.settings ?? before.settings ? { settings: i.settings ?? before.settings } : {}),
-      ...(i.env ?? before.env ? { env: i.env ?? before.env } : {}),
+      ...(settings ? { settings } : {}), ...(env ? { env } : {}),
       // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
       ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
       // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и срок оплаты — у аккаунта Claude
@@ -116,6 +122,7 @@ export const setHandlers: Bound[] = [
       Object.keys(opts).length ? putOpts(i.name, opts) : ["DELETE FROM keyopts WHERE name = ?", i.name],
     ]);
     if ("stopped" in r) throw new Refusal("not_found", `ключа ${i.name} нет: его удалили`);
+    if (was && kind && isOff(was) !== accountOff({ kind, channels })) await replan(ctx, i.name);
     await told(ctx);
     // тариф — своей записью: её же зовёт план подписок
     if (i.tier !== undefined) await setTier(ctx.env, ctx.fleet, ctx, i.name, i.tier);

@@ -31,6 +31,8 @@ describe("счёт по фичам", () => {
 
   it("запинки: отказ, то же снова за полминуты, ожидание дольше трёх секунд, открыл и ушёл", () => {
     expect(kinds(row("session-open", did(MIN, "session.open", no)))).toEqual({ ...none, stuck: 1, refused: 1 });
+    const twice = [30, 20].map((m) => did(m * MIN, "session.open", { ok: false, word: "timeout" }));
+    expect(row("session-open", ...twice, did(10 * MIN, "session.open", no), did(5 * MIN, "session.open", { ms: 9000 }))).toMatchObject({ stuck: 4, refused: 3, slow: 1, words: { timeout: 2, stopped: 1 } });
     expect(kinds(row("model-switch", did(MIN, "session.update:model"), did(MIN - 20 * S, "session.update:model")))).toEqual({ ...none, stuck: 1, again: 1 });
     expect(kinds(row("session-open", did(MIN, "session.open", { ms: 3001 })))).toEqual({ ...none, stuck: 1, slow: 1 });
     expect(row("rewind", did(11 * MIN, "open:rewind"))).toMatchObject({ ...none, stuck: 1, left: 1, stuckAt: NOW - 11 * MIN, people: [{ n: 1 }] });

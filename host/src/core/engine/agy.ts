@@ -210,6 +210,7 @@ const SERVERS = "серверы инструментов agy получает п
 const TASKS = "фоновых работ agy в ACP не называет: списка, вывода и остановки работы у него нет";
 const ABLE: Able = {
   turnEnd: "кончить ход вместе с последним вызовом agy не умеет: ход кончают слова модели",
+  serverWords: "инструкции серверов agy кладёт файлом рядом со схемами инструментов: модель их сама не открывает",
   acts: {
     interrupt: true, clear: true, commands: true, contextUsage: true,
     // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
@@ -253,7 +254,8 @@ export function agyEngine(a: AgyOpts): Engine {
   const serve = a.door.route(HOOK_PATH, "rootConversationId");
   /** Разговоры машины открываются по одному. Открывая разговор, agy переписывает формы инструментов сервера в общей папке данных; двое разом
    *  мешают друг другу переименовать файл, и agy весь разговор несёт модели объявления целиком, самые объёмные — выбросив (проба 23 дек. 2026,
-   *  agy 1.6.1: 9 из 56 при четырёх стартах разом, по одному — ни разу). Зависший держит остальных не дольше ALONE_MS. */
+   *  agy 1.6.1: 9 из 56 при четырёх стартах разом, по одному — ни разу). Зависший держит остальных не дольше ALONE_MS, поэтому и ждущий
+   *  ждёт не дольше, чем по ALONE_MS на каждого перед ним. */
   let door: Promise<unknown> = Promise.resolve();
   const alone = <T>(job: () => Promise<T>): Promise<T> => {
     const mine = door.then(job);
@@ -591,14 +593,18 @@ export function agyEngine(a: AgyOpts): Engine {
       const meta = { _meta: { antigravity: o.append ? { systemPrompt: { append: o.append } } : {} } };
       /** Запрос, которым agy открывает разговор с серверами инструментов; took — сколько он его открывал, мс, без ожидания очереди. */
       let took = 0;
-      const open = (method: string, params: Record<string, unknown>) => alone(async () => {
-        const t0 = o.now();
-        try {
-          return await conn.call(method, { cwd: o.cwd, mcpServers, ...params }, limit);
-        } finally {
-          took = o.now() - t0;
-        }
-      });
+      const open = (method: string, params: Record<string, unknown>) => {
+        conn.emit({ queued: true });
+        return alone(async () => {
+          conn.emit({ queued: false });
+          const t0 = o.now();
+          try {
+            return await conn.call(method, { cwd: o.cwd, mcpServers, ...params }, limit);
+          } finally {
+            took = o.now() - t0;
+          }
+        });
+      };
       /** Режим разрешений — запросом разговору, и новому после очистки тоже; «разрешено всё» процесс получил флагом запуска. */
       let mode = o.mode;
       const moded = async (to = mode): Promise<void> => {

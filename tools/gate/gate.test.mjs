@@ -237,16 +237,41 @@ test("чужой класс: css другого модуля красит его
   const base = tree({
     "web/package.json": pkg("@sb/web"),
     "web/src/styles.css": ".trunc { overflow: hidden; }\n",
-    "web/src/screens/workshop.css": "/* .note */ .fwhen { font-size: 12px; }\n.wrow .n, .wrow :is(.x, .tag, .y) { color: red; }\n.wrow.only { color: red; }\n",
+    "web/src/screens/shop/shop.css": "/* .note */ .fwhen { font-size: 12px; }\n.wrow .n, .wrow :is(.x, .tag, .y) { color: red; }\n.wrow.only { color: red; }\n",
     "web/src/screens/docs/docs.css": ".drow .fwhen { margin: 0; }\n@media (max-width: 860px) { .drow .n, .drow .tag { margin: 0; } }\n",
     "web/src/screens/docs/place.tsx": 'export const A = ({ s }: { s: string }) => <div className={`drow trunc${s === "only" ? " only" : ""}`}>\n  <span className="fwhen" /><b className="n tag note" />\n</div>;\n',
-    "web/src/screens/Workshop.tsx": 'export const B = () => <span className="wrow fwhen" />;\n',
+    "web/src/screens/shop/Shop.tsx": 'export const B = () => <span className="wrow fwhen" />;\n',
     "web/src/lib/new.css": ".q { color: red; }\n",
   });
   assert.deepEqual(check(base), [
     "web/src/lib/new.css: чьи это стили, не сказано — впиши хозяина в STYLES",
-    "web/src/screens/docs/place.tsx:1: класс only — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
-    "web/src/screens/docs/place.tsx:2: класс fwhen — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
+    "web/src/screens/docs/place.tsx:1: класс only — из чужих стилей web/src/screens/shop/shop.css: заведи свой или перенеси общее в web/src/styles.css",
+    "web/src/screens/docs/place.tsx:2: класс fwhen — из чужих стилей web/src/screens/shop/shop.css: заведи свой или перенеси общее в web/src/styles.css",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: слово владельца 23 дек. — «переопределение границ апи и модульности»; факт: лист страницы лежал в оболочке, и шесть папок замкнулись в кольцо
+test("порядок папок страницы: нижняя зовёт верхнюю — правило красное; верхняя нижнюю, тест, мок и сборка страницы — нет", () => {
+  const imp = (...to) => to.map((x) => `import "${x}";`).join("\n") + "\n";
+  const base = tree({
+    "web/package.json": pkg("@sb/web"),
+    "web/src/common.tsx": imp("./shell/Page.tsx", "./lib/time.ts"),
+    "web/src/lib/time.ts": imp("../screens/Work.tsx"),
+    "web/src/session/Composer.tsx": imp("../shell/nav.ts", "../common.tsx"),
+    "web/src/shell/NewSession.tsx": imp("../session/index.ts", "../screens/Work.tsx"),
+    "web/src/screens/Work.tsx": imp("../shell/nav.ts", "../session/index.ts", "../common.tsx"),
+    "web/src/lib/Page.test.tsx": imp("../shell/Find.tsx"),
+    "web/src/test-fleet.tsx": imp("./shell/Find.tsx"),
+    "web/src/mock/fleet.ts": imp("../shell/nav.ts"),
+    "web/src/main.tsx": imp("./screens/Work.tsx", "./shell/Shell.tsx"),
+  });
+  const why = "порядок: общее, разговор, оболочка, экраны; общее для обоих — в web/src/lib или common.tsx";
+  assert.deepEqual(check(base).sort(), [
+    `web/src/common.tsx: зовёт верхнюю папку (web/src/shell/Page.tsx) — ${why}`,
+    `web/src/lib/time.ts: зовёт верхнюю папку (web/src/screens/Work.tsx) — ${why}`,
+    `web/src/session/Composer.tsx: зовёт верхнюю папку (web/src/shell/nav.ts) — ${why}`,
+    `web/src/shell/NewSession.tsx: зовёт верхнюю папку (web/src/screens/Work.tsx) — ${why}`,
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });

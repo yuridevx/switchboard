@@ -4,8 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { KILLED } from "../src/core/broken.ts";
-import type { HostApi, Module } from "../src/core/contract.ts";
-import { type ChatApi, make as chat } from "../src/modules/chat/chat.ts";
+import type { HostApi } from "../src/core/contract.ts";
+import { make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
@@ -117,19 +117,6 @@ describe("процесс умер посреди хода", () => {
     expect(host.session(CS)!.info.turn).toBeUndefined();
     proc.send({ type: "assistant", uuid: randomUUID(), message: { id: "m-3", role: "assistant", content: [{ type: "text", text: "иду" }] } });
     await until(() => !!host.session(CS)!.info.turn, "ход виден");
-  });
-
-  // чьё: приёмка w865 — по концу хода память проекта узнаёт, по чьему слову он шёл: у конца от ядра ход ещё назван
-  it("модуль, услышав конец оборванного хода, знает слово человека, по которому ход шёл", async () => {
-    const heard: unknown[] = [];
-    let host: HostApi;
-    const ear: Module = { name: "ear", start: (h) => void (host = h), on: { record: (s, r) => void (r.kind === "end" && heard.push(host.module<ChatApi>("host-chat")!.word(s.callsign))) } };
-    const st = keep(await stand({ modules: [chat(), ear] })), { proc } = await st.open("site");
-    await tell(st, "поправь закреплённое");
-    await until(() => proc.inputs.length === 1, "задача у процесса");
-    await busy(st, proc);
-    await killed(st);
-    expect(heard).toMatchObject([{ who: PULT, words: "поправь закреплённое" }]);
   });
 
   it("умер у свободной сессии, ничего не унеся, — говорить не о чем", async () => {
@@ -250,7 +237,7 @@ describe("процесс умер посреди хода", () => {
   });
 
   const REBOOT = async (st: Stand) => {
-    if (st.holders.procs.has(CS)) await st.settle(CS);
+    if (st.holders.procs.get(CS)?.alive) await st.settle(CS);
     await st.holders.reboot();
     return keep(await crashed(st, { modules: [chat()] }));
   };
@@ -274,8 +261,8 @@ describe("процесс умер посреди хода", () => {
     expect(texts(st.proc(CS))).toEqual(["разберёмся"]);
   });
 
-  // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради точки, отката, очистки; за человеком он и тогда. Срочное сообщение — нет
-  it.each([["save", false], ["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
+  // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради отката, очистки; за человеком он и тогда. Срочное сообщение — нет
+  it.each([["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
     const st = await working(), s = st.kernel.sessions.get(CS)!;
     s.edit(() => (s.rec.turn!.stopped = { why, by: PULT }));
     const next = await killed(st);

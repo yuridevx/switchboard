@@ -1,6 +1,7 @@
 import { contract, toolName } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
+import { toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
 
@@ -84,7 +85,7 @@ describe("сервер MCP", () => {
   it("инструменты «о себе» адреса не просят: его ставит сервер из пропуска; названный — идёт как назван; поля не модели в схеме и примере не видны", async () => {
     const s = stand(), tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[];
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
-    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "memory_word", "session_now", "session_rest", "site_check", "site_publish", "turn_end"]);
+    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "session_now", "session_rest", "site_check", "site_publish", "turn_end"]);
     for (const d of contract.tools()) for (const k of d.hidden ?? []) {
       const t = by[toolName(d.name)]!;
       expect([Object.keys(t.inputSchema.properties).includes(k), !!t.inputSchema.required?.includes(k), k in JSON.parse(t.description.split("\nПример: ")[1]!)], `${t.name}: ${k}`).toEqual([false, false, false]);
@@ -197,8 +198,24 @@ describe("сервер MCP", () => {
 });
 
 describe("сервер MCP: ответ инструмента", () => {
+  // чьё: факт 17 дек. — base64 на другой машине ответил «done, code 0» без вывода: чистка приняла его за служебную строку (pmx6r0757-w1204)
+  it("вывод команды одной длинной строкой без пробелов доходит целиком; такая же строка в другом поле — не для модели", () => {
+    const out = "H4sIAAAA".repeat(100), got = toolContent({ run: "x1", state: "done", code: 0, out, signature: out });
+    expect(JSON.parse((got[0] as { text: string }).text)).toEqual({ run: "x1", state: "done", code: 0, out });
+  });
+
+  it("платформа молчит — отказ инструмента приходит словом, а не падением сервера", async () => {
+    const s = stand();
+    s.state.listFails = true;
+    const res = await s.http("/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + s.key("klaptop"), "x-sb-as": "site@laptop", "mcp-session-id": "0000000000000000" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ledger_read", arguments: {} } }),
+    });
+    const { result } = await res.json<{ result: { isError: boolean; content: { text: string }[] } }>();
+    expect([result.isError, result.content[0]!.text]).toEqual([true, expect.stringMatching(/^timeout: платформа не ответила, кто пришёл/)]);
+  });
+
   it("картинка из файлов результата идёт блоком изображения, остальные файлы — в тексте как были", async () => {
-    const { toolContent } = await import("./mcp/mcp.ts");
     const run = { run: "r1", state: "done", files: [{ name: "plot.PNG", size: 4, base64: "AAAA" }, { name: "log.txt", size: 2, base64: "aGk=" }, { name: "big.png", size: 9_000_000 }] };
     const c = toolContent(run);
     expect(c).toHaveLength(2);

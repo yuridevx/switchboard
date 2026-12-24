@@ -2,8 +2,7 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
-import { LogEntry } from "./contracts/memory.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, holds, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
 import { applyFrame, CALL_REPLY, type SdkMethod, type SessionRow, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -57,9 +56,7 @@ describe("protocol", () => {
     const protocol: KeyRow["protocol"] = "claud";
     // @ts-expect-error признак замечания — перечень
     const sign: Note["sign"] = "шум";
-    // состояние части и состояние документа — один перечень: присваиваются в обе стороны
-    const part: MemoryPart["state"] = "ask", doc: MemoryDoc["state"] = "ask";
-    expect([protocol, sign, part, doc].length).toBe(4);
+    expect([protocol, sign].length).toBe(2);
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
   });
@@ -176,6 +173,18 @@ describe("инструменты: одна таблица для страниц�
     expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
   // чьё: закреплено в дизайне скилов 22 дек. — «лента называет взятый скил» у любой модели; файл скила открывают чтением или командой
+  // чьё: page/d-project-map, «Договор» — одно правило странице и мере фич
+  it("что держит запись: файл, папка со всем внутри, образцы * и **; соседнее имя и чужая папка — нет", () => {
+    const yes = (code: string, ...paths: string[]) => paths.map((p) => holds([code], p));
+    expect(yes("web/src/a.ts", "web/src/a.ts", "web/src/a.tsx", "src/a.ts")).toEqual([true, false, false]);
+    for (const dir of ["host/src/core", "host/src/core/"]) expect(yes(dir, "host/src/core/x/y.ts", "host/src/core.ts")).toEqual([true, false]);
+    expect(yes("tools/fleet/live-*.ts", "tools/fleet/live-a.ts", "tools/fleet/live-a.ts.map", "tools/fleet/x/live-a.ts")).toEqual([true, false, false]);
+    expect(yes("services/src/modules/*/contract.ts", "services/src/modules/book/contract.ts", "services/src/modules/a/b/contract.ts")).toEqual([true, false]);
+    expect(yes("keeper/hold/**", "keeper/hold/a/b.go", "keeper/holder/a.go")).toEqual([true, false]);
+    expect(yes("web/**/*.css", "web/a.css", "web/src/x/a.css", "web/a.ts")).toEqual([true, true, false]);
+    expect([holds([], "a.ts"), holds(["b.ts", "a.ts"], "a.ts")]).toEqual([false, true]);
+  });
+
   describe("взятый скил", () => {
     const dir = "/home/me/memory/fleet/skills/owner-word", win = "C:\\Users\\me\\memory\\fleet\\skills\\owner-word", other = "/home/me/memory/fleet/skills/job-lead";
     const look = (text: string) => toolLook({ name: "exec_command", kind: "command", input: { command: text } });
@@ -551,14 +560,6 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
-  });
-});
-
-describe("журнал документов: слова строки", () => {
-  const row = (what: string) => ({ id: "log-1", at: 1, doc: "d", who: "~a@b.c", what, text: "т" });
-  it("строка каждого слова журнала проходит схему; «no» прежних версий — нет", () => {
-    for (const what of ["drew", "offer", "yes", "drop", "check", "gone"]) expect(LogEntry.safeParse(row(what)).success, what).toBe(true);
-    expect(LogEntry.safeParse(row("no")).success).toBe(false);
   });
 });
 

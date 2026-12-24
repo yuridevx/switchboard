@@ -1,7 +1,7 @@
 // Мок флота — запросы экранов (кроме разговора): пропуска и люди, аккаунты, профили, архив, инциденты, правила прокси, связь с людьми, наблюдение.
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
-  type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Limit, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
+  type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Limit, lineKind, type LogLine, type FleetLine, type MachineRow, type ObsRow, type PassRow,
   compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Prices, type Project, type ProxyRule, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
@@ -10,7 +10,7 @@ export type Account = Pick<KeyRow, "name" | "why" | "credits"> & { kind?: Accoun
 export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; /** числа аккаунтов флота в порядке траты */ numbers: () => Account[]; catalogs: Record<string, { models: Model[] }>; moves: LogRow[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
+  keys: KeyRow[]; accounts: Record<string, Account[]>; /** числа аккаунтов флота в порядке траты */ numbers: () => Account[]; catalogs: Record<string, { models: Model[] }>; moves: FleetLine[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
@@ -113,7 +113,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       // каталог вида — по входу любого его аккаунта
       if (isAccount(f.name) && !keys.some((k) => k.protocol === f.name)) throw new Refusal("no_account", `аккаунтов ${KIND_WORD[f.name as AccountKind]} у флота нет`);
       // каталог провайдера не отвечает: отказ чтения без своего блока на экране виден строкой в полосе наверху
-      if (f.name === "xai-down") throw new Refusal("provider_error", "каталог моделей xai не ответил: 502");
+      if (f.name === "xai-down") throw new Refusal("catalog_failed", "каталог моделей xai не ответил: 502");
       return c.need(catalogs[f.name], `ключа ${f.name} нет`);
     },
     "keys.set": (f) => {
@@ -148,9 +148,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
           if (set.pull) {
             const come = live.filter((s) => chOf(s) === ch && s.account !== f.name && open(f.name, s));
             for (const s of come) c.setRow(s.callsign, { account: f.name });
-            moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: "pull", text: `${short} · ${word[ch]}: все сюда — ${come.length} · ${c.ME}` } as LogRow);
+            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: "pull", why: `${short} · ${word[ch]}: все сюда — ${come.length} · ${c.ME}` } as FleetLine);
           } else if (set.mode && set.mode !== (was[ch]?.mode ?? "auto")) {
-            moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: set.mode, text: `${short} · ${word[ch]}: ${MODE_WORD[set.mode as keyof typeof MODE_WORD]} · ${c.ME}` } as LogRow);
+            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: set.mode, why: `${short} · ${word[ch]}: ${MODE_WORD[set.mode as keyof typeof MODE_WORD]} · ${c.ME}` } as FleetLine);
           }
         }
         // канал выключили: вызов оборван, сессия уже на другом аккаунте своей машины
@@ -159,7 +159,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
           const m = machineOf(s.callsign) ?? "";
           const to = accounts[m]?.find((a) => a.ok && a.name !== f.name && open(a.name, s))?.name;
           c.setRow(s.callsign, { account: to });
-          if (to) moves.push({ at: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", session: s.callsign, account: to, kind: "moved", text: `${s.callsign.split("@")[0]}: ${short} → ${resourceLabel(to)} · аккаунт закрыт` } as LogRow);
+          if (to) moves.push({ t: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", callsign: s.callsign, account: to, kind: "moved", why: `${s.callsign.split("@")[0]}: ${short} → ${resourceLabel(to)} · аккаунт закрыт` } as FleetLine);
         }
         for (const [m, list] of Object.entries(accounts)) {
           if (!machines[m]?.online) continue;
@@ -169,14 +169,16 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         }
         return {};
       }
-      const next = { name: f.name, protocol: f.protocol, base: f.base, settings: f.settings, env: f.env, at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
+      // как у службы: названное пустым снято, не названное — прежнее
+      const kept = (p: "base" | "settings" | "env" | "cache") => { const v = f[p] ?? k?.[p]; return { [p]: v && (typeof v !== "object" || Object.keys(v).length) ? v : undefined }; };
+      const next = { name: f.name, protocol: f.protocol, ...kept("base"), ...kept("settings"), ...kept("env"), ...kept("cache"), at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
       if (k) Object.assign(k, next);
       else (keys.push(next), (catalogs[f.name] ??= { models: [{ id: f.name + "-large", window: 200_000 }, { id: f.name + "-small", window: 128_000 }] }));
       return {};
     },
     // история флота из ClickHouse: строки журналов машин, новые первыми
     "log.query": (f) => {
-      const fit = moves.filter((l) => (!f.msg || l.msg.startsWith(f.msg)) && (!f.machine || l.machine === f.machine) && (!f.account || l.account === f.account) && (!f.session || l.session === f.session)).sort((x, y) => y.at - x.at);
+      const fit = moves.filter((l) => (!f.msg || l.msg.startsWith(f.msg)) && (!f.machine || l.machine === f.machine) && (!f.account || l.account === f.account) && (!f.session || l.callsign === f.session)).sort((x, y) => y.t - x.t);
       return { lines: fit.slice(0, f.limit ?? 50), cut: fit.length > (f.limit ?? 50) };
     },
         "keys.remove": (f) => {

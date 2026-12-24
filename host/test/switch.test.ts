@@ -21,7 +21,8 @@ const A = "a@example.com";
 const CS = "site@laptop";
 const FABLE = "claude-fable-5-2", OPUS = "claude-opus-4-8", HAIKU = "claude-haiku-4-5";
 const CATALOGS: Record<string, Array<Record<string, unknown>>> = {
-  claude: [{ id: FABLE, window: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: OPUS, window: 1_000_000, efforts: ["low", "medium", "high"] }, { id: HAIKU, window: 200_000 }],
+  // уровень модели назван каталогом: новой сессии его не вписывают, и смена модели здесь — без него
+  claude: [{ id: FABLE, window: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"], effortDefault: "medium" }, { id: OPUS, window: 1_000_000, efforts: ["low", "medium", "high"], effortDefault: "medium" }, { id: HAIKU, window: 200_000 }],
   // провайдер Anthropic-протокола: окна 256 К, 200 К и имя с «[1m]» в самом каталоге
   orca: [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }, { id: "big[1m]", window: 1_048_576 }],
   // провайдер OpenAI-протокола

@@ -112,7 +112,7 @@ const SOLE = { decide: "решения", window: "окно счётчиков", 
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
+  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), fills: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
   const claim = (map: Map<string, Module>, name: string, what: string, m: Module) => {
     const first = map.get(name);
     if (first) o.why.push(`${what}: два хозяина — ${first.name} и ${m.name}`);
@@ -125,6 +125,7 @@ function owners(mods: Module[]) {
     }
     for (const name of Object.keys(m.frames ?? {})) claim(o.frames, name, `кадр ${name}`, m);
     for (const name of Object.keys(m.spec ?? {})) claim(o.specs, name, `ключ документа ${name}`, m);
+    for (const name of Object.keys(m.fill ?? {})) claim(o.fills, name, `неназванный ключ документа ${name}`, m);
     for (const [name, what] of Object.entries(SOLE)) if (m[name as keyof typeof SOLE]) claim(o.sole, name, what, m);
   }
   return o;
@@ -240,29 +241,12 @@ export class Kernel {
     return this.own.sole.get(name);
   }
 
-  /** Ошибка модуля в сессии (не отказ словом) выключает его в ней, пока жив Host: запросам этой сессии он отказывает, его точки, события и поля
-   *  строки не зовутся; в соседних сессиях работает. Причина — первая ошибка; строка сессии называет модуль в modulesFailed. В хранилище не пишется:
-   *  после перезапуска Host модуль включён. Само ядро (модуль host) не выключается: без него сессию не остановить и не убрать. */
-  private off(m: Module, s: Session, why: string): void {
-    if (m === this.mods[0] || s.off.has(m.name)) return;
-    s.off.set(m.name, why);
-  }
-
-  /** Вызов кода модуля вне запроса: ошибка — строка журнала; в сессии модуль после неё выключен, вне сессии работает дальше. Выключенного не зовёт. */
+  /** Вызов кода модуля вне запроса: ошибка — строка журнала, модуль работает дальше; ядро и остальные модули её не чувствуют. */
   private guard<T>(m: Module, where: string, s: Session | undefined, fn: () => T): T | undefined {
-    if (s?.off.has(m.name)) return undefined;
     const callsign = s?.callsign;
     const failed = (e: unknown) => {
       if (e instanceof Refusal) this.log.warn(where, { module: m.name, callsign, word: e.word, why: e.why });
-      else {
-        const fields = errFields(e);
-        this.log.error(where, { module: m.name, callsign, word: "module_failed", ...fields });
-        if (s) {
-          this.off(m, s, fields.why);
-          // сборка строки сама назовёт выключенный модуль; из неё строку не шлём
-          if (where !== "row") s.sync();
-        }
-      }
+      else this.log.error(where, { module: m.name, callsign, word: "module_failed", ...errFields(e) });
       return undefined;
     };
     try {
@@ -282,7 +266,6 @@ export class Kernel {
     const out: Record<string, unknown> = {};
     for (const m of this.mods) if (m.row) Object.assign(out, this.guard(m, "row", s, () => m.row!(s.facade(m))) ?? {});
     for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
-    if (s.off.size) out.modulesFailed = [...s.off.keys()];
     return out;
   }
 
@@ -327,8 +310,7 @@ export class Kernel {
     };
     const lower: Array<NonNullable<QueryPart["defaults"]>> = [];
     const subs: Array<{ m: Module; p: ModulePoints }> = [];
-    // выключенный в сессии модуль в запуск не идёт: ни настроек, ни серверов MCP, ни точек
-    const live = this.mods.filter((m) => m.compose && !s.off.has(m.name));
+    const live = this.mods.filter((m) => m.compose);
     /** вклады модулей, которые идут в отпечаток запуска */
     const printed: Record<string, unknown> = {};
     const got = await Promise.all(
@@ -379,7 +361,7 @@ export class Kernel {
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers, append: fleetPrompt(s.callsign), proxy: door, secrets,
+      env: this.env(env), servers, append: fleetPrompt(s.callsign, this.engine(s.rec.spec).able.serverWords === true), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -665,8 +647,7 @@ export class Kernel {
   }
 
   /** Снимок живых сессий посреднику: сессии, у которых есть или поднимается процесс и известна пара. Обещание — посредник применил снимок,
-   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Строку сессии даёт и выключенный в ней хозяин
-   *  пары: без строки посредник перестал бы пускать живой процесс. Места из ответа — хозяину кадра proxy.seat:
+   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Места из ответа — хозяину кадра proxy.seat:
    *  форма та же, что у кадра. Канала нет или посредник молчит — отказ словом. */
   snapshot(): Promise<void> {
     if (!this.snapping) return (this.snapping = this.snap().finally(() => (this.snapping = null)));
@@ -726,8 +707,6 @@ export class Kernel {
     if (def.target === "machine" && machineOf(to ?? "") !== this.machine) return done(fail(id, "not_found", `${f.type}: ${String(f.to)} — не эта машина`), m.name);
     if (def.hidden?.includes("to") && f.from !== to) return done(fail(id, "not_self", `${to}: ${f.type} — только о себе, зовёт сама сессия (${f.from})`), m.name);
     const s = def.target === "session" ? this.sessions.get(to ?? "") : undefined;
-    const first = s?.off.get(m.name);
-    if (first !== undefined) return done(fail(id, "module_failed", `${m.name}: выключен в сессии ${s!.callsign} после ошибки — ${first}`), m.name);
     try {
       return done(ok(id, await handler(parsed.data, this.ctx(m, f))), m.name);
     } catch (e) {
@@ -736,10 +715,6 @@ export class Kernel {
       if (no && no !== e) this.log.warn("os_refused", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
       if (no) return done(fail(id, no.word, no.why), m.name);
       this.log.error("module_failed", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
-      if (s) {
-        this.off(m, s, why);
-        s.sync();
-      }
       return done(fail(id, "module_failed", `${m.name}: ${why}`), m.name);
     }
   }
@@ -931,12 +906,12 @@ export class Kernel {
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
     try {
-      // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
-      // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
+      // неназванный ключ документа ставит модуль, который знает его значение: оно записано в документ, а не подразумевается.
+      // Правило одно для всех ключей: модуль видит документ открываемой сессии и документ сессии, которая её открывает
       const opener = await o.opener?.();
       if (opener?.serial) s.rec.openerSerial = opener.serial;
-      for (const [key, owner] of this.own.specs) {
-        if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
+      for (const [key, owner] of this.own.fills) {
+        if ((spec as Record<string, unknown>)[key] !== undefined) continue;
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
@@ -1040,8 +1015,7 @@ export class Kernel {
     this.core.after(s, op);
   }
 
-  /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. Своё по ней
-   *  получает и выключенный в ней модуль: сессии уже нет, выключать его негде. */
+  /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. */
   private gone({ callsign, serial }: CoreRecord, drop: () => void): void {
     const own = this.disk.sections(serial);
     drop();
@@ -1085,7 +1059,6 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
-      keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
       files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,

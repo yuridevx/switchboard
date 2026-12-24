@@ -1,14 +1,14 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, partIn, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, nameOfRow, partIn, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { Page } from "../../lib/Page.tsx";
 import { type ReactNode, useState } from "react";
 import { useNavigate } from "react-router";
 import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions, usd } from "../../lib/time.ts";
-import { hostDown, isPlace, keeperOn, machineOfCall, powerOf, useFleet } from "../../store/fleet.ts";
+import { hostDown, isPlace, keeperOn, machineOfCall, type Power, powerOf, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 import type { Keeper } from "../../lib/roll.ts";
 
@@ -119,6 +119,8 @@ const KEEP: Record<HireKeep, string> = { always: "держать всегда", 
 /** Заказ отдельного места: заказанное — всегда вида hired. */
 const placed = (o: HireOrder) => isPlace({ name: o.name, kind: "hired" });
 
+/** Лампа заказанного компьютера, до которого не достать. */
+export const POWER_LAMP: Record<Power["state"], string> = { failed: "failed", gone: "failed", rising: "starting", asleep: "rest" };
 /** Заказанный компьютер: у кого, сколько держать, цена часа и трата за месяц. Без связи он спит или встаёт — это не беда. */
 function OrderRow({ o, price }: { o: HireOrder; price: number }) {
   const go = useNavigate(), sessions = useFleet((f) => f.sessions), m = useFleet((f) => f.machines[o.name]);
@@ -126,8 +128,8 @@ function OrderRow({ o, price }: { o: HireOrder; price: number }) {
   return (
     <div className="card mline" data-order={o.name} data-state={o.state}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
-        <span className={`lamp ${power ? { failed: "failed", gone: "failed", rising: "starting", asleep: "rest" }[power.state] : "idle"}`} style={{ marginTop: 0 }} />
-        <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? here[0].title ?? here[0].spec.name : o.name}</NameLink>
+        <span className={`lamp ${power ? POWER_LAMP[power.state] : "idle"}`} style={{ marginTop: 0 }} />
+        <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? nameOfRow(here[0]) : o.name}</NameLink>
       </Group>
       {power?.why && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>{power.word}: {power.why}</Text>}
       {power && !power.why && <Text size="sm" c={gone ? "red" : undefined} style={{ whiteSpace: "nowrap" }}>{power.word}{gone ? ` ${ago(m?.since ?? o.since)}` : ""}</Text>}

@@ -1,9 +1,9 @@
 // Списки: «Сегодня» — ждёт вас и идёт; сессии проекта папками; найденное; сделанное за сутки.
-import { ACTION_WORD, answer, type WsRow } from "@sb/protocol";
+import { ACTION_WORD, answer, nameOfRow, type WsRow } from "@sb/protocol";
 import { type ReactNode, useState } from "react";
 import { act } from "./api.ts";
 import { questionsOf } from "./ask.ts";
-import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
+import { calls, finds, type Lamp, type Room, useHumanTickets } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { heldBy, type Ticket, useShop } from "./shop.ts";
 import { Ago, LampDot, modelWord, pauseOf, plain } from "./ui.tsx";
@@ -28,7 +28,7 @@ export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Sea
   return (
     <article className="row" aria-current={r.id === s.callsign ? "page" : undefined}>
       <LampDot lamp={lamp} />
-      <a className="cover" href={href({ at: "session", id: s.callsign, ...(r.at === "today" || (r.at === "session" && r.in === undefined) ? {} : { in: room.id }) })}><b>{titleOf(s)}</b></a>
+      <a className="cover" href={href({ at: "session", id: s.callsign, ...(r.at === "today" || (r.at === "session" && r.in === undefined) ? {} : { in: room.id }) })}><b>{nameOfRow(s)}</b></a>
       <Ago at={lamp === "ask" ? s.ask!.at : lamp === "busy" ? s.now?.at : s.last ?? s.since} />
       {line && <p>{line === s.result ? plain(line) : line}</p>}
       <span className="meta">{name ? room.name : modelWord(s.spec.model)}</span>
@@ -46,7 +46,7 @@ function Card({ seat: { s, lamp }, room }: { seat: Seat; room: Room }) {
   const say = (a: unknown) => act(answer, { to: s.callsign, ask: ask!.id, answer: a });
   return (
     <article className="card" data-lamp={lamp} aria-current={r.id === s.callsign ? "page" : undefined}>
-      <a className="cover" href={href({ at: "session", id: s.callsign })}><b>{titleOf(s)}</b></a>
+      <a className="cover" href={href({ at: "session", id: s.callsign })}><b>{nameOfRow(s)}</b></a>
       <Ago at={ask?.at ?? s.last} />
       <p>{ask?.text ?? s.error}</p>
       {ask?.kind === "permission" && !ask.gone && <div className="picks">{(["allow", "deny"] as const).map((x) => <button key={x} onClick={() => say({ action: x })}>{ACTION_WORD.permission[x]}</button>)}</div>}
@@ -130,11 +130,11 @@ export function Sessions({ room }: { room: Room }) {
 /** Карта проекта: лампа на сессию, место у каждой своё. */
 export function Lamps({ room }: { room: Room }) {
   const r = useRoute();
-  return <span className="lamps">{room.sessions.map(({ s, lamp }) => <button key={s.callsign} title={titleOf(s)} tabIndex={-1} aria-current={r.id === s.callsign || undefined} onClick={() => go({ at: "session", id: s.callsign, in: room.id })}><LampDot lamp={lamp} /></button>)}</span>;
+  return <span className="lamps">{room.sessions.map(({ s, lamp }) => <button key={s.callsign} title={nameOfRow(s)} tabIndex={-1} aria-current={r.id === s.callsign || undefined} onClick={() => go({ at: "session", id: s.callsign, in: room.id })}><LampDot lamp={lamp} /></button>)}</span>;
 }
 
 export function Found({ rooms, q }: { rooms: Room[]; q: string }) {
-  const hits = rooms.flatMap((room) => room.sessions.filter((x) => finds(titleOf(x.s), x.s.callsign, q)).map((seat) => ({ room, seat }))).sort((a, b) => newest(a.seat, b.seat));
+  const hits = rooms.flatMap((room) => room.sessions.filter((x) => finds(nameOfRow(x.s), x.s.callsign, q)).map((seat) => ({ room, seat }))).sort((a, b) => newest(a.seat, b.seat));
   return <div className="list"><h2>Найдено <em>{hits.length}</em></h2>{hits.map(({ room, seat }) => <Row key={seat.s.callsign} seat={seat} room={room} name />)}</div>;
 }
 
@@ -149,7 +149,7 @@ export function Digest({ rooms }: { rooms: Room[] }) {
       {by.map(({ room, seats }) => (
         <section key={room.id}>
           <h2><a href={href({ at: "room", id: room.id })}>{room.name}</a> <em>{seats.length}</em></h2>
-          {seats.map(({ s, lamp }) => <a key={s.callsign} className="entry" href={href({ at: "session", id: s.callsign })}><b>{lamp === "new" && <LampDot lamp="new" />}{titleOf(s)}</b><Ago at={s.last} /><p>{plain(s.result!)}</p></a>)}
+          {seats.map(({ s, lamp }) => <a key={s.callsign} className="entry" href={href({ at: "session", id: s.callsign })}><b>{lamp === "new" && <LampDot lamp="new" />}{nameOfRow(s)}</b><Ago at={s.last} /><p>{plain(s.result!)}</p></a>)}
         </section>
       ))}
     </div>

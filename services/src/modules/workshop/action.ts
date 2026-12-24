@@ -5,7 +5,7 @@ import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type 
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
-import { applied, asking, askerOp, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, termOp, watched } from "./base.ts";
+import { applied, asking, askerOp, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, termOp, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vetted } from "./links.ts";
@@ -120,7 +120,7 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 }
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у секции записи памяти, которая ждёт слова. */
+ *  служебного — те же, что у страниц памяти. */
 function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
@@ -160,7 +160,7 @@ async function post(c: Call): Promise<Answer> {
   }
   mayTerm(c, { state, holder: null, board });
   const asker = askerOf(c, board);
-  const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
+  const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE ${OPEN}`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
   const lines: Line[] = [
     ...(i.line ? [{ text: i.line, sys: LINE.words }] : []), ...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
     ...(taking ? [{ text: `поручил ${taking.callsign}`, sys: LINE.passed }] : []),

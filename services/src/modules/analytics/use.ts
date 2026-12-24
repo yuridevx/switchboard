@@ -48,6 +48,7 @@ export function countUse(deeds: Deed[], now: number): UseRow[] {
     if (!why.length) continue;
     row.stuck++; row.stuckAt = d.at;
     for (const w of why) row[w]++;
+    if (why.includes("refused")) (row.words ??= {})[d.word] = (row.words[d.word] ?? 0) + 1;
   }
   return [...rows.values()].map(({ tries, people, ...row }) => ({
     ...row, sign: row.stuck > 1 && row.stuck * 5 >= tries ? "stuck" as const : people.size ? "ok" as const : "none" as const,

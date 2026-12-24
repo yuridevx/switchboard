@@ -1,8 +1,8 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, toolText, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, RULES, sessionHistory, toolName, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
+import { GUIDES, RULES_OUT } from "./mcp/guide.ts";
 import { lean, toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
@@ -56,6 +56,8 @@ describe("знание о флоте", () => {
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
     // чьё: проба 23 дек. (page/d-direction) — без этой строки «слова моего не ждать» читалось и как «выложи» или «закажи платное»: 9 ответов из 43
     expect(RULES).toContain("Необратимое — по слову человека");
+    // чьё: совет 24 дек. — у сессии без человека вопрос инструментом получает отказ: строка называет, кого спросить
+    expect(RULES).toContain("спроси того, кто дал дело; спросить некого — тикетом на доску человека");
   });
 
   // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
@@ -65,7 +67,6 @@ describe("знание о флоте", () => {
     const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
     const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
     for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
-    expect(rules).toContain("memory_word");
     expect(page).toContain("сообщением памяти");
     expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
   });
@@ -74,6 +75,8 @@ describe("знание о флоте", () => {
   it("подключился внешний Claude по пропуску человека — инструкции без позывного, родителя и входящего", async () => {
     const got = (await rpc(stand(), "initialize", {})).result;
     expect(got.instructions).toBe(RULES_OUT);
+    // чьё: совет 24 дек. — необратимое и внешнему Claude
+    expect(RULES_OUT).toContain("- Необратимое — по слову человека об этом самом деле");
     for (const word of ["позывной ты знаешь", "родител", "<fleet", "дочь"]) expect(RULES_OUT).not.toContain(word);
     const all = known();
     for (const n of names(RULES_OUT)) expect(all.has(n), n).toBe(true);
@@ -93,15 +96,14 @@ describe("знание о флоте", () => {
   });
 
   // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
-  // чьё: сверка закреплённого 12 дек. — четыре указания дизайнов документов, не сказанные сессии на памяти
-  it("сессии на памяти страница «Память» и описание memory_word говорят: строка «нарушена», адрес записи, слово у предложения, сайт — папка памяти", () => {
+  // чьё: сверка памяти 12 дек. — указания, не сказанные сессии на памяти; слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
+  it("страница «Память» говорит об адресе записи, папке сайта и направлении; строка о необратимом — в инструкциях", () => {
     const page = GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text;
-    expect(page).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»");
     expect(page).toContain("page/имя файла без «.md»");
-    expect(page).toContain("Пишешь предложение с его слов — тоже сначала memory_word");
     expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
     expect(page).not.toContain("site_publish");
-    expect(toolText(contract.tools().find((d) => d.name === "memory.word")!)).toContain("перед предложением (секция 🟡), которое пишешь с его слов");
+    expect(page).toContain("одна запись, memory/direction.md в папке памяти");
+    expect(RULES).toContain("- Необратимое — по слову человека об этом самом деле или по обязанности твоей роли");
   });
 
   it("страница «Память»: три слоя, пути к сырью и правило «пишут семейства из списка мастерской» без имён моделей; инструкции ведут на неё одной строкой", async () => {
@@ -226,7 +228,7 @@ describe("ответ инструмента — только нужное мод
 
   it("список, который укорачивают, есть в ответе своего запроса", () => {
     const long = contract.tools().filter((d) => d.long);
-    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "fleet.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
     for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 
