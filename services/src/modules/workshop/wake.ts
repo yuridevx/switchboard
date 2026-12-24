@@ -144,8 +144,8 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
 
 type Mark = { who: string; line: number; ticket: number };
 /** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов, слова соседей первыми: строк сверх предела в сводке нет; said — есть ли среди них слова, сказанные,
- *  когда он тикет уже держал: прежние он прочёл, когда брал; board — новое на досках, fresh — сколько там новых тикетов. Взятое: done — машина приняла, undo — отказала. */
-type News = { waits: string[]; held: number; own: string[]; said: boolean; board: string[]; fresh: number; done: Op[]; undo: Op[] };
+ *  когда он тикет уже держал: прежние он прочёл, когда брал; board — новое на досках, fresh — сколько там новых тикетов, calls — есть ли там повод для хода: новый тикет, строка службы или человека; слова соседней сессии — не повод. Взятое: done — машина приняла, undo — отказала. */
+type News = { waits: string[]; held: number; own: string[]; said: boolean; board: string[]; fresh: number; calls: boolean; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
  *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть.
@@ -157,7 +157,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   const keys = JSON.stringify(serial ? [serial, who] : [who]);
   /** Отметка: ?1 — позывной, id — место номера среди параметров запроса. */
   const mark = (what: "line" | "ticket", id: string) => `coalesce((SELECT ${what} FROM seen WHERE who = ${id}), (SELECT ${what} FROM seen WHERE who = ?1), 0)`;
-  const free = "t.state = 'free' AND t.board IN (SELECT value FROM json_each(?2))", text = "SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n";
+  const free = "t.state = 'free' AND t.board IN (SELECT value FROM json_each(?2))", text = `SELECT l.n, l.by, l.text, t.title, max(l.sys <> ${LINE.words} OR l.by LIKE '~%') OVER () AS calls FROM lines l JOIN tickets t ON t.n = l.n`;
   const [, , was, box, own, made, lines, top] = await sh.d.batch([
     ...back(`CAST(${SENT} AS INTEGER) < ?`, now - SEND_MS),
     ["SELECT who, line, ticket FROM seen WHERE who IN (SELECT value FROM json_each(?))", keys],
@@ -178,7 +178,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   const more = (rows: string[]) => (rows.length > NEWS_MAX ? [...rows.slice(0, NEWS_MAX), "— и ещё: доски — board_get"] : rows);
   const told = (word: string, rows: unknown) => more((rows as { n: number; by: string; text: string; title: string }[]).map((l) => `— ${word} ${idOf(sh.project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`));
   return {
-    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), said: (own as { said: number }[]).some((l) => l.said), fresh: made!.length,
+    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), said: (own as { said: number }[]).some((l) => l.said), fresh: made!.length, calls: made!.length > 0 || !!(lines as { calls: number }[])[0]?.calls,
     board: [
       ...more((made as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${sh.def.boards[t.board]?.title ?? t.board}»: ${idOf(sh.project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
       ...told("свободный", lines),
@@ -251,8 +251,8 @@ export async function toHolder(sh: Shop, holder: string | null | undefined, sour
  *  работнику на новый свободный тикет, от менее занятого: очередного будят, пока новых тикетов в его списке больше, чем уже разбужено
  *  ради досок; каждому — весь список. Кого доски не разбудили, отметку о тикетах не двигает: кусок остался свободным — услышит следующим
  *  тактом. Ждущее событие и слова соседа в тикете работника будят и без нового на досках; работнику, с которым говорит человек, — только они:
- *  новое на досках не его. Число вне цели само такт не будит. Сказать нечего — такт тихий: ни запроса
- *  машине, ни хода модели. heldOnly — роль без такта на снятии паузы: ей говорят ждавшее, а новое на досках без стука — нет. */
+ *  новое на досках не его. Слова соседней сессии в свободном тикете сами хода не начинают. Число вне цели само такт
+ *  не будит. Сказать нечего — такт тихий: ни запроса машине, ни хода модели. heldOnly — роль без такта на снятии паузы: ей говорят ждавшее, а новое на досках без стука — нет. */
 export async function tick(sh: Shop, role: string, heldOnly = false): Promise<void> {
   // сессию убрали — события, ждавшие её по имени, сняты: адресата нет
   await sh.d.run(`DELETE FROM pending WHERE role GLOB '${SERIAL_GLOB}' AND role NOT IN (SELECT value FROM json_each(?))`, JSON.stringify((await sh.sessions()).flatMap((x) => x.serial ?? [])));
@@ -260,8 +260,8 @@ export async function tick(sh: Shop, role: string, heldOnly = false): Promise<vo
   for (const me of (await byLoad(sh, role)).filter((x) => x.row?.state === "idle")) {
     const his = withHuman(me), all = await news(sh, me, !his, false), boards = !his && (!told || all.fresh > told || all.held > 0);
     if (heldOnly && !all.held) continue;
-    if (!all.held && !all.said && !(boards && all.board.length)) continue;
-    if ((await wake(sh, me, "tick", boards)).sent && boards && all.board.length) told++;
+    if (!all.held && !all.said && !(boards && all.calls)) continue;
+    if ((await wake(sh, me, "tick", boards)).sent && boards && all.calls) told++;
   }
 }
 /** Пауза снята: накопленное сказано. Такт каждой роли раздаёт новое на досках и ждавшие события свободным работникам; потом каждой
