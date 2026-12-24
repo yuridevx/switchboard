@@ -349,11 +349,11 @@ export function make(): Module {
         return {};
       },
 
-      async answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
+      async answer({ to, ask: id, answer }: { to: string; ask: string; answer: unknown }, ctx: Ctx) {
         if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился — ответьте сообщением");
         // ответ ложится отметкой в разговор — слова человека в нём идут тем же путём, что сообщение. Поля формы — не слова сессии: их ждёт сервер
         const own = isHuman(ctx.from) && !ask.fields(to, id);
-        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from, via);
+        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from);
         return {};
       },
     },

@@ -135,7 +135,7 @@ describe("план v2: вопросы и разрешения", () => {
       const name = `s${++n}`, tool = kind === "plan" ? "ExitPlanMode" : "Bash";
       const { asked } = await ask(name, tool, kind === "plan" ? { plan: "1. Меню" } : { command: "npm test" }, `p-${n}`, kind === "plan" ? {} : { suggestions: RULE }, kind === "plan" ? "plan" : "ask");
       expect((await called(`${name}@laptop`)).options).toEqual(labels);
-      expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label, via: "push" }, PULT)).ok).toBe(true);
+      expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label }, PULT)).ok).toBe(true);
       expect(await asked).toMatchObject({ behavior: i === 2 ? "deny" : "allow" });
     }
     const { proc: form } = await st.open("form"), { proc: url } = await st.open("url");

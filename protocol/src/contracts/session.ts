@@ -452,8 +452,7 @@ export const sessionRead = request("session.read", { owner: "host-chat", target:
 
 export const answer = request("answer", {
   owner: "host-chat", target: "session", wakes: true,
-  /** via: "push" — ответ дан кнопкой уведомления, а не на странице */
-  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown(), via: z.literal("push").optional() }),
+  input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown() }),
   output: Done,
 });
 
