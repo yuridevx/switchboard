@@ -6,13 +6,6 @@ import { gunzipSync } from "node:zlib";
 import { Refusal } from "@sb/protocol";
 import { sha256, storeGet } from "../files/contract.ts";
 
-/** Файл точки со строками сессии в базе Host: запись, разделы модулей и принятый ввод. */
-export const SESSION_FILE = "session.json";
-/** Начало пути файлов, которые о сессии держат модули Host; дальше — путь от папки данных Host. */
-export const HOST_DIR = "host/";
-/** Файл точки — память харнеса, а не строки сессии и не файлы модулей; git.bundle — снимок папки у точек до 22 дек. 2026. */
-export const isMemory = (f: { path: string }): boolean => f.path !== SESSION_FILE && f.path !== "git.bundle" && !f.path.startsWith(HOST_DIR);
-
 export type PointFileLinks = { path: string; blocks: Array<{ hash: string; url: string }> };
 
 /** Блоки точки по ссылкам: каждый сверен по SHA-256; файлы на диске трогаются, только когда все на руках. */

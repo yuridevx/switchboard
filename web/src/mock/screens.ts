@@ -1,7 +1,7 @@
 // Мок флота — запросы экранов (кроме разговора): пропуска и люди, аккаунты, профили, архив, инциденты, правила прокси, связь с людьми, наблюдение.
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
-  type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Limit, lineKind, type LogLine, type FleetLine, type MachineRow, type ObsRow, type PassRow,
+  type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Limit, lineKind, type LogLine, type FleetLine, type MachineRow, type ObsRow, type PassRow,
   compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Prices, type Project, type ProxyRule, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
@@ -11,9 +11,8 @@ export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; /** числа аккаунтов флота в порядке траты */ numbers: () => Account[]; catalogs: Record<string, { models: Model[] }>; moves: FleetLine[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
-  /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
-  archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
+  journal: (machine: string) => LogLine[];
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
   talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
@@ -192,36 +191,22 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       return {};
     },
 
-    /* точки и архив */
+    /* архив */
     "points.save": (f) => {
       const { c: cs } = c.sess(f);
       // точку кладёт сессия со своим номером: запись архива — её
       const a = archive.find((x) => x.serial === sessions[cs]?.serial);
       // место точки в разговоре флота — его последняя запись на момент точки
       const place = { talk: c.talkOf(cs), seq: c.talk(cs).length };
-      if (a) (a.points++, (a.last = now()), c.places.get(a.sid)?.push(place));
+      if (a) Object.assign(a, { point: `p${Number(a.point.slice(1)) + 1}`, last: now(), ...place });
       if (f.stop || f.move) c.setRow(cs, { state: "stopped", doing: undefined });
-      return { point: "p" + (a?.points ?? 1), ...place };
+      return { point: a?.point ?? "p1" };
     },
-    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка, с serial — все записи сессии с этим номером; точки — новые первыми. Без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
+    /** Сессии архива, новые первыми; sid, talk и serial отбирают записи с этим номером, у разговора без памяти в архиве ответ пуст. */
     "points.list": (f) => {
-      const seen = (a: ArchSession) => ({ ...a, live: c.liveOf(a), ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
-      const fresh = [...archive].sort((a, b) => b.last - a.last);
-      /** точки записи, новые первыми: последняя — без срока */
-      const line = (a: ArchSession) => c.archPoints(a).map((p, i, all) => ({ ...p, ...(i < all.length - 1 ? { until: p.at + 30 * DAY } : {}) })).reverse();
-      if (f.serial) {
-        const own = fresh.filter((a) => a.serial === f.serial);
-        return { sessions: own.map(seen), points: own.flatMap(line).sort((a, b) => b.at - a.at), cut: false };
-      }
-      if (f.sid || f.talk) {
-        const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));
-        // у разговора сессии без архива точек нет: по talk это пустой ответ
-        if (!s) return { sessions: [], points: [], cut: false };
-        return { sessions: [seen(s)], points: line(s), cut: false };
-      }
       const limit = Math.min(f.limit ?? 50, 200);
-      const found = fresh.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
-      return { sessions: found.slice(0, limit).map(seen), cut: found.length > limit };
+      const found = [...archive].sort((a, b) => b.last - a.last).filter((a) => (["machine", "sid", "talk", "serial"] as const).every((k) => !f[k] || a[k] === f[k]) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
+      return { sessions: found.slice(0, limit).map((a) => ({ ...a, live: c.liveOf(a) })), cut: found.length > limit };
     },
     "points.delete": (f) => {
       if (f.serial) {
@@ -230,7 +215,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       }
       const i = archive.findIndex((a) => a.sid === f.sid);
       if (i < 0) throw new Refusal("not_found", "такой сессии в архиве нет");
-      if (f.expect && f.expect !== `p${archive[i]!.points}`) throw new Refusal("changed", "в архиве уже есть более новая точка");
+      if (f.expect && f.expect !== archive[i]!.point) throw new Refusal("changed", "в архиве уже есть более новая точка");
       archive.splice(i, 1);
       return {};
     },

@@ -175,7 +175,7 @@ export function coreModule(k: Kernel): CoreModule {
   async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: Omit<OpenAsk, "source" | "spec">, ctx: Ctx): Promise<{ callsign: string }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
-    if (src && !ask.point) {
+    if (src) {
       if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
       const { rec } = src, doc = { ...copied(rec.spec), ...spec, name: spec.name ?? rec.spec.name };
       // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
