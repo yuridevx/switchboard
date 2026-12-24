@@ -5,7 +5,7 @@ import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
 import { setTier } from "./plan.ts";
-import { channelsOf, db, egress, inPools, keyOf, kindOf, NAME, type Opts, optsOf, OWNED, putOpts, type Stored, told } from "./store.ts";
+import { channelsOf, db, egress, hasLogin, inPools, isOff, keyOf, kindOf, NAME, type Opts, optsOf, OWNED, putOpts, type Stored, tailOf, told } from "./store.ts";
 
 /** Адрес прокси из записи человека: годность судит правило договора (socksAddress) — то же, по которому машина соединяется.
  *  Значение в отказ не идёт: в нём пароль. */
@@ -24,10 +24,13 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
   if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
   if (await keyOf(d, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
-  // идущий обмен пишет новый вход по прежнему имени: переименованный ключ потерял бы его, а долгий токен уже потрачен.
-  // Между попытками имя свободно: отметка «вход отвергнут» переезжает с ним, и по ней назначенная попытка находит аккаунт
-  const r = await d.batchUnless(["SELECT 1 AS busy FROM swaps WHERE name = ? AND at > 0 AND until > ?", s.name, Date.now()], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
-  if ("stopped" in r) throw new Refusal("busy", `${s.name}: идёт обмен входа — повторите через минуту`);
+  // вход, который меняется, держит своё имя: по нему идут и обмен, и назначенная попытка. Отметка «вход отвергнут» встаёт раньше их обоих; у планового
+  // обмена её нет — его видно по его строке. Вход сменился после чтения — отметка читана не о нём
+  const cures = hasLogin(s.provider) && !isOff(s);
+  const r = await d.batchUnless([`SELECT marked FROM (SELECT ?4 AND EXISTS (SELECT 1 FROM refused WHERE name = ?1 AND tail = ?3) AS marked)
+    WHERE marked OR EXISTS (SELECT 1 FROM swaps WHERE name = ?1 AND at > 0 AND until > ?2) OR NOT EXISTS (SELECT 1 FROM keys WHERE name = ?1 AND value = ?5)`,
+  s.name, Date.now(), tailOf(s), cures ? 1 : 0, s.value], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
+  if ("stopped" in r) throw new Refusal("busy", `${s.name}: ${r.stopped[0]!.marked ? "вход аккаунта отвергнут, служба его меняет — переименуйте, когда аккаунт вернётся, либо сначала замените вход или выключите аккаунт" : "идёт обмен входа — повторите через минуту"}`);
 }
 
 export const setHandlers: Bound[] = [
