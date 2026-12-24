@@ -381,7 +381,10 @@ export const reach: Module = {
   handlers: [
     handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
-      return sendTo(ctx, { ...i, ...(i.callsign === undefined && kindOf(ctx.who.addr) === "session" ? { callsign: ctx.who.addr } : {}) });
+      const from = ctx.who.addr, own = kindOf(from) === "session";
+      const title = i.title ?? ((own && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === from)?.title) || from);
+      // открытую страницу проверяет только зов машины: сессия и человек назвали адресата нарочно
+      return sendTo(ctx, { ...i, title, force: kindOf(from) !== "machine", ...(i.callsign === undefined && own ? { callsign: from } : {}) });
     }),
 
     handle(reachKey, async (_i, ctx) => {

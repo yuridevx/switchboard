@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { COMPACT_ASK, Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
+import { COMPACT_ASK, fleetTool, Refusal, toolDef, toolName, turnEnd, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
@@ -56,6 +56,7 @@ const ABLE: Able = {
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+  turnEnd: true,
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора.
@@ -166,6 +167,13 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
+/** Последний ли это шаг хода: в нём turn_end, а ответы остальных вызовов модели не нужны — это записи во флот, и ни одна не отказала. Отказ Claude Code
+ *  отдаёт строкой, ответ инструмента флота — блоками. */
+function lastStep(calls: Array<{ tool_name?: unknown; tool_response?: unknown }>): boolean {
+  const defs = calls.map((c) => toolDef(fleetTool(String(c.tool_name))));
+  return defs.includes(turnEnd) && defs.every((d, n) => d && !d.reads && Array.isArray(calls[n]!.tool_response));
+}
+
 /** Точки хода — хуками Claude Code: PreToolUse — before, Stop — end. Точки нет — нет и хука. Предел точки —
  *  timeout хука: его держит Claude Code. */
 function hooksOf(p: ModulePoints): Record<string, unknown[]> {
@@ -192,6 +200,16 @@ export const compactHooks = (compacted: (summary: string) => void): Record<strin
   PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
   PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
 });
+
+/** Шаг с turn_end кончает ход. Stop Claude Code тогда не зовёт, и точку end с её пределом спрашивает этот же хук: есть слова — ход идёт дальше. */
+const batchHook = (p: ModulePoints): Record<string, unknown[]> => {
+  const batch = async (i: { tool_calls?: Array<{ tool_name?: unknown; tool_response?: unknown }>; agent_id?: unknown }) => {
+    if (i.agent_id || !lastStep(i.tool_calls ?? [])) return {};
+    const words = await p.end?.();
+    return words ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: words } } : { continue: false, stopReason: toolName(turnEnd.name) };
+  };
+  return { PostToolBatch: [{ ...(p.limits?.end ? { timeout: p.limits.end } : {}), hooks: [batch] }] };
+};
 
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
 function launchOptions(o: StartOpts): Record<string, unknown> {
@@ -222,7 +240,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
-    hooks: { ...hooksOf(o.points), ...compactHooks(compacted) },
+    hooks: { ...hooksOf(o.points), ...compactHooks(compacted), ...batchHook(o.points) },
   };
 }
 
@@ -376,6 +394,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, log: Pick<Logger, 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Step | null {
         const out: Step = { records: [], live: [], lines: [] };
+        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
+        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        if (taken.length) out.taken = taken;
+        // вложение, взятое уже после конца хода: свой итог у него есть, а хода не было — ни шагов модели, ни причины конца, ни команды
+        if (m.type === "result" && m.subtype === "success" && m.num_turns === 0 && !m.result && !m.terminal_reason && !m.local_command) return out;
         if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
           // очистка: харнес начал свой разговор заново
           current = m.session_id;
@@ -396,9 +419,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, log: Pick<Logger, 
         if (m.type === "result") out.ended = true;
         const big = unfit(m);
         if (big) out.unfit = big;
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
-        if (taken.length) out.taken = taken;
         Object.assign(out, t.step(m));
         if (m.type === "system" && m.subtype === "session_state_changed" && STATES[m.state]) out.state = STATES[m.state];
         return out;
