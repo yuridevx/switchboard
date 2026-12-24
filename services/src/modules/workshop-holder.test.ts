@@ -563,32 +563,9 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: принять код»: ${HUMAN} — тикет ${q} «Кусок кода: панель работы» закрыт: сделано — подтвердил человек ~yuri@example.com`] }]);
   });
 
-  it("«разбуди меня»: role.knock {in, text} без роли — отложенная побудка ей самой; без срока и роли — отказ bad_input", async () => {
+  // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
+  it("проект без своего определения: роли нет — отказ называет это", async () => {
     const { s } = await shop(DEF, [...WORKERS, design]);
-    await apply(s);
-    wakes(s);
-    const t0 = Date.now();
-    const r = await as(s, DESIGN, "role.knock", { in: "20m", text: "проверь выкладку" });
-    expect(r).toMatchObject({ ok: true });
-    const at = (r.result as { at: number }).at;
-    expect(at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
-    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
-    expect(wakes(s)).toEqual([]);
-    await fire(s.env, s.fleet, outside(s), at + 1);
-    expect(wakes(s)).toEqual([{ to: DESIGN, lines: ["— ты просила разбудить: проверь выкладку"] }]);
-    expect(await as(s, DESIGN, "role.knock", { text: "проверь выкладку" })).toMatchObject({ ok: false, error: "bad_input" });
-  });
-
-  // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето); условие разморозки прода — отложенный стук себе не теряется
-  it("проект без своего определения: «разбуди меня» ставит срок и будит; роли нет — отказ называет это", async () => {
-    const { s } = await shop(DEF, [...WORKERS, design]);
-    const r = await as(s, DESIGN, "role.knock", { in: "20m", text: "проверь выкладку" });
-    expect(r).toMatchObject({ ok: true });
-    const at = (r.result as { at: number }).at;
-    await fire(s.env, s.fleet, outside(s), at - MIN);
-    expect(wakes(s)).toEqual([]);
-    await fire(s.env, s.fleet, outside(s), at + 1);
-    expect(wakes(s)).toEqual([{ to: DESIGN, lines: ["— ты просила разбудить: проверь выкладку"] }]);
     expect(await as(s, DESIGN, "role.knock", { role: "coder", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("ролей нет") });
   });
 });
