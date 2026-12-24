@@ -243,9 +243,9 @@ async function up() {
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
-  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
+  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — секрет проекта
   await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
-  if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
+  if (history) await call("secret.put", { project: book.PROJECT, name: book.KEY, about: "База коробки: чтение", vars: { CH_PASSWORD: "Пароль" }, values: { CH_PASSWORD: decodeURIComponent(history.password) } }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
   for (const project of [docs.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
   // корневая проекта — постоянная, до первой пробной сессии: и когда проверку гоняют одну, мимо списка
