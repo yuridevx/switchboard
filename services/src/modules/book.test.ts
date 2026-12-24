@@ -98,7 +98,7 @@ describe("книга метрик", () => {
     expect(crossed()).toEqual(["book/site"]);
     const open = (await board(s)).tickets;
     expect(open).toHaveLength(1);
-    expect(open[0]).toMatchObject({ id: "site-w1", state: "free", key: "number:deaths", count: 1, title: "Смертей в час: 8.6 при цели ≤ 7.7 в час" });
+    expect(open[0]).toMatchObject({ id: "site-w1", state: "free", key: "number:deaths", count: 1, title: "Смертей в час: вне цели ≤ 7.7 в час" });
     const first = await ticket(s, "site-w1");
     expect(first).toMatchObject({ by: ".book", ready: "число в цели: ≤ 7.7 в час", links: ["number:deaths"] });
     expect(first.lines.map((l) => l.text)).toEqual(["ушло от цели: 8.6 при цели ≤ 7.7 в час"]);
@@ -509,7 +509,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: вне цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
     const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
@@ -528,7 +528,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: вне цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
   });
 
   // чьё: закреплённое «Книга метрик: у числа одна мера и хозяин»; находка 23 дек. — описание звало к двум снятым мерам и молчало о пяти
