@@ -159,7 +159,7 @@ describe("кэш чтений слушает кадр «изменилось»",
   });
 
   // чьё: факт 23 дек. 2026, рабочий флот — открытый список сессий читал доски 65 раз в минуту: любая перемена перечитывала все 14 проектов
-  it("мастерская изменилась у одного проекта — перечитаны чтения этого проекта и те, что проекта не называют; у других проектов ничего", async () => {
+  it("мастерская изменилась у одного проекта — перечитаны его доски и тикеты без имени проекта; определение, словарь и доски других — нет", async () => {
     const READS: Array<[AskName, { project?: string; ticket?: string } | undefined]> = [["board.get", { project: "bot" }], ["board.get", { project: "site" }], ["book.get", { project: "site" }], ["work.dictionary", { project: "bot" }], ["board.get", { ticket: "site-w1" }], ["workshop.get", undefined], ["people.list", {}]];
     const word = ([name, input]: (typeof READS)[number]) => `${name} ${input?.project ?? input?.ticket ?? "—"}`, asked: string[] = [];
     const Open = () => (READS.forEach((r) => useQuery({ queryKey: r[1] ? r : [r[0]] as const, queryFn: async () => (asked.push(word(r)), 1), staleTime: Infinity, retry: false })), null);
@@ -170,7 +170,13 @@ describe("кэш чтений слушает кадр «изменилось»",
     staleBy({ type: "changed", from: ".workshop", what: "workshop/bot" }, false);
     await settled();
     await vi.advanceTimersByTimeAsync(100);
-    expect([...asked].sort()).toEqual(["board.get bot", "board.get site-w1", "work.dictionary bot", "workshop.get —"]);
+    expect([...asked].sort()).toEqual(["board.get bot", "board.get site-w1"]);
+    // применили определение или сменили паузу: кадр без проекта — устарело всё, что читали у мастерской
+    asked.length = 0;
+    staleBy({ type: "changed", from: ".workshop" }, false);
+    await settled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect([...asked].sort()).toEqual(["board.get bot", "board.get site", "board.get site-w1", "work.dictionary bot", "workshop.get —"]);
   });
 
   it.each([

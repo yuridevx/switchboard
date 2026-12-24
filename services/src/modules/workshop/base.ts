@@ -160,7 +160,11 @@ export function taken(project: string, sessions: SessionRow[], callsign: string)
   const s = sessions.find((x) => x.callsign === callsign);
   return !s || ours(project, s) ? undefined : `позывной занят сессией ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: смените имя роли`;
 }
-export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME, changedWhat("workshop", p.project));
+const say = (p: Place, what?: string) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME, what);
+/** Страницам: сменились тикеты проекта. */
+export const said = (p: Place) => say(p, changedWhat("workshop", p.project));
+/** Страницам: определение применено или сменилась пауза — устарело всё, что они читали у мастерской. */
+export const redefined = (p: Place) => say(p);
 export const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу; передача поручения; told —

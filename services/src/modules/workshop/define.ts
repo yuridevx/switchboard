@@ -4,7 +4,7 @@ import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { file, fleetRepos } from "../github/contract.ts";
-import { applied, db, history, NAME, OPEN, ours, paused, placeIn, said, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
+import { applied, db, history, NAME, OPEN, ours, paused, placeIn, redefined, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
 import { pauseOver, pauseTill, scheduled } from "./rounds.ts";
@@ -195,7 +195,7 @@ export const defineHandlers: Bound[] = [
       else failed.push({ worker: callsign, why: got.why });
     }
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
-    ctx.after(said(p));
+    ctx.after(redefined(p));
     const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);
     // правку сессии отправляет её машина, и применение могло её опередить: видно это по определению, которое слово в слово прежнее
     const same = was?.row.json === JSON.stringify(def);
@@ -231,7 +231,7 @@ export const defineHandlers: Bound[] = [
     // повтор того же слова ничего не меняет: ни строки истории, ни второй раздачи накопленного
     if (changed.length)
       ctx.after(history(p, { msg: "workshop", kind: i.on ? "paused" : "resumed", who: ctx.who.addr, text: "", data: { by: ctx.who.addr } })
-        .then(async () => (i.on ? undefined : resumed(shopOf(p, def, await crew(p))))).finally(() => said(p)));
+        .then(async () => (i.on ? undefined : resumed(shopOf(p, def, await crew(p))))).finally(() => redefined(p)));
     return { paused: i.on, ...(till === undefined ? {} : { till }) };
   }),
 ];
