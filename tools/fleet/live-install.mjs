@@ -142,8 +142,9 @@ await check(async (t) => {
   });
 
   await t.step("после снятия машина ставится снова — тем приглашением, которому отказал повтор", async () => {
-    // доставку программ планом показала первая установка: второй они лежат готовыми. На Windows папка флота и коробка на разных дисках — ссылок нет
-    if (!win) (fs.mkdirSync(home, { recursive: true, mode: 0o700 }), place(process.env.SB2_BOX_PROGRAMS, home));
+    // доставку программ планом показала первая установка: второй они лежат готовыми
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    place(process.env.SB2_BOX_PROGRAMS, home);
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
     if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     installed = true;

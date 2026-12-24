@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { bookGet, type BookNumber, byHand, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
+import { bookGet, type BookNumber, byHand, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, TIMER_MAX, type TalkRecord, type Usage } from "@sb/protocol";
 import { anew, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
@@ -13,8 +13,6 @@ import { MODE } from "./mode.ts";
 
 /** Отдых, который сессия не назвала: короче часа — срока кеша Claude, иначе побудка приходит на остывший разговор. */
 export const REST_MS = 55 * 60_000;
-/** Дольше этого таймер среды не держит: будильник встаёт заново. */
-const TIMER_MAX = 2 ** 31 - 1;
 const ATTACH = "persist";
 
 /** Условие отдыха: команда — как её назвали; число — с тем, было ли оно вне цели, когда отдых назван. */

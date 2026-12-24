@@ -74,13 +74,14 @@ describe("эталон 24 · одна лента у двух харнесов", 
   });
 
   /** Ход с вызовом, который кончился ошибкой: команда у харнеса своя, текст результата — его слова. */
-  const failed = (harness: string, tool: string, said: string, more: object = {}) =>
-    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), { ...got("c1", said, T, undefined, true), ...more });
+  const failed = (harness: string, tool: string, said: string, ...before: Ev[]) =>
+    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), ...before, got("c1", said, T, undefined, true));
   const CLAUDE_NO = "The user doesn't want to proceed with this tool use. Reason: не надо", AGY_NO = "User rejected the tool call";
 
-  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись результата, а не слова харнеса в её тексте
-  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
-    const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись разговора, а не слова харнеса в тексте результата
+  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из отметки ответа; слов харнеса на карточке нет", () => {
+    const no: Ev = { kind: "mark", what: "answer", id: "c1", by: "pult~yuri@example.com", asked: { q: { id: "c1", kind: "permission", title: "Команда", text: "rm -rf dist", options: [] }, answer: { action: "deny", message: "не надо" } }, at: T };
+    const a = failed("claude", "Bash", CLAUDE_NO, no), b = failed("agy", "run_command", AGY_NO, no);
     for (const v of [a, b]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("denied");
       const said = seen(v);
@@ -91,8 +92,8 @@ describe("эталон 24 · одна лента у двух харнесов", 
     }
   });
 
-  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля: error без denied у любого харнеса
-  it("ошибка без denied — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
+  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля — ошибка, а не отказ, у любого харнеса
+  it("ошибка без отказа человека — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
     for (const v of [failed("claude", "Bash", CLAUDE_NO), failed("agy", "run_command", AGY_NO), failed("claude", "Bash", "cancelled"), failed("agy", "run_command", "тикет не взят")]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("error");
       expect(seen(v)).not.toContain("Отклонено");

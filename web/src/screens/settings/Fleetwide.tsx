@@ -58,7 +58,7 @@ export function Fleetwide() {
           <NumberInput label="Дольше, минут" w={150} min={1} disabled={!admin || a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? defaults.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />
           <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
-        <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : `админов: ${admins.join(", ")}`} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
+        <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : ["админов", admins.join(", ")].filter(Boolean).join(": ")} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
         {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" disabled={!alerts.dirty} onClick={() => void saveAlerts()}>Сохранить</Button>)}
       </div>
       <div className="card">

@@ -225,7 +225,6 @@ describe("архив: разговор и точки", () => {
 
   // чьё: факт — архив флота отдаёт точки новыми первыми (points.list, 22 дек.), страница считала последней самую старую: удаление получало отказ changed
   it("последняя точка — новейшая: она без срока и стоит первой строкой; удаление называет архиву её", async () => {
-    await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));
     page(`/archive/${BILLING}`);
     const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
     await waitFor(() => expect(rows().length).toBeGreaterThan(1));
