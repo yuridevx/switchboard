@@ -424,6 +424,8 @@ describe("session.history: разговор записями из истории
     await write(s, turn("t-9", 1, "чужое").map((r) => ({ ...r, session: "bot@oleg-mac" })), 0, "kolegm");
     const asked = s.seen.net.length;
     expect(await s.ask("session.history", { to: "bot@oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    // сводка — о том же разговоре: право то же
+    expect(await s.ask("session.sheet", { to: "bot@oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(s.seen.net.length).toBe(asked);
     expect(await s.ask("session.history", { talk: "t-9" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(seqs(await history(s, { talk: "t-9" }, "koleg1"))).toEqual([1, 2, 3, 4]);

@@ -23,6 +23,11 @@ export const CLAUDE_MODELS = [
   { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", max_input_tokens: 500_000, capabilities: effort("low", "medium", "high", "max") },
   { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000, capabilities: effort("low", "medium", "high", "xhigh", "max") },
 ];
+/** Каталог Kimi — его строками: окно и уровни усилия зовутся по-своему. */
+const KIMI_MODELS = [["k3.2-flash", "K3.2 Flash", 1_048_576], ["k3.1-pro", "K3.1 Pro", 262_144]]
+  .map(([id, display_name, context_length]) => ({ id, display_name, context_length, think_efforts: { support: true, valid_efforts: ["low", "high", "max"], default_effort: "high" } }));
+/** Аккаунт Kimi узнаётся по началу ключа. */
+const isKimi = (token) => token?.startsWith("sk-kimi-");
 const SEARCH = "ToolSearch";
 /** Ответ «обрыв …»: первый вызов кончается обрывом соединения на середине текста, повтор программы отвечает целиком. Половина стоит секунду:
  *  Codex копит куски, и обрыв вплотную за ними унёс бы их — человек не увидел бы ничего. torn — ответы, уже оборванные раз. */
@@ -43,13 +48,15 @@ const week = (used, rejected) => ({
 });
 /** Отказ Claude аккаунту вместо ответа модели. Заказ — в самом токене аккаунта, состояния у двойника нет:
  *    …not-a-token    — 401: токен не принят;
- *    …full-after-N   — 429 «лимит недели», когда в разговоре уже есть N ответов модели: лимит кончился посреди хода.
+ *    …full-after-N   — 429 «лимит недели» (у Kimi — пяти часов), когда в разговоре уже есть N ответов модели: лимит кончился посреди хода.
  *  И без заказа, как сам Claude: документ PDF без таблицы ссылок (startxref) — 400 со словами. */
 function refusal(token, body) {
   if (token.includes("not-a-token")) return { status: 401, headers: {}, type: "authentication_error", message: "OAuth token is not valid" };
   if (documents(body?.messages ?? []).some((d) => d.source?.media_type === "application/pdf" && !Buffer.from(String(d.source.data ?? ""), "base64").includes("startxref"))) return { status: 400, headers: {}, type: "invalid_request_error", message: "Could not process PDF: the document is not a valid PDF file" };
-  const after = /full-after-(\d+)/.exec(token);
-  if (after && (body?.messages ?? []).filter((m) => m.role === "assistant").length >= Number(after[1])) return { status: 429, headers: week(1, true), type: "rate_limit_error", message: "This request would exceed your account's rate limit" };
+  const after = /full-after-(\d+)/.exec(token), full = after && (body?.messages ?? []).filter((m) => m.role === "assistant").length >= Number(after[1]);
+  // Kimi окно называет словами, а час сброса — только ответом о квоте
+  if (full && isKimi(token)) return exhausted.set(token, "limit_5h"), { status: 429, headers: {}, type: "rate_limit_error", message: "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends." };
+  if (full) return { status: 429, headers: week(1, true), type: "rate_limit_error", message: "This request would exceed your account's rate limit" };
   return null;
 }
 /** Блоки-документы запроса: в сообщениях и в итогах инструментов. */
@@ -84,6 +91,8 @@ const gist = (msgs) => ["Суть разговора.", ...msgs.filter((m) => m.
 const THOUGHT = { text: "Перебираю наборы из четырёх разных цифр с суммой 17.", tokens: 7 };
 const thinks = (body) => { const last = (body.messages ?? []).findLast((m) => m.role === "user"); return !!last && textOf(last).includes(PUZZLE); };
 
+/** Ответ модели вызовом инструмента. */
+const call = (name, input) => ({ content: [{ type: "tool_use", id: `toolu_box_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, input }], stop: "tool_use" });
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
@@ -99,11 +108,8 @@ export function answer(body) {
   const made = after.filter((m) => m.role === "assistant" && !uses(m).some((u) => u.name === SEARCH));
   const step = steps[made.length];
   if (!step) return text("ок");
-  const call = (name, input) => ({ content: [{ type: "tool_use", id: `toolu_box_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, input }], stop: "tool_use" });
   if ("tool" in step) {
     const names = (body.tools ?? []).map((t) => t.name);
-    // запрос без инструментов — побочный вопрос claude (заголовок, подсказка): сценарий не для него
-    if (!names.length) return text("ок");
     const searched = after.some((m) => uses(m).some((u) => u.name === SEARCH && String(u.input?.query).includes(step.tool)));
     if (!names.includes(step.tool) && names.includes(SEARCH) && !searched) return call(SEARCH, { query: `select:${step.tool}`, max_results: 1 });
     // номер поручения — в теге входящего, которым пришёл этот сценарий
@@ -137,10 +143,6 @@ function reply(res, body, account) {
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   // выход и размышление называет только итог вызова: в начале ответа выход — единица, размышление — ноль
   ev("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 1, output_tokens_details: { thinking_tokens: 0 } } } });
-  if (a.content[0].type === "text" && tears(a.content[0].text)) {
-    ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-    return void res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: half(a.content[0].text) } })}\n\n`, () => setTimeout(() => res.destroy(), 1000));
-  }
   a.content.forEach((b, index) => {
     if (b.type === "thinking") {
       ev("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } });
@@ -203,15 +205,12 @@ function fromResponses(body) {
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: typeof it.content === "string" ? [{ type: "text", text: it.content }] : (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? "" })) }]
     // задание субагенту и слова агентов друг другу: Codex несёт их своим элементом, сам текст — в поле encrypted_content (проба 22 дек. 2026, 0.179.0-2)
     : it.type === "agent_message" ? [{ role: "user", content: (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? p.encrypted_content ?? "" })) }]
-    : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: JSON.parse(it.arguments || "{}") }] }]
-    : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
-    // вызов exec режима кода Codex: шаг сценария — в его первой строке
-    : it.type === "custom_tool_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, ...stepOf(it) }] }]
-    : it.type === "custom_tool_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
+    : callOf(it) ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, ...callOf(it) }] }]
+    : it.type === "function_call_output" || it.type === "custom_tool_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     : []);
   // слова машины модели — поле instructions и сообщения роли developer (так добавку к промпту несёт Codex)
   const system = [body.instructions ?? "", ...(body.input ?? []).filter((it) => it.type === "message" && (it.role === "developer" || it.role === "system")).map((it) => said(it.content))].filter(Boolean).join("\n");
-  return { model: body.model, ...(system ? { system } : {}), messages, tools: coded(body) ? [{ name: "exec" }] : (body.tools ?? []).filter((t) => t.type === "function" || t.type === "custom").map((t) => ({ name: t.name })) };
+  return { model: body.model, ...(system ? { system } : {}), messages, tools: coded(body) ? [{ name: "exec" }] : (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
 }
 
 /** Режим кода Codex: у моделей с ним (gpt-6.3-astra) инструменты приходят не полем tools, а элементом additional_tools, и модель зовёт
@@ -220,23 +219,17 @@ function fromResponses(body) {
 const coded = (body) => (body.input ?? []).some((it) => it.type === "additional_tools");
 /** Пространство имён, в котором объявлен инструмент name (запуск субагента): его зовут прямо, а не через exec, и в режиме кода. */
 const spaceOf = (body, name) => [...(body.tools ?? []), ...(body.input ?? []).flatMap((it) => (it.type === "additional_tools" ? (it.tools ?? []) : []))].find((t) => t.type === "namespace" && t.tools?.some((x) => x.name === name))?.name;
-/** Инструмент name объявлен свободной формы (type custom). */
-const custom = (body, name) => (body.tools ?? []).some((t) => t.type === "custom" && t.name === name);
 const STEP_MARK = "// шаг ";
 const script = (b) => `${STEP_MARK}${JSON.stringify({ name: b.name, input: b.input })}\nconst r = await tools.${b.name}(${JSON.stringify(b.name === "apply_patch" ? String(b.input.input ?? "") : b.input)});\ntext(typeof r === "string" ? r : JSON.stringify(r));`;
-/** Шаг сценария из вызова exec, который двойник сам и написал; чужой код — вызов exec как есть. */
-function stepOf(it) {
-  const first = String(it.input ?? "").split("\n")[0];
-  if (it.name !== "exec" || !first.startsWith(STEP_MARK)) return { name: it.name, input: { input: it.input } };
-  return JSON.parse(first.slice(STEP_MARK.length));
-}
+/** Шаг сценария из вызова exec: его написал сам двойник. */
+const stepOf = (it) => JSON.parse(it.input.split("\n")[0].slice(STEP_MARK.length));
 /** Ответ потоком OpenAI Responses: один элемент — сообщение или вызов инструмента. */
 function replyResponses(res, body) {
   // повтор оборванного вызова: готовое сообщение ответа стоит в конце ввода — отвечает двойник на то же, что и до обрыва
   const again = body.input?.at(-1)?.role === "assistant";
   const asked = fromResponses(again ? { ...body, input: body.input.slice(0, -1) } : body), thought = thinks(asked);
   const wait = pending(settled(body.input ?? []));
-  let b = wait ? { type: "tool_use", id: `toolu_box_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...wait } : answer(asked).content[0];
+  let b = (wait ? call(wait.name, wait.input) : answer(asked)).content[0];
   const [first, second] = b.type === "text" ? b.text.split(PAIR) : [];
   if (again && second !== undefined) b = { ...b, text: second };
   const id = "resp_box_" + Date.now().toString(36);
@@ -256,8 +249,6 @@ function replyResponses(res, body) {
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
     : spaceOf(body, b.name) ? { type: "function_call", call_id: b.id, name: b.name, namespace: spaceOf(body, b.name), arguments: JSON.stringify(b.input) }
     : coded(body) ? { type: "custom_tool_call", call_id: b.id, name: "exec", input: script(b) }
-    // инструмент свободной формы (apply_patch у моделей без режима кода) зовут его же формой: вход — текст, не поля
-    : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
   // размышление OpenAI: число токенов — в расходе, сводка — своим элементом и только по просьбе (reasoning.summary); само размышление зашифровано
   if (thought) {
@@ -311,7 +302,6 @@ const AGY_SERVICE = {
     commandModelIds: ["gemini-4-neon-low"], mqueryModelIds: ["gemini-4-neon-low"], webSearchModelIds: ["gemini-4-neon-low"], commitMessageModelIds: ["gemini-4-neon-low"],
   },
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
-  fetchAdminControls: {},
   // флаги опытов, которые у настоящего Antigravity включены (опыты 2 дек.): без первых трёх agy подключает сервер MCP, но инструментов модели
   // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без kind-rule и kind-skill не читает правил и скилов рабочей
   // папки; без последнего не объявляет команду «/compact» и шлёт её текст
@@ -328,6 +318,11 @@ function agyQuota(token) {
     { displayName: "Gemini Models", buckets: [bucket("gemini-weekly", "weekly", 100, 0.8), bucket("gemini-5h", "5h", 3, 0.9)] },
     { displayName: "Claude and GPT models", buckets: [bucket("3p-weekly", "weekly", 100, 0.8), bucket("3p-5h", "5h", 3, 0.9)] },
   ] };
+}
+/** Квота аккаунта Kimi: пять часов и месяц подписки; месяц кода — часть того же месяца. */
+function kimiUsages(token) {
+  const w = (name, used, hours) => ({ used_ratio: exhausted.get(token) === name ? 1 : used, reset_time: new Date(Date.now() + hours * HOUR).toISOString() });
+  return { usages: { limit_5h: w("limit_5h", 0.1, 3), limit_month_total: w("limit_month_total", 0.2, 300), limit_month_code: w("limit_month_code", 0.15, 300) } };
 }
 /** Отказ Antigravity аккаунту — заказ в самом токене, как у Claude: …not-a-token — 401; …full-after-N — 429, когда в разговоре уже N ответов модели. */
 function agyRefusal(token, body) {
@@ -392,7 +387,6 @@ function chatgpt(req, res, url, raw, log) {
   const json = (status, v) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(v));
   if (req.method === "POST" && url.pathname === "/oauth/token") {
     const refresh = String((raw ? JSON.parse(raw) : {}).refresh_token ?? "");
-    if (!refresh || refresh.includes("dead-login")) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." }), true;
     const [, family, n] = ROTATING.exec(refresh) ?? [];
     if (family) {
       const was = spent.get(family) ?? [];
@@ -425,7 +419,6 @@ function antigravity(req, res, url, raw, log) {
   // обмен входа: вход тот же, срок — час; заказ отказа в refresh-токене переходит в токен доступа
   if (req.method === "POST" && url.pathname === "/token") {
     const refresh = new URLSearchParams(raw).get("refresh_token") ?? "";
-    if (!refresh || refresh.includes("dead-login")) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." }), true;
     return json(200, { access_token: refresh, expires_in: 3600, token_type: "Bearer" }), true;
   }
   const name = /^\/v1internal:(\w+)$/.exec(url.pathname)?.[1];
@@ -466,7 +459,9 @@ export function serve(port, log = () => {}) {
         log(`аккаунт …${account.slice(-16)} → отказ ${no.status} ${no.type}`);
         return void res.writeHead(no.status, { ...no.headers, "content-type": "application/json", "request-id": "req_box_" + Date.now().toString(36) }).end(JSON.stringify({ type: "error", error: { type: no.type, message: no.message } }));
       }
-      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
+      const kimi = isKimi(account);
+      if (kimi && url.pathname === "/v1/usages") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(kimiUsages(account)));
+      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: kimi ? KIMI_MODELS : account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
       if (req.method === "POST" && url.pathname === "/v1/responses") {
         const b = replyResponses(res, body);
         return void log(`${body.model} · язык Responses · элементов ${body.input?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`);
@@ -477,7 +472,7 @@ export function serve(port, log = () => {}) {
         const last = a.type === "text" && a.text === "ок" && body.tools?.length ? (body.messages ?? []).filter((m) => m.role === "user").at(-1) : undefined;
         const seen = last ? ` · последнее от человека: ${JSON.stringify(textOf(last).slice(0, 160))}` : "";
         log(`${body.model} · сообщений ${body.messages?.length} · инструментов ${body.tools?.length ?? 0} → ${a.type === "text" ? a.text.slice(0, 60) : `${a.name} ${JSON.stringify(a.input).slice(0, 80)}`}${seen}`);
-        return reply(res, body, account);
+        return reply(res, body, kimi ? null : account);
       }
       log(`нет такого: ${req.method} ${url.pathname}`);
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: `${req.method} ${url.pathname}` } }));

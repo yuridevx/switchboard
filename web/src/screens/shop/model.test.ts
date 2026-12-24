@@ -20,7 +20,7 @@ describe("что держит работу: у каждого стоящего �
     expect([says(x), ["a", "b", "q"].map((id) => x.items.get(id)!.fate)]).toEqual([[], ["wait", "wait", "you"]]);
   });
   it("проект на паузе — одна причина на всё, кроме вопросов и того, что в деле; час и автор — её", () => {
-    const x = shop([t("free"), t("silent", { holder: "coder@far", stands: 1 }), t("waits", { waits: ["free"], root: "free" }), t("live", { holder: "busy@far" })], { rows: [s("coder"), s("busy", { state: "busy" })], asks: [t("q", { by: "coder@far" })], paused: { at: NOW - 4 * H, by: "lead@far" } });
+    const x = shop([t("free"), t("silent", { holder: "coder@far", stands: 1 }), t("waits", { waits: ["free"], root: "free" }), t("live", { holder: "busy@far" })], { rows: [s("coder"), s("busy", { state: "busy" })], asks: [t("q", { by: "coder@far" }), t("q2", { by: "coder@far", waits: ["free"], root: "free" })], paused: { at: NOW - 4 * H, by: "lead@far" } });
     expect(says(x)).toEqual([["pause", 3]]);
     expect(x.causes[0].since).toBe(NOW - 4 * H);
     expect(["free", "silent", "live", "q"].map((id) => x.items.get(id)!.fate)).toEqual(["wait", "wait", "work", "you"]);

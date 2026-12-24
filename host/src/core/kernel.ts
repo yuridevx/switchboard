@@ -308,7 +308,6 @@ export class Kernel {
         target[k] = v;
       }
     };
-    const lower: Array<NonNullable<QueryPart["defaults"]>> = [];
     const subs: Array<{ m: Module; p: ModulePoints }> = [];
     const live = this.mods.filter((m) => m.compose);
     /** вклады модулей, которые идут в отпечаток запуска */
@@ -330,24 +329,22 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, settings: st, points, defaults, window, ...rest } = part;
+      const { env: e, settings: st, points, window, ...rest } = part;
       // отпечаток набора запуска: что модули дали процессу и чего на ходу ему не сменить. Вклада ядра в нём нет: режим и настройки документа
       // ядро применяет живому процессу само, а чего харнес на ходу не умеет — перезапуском после хода. Модели тоже нет: её меняет на ходу
       // хозяин пары. Нет и окружения самого Host: оно своё у каждой сборки
       if (m !== this.core) {
         const { model: _model, ...options } = rest;
-        const own = Object.entries({ env: e, settings: st, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
+        const own = Object.entries({ env: e, settings: st, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
         // модуль без такого вклада в отпечатке не стоит: новый модуль без вклада в запуск процессов не перезапускает
         if (own.length) printed[m.name] = Object.fromEntries(own);
       }
       if (window) claim("окно", proxy, { window }, m.name);
-      if (defaults) lower.push(defaults);
       claim("env", env, e, m.name);
       claim("settings", settings, st, m.name);
       claim("опция", options, rest, m.name);
       if (points) subs.push({ m, p: points });
     });
-    for (const d of lower) for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
     // секреты запуска подписывает посредник: секрет сессии — по её постоянному номеру, остальные называет движок харнеса. Host их не хранит.
     // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
     let door = "", safe = "";

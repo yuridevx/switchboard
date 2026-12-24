@@ -3,7 +3,7 @@
 // полосы ресурса блоками окон тем же индикатором, заливка во времени окна и недобор до черты темпа службы, наведение и нажатие на блок,
 // оплата Claude (оплачено до, кенсел, платёж с суммой из счёта — шаг «10x» плана), день продления у ChatGPT и Gemini, загрузка счёта любого вида.
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { barsOf, CHATGPT, CLAUDE, GEMINI, keysList, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type KeyRow, type Limit, type PlanAccount } from "@sb/protocol";
+import { barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, keysList, KINDS, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type KeyRow, type Limit, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -47,7 +47,7 @@ const E = (n: string) => `${n}@example.com`;
 const GPT = "chatgpt/yuri@example.com", G = E("yuri.g");
 /** Имя на экране: почта, общая двум видам, — со словом вида (решение code-front 23 дек., w862). */
 const label = (name: string) => resourceLabel(name) + ({ [E("yuri")]: " · Claude", [E("team")]: " · Claude", [GPT]: " · ChatGPT", "chatgpt/team@example.com": " · ChatGPT" }[name] ?? "");
-const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
+const WEEK = WINDOWS.other.long, FABLE = WINDOWS.fable.cap!.name;
 /** Вид ресурса в ответе плана виден по его полосам: окно Fable есть только у Claude. */
 const isClaude = (p: PlanAccount) => p.lanes.some((l) => l.name === FABLE);
 const CAL = '[data-card="calendar"]';
@@ -69,14 +69,14 @@ const pctOf = (el: Element | null, prop: "left" | "width") => Number.parseFloat(
 
 describe("экран «План»: отрезок и листание", () => {
   // чьё: закреплённое «В плане все ресурсы»: «На календаре всегда все ресурсы» — и те, чей вход провайдер не принял: срок и шаги у них те же
-  it("1 · все ресурсы одним списком, без групп: строка на каждый ресурс трёх видов, с негодным входом — тоже, помеченная причиной; переключателя «в плане» и номеров очереди нет", async () => {
+  it("1 · все ресурсы одним списком, без групп: строка на каждый ресурс любого вида, с негодным входом — тоже, помеченная причиной; переключателя «в плане» и номеров очереди нет", async () => {
     page();
     await drawn();
     const { keys } = await ask(keysList, {});
-    const want = keys.filter((k) => [CLAUDE, CHATGPT, GEMINI].includes(k.protocol)).map((k) => k.name);
+    const want = keys.filter((k) => isAccount(k.protocol)).map((k) => k.name);
     expect(calRows().map((r) => r.dataset.account).sort()).toEqual(want.sort());
     expect(calRows().filter((r) => r.classList.contains("bad")).map((r) => [r.dataset.account, !!r.title]).sort()).toEqual([[E("ops.g"), true], [E("team"), true]].sort());
-    expect(new Set(calRows().map((r) => r.dataset.kind))).toEqual(new Set([CLAUDE, CHATGPT, GEMINI]));
+    expect(new Set(calRows().map((r) => r.dataset.kind))).toEqual(new Set(KINDS));
     expect(document.querySelector('[data-card="calendar"] .cal-group, [data-group]')).toBeNull();
     expect(document.querySelector('[data-card="plan"] input[type="checkbox"], [data-card="plan"] [role="switch"]')).toBeNull();
     expect(document.querySelector(".gl-rank")).toBeNull();
@@ -138,20 +138,22 @@ describe("экран «План»: отрезок и листание", () => {
     expect(days()[1].classList.contains("today")).toBe(true);
   });
 
-  it("4 · прошлые недели: окна и платежи на месте, заливки нет — идущее окно началось позже отрезка", async () => {
+  it("4 · прошлые недели: окна и платежи на месте, заливки нет — идущая неделя началась позже отрезка", async () => {
     page();
     await drawn();
     fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
     // неделей раньше идущее окно ещё задевает отрезок — его заливка стоит в его времени
     await waitFor(() => expect(spanWord()).not.toMatch(/^$/));
     fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
-    await waitFor(() => expect(document.querySelector(`${CAL} .gl-win.live`)).toBeNull());
+    // месяц Kimi длиннее отрезка и ещё идёт: его заливка здесь стоит в своём времени
+    const WEEKS = `${CAL} .gl-win:not([data-span="kimi-month"])`;
+    await waitFor(() => expect(document.querySelector(`${WEEKS}.live`)).toBeNull());
     const past = await plans(spanOf("week", -2));
     const work = past.find((p) => p.account === E("work"))!;
     expect(work.lanes.find((l) => l.name === WEEK)!.windows.length).toBeGreaterThan(0);
     await waitFor(() => expect(blocks(E("work"), WEEK)).toHaveLength(work.lanes.find((l) => l.name === WEEK)!.windows.length));
-    for (const b of document.querySelectorAll(`${CAL} .gl-win`)) expect(pctOf(b.querySelector(".mt-fill"), "width")).toBe(0);
-    expect(document.querySelector(`${CAL} .gl-win .mt-lag, ${CAL} .gl-win em`)).toBeNull();
+    for (const b of document.querySelectorAll(WEEKS)) expect(pctOf(b.querySelector(".mt-fill"), "width")).toBe(0);
+    expect(document.querySelector(`${WEEKS} .mt-lag, ${WEEKS} em`)).toBeNull();
   });
 });
 
@@ -208,7 +210,7 @@ describe("экран «План»: полосы и окна", () => {
     page();
     await drawn();
     const { from, to } = spanOf("week", 0), all = await plans();
-    for (const [name, kind] of [[E("work"), CLAUDE], [GPT, CHATGPT], [G, GEMINI]] as const) {
+    for (const [name, kind] of [[E("work"), CLAUDE], [GPT, CHATGPT], [G, GEMINI], ["kimi/main", "kimi"]] as const) {
       const p = all.find((x) => x.account === name)!, bars = barsOf(kind);
       expect(p.lanes.map((l) => l.name)).toEqual(bars.map((b) => b.name));
       expect([...cal(name)!.querySelectorAll(".cal-words i")].map((x) => x.textContent)).toEqual(bars.map((b) => b.word));
@@ -636,7 +638,7 @@ describe("мок плана отвечает договору", () => {
   it("18 · strategy.get на отрезке: по каждому ресурсу любого вида — полосы его вида; недели — целиком каждая, что задевает отрезок, и в прошлом; граница подписки руками — strategy.set с явными полями", async () => {
     const span = { from: Date.now() - 30 * DAY, to: Date.now() - 20 * DAY };
     const past = await plans(span);
-    expect(new Set(past.map((p) => p.lanes.map((l) => l.name).join()))).toEqual(new Set(([CLAUDE, CHATGPT, GEMINI] as const).map((kind) => barsOf(kind).map((b) => b.name).join())));
+    expect(new Set(past.map((p) => p.lanes.map((l) => l.name).join()))).toEqual(new Set(KINDS.map((kind) => barsOf(kind).map((b) => b.name).join())));
     const gpt = past.find((p) => p.account === GPT)!;
     const weeks = gpt.lanes[0].windows;
     expect(weeks.length).toBeGreaterThanOrEqual(2);

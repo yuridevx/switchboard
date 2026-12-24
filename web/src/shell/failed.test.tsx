@@ -127,9 +127,9 @@ describe("слова вместо имён запросов", () => {
   it("сессия названа именем из списка, машина и её служба — именем машины, просьба к сессии — по методу", () => {
     useFleet.setState({ sessions: { "site@laptop": { callsign: "site@laptop", title: "Сайт", spec: { name: "site" } } as never } });
     expect([
-      askSays("session.call", { to: "site@laptop", method: "compact" }), askSays("session.files", { to: "gone@laptop", q: "a" }),
+      askSays("session.call", { to: "site@laptop", method: "compact" }), askSays("session.history", { to: "gone@laptop" }),
       askSays("keeper.state", { to: ".keeper@laptop" }), askSays("machine.dirs", { to: "@laptop" }), askSays("keys.models", { name: CLAUDE }), askSays("people.list", undefined),
-    ]).toEqual(["сжатие разговора · Сайт", "файлы папки сессии · gone@laptop", "состояние машины · laptop", "папки машины · laptop", "список моделей Claude", "список людей и проектов"]);
+    ]).toEqual(["сжатие разговора · Сайт", "разговор · gone@laptop", "состояние машины · laptop", "папки машины · laptop", "список моделей Claude", "список людей и проектов"]);
   });
 
   it("чтение и действие, у которых нет слова, не собираются", () => {

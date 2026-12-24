@@ -107,6 +107,16 @@ describe("«Люди»", () => {
     await waitFor(() => expect(sent(peopleRemove)).toEqual([{ person }]));
   });
 
+  it("устройство человека: приглашение из его строки уходит с его адресом, дальше — ссылка", async () => {
+    await open();
+    press("Действия: Аня");
+    fireEvent.click(await screen.findByText("Пригласить устройство…"));
+    fireEvent.change(await screen.findByLabelText("Имя устройства"), { target: { value: "tablet" } });
+    press("Выдать приглашение", step()!);
+    await waitFor(() => expect(sent(invite)).toEqual([{ addr: `tablet${anya().person}` }]));
+    await waitFor(() => expect(step()?.textContent).toContain("#invite="));
+  });
+
   it("новый человек: приглашение с пометкой «новый»; кто уже во флоте — кнопка закрыта и сказано почему", async () => {
     await open();
     const mail = screen.getByLabelText("Пригласить человека"), give = () => screen.getByRole<HTMLButtonElement>("button", { name: "Пригласить" });

@@ -1,6 +1,6 @@
 // Выбор модели: один список на всю страницу — каталог Claude и каталоги провайдеров флота, как их отдала служба ключей.
 // Поиск — правило «слова → модели» из договора; закреплённые — сверху. Выбор называет сразу провайдера и точную модель: имя каталога — оно же имя в документе сессии.
-import { accountOff, CLAUDE, effortCarry, effortsOf, findModels, isAccount, isProvider, keysList, keysModels, KIND_WORD, KINDS, modelName, type Model, type Offer as Found } from "@sb/protocol";
+import { CLAUDE, effortCarry, effortsOf, findModels, isAccount, keysList, keysModels, KIND_WORD, modelName, providersOf, type Model, type Offer as Found } from "@sb/protocol";
 import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
@@ -43,12 +43,10 @@ export function arrange(offers: Offer[], q: string, pins: string[]): { pinned: O
   return { pinned: shown.filter((o) => pinned(offers, pins, o)), groups: [...new Set(rest.map((o) => o.group))].map((group) => ({ group, list: rest.filter((o) => o.group === group) })) };
 }
 
-/** Все модели флота: каталог каждого провайдера. Вид, чьи аккаунты человек выключил все, — не провайдер: моделей у него нет, и каталог не спрашивается. */
+/** Все модели флота: каталог каждого провайдера. */
 export function useOffers(quiet = false): Offer[] {
   const keys = useCall(keysList, {}, { quiet });
-  const rows = keys.data?.keys ?? [];
-  // провайдеры списка: аккаунты флота одного вида — один провайдер с общим каталогом (claude, gemini); ключ провайдера — сам себе провайдер
-  const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...rows.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
+  const names = providersOf(keys.data?.keys ?? []);
   const lists = useQueries({ queries: names.map((name) => ({ ...readOf(keysModels, { name }), staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }

@@ -60,7 +60,7 @@ process.env.SB2_OUT = path.join(state, "out"); // собранное — сво�
 // папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
 const untmp = await tmpRoot();
 // папки прежних прогонов этой рабочей копии, чей процесс вышел, убираются: красный прогон оставляет гигабайты (tools/box/sweep.mjs)
-const swept = sweep(path.dirname(state));
+const swept = await sweep(path.dirname(state));
 fs.mkdirSync(state, { recursive: true });
 
 const t0 = Date.now();
@@ -127,17 +127,15 @@ const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name
 let down = false;
 /** Снять коробку: службы машин, всё, что у держателей (Host и процессы сессий), и Worker'ы. */
 async function teardown() {
-  if (down) return;
   down = true;
   // сначала службы машин и Worker'ы: живая служба подняла бы снятый Host снова
-  for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
-  for (const m of [...MACHINES, SCRIPTS]) killHolders(path.join(state, m));
-  for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
+  await Promise.all(parts.filter(({ child }) => child.exitCode === null).map(({ child }) => killTree(child.pid)));
+  await Promise.all([...MACHINES, SCRIPTS].map((m) => killHolders(path.join(state, m))));
   model?.close();
   socksApi?.close();
   githubApi?.close();
   telegramApi?.close();
-  cloudApi?.clear();
+  await cloudApi?.clear();
   cloudApi?.close();
 }
 
@@ -230,6 +228,8 @@ async function up() {
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
+  // два аккаунта Kimi: двойник узнаёт их по началу ключа
+  for (const a of ACCOUNTS) await call("keys.set", { name: `kimi/${a}`, protocol: "kimi", base: `http://127.0.0.1:${pModel}`, value: `sk-kimi-box-${a}-0000000000000000` }, admin);
   // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену

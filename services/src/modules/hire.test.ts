@@ -772,7 +772,7 @@ describe("драйвер hetzner", () => {
     };
     for (const name of ["dev", "tests", "site"]) put(name);
     put("sb2-twin", { "sb2.fleet": "другой", "sb2.machine": "box" });
-    const def = { kind: "hetzner", key: "cloud", location: "hel1", sizes: { cpx32: { price: 0.06, cpu: 4, ram: 8 } } };
+    const def = { kind: "hetzner", key: "cloud", location: "hel1", ssh: "ops", sizes: { cpx32: { price: 0.06, cpu: 4, ram: 8 } } };
     expect(await w.s.ask("hire.set", { driver: { name: "hz", def } })).toMatchObject({ ok: true });
     return { w, servers, did, made, names: () => [...servers.values()].map((s) => s.name) };
   }
@@ -798,7 +798,7 @@ describe("драйвер hetzner", () => {
   it("заказан — сервер нужного типа с метками и первым запуском; имя занято — отказ словами Hetzner; три подряд отпущены — остатков нет, счёт — три часа", async () => {
     const p = await project(), { w } = p;
     expect(await w.order({ driver: "hz", name: "box" })).toMatchObject({ ok: true });
-    expect(p.made[0]).toMatchObject({ name: `sb2-${w.s.fleet}-box`, server_type: "cpx32", location: "hel1", labels: { "sb2.fleet": w.s.fleet, "sb2.machine": "box" }, public_net: { enable_ipv6: false } });
+    expect(p.made[0]).toMatchObject({ name: `sb2-${w.s.fleet}-box`, server_type: "cpx32", location: "hel1", ssh_keys: ["ops"], labels: { "sb2.fleet": w.s.fleet, "sb2.machine": "box" }, public_net: { enable_ipv6: false } });
     for (const part of ["install --base", "inv1", "--uid sb", "DelegateSubgroup=main"]) expect(p.made[0]!.user_data).toContain(part);
     expect(w.machine("box")).toMatchObject({ kind: "hired", foreign: true });
     p.servers.set(99, { id: 99, name: `sb2-${w.s.fleet}-busy`, status: "running", created: "2026-01-01T00:00:00Z", labels: {} });

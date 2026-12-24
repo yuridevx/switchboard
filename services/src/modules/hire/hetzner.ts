@@ -44,7 +44,7 @@ async function own(c: Net, def: HireHetzner): Promise<Server[]> {
 export const hetzner: Driver<HireHetzner> = {
   async create(c, def, { name, size, start }) {
     await http(c, def.key, "POST", `${API}/servers`, DO_MS, {
-      name: `sb2-${c.fleet}-${name}`, server_type: size, location: def.location, image: "ubuntu-24.04", labels: { [FLEET]: c.fleet, [MACHINE]: name },
+      name: `sb2-${c.fleet}-${name}`, server_type: size, location: def.location, image: "ubuntu-24.04", ssh_keys: [def.ssh], labels: { [FLEET]: c.fleet, [MACHINE]: name },
       public_net: { enable_ipv4: true, enable_ipv6: false }, user_data: boot(start.script, start.input),
     });
   },

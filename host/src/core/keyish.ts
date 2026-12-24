@@ -5,7 +5,7 @@
 /** Известные начала: вид, что это словами и переменная, в которой ключ ждёт программа, — по ней сейф даёт имя. */
 const KINDS: Array<[start: string, about: string, name: string]> = [
   ["cf(?:ut|at|k)_", "Ключ Cloudflare", "CLOUDFLARE_API_TOKEN"], ["sk-ant-", "Ключ Anthropic", "ANTHROPIC_API_KEY"], ["sk-or-", "Ключ OpenRouter", "OPENROUTER_API_KEY"],
-  ["sk-(?:proj|svcacct|admin)-", "Ключ OpenAI", "OPENAI_API_KEY"], ["[rs]k_(?:live|test)_", "Ключ Stripe", "STRIPE_API_KEY"], ["gh[pousr]_|github_pat_", "Токен GitHub", "GH_TOKEN"],
+  ["sk-kimi-", "Ключ Kimi", "KIMI_API_KEY"], ["sk-(?:proj|svcacct|admin)-", "Ключ OpenAI", "OPENAI_API_KEY"], ["[rs]k_(?:live|test)_", "Ключ Stripe", "STRIPE_API_KEY"], ["gh[pousr]_|github_pat_", "Токен GitHub", "GH_TOKEN"],
   ["AKIA", "Ключ AWS", "AWS_ACCESS_KEY_ID"], ["AIza", "Ключ Google", "GOOGLE_API_KEY"], ["GOCSPX-", "Секрет приложения Google", "GOOGLE_CLIENT_SECRET"],
   ["1//0", "Долгий токен Google", "GOOGLE_REFRESH_TOKEN"], ["ya29\\.", "Токен Google", "GOOGLE_ACCESS_TOKEN"], ["xox[abprs]-", "Токен Slack", "SLACK_TOKEN"],
 ];
@@ -24,7 +24,6 @@ const SOLID = /^[ \t]*\S{40,}[ \t\r]*$/, BLOCK = 3;
 export type Key = { value: string; about: string; name: string };
 /** Слова строки, где на месте каждого ключа стоит то, чем его назвали. Проход один: вставленная картинка в сотни тысяч знаков Host не держит. */
 function cleaned(text: string, named: (key: Key) => string): string {
-  if (text.length < 16) return text;
   const lines = text.replace(PLAIN, (...a) => {
     const { pem, known, param } = a.at(-1) as Record<string, string | undefined>;
     if (pem) return named({ value: pem, about: "Закрытый ключ", name: "PRIVATE_KEY" });
