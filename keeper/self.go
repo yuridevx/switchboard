@@ -90,6 +90,34 @@ func checkHome(home string) checked {
 	return checked{Ok: true, Build: buildNumber()}
 }
 
+// secondName — второе имя файла Keeper: <папка флота>/bin/sb, команда сейфа. Отстало от своего файла — старт ставит его заново.
+func (k *Keeper) secondName(me string) error {
+	dst := filepath.Join(k.binDir(), exe("sb"))
+	clearOld(dst)
+	if sum, _ := fileSha(dst); sum == k.selfSha {
+		return nil
+	}
+	if err := os.MkdirAll(k.binDir(), 0o755); err != nil {
+		return err
+	}
+	return replace(dst, me)
+}
+
+func (k *Keeper) binDir() string { return filepath.Join(k.home, "bin") }
+
+// environ — окружение всего, что Keeper запускает: команда sb — на пути.
+func (k *Keeper) environ() []string {
+	return append(os.Environ(), "PATH="+k.binDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// clearOld — убрать прежние файлы, отставленные подменой dst: занятый остаётся до следующего старта.
+func clearOld(dst string) {
+	olds, _ := filepath.Glob(dst + ".*.old")
+	for _, f := range olds {
+		os.Remove(f)
+	}
+}
+
 // replace — dst становится копией src: копия рядом, прежний файл — в <dst>.<сборка>.<pid>.old (занятое и работающее имя не мешает),
 // копия на место. Не вышло — dst прежний. Прежние файлы убирает старт keeper.
 func replace(dst, src string) error {

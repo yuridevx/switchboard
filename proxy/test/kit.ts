@@ -40,6 +40,10 @@ export async function live(sessions: ProxySession[] = [session(S1, "site@laptop"
 export const mcp = (s: Stand, secret: string, init: RequestInit = {}) =>
   fetch(`${s.proxy.door}/mcp`, { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', ...init, headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", ...init.headers } });
 
+/** Запрос команды sb у двери посредника. */
+export const call = (s: Stand, secret: string, frame: unknown, init: RequestInit = {}) =>
+  fetch(`${s.proxy.door}/call`, { method: "POST", body: JSON.stringify(frame), ...init, headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", ...init.headers } });
+
 /** Запрос номер n у поддельного сервера инструментов: дождаться. */
 export const seen = (s: Stand, n = 0): Promise<Seen> => until(() => s.tools.seen[n], `запрос ${n + 1} у сервера инструментов`);
 

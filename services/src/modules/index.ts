@@ -17,6 +17,7 @@ export { obs } from "./obs/obs.ts";
 export { prefs } from "./prefs/prefs.ts";
 export { reach, telegram } from "./reach/reach.ts";
 export { rewrite } from "./rewrite/rewrite.ts";
+export { secrets } from "./secrets/secrets.ts";
 export { site, sites } from "./sites/sites.ts";
 export { strategy } from "./strategy/strategy.ts";
 export { workshop } from "./workshop/workshop.ts";

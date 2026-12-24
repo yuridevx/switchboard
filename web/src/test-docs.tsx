@@ -2,7 +2,7 @@
 import { message } from "@sb/protocol";
 import { act, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router";
+import { Route, Routes, type NavigateFunction, useLocation, useNavigate } from "react-router";
 import { expect, vi } from "vitest";
 import * as apiModule from "./api.ts";
 import type { Mock } from "./mock/fleet.ts";
@@ -10,8 +10,11 @@ import { Docs } from "./screens/Docs.tsx";
 import { page } from "./test-fleet.tsx";
 
 export const DOCS = ["docs/:project?", "docs/:project/at/*", "docs/:project/page/:page", "docs/:project/tag/:tag"];
+let nav: NavigateFunction;
+/** Уйти по адресу, не собирая экран заново, — как по ссылке в шапке. */
+export const go = (to: string) => act(async () => void (await nav(to)));
 /** Где страница. */
-export const At = () => <output data-testid="at">{useLocation().pathname}</output>;
+export const At = () => { nav = useNavigate(); return <output data-testid="at">{useLocation().pathname}</output>; };
 export const at = () => document.querySelector<HTMLElement>('[data-testid="at"]')!;
 /** Открыть «Документы» по адресу; more — маршруты соседей, куда экран уводит. */
 export const docs = (to: string, more: ReactNode = null) => page(

@@ -168,7 +168,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         }
         return {};
       }
-      const next = { name: f.name, protocol: f.protocol, base: f.base, settings: f.settings, env: f.env, at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
+      // как у службы: названное пустым снято, не названное — прежнее
+      const kept = (p: "base" | "settings" | "env" | "cache") => { const v = f[p] ?? k?.[p]; return { [p]: v && (typeof v !== "object" || Object.keys(v).length) ? v : undefined }; };
+      const next = { name: f.name, protocol: f.protocol, ...kept("base"), ...kept("settings"), ...kept("env"), ...kept("cache"), at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
       if (k) Object.assign(k, next);
       else (keys.push(next), (catalogs[f.name] ??= { models: [{ id: f.name + "-large", window: 200_000 }, { id: f.name + "-small", window: 128_000 }] }));
       return {};

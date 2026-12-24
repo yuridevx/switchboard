@@ -21,8 +21,8 @@ export function handsIn(project: string, def: WorkshopDef, s: Shop): (f: Pick<Pi
 /** Они же — живыми: начался ход — счёт сменился сразу, отдельного чтения нет. */
 export const useHands = (project: string, def?: WorkshopDef, s?: Shop): Hand[] => useFleet(useMemo(() => (def && s ? handsIn(project, def, s) : () => NONE), [project, def, s]));
 const GROUP: Partial<Record<St, string>> = { done: "свободны", idle: "свободны", off: "без связи", stopped: "остановлены", limit: "ждут лимита", rest: "отдыхают", ask: "ждут вас", failed: "упали", other: "ждут ответа", asleep: "спят" };
-/** Кто не в деле — счётом по словам. */
-export function restOf(hands: Hand[]): string { const by = new Map<string, number>(); for (const h of hands) if (!h.live) { const w = GROUP[h.st] ?? ST_WORD[h.st]; by.set(w, (by.get(w) ?? 0) + 1); } return [...by].map(([w, n]) => `${w} ${n}`).join(" · "); }
+/** Кто не в деле — счётом по словам. Свободна та, за кем тикетов нет: у остальных тихих они ждут часа или соседа. */
+export function restOf(hands: Hand[]): string { const by = new Map<string, number>(); for (const h of hands) if (!h.live) { const w = GROUP[h.st] === "свободны" && h.held.length ? "ждут" : GROUP[h.st] ?? ST_WORD[h.st]; by.set(w, (by.get(w) ?? 0) + 1); } return [...by].map(([w, n]) => `${w} ${n}`).join(" · "); }
 
 /** На какой доске руки: чей тикет в работе, иначе доска роли; вне ролей и досок — своим делом. */
 export const boardOf = (h: Hand, def: WorkshopDef): string | undefined => {

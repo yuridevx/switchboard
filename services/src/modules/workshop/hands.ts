@@ -54,7 +54,7 @@ export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise
   }
   const owner = sh.def.boards[now.board]?.owner;
   if (oftenPassed(p.errand.passes) && owner && owner !== HUMAN)
-    await sh.after(rouse(sh, owner, "passes", `— ${idOf(sh.project, now.n)} «${now.title}» передан ${p.errand.passes} раз: ${nameOf(sessions, was.t.holder)} ↔ ${to}. Предела нет, решаешь ты: дай идти дальше или верни на доску — board_do {do: "give", ticket, line}`));
+    await sh.after(rouse(sh, owner, "passes", `— ${idOf(sh.project, now.n)} «${now.title}» передан ${p.errand.passes} раз: ${nameOf(sessions, was.t.holder)} ↔ ${to}. Предела нет, решаешь ты: дай идти дальше или останови — board_do {do: "give", ticket, line} ${p.errand.asker === p.holder ? "положит его на доску" : "вернёт его поручившей"}`));
   return undefined;
 }
 

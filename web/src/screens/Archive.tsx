@@ -2,7 +2,7 @@
 // удаление. Разговор, памяти которого в архиве нет, только читается.
 import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Loader, Menu, Select, Table, TextInput } from "@mantine/core";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";

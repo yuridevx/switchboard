@@ -42,7 +42,7 @@ const command = process.argv.slice(2);
 const FLEET = "box" + process.pid, DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KEY = "box";
 // чего в коробке нет: проверки и шаги, которым это нужно, на ней не идут (tools/fleet/harness.mjs, lacks)
 // история флота — настоящий ClickHouse: коробка его не запускает, а получает адрес в SB2_BOX_CH (http://пользователь:пароль@хост:порт);
-// на раннере это служба работы, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
+// на раннере её поднимает tools/box/images.mjs, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
@@ -234,18 +234,17 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
-  // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы. Размер own — даром, paid — за
-  // деньги: предел флота вмещает час такого, но не месяц
+  // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы.
   if (!win) {
     cloudApi = await cloud.serve({ dir: path.join(state, "cloud"), fleet: FLEET, place: (home) => programs.place(path.join(state, "programs"), home), group: groupOf, env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig }, log: (line) => fs.appendFileSync(path.join(state, "cloud.log"), line + "\n") });
     await call("keys.set", { name: cloud.DRIVER, protocol: "cloud", value: cloud.TOKEN }, admin);
-    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${cloudApi.address().port}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 }, paid: { price: 1, cpu: 2, ram: 4 } } } }, limit: { month: 10 } }, admin);
+    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${cloudApi.address().port}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 } } } } }, admin);
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
-  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
+  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — секрет проекта
   await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
-  if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
+  if (history) await call("secret.put", { project: book.PROJECT, name: book.KEY, about: "База коробки: чтение", vars: { CH_PASSWORD: "Пароль" }, values: { CH_PASSWORD: decodeURIComponent(history.password) } }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
   for (const project of [docs.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
   // корневая проекта — постоянная, до первой пробной сессии: и когда проверку гоняют одну, мимо списка
@@ -260,7 +259,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, ...(cloudApi ? { SB2_CLOUD: `http://127.0.0.1:${cloudApi.address().port}/` } : {}), SB2_SOCKS_LOG: path.join(state, "socks.log") };
+  const env = { ...process.env, SB2_BOX_STATE: state, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, ...(cloudApi ? { SB2_CLOUD: `http://127.0.0.1:${cloudApi.address().port}/` } : {}), SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

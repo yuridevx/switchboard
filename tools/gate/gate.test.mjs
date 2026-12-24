@@ -250,3 +250,28 @@ test("чужой класс: css другого модуля красит его
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: слово владельца 23 дек. — «переопределение границ апи и модульности»; факт: лист страницы лежал в оболочке, и шесть папок замкнулись в кольцо
+test("порядок папок страницы: нижняя зовёт верхнюю — правило красное; верхняя нижнюю, тест, мок и сборка страницы — нет", () => {
+  const imp = (...to) => to.map((x) => `import "${x}";`).join("\n") + "\n";
+  const base = tree({
+    "web/package.json": pkg("@sb/web"),
+    "web/src/common.tsx": imp("./shell/Page.tsx", "./lib/time.ts"),
+    "web/src/lib/time.ts": imp("../screens/Work.tsx"),
+    "web/src/session/Composer.tsx": imp("../shell/nav.ts", "../common.tsx"),
+    "web/src/shell/NewSession.tsx": imp("../session/index.ts", "../screens/Work.tsx"),
+    "web/src/screens/Work.tsx": imp("../shell/nav.ts", "../session/index.ts", "../common.tsx"),
+    "web/src/lib/Page.test.tsx": imp("../shell/Find.tsx"),
+    "web/src/test-fleet.tsx": imp("./shell/Find.tsx"),
+    "web/src/mock/fleet.ts": imp("../shell/nav.ts"),
+    "web/src/main.tsx": imp("./screens/Work.tsx", "./shell/Shell.tsx"),
+  });
+  const why = "порядок: общее, разговор, оболочка, экраны; общее для обоих — в web/src/lib или common.tsx";
+  assert.deepEqual(check(base).sort(), [
+    `web/src/common.tsx: зовёт верхнюю папку (web/src/shell/Page.tsx) — ${why}`,
+    `web/src/lib/time.ts: зовёт верхнюю папку (web/src/screens/Work.tsx) — ${why}`,
+    `web/src/session/Composer.tsx: зовёт верхнюю папку (web/src/shell/nav.ts) — ${why}`,
+    `web/src/shell/NewSession.tsx: зовёт верхнюю папку (web/src/screens/Work.tsx) — ${why}`,
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

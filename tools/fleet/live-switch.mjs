@@ -4,12 +4,11 @@
 // Что разговор переехал целиком, видно за двойником модели: он называет число прошлого хода из запроса, который получил.
 // В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит. Последней строкой — что о сменах записал журнал машины.
 // SB2_ENV=prod — прод; KEEP=1 — сессию не убирать.
-import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, short, TOOLS } from "./harness.mjs";
 import { mark as latin, said, say, turn as script } from "./turn.mjs";
 
 const pairs = process.argv.slice(5);
 const doc = (s) => ({ key: s.slice(0, s.indexOf("/")), model: s.slice(s.indexOf("/") + 1) });
-const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 const ECHO = TOOLS.command("").tool;
 
 await check(async (t) => {
@@ -41,12 +40,13 @@ await check(async (t) => {
   });
 
   for (let i = 1, n = 2; i < pairs.length; i++, n++) await t.step(`${pairs[i - 1]} → ${pairs[i]}`, async () => {
-    const u = await t.must("session.update", { to: s.callsign, patch: doc(pairs[i]) });
+    const u = await t.must("session.update", { to: s.callsign, patch: { ...doc(pairs[i]), effort: null } });
     const reply = await s.turn(task(n));
     // ход на новой модели принят и кончен, его команда исполнена
     const out = echoed(reply, String(n * 11));
     // разговор переехал целиком: двойник называет число прошлого хода из запроса, который получил. Слов настоящей модели проверка не читает
     if (t.lacks("mind") && !reply.scripted.includes(String((n - 1) * 11))) throw new Failed(`в ответе нет числа прошлого хода ${(n - 1) * 11}: ${short(reply.scripted)}`);
+    reply.named(mark(n));
     const r = await settled(mark(n));
     // окно, которое считает живой процесс: должно совпасть с окном каталога
     const w = await t.call("session.call", { to: s.callsign, method: "contextUsage" });
@@ -58,12 +58,13 @@ await check(async (t) => {
   await t.step(`посреди хода ${pairs.at(-1)} → ${target}`, async () => {
     // ход стоит на команде, пока проверка его не отпустит: смена приходит именно посреди хода
     const hold = await s.hold(say(mark("mid")));
-    await t.must("session.update", { to: s.callsign, patch: doc(target) });
-    const reply = await hold.release();
+    await t.must("session.update", { to: s.callsign, patch: { ...doc(target), effort: null } });
+    const reply = await hold.release(), out = echoed(reply, "отпущено", (input) => JSON.stringify(input).includes(hold.gate));
+    reply.named(mark("mid"));
     await settled(mark("mid"));
     // итог — у той команды, что стояла на воротах: настоящая модель, принявшая ход посреди него, может позвать команду ещё раз своими
     // словами (дев-флот 16 дек.: Muse повторила шаг с выдуманным именем файла ворот и ждала его 120 с) — её слов проверка не читает
-    return `смена принята · команда хода: ${echoed(reply, "отпущено", (input) => JSON.stringify(input).includes(hold.gate))}`;
+    return `смена принята · команда хода: ${out}`;
   });
 
   // что о сменах записал журнал машины — строкой для чтения, не шагом

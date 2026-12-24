@@ -1,23 +1,24 @@
 // Документ или обзор в середине экрана «Документы»: шапка, страница, версия для агента, связи и журнал.
-import type { MemoryDoc } from "@sb/protocol";
-import { IconHistory, IconMarkdown, IconPhoto } from "@tabler/icons-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router";
+import { type MemoryDoc, sessionName } from "@sb/protocol";
+import { IconHistory, IconMarkdown, IconMessagePlus, IconPhoto } from "@tabler/icons-react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router";
 import { Failed } from "../../common.tsx";
 import { day } from "../../lib/time.ts";
 import { useLog, useText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
-import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
-import { UseLine, UsePage } from "./use.tsx";
-import { Crumbs, FEATURE, follow, type FromPage, type Overview, useDocs, useStill } from "./shared.tsx";
+import { LogPage, LogRows, SessionPage } from "./pages.tsx";
+import { UsePage } from "./use.tsx";
+import { Crumbs, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
 
-/** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
-export function PageHead({ up, title, lead, children }: { up: string[]; title: string; /** стоит первым: возврат в работу */ lead?: React.ReactNode; children?: React.ReactNode }) {
+/** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. На телефоне путь — строка
+ *  вверх (PhoneBar), а имя записи стоит заголовком на самой странице (inside). */
+export function PageHead({ up, title, inside, children }: { up: string[]; title: string; inside?: boolean; children?: React.ReactNode }) {
+  const bar = useContext(PhoneBar);
   return (
     <header className="tphead">
-      {lead}
-      <Crumbs up={up} />
-      <h2>{title}</h2>
+      {bar ?? <Crumbs up={up} />}
+      {!(bar && inside) && <h2>{title}</h2>}
       {children}
     </header>
   );
@@ -42,7 +43,7 @@ const AgentText = ({ id, md }: { id: string; md: string | undefined }) => <div c
 
 /** Обзор на месте документа: шапка — только место и имя. Ни версий, ни вида для агента у обзора нет. */
 export function OverviewPage({ v }: { v: Overview }) {
-  const Body = { log: LogPage, map: MapPage, session: SessionPage, use: UsePage }[v.id];
+  const Body = { log: LogPage, session: SessionPage, use: UsePage }[v.id];
   return (
     <>
       <PageHead up={[""]} title={v.title}>
@@ -55,7 +56,7 @@ export function OverviewPage({ v }: { v: Overview }) {
 
 /** Связи и журнал записи — сведениями, не картинкой: что это, на что она ссылается и кто на неё, и журнал — её
  *  коммиты. */
-function InfoView({ row }: { row: MemoryDoc }) {
+function InfoView({ row, head }: { row: MemoryDoc; /** телефон: имя записи — на самой странице */ head: React.ReactNode }) {
   const t = useDocs();
   const log = useLog(t.project, { row });
   const title = (id: string) => t.rows.find((r) => r.id === id)?.title ?? id;
@@ -64,6 +65,7 @@ function InfoView({ row }: { row: MemoryDoc }) {
   const group = (word: string, key: string, rows: React.ReactNode[]) => rows.length > 0 && <div className="tlink-g" data-links={key}><b>{word}</b>{rows}</div>;
   return (
     <div className="scroll tinfo" data-info={row.id}>
+      {head}
       {row.about && <p className="tdesc">{row.about}</p>}
       {to.length + back.length > 0 && (
         <section className="tlinks" aria-label="Связи">
@@ -76,10 +78,15 @@ function InfoView({ row }: { row: MemoryDoc }) {
   );
 }
 
+/** Страница записи отстала: новость (news) позже дня, когда её рисовали. Правка текста без новости её не старит. Новость знает день, а страница — час:
+ *  сравниваются дни, у часа — день того, кто смотрит. */
+const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc["news"]> } =>
+  !!d.drawn && !!d.news && new Date(d.news.at).toISOString().slice(0, 10) > new Date(d.drawn).toLocaleDateString("sv");
+
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode }) {
+export function DocView({ row, bind, wrote, sent, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** на странице написан комментарий с этим номером */ wrote: (note: number) => void; /** кому ушёл комментарий, написанный здесь */ sent?: string; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -87,25 +94,30 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
   const text = useText(t, row);
   const url = row.page ? t.urlOf(row.page) : undefined;
   const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, `${row.hash} ${row.drawn ?? ""}`);
-  const [view, setView] = useState<View>("page");
+  const [view, setView] = useState<View>("page"), [h, setH] = useState(0), [aiming, setAiming] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const on = (e: MessageEvent) => {
       const m = e.data as FromPage;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "to") follow(now.current, m);
+      else if (m.sb === "size" && m.h) setH(m.h);
+      // листается колонка, а не рамка: пузырь у места страница сама на вид не подвинет
+      else if (m.sb === "see" && box.current) { const at = frame.current.offsetTop, { scrollTop, clientHeight } = box.current, top = at + (m.top ?? 0) - 8, bottom = at + (m.bottom ?? 0) + 8; if (bottom > scrollTop + clientHeight) box.current.scrollTop = bottom - clientHeight; else if (top < scrollTop) box.current.scrollTop = top; }
+      else if (m.sb === "note" && m.id) wrote(m.id);
+      else if (m.sb === "mode") setAiming(!!m.on);
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]);
+  }, [row.id, wrote]);
   useEffect(() => {
     if (!url) return;
     bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));
     return () => bind(null);
   }, [url, bind]);
-  const i = among?.indexOf(row.id) ?? -1;
+  const i = among?.indexOf(row.id) ?? -1, name = useContext(PhoneBar) && <h1 className="trname">{row.title}</h1>;
   return (
     <>
-      <PageHead up={[row.place]} title={row.title} lead={back}>
+      <PageHead up={[row.place]} title={row.title} inside>
         <span className="tkindw">{t.kindOf(row)}</span>
         {(row.tags?.length ?? 0) > 0 && <span className="tclip">{row.tags!.slice(0, 3).map((x) => <button key={x} type="button" className="ttag" data-tag={x} title={`Все документы проекта с тегом «${x}»`} onClick={() => t.toTag(x)}>{x}</button>)}</span>}
         <span className="grow" />
@@ -116,15 +128,21 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
             <button type="button" aria-label="Следующий" disabled={i === among.length - 1} onClick={() => t.toPage(among[i + 1], among)}>›</button>
           </span>
         )}
-        {unsent && <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span>}
+        {unsent ? <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span> : sent && !aiming && <Link to={`/work/${sent}`} className="tsent" role="status">Ушло, ответит {sessionName(sent)}</Link>}
+        {/* то же, что клавиша C и долгое нажатие: следующее нажатие на странице выбирает место */}
+        {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
         <Views value={view} pick={setView} />
       </PageHead>
-      {row.kind === FEATURE && <UseLine id={row.id} />}
-      {!!row.drawn && (row.at ?? 0) > row.drawn && view === "page" && <div className="tuse" role="note"><span>Страница на {day(row.drawn)}, текст с тех пор правили</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
-      {!url ? <div className="hole" hidden={view !== "page"} />
-        : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
+      {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
+      {/* страница стоит в полный рост: прокрутка одна — у колонки. Высоту называет сама страница; пока не назвала — рамка во всю колонку */}
+      <div ref={box} className="scroll trec" hidden={view !== "page"}>
+        {name}
+        {url && <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} style={h ? { height: h } : undefined} />}
+        {under}
+      </div>
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}
-      {view === "info" && <InfoView row={row} />}
+      {view === "info" && <InfoView row={row} head={name} />}
+      {say}
     </>
   );
 }

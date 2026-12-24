@@ -5,9 +5,11 @@
 // пишутся так же — у самого элемента; пульт сразу отправляет их сессии, которую выбрал человек. Своей панели у страницы в рамке нет:
 // комментарий включает клавиша C или долгое нажатие пальцем на элемент — на самой странице или в пульте, который её передаёт
 // ({sb: "c"}); меток «просмотрено» у страницы документа нет — они только у сайтов. Что комментарий пишут или кончили, страница говорит
-// пульту ({sb: "write"}), что отправлены — узнаёт от него ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь: нажатие
+// пульту ({sb: "write"}), а написав — его номер ({sb: "note", id}): отправляет его тот пульт, где он написан; что отправлены — узнаёт от
+// него ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь: нажатие
 // просит пульт открыть это место или документ ({sb: "to"}); ссылку на другую страницу того же сайта в рамке тоже открывает пульт
-// ({sb: "to", href}).
+// ({sb: "to", href}). Высоту страницы ({sb: "size"}) и место открытого пузыря ({sb: "see"}) пульт узнаёт от неё: страница стоит в полный
+// рост, а листается его колонка.
 // Пояснение узла или стрелки — атрибут data-tip: нажатие открывает его пузырём над узлом; так на документе и на сайте, и своего
 // скрипта пояснений страница не несёт.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель расставляет метки заново.
@@ -46,7 +48,7 @@
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-hot { outline: 2px solid var(--sb-fg) !important; outline-offset: 2px; }
-#sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 system-ui, sans-serif; color: var(--sb-fg); }
+#sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 Onest, system-ui, sans-serif; color: var(--sb-fg); }
 #sb-kit button { font: inherit; cursor: pointer; }
 .sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-pin.sb-sent { background: var(--sb-muted); color: var(--sb-bg); }
@@ -114,10 +116,12 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const hosted = framed && window.name === "sb-doc";
   if (hosted) document.documentElement.classList.add("sb-hosted");
   if (framed) document.documentElement.classList.add("sb-framed");
-  kit.append(pins, ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
+  // миниатюра показывает саму страницу: ни панели, ни меток комментариев
+  kit.append(...(SB.thumb ? [] : [pins]), ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
-  const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); draw(); };
+  // место для комментария выбирают — пульт показывает это у своей кнопки ({sb: "mode", on})
+  const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); if (hosted) tell({ sb: "mode", on: m === "c" }); draw(); };
   /** Человек пишет комментарий: пузырь с полем открыт. Пульт узнаёт об этом ({sb: "write", on}) и держит эту версию страницы: новая стёрла бы набранное. */
   const writing = () => pop.isConnected && !!pop.querySelector("textarea");
   /** saving — слова ещё пишутся в базу: рамка нужна живой, и что писать кончили, скажет тот, кто их пишет. */
@@ -143,6 +147,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     pop.classList.toggle("sb-up", tip && up); pop.classList.toggle("sb-down", tip && !up);
     if (tip) pop.style.setProperty("--sb-ax", Math.max(12, Math.min(mid - x, w - 12)) + "px");
     pop.style.top = y + scrollY + "px";
+    if (hosted) tell({ sb: "see", top: y + scrollY, bottom: y + scrollY + h });
   };
   /** Пояснение узла или стрелки (data-tip) — тем же пузырём, над узлом. Повторное нажатие на тот же узел закрывает. */
   let tipOf = null;
@@ -166,7 +171,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     // у документа комментарий называет и секцию — ближайший заголовок над местом: сессия узнаёт, о какой сказано, и когда человек говорил у
     // строки внутри неё
     const name = nameOf(e), near = DOC && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = near && nameOf(near);
-    await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
+    const rows = await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
+    if (rows?.[0]) tell({ sb: "note", id: rows[0].id });
     await load();
   };
   const ask = (b, e, quote) => {
@@ -234,6 +240,13 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     } catch (e) { error = e.message; }
     draw();
   };
+  // в рамке пульта страница стоит в полный рост: прокрутка одна, у пульта. Высоту он узнаёт отсюда, и о перемене — тоже
+  if (hosted && typeof ResizeObserver !== "undefined") {
+    // высота «во всё окно» в такой рамке растёт за самой рамкой без конца: здесь окна нет
+    document.body.style.minHeight = "0";
+    const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)) }); };
+    new ResizeObserver(size).observe(document.body);
+  }
   const mark = async (b) => {
     if (!SB.marks) return;
     await (viewed(b) ? db("DELETE FROM sb_marks WHERE block = ? AND page = ?", idOf(b), PAGE) : db("INSERT INTO sb_marks (block, seen, page) VALUES (?, ?, ?) ON CONFLICT (page, block) DO UPDATE SET seen = excluded.seen", idOf(b), JSON.stringify(chgOf(b)), PAGE)).catch(fail);
@@ -283,25 +296,30 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // у браузера телефона нет — его мерит панель: палец стоит на месте HOLD мс. Пузырь открывается под пальцем, а курсор в поле
   // встаёт, когда палец отпущен: телефон открывает клавиатуру только по жесту человека.
   const HOLD = 500;
-  let press = 0, held = false, from = null;
+  // Место выбирают кнопкой экрана — палец его и называет: своё нажатие (click) телефон шлёт не всякому элементу.
+  let press = 0, held = false, from = null, aim = null;
   const drop = () => { clearTimeout(press); press = 0; };
   document.addEventListener("touchstart", (e) => {
-    drop(); held = false; from = null;
+    drop(); held = false; from = aim = null;
     const t = e.target, p = e.touches[0];
     if (e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
     from = { x: p.screenX, y: p.screenY };
-    if (!SB.comments || !hosted || mode) return;
+    if (!SB.comments || !hosted) return;
+    if (mode) return void (aim = t);
     const b = homeOf(t);
     if (!b) return;
     press = setTimeout(() => { press = 0; held = true; ask(b, pick(t), ""); }, HOLD);
   }, { passive: true });
   document.addEventListener("touchmove", (e) => {
     const p = e.touches[0];
-    if (press && from && p && Math.hypot(p.screenX - from.x, p.screenY - from.y) > 10) drop();
+    if ((press || aim) && from && p && Math.hypot(p.screenX - from.x, p.screenY - from.y) > 10) (drop(), aim = null);
   }, { passive: true });
   document.addEventListener("touchcancel", drop);
   document.addEventListener("touchend", (e) => {
     drop();
+    const at = aim, b = at && mode === "c" && homeOf(at);
+    aim = null;
+    if (b) { setMode(null); held = true; ask(b, pick(at), ""); }
     if (!held) return;
     held = false;
     e.preventDefault();

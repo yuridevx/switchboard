@@ -4,6 +4,7 @@ import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 import type { Broken } from "./broken.ts";
 export { type Broken, goes, KILLED } from "./broken.ts";
+export { sealed, unkeyed } from "./keyish.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
@@ -58,7 +59,7 @@ export type InputOpts = {
 /** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своего с диска. */
 export const OUTER_MS = 5_000;
 /** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
-export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
+export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "under" | "harness"> : never) : never;
 
 /** Сессия глазами модуля. Чего сессия или её процесс не смогли — отказ словом (Refusal): ошибка выключила бы в сессии модуль, который просил. */
 export interface SessionApi {
@@ -160,7 +161,7 @@ export interface Module {
   /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом.
    *  Проверка ничего не пишет: правку ещё могут отклонить */
   doc?(spec: Spec, keys: string[]): void | Promise<void>;
-  /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; opener — документ сессии, которая её открывает
+  /** при открытии: значение ключа документа, когда его не назвали; у ключа такой модуль один. doc — документ открываемой сессии; opener — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
   fill?: Record<string, (doc: Spec, opener: Spec | undefined) => unknown | Promise<unknown>>;
   /** ключ документа изменён: применить на ходу. Чего живой процесс на ходу не берёт — ответом: ключи, которые ждут нового процесса;

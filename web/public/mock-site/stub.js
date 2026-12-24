@@ -40,7 +40,7 @@
   const comments = [];
   let seq = 0, ticket = 0, asks = 0;
   const run = (sql, a) => {
-    if (/^INSERT INTO sb_comments/.test(sql)) return comments.push({ id: ++seq, block: a[0], el: a[1], label: a[2], quote: a[3], text: a[4], at: a[5], ticket: null, reply: null }), [];
+    if (/^INSERT INTO sb_comments/.test(sql)) return comments.push({ id: ++seq, block: a[0], el: a[1], label: a[2], quote: a[3], text: a[4], at: a[5], ticket: null, reply: null }), [{ id: seq }];
     if (/^DELETE FROM sb_comments/.test(sql)) return comments.splice(comments.findIndex((c) => c.id === a[0] && !c.ticket), 1), [];
     if (/^SELECT id, block/.test(sql)) return comments.map((c) => ({ ...c }));
     throw new Error("заглушка базы не знает запроса: " + sql.slice(0, 40));

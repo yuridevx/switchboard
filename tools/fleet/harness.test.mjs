@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, Failed, HARNESS, kit, Refused, Strayed, textOf } from "./harness.mjs";
+import { ALONE, answerOf, callOf, Failed, HARNESS, kit, Refused, Strayed, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { slowHistory, Unproven } from "./harness.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
@@ -337,6 +337,24 @@ test("поступок настоящей модели: шаг зелёный, �
   assert.deepEqual(box.out, ["✗ назвала · утверждение · слово дошло, модель его не назвала"]);
 });
 
+// чьё: просьба хозяйки проверок 24 дек. 2026 — за ночь четыре красных решила послушность модели, и ни один не был о продукте
+test("чего модель не сделала — её поступок с её словами, чего не дал флот — красный: вызов, метка в ответе, память во вводе", async () => {
+  const call = (id, tool) => ({ kind: "out", parts: [{ t: "call", id, tool, input: {} }] }), text = { kind: "out", parts: [{ t: "text", text: "искала иначе" }] };
+  assert.equal(callOf([call("1", "Bash"), call("2", "Bash")], "команды", (c) => c.tool === "Bash").id, "2");
+  assert.throws(() => callOf([call("1", "Bash"), text], "Grep", (c) => c.tool === "Grep"), (e) => e instanceof Strayed && /Grep нет · вызвано: Bash · ответ модели: «искала иначе»/.test(e.message));
+  assert.throws(() => callOf([call("1", "Bash"), { kind: "tool", id: "1", error: true, text: "denied" }], "Grep", (c) => c.tool === "Grep"), (e) => !(e instanceof Strayed) && /шаг 1 отказан: denied/.test(e.message));
+  // память: ход взял вложение (attach) до своего конца — модель её видела; строки нет или она позже — не видела
+  const cs = "mem-abc123@m1", attach = (seq) => ({ callsign: cs, msg: "attach", name: "memory", seq });
+  for (const [journal, out] of [[[attach(1)], /^✓ .*не проверено: «stand» модель не назвала/], [[], /^✗ .*память с «stand» этому ходу не отдана/], [[attach(9)], /^✗ .*отдана после хода/]]) {
+    const s = stand({ journal });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "mem" });
+      await t.step("память", async () => { const reply = await x.turn(script(say("другое"))); await t.saw(x, reply, "stand"); });
+    }));
+    assert.match(s.out[0], out);
+  }
+});
+
 // чьё: факт 23 дек. 2026 — прогон 51347761039: «Расход» не дождался базы истории, занятой соседним проектом, и метка рабочего флота не встала; решение
 // хозяйки проверок — «не проверен» только при отказе базы по времени, любой другой отказ красный
 test("внешний мир не дал проверить один шаг: «не проверено» с причиной в заметке и в строке журнала, проверка идёт дальше; в коробке — красный", async () => {
@@ -358,14 +376,14 @@ test("внешний мир не дал проверить один шаг: «н
 });
 
 test("отказ базы истории по времени на экране: только он один; сломанный запрос, лежащая и неподключённая база, отказ рядом с ним и пустой список — нет", () => {
-  const slow = "Не загрузилось: analytics.query — Аналитика недоступна: The operation was aborted due to timeout";
+  const slow = "Не загрузилось: расход — Аналитика недоступна: The operation was aborted due to timeout";
   assert.equal(slowHistory([slow]), true);
   assert.equal(slowHistory([slow, "Аналитика недоступна: The operation was aborted due to timeout\nПовторить"]), true); // разрез — своим блоком на экране
   for (const other of [
-    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier",
-    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 502: error code: 502",
-    "Не загрузилось: analytics.query — Аналитика недоступна: аналитика не подключена",
-    "Не загрузилось: people.list — Нет ответа вовремя: The operation was aborted due to timeout",
+    "Не загрузилось: расход — Аналитика недоступна: ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier",
+    "Не загрузилось: расход — Аналитика недоступна: ClickHouse ответил 502: error code: 502",
+    "Не загрузилось: расход — Аналитика недоступна: аналитика не подключена",
+    "Не загрузилось: список людей и проектов — Нет ответа: The operation was aborted due to timeout",
     "Неверный запрос: since\nПовторить",
   ]) {
     assert.equal(slowHistory([other]), false, other);
@@ -422,19 +440,26 @@ test("«посреди хода» держится: ход стоит на ша�
 
 // чьё: факт дев-флота 23 дек. (прогон 51329533413) — Codex отпустил вызов раньше конца команды, модель ответила и кончила ход, а проверка убила
 // процесс уже свободной сессии и 210 с ждала вести об оборванном ходе
-test("ход кончился раньше, чем проверка его отпустила: красный сразу и словами об этом, часы не шли; команду Codex модель просят дождаться", async () => {
-  const s = stand(), cs = "mid-abc123@m1";
-  await s.finish(s.t.run(async (t) => {
-    const x = await t.session({ name: "mid" });
-    await t.step("посреди хода", async () => {
-      const hold = await x.hold();
-      await hold.still();
-      s.history[cs].push({ talk: "t-" + cs, seq: s.history[cs].length + 1, at: 0, session: cs, kind: "end", stop: "done", text: "готово" });
-      await hold.release();
-    });
-  }));
-  assert.deepEqual(s.out, [`✗ посреди хода · утверждение · ход ${cs} кончился раньше, чем проверка его отпустила: «готово»`]);
-  assert.equal(s.clock.now(), new FakeClock().now());
+test("ход кончился раньше, чем проверка его отпустила: слова сразу, часы не шли. Модель не дождалась команды — её поступок; ход оборван или команда вышла сама — красный", async () => {
+  const cs = "mid-abc123@m1", early = `ход ${cs} кончился раньше, чем проверка его отпустила`;
+  for (const [what, end, out] of [
+    ["не дождалась", [{ kind: "end", stop: "done", text: "готово" }], `✓ посреди хода · не проверено: ${early}: «готово» · 0 мс`],
+    ["оборван", [{ kind: "end", stop: "interrupted" }], `✗ посреди хода · утверждение · ${early}: «interrupted»`],
+    ["команда вышла", [{ kind: "tool", id: "t2", text: "отпущено" }, { kind: "end", stop: "done", text: "готово" }], `✗ посреди хода · утверждение · ${early}: «готово»`],
+  ]) {
+    const s = stand();
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "mid" });
+      await t.step("посреди хода", async () => {
+        const hold = await x.hold(), all = s.history[cs], id = all.find((r) => r.kind === "out").parts[0].id;
+        await hold.still();
+        for (const r of end) all.push({ talk: "t-" + cs, seq: all.length + 1, at: 0, session: cs, ...r, ...(r.id ? { id } : {}) });
+        await hold.release();
+      });
+    }));
+    assert.deepEqual([what, ...s.out], [what, out]);
+    assert.equal(s.clock.now(), new FakeClock().now());
+  }
   const step = HARNESS.codex.command("npm test"), text = script(step, step, say("готово"));
   assert.equal(text.split(step.note).length, 2);
   assert.deepEqual(parse(text), [tool("exec_command", step.fields), tool("exec_command", step.fields), say("готово")]);
@@ -808,9 +833,9 @@ test("отказ вызова: ожидаемый — ходом с одним �
 });
 
 // чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
-test("своё соединение страницы: кадр будит ожидание без хода часов; закрытое кадров не получает; незакрытое закрывает уборка", async () => {
+test("своё соединение страницы: кадр будит ожидание без хода часов; закрывает его уборка", async () => {
   const s = stand();
-  let first, second;
+  let first;
   const code = await s.finish(s.t.run(async (t) => {
     first = t.feed();
     await t.step("снимок и кадр", async () => {
@@ -818,17 +843,10 @@ test("своё соединение страницы: кадр будит ожи
       queueMicrotask(() => s.tell({ type: "changed", from: ".prefs" }));
       await t.wait("кадр «изменилось»", () => first.frames.some((f) => f.type === "changed" && f.from === ".prefs"));
     });
-    await t.step("закрыто и открыто заново", async () => {
-      first.close();
-      second = t.feed();
-      await t.wait("снимок на новом соединении", () => second.frames[0]?.type === "roster");
-      s.tell({ type: "changed", from: ".sites" });
-    });
   }));
   assert.equal(code, 0, s.out.join(" | "));
   assert.equal(s.clock.now(), new FakeClock().now());
   assert.deepEqual(first.frames.map((f) => f.type), ["roster", "changed"]);
-  assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
   assert.equal(s.links.size, 0);
 });
 

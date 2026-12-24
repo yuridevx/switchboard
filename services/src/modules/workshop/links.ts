@@ -63,13 +63,12 @@ export type Lack = { kind: "number" | "wait" | "check"; link: string; text: stri
  *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
 export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
   const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
-  const said = new Map((tickets.length ? await d.all<{ n: number; name: string; word: string; text: string }>("SELECT n, name, word, text FROM answers WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(tickets.map((t) => t.n))) : []).map((a) => [`${a.n} ${a.name}`, a]));
   return new Map(tickets.map((t) => {
-    const held = waits.get(t.n)!.waits.map((text): Lack => ({ kind: "wait", link: text.split(" ")[0]!, text })), of = new Map(held.map((x) => [x.link, x]));
+    const { waits: held, answer } = waits.get(t.n)!, of = new Map(held.map((text) => [text.split(" ")[0]!, text]));
     return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
-      const { kind, name } = linkOf(link), a = said.get(`${t.n} ${name}`), wait = of.get(link);
+      const { kind, name } = linkOf(link), a = answer(name), wait = of.get(link);
       if (met(link, t.n)) return [];
-      if (wait) return [wait];
+      if (wait) return [{ kind: "wait", link, text: wait }];
       if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
       return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];
     })];

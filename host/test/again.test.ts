@@ -180,7 +180,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { from: PULT, since: 1 }));
+    s.edit(() => (s.rec.turn = { since: 1 }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await caught(c, was, "calm@laptop");
@@ -209,7 +209,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { from: PULT, since: 1, stopped: stopped as never }));
+    s.edit(() => (s.rec.turn = { since: 1, stopped: stopped as never }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await shipped(c, was, "начни");

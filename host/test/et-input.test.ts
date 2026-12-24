@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { callEnd, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 const all: Stand[] = [];
 afterEach(async () => {
@@ -62,6 +62,54 @@ describe("очередь ввода — строки базы", () => {
     expect(rows()).toEqual([[second, true]]);
     await st.turn(CS);
     expect(st.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []))).toEqual(["второе"]);
+    expect(rows()).toEqual([]);
+  });
+
+  // чьё: pmx6r0757-w1266, рабочий флот 23–24 дек. 2026 — список взятого у программы кончается на 64 номерах за ход: 34 и 131 сообщение остались вне разговора,
+  // а после перезапуска названы потерянными. Порядок кадров — с настоящей программы 0.3.357: «взято» у каждого своё и раньше ответа
+  it("семьдесят сообщений посреди одного хода: все в разговоре, каждое перед ответом на него; очередь пуста, потерянных нет", async () => {
+    const { st, proc, rows, said } = await opened();
+    const answer = (n: number) => {
+      proc.send({ type: "assistant", uuid: `a-${n}`, session_id: "s", message: { id: `msg_${n}`, model: "claude-opus-5-6", content: [{ type: "text", text: `ответ ${n}` }] } });
+      proc.send(callEnd());
+    };
+    const taken = [await said("задача")];
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    proc.send(running);
+    proc.start(taken[0]!);
+    answer(0);
+    for (const part of [1, 2]) {
+      const ids: string[] = [];
+      for (let i = 1; i <= 35; i++) ids.push(await said(`слово ${part}-${i}`, i % 2 ? PULT : "boss@laptop"));
+      await until(() => proc.inputs.length === 1 + part * 35, "слова у процесса");
+      for (const id of ids) proc.start(id);
+      answer(part);
+      taken.push(...ids);
+    }
+    proc.send({ type: "result", subtype: "success", uuid: "r-1", session_id: "s", result: "всё", user_message_uuids: taken.slice(0, 64) });
+    proc.send({ ...running, state: "idle" });
+    await until(() => st.kernel.sessions.get(CS)!.state === "idle", "ход кончен");
+    const words = (part: number) => Array.from({ length: 35 }, (_, i) => `слово ${part}-${i + 1}`);
+    expect(st.talk().flatMap((r) => (r.kind === "in" ? [r.text] : r.kind === "out" ? r.parts.map((p) => (p.t === "text" ? p.text : p.t)) : []))).toEqual(["задача", "ответ 0", ...words(1), "ответ 1", ...words(2), "ответ 2"]);
+    expect(rows()).toEqual([]);
+    proc.exit(1);
+    await until(() => st.proc(CS) !== proc && st.kernel.sessions.get(CS)!.state === "idle", "новый процесс");
+    expect(st.journal().filter((l) => l.msg === "input_unknown")).toEqual([]);
+    expect(st.talk().filter((r) => r.kind === "mark" && r.what === "dropped")).toEqual([]);
+  });
+
+  // на одну сборку: прежняя события «взято» не читала и узнавала о взятом из списка на кадрах хода
+  it("сборка сменилась посреди хода: вставленное, о котором процесс сказал ещё прежней, встаёт в разговор по списку", async () => {
+    const { st, proc, rows, said } = await opened();
+    const first = await said("задача");
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    proc.send(running);
+    proc.start(first);
+    const id = await said("слово");
+    await until(() => proc.inputs.length === 2, "слово у процесса");
+    proc.told([id]);
+    await st.turn(CS);
+    expect(st.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []))).toEqual(["задача", "слово"]);
     expect(rows()).toEqual([]);
   });
 

@@ -112,7 +112,7 @@ const SOLE = { decide: "решения", window: "окно счётчиков", 
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
+  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), fills: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
   const claim = (map: Map<string, Module>, name: string, what: string, m: Module) => {
     const first = map.get(name);
     if (first) o.why.push(`${what}: два хозяина — ${first.name} и ${m.name}`);
@@ -125,6 +125,7 @@ function owners(mods: Module[]) {
     }
     for (const name of Object.keys(m.frames ?? {})) claim(o.frames, name, `кадр ${name}`, m);
     for (const name of Object.keys(m.spec ?? {})) claim(o.specs, name, `ключ документа ${name}`, m);
+    for (const name of Object.keys(m.fill ?? {})) claim(o.fills, name, `неназванный ключ документа ${name}`, m);
     for (const [name, what] of Object.entries(SOLE)) if (m[name as keyof typeof SOLE]) claim(o.sole, name, what, m);
   }
   return o;
@@ -349,18 +350,20 @@ export class Kernel {
     for (const d of lower) for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
     // секреты запуска подписывает посредник: секрет сессии — по её постоянному номеру, остальные называет движок харнеса. Host их не хранит.
     // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
-    let door = "";
+    let door = "", safe = "";
     const secrets: Record<string, string> = {};
     if (!conflicts.length) {
       const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
       const got = await this.onProxy(() => ((door = this.via!.door()!), Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })))), ms);
       ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
+      // дверь для команды sb: секрет сессии — в адресе, как его читает команда
+      safe = door.replace("://", `://${secrets[s.rec.serial]}@`);
       servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}`, ...(this.engine(s.rec.spec).able.turnEnd === true ? {} : { [TOOLS_LACK]: toolName(turnEnd.name) }) } } };
     }
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers, append: fleetPrompt(s.callsign, this.engine(s.rec.spec).able.serverWords === true), proxy: door, secrets,
+      env: this.env(safe ? { ...env, SB_DOOR: safe } : env), servers, append: fleetPrompt(s.callsign, this.engine(s.rec.spec).able.serverWords === true), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -905,12 +908,12 @@ export class Kernel {
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
     try {
-      // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
-      // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
+      // неназванный ключ документа ставит модуль, который знает его значение: оно записано в документ, а не подразумевается.
+      // Правило одно для всех ключей: модуль видит документ открываемой сессии и документ сессии, которая её открывает
       const opener = await o.opener?.();
       if (opener?.serial) s.rec.openerSerial = opener.serial;
-      for (const [key, owner] of this.own.specs) {
-        if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
+      for (const [key, owner] of this.own.fills) {
+        if ((spec as Record<string, unknown>)[key] !== undefined) continue;
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }

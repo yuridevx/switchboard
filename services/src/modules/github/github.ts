@@ -105,11 +105,12 @@ const manifestForm = (redirect: string, hook: string, org?: string) => ({
 
 /** Чем кончился PR: слит или закрыт без слияния, и когда — по часам GitHub: спрашивают о нём и много позже. */
 export type PrEnd = { word: "merged" | "closed"; at: number };
-type Pull = { merged?: boolean; merged_at?: string | null; closed_at?: string | null };
+type Pull = { merged?: boolean; body?: string | null; merged_at?: string | null; closed_at?: string | null };
 const endOf = (p: Pull): PrEnd => ({ word: p.merged ? "merged" : "closed", at: Date.parse((p.merged ? p.merged_at : p.closed_at)!) });
 
-/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — кончился (end), открыт снова или ревью просит правок (text — его слова). */
-export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; end?: PrEnd; text: string; by: string };
+/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — кончился (end; body — описание
+ *  запроса), открыт снова или ревью просит правок (text — его слова). */
+export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; end?: PrEnd; body?: string; text: string; by: string };
 
 /** Принятое событие приложения: подпись сверена секретом приложения флота. Ответ — событие о PR или null, если флоту оно ни о чём не говорит.
  *  Секрета нет (приложение создано без событий) или подпись не та — отказ bad_signature. */
@@ -129,7 +130,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   if (!repo || !n) return null;
   const pr = `${repo}#${n}`;
   const kind = headers.get("x-github-event");
-  if (kind === "pull_request" && x.action === "closed") { const end = endOf(x.pull_request!); return { pr, outcome: end.word, end, text: "", by: x.sender?.login ?? "" }; }
+  if (kind === "pull_request" && x.action === "closed") { const end = endOf(x.pull_request!); return { pr, outcome: end.word, end, body: x.pull_request!.body ?? "", text: "", by: x.sender?.login ?? "" }; }
   if (kind === "pull_request" && x.action === "reopened") return { pr, outcome: "reopened", text: "", by: x.sender?.login ?? "" };
   if (kind === "pull_request_review" && x.action === "submitted" && x.review?.state === "changes_requested") return { pr, outcome: "changes", text: x.review.body ?? "", by: x.review.user?.login ?? "" };
   return null;
@@ -221,13 +222,14 @@ export const github: Module = {
     handle(githubApp, async (_i, ctx) => {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
-      const auth = jwt(app);
+      const auth = jwt(app), given = await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list);
       const repos: string[] = [];
-      for (const { id } of await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list)) {
+      for (const { id } of given) {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }
-      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
+      // создано — ещё не установлено: доступ к репозиториям человек даёт на GitHub вторым шагом
+      return { installed: given.length > 0, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
     }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.

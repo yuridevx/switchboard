@@ -10,12 +10,6 @@ const ROUNDS = Number(process.env.SB2_ROUNDS ?? 1), ROUND_MS = 4 * 60_000, RAM =
 
 await check(async (t) => {
   const driver = "seat" + t.tag, held = new Set(), times = [], peaks = [];
-  /** Команда Podman на машине провайдера; ответ — её вывод. */
-  const podman = async (script) => {
-    const r = await t.must("shell.run", { to: "@" + t.machine, shell: "bash", script, wait: 60 });
-    if (r.code !== 0) throw new Failed(`Podman на ${t.machine}: ${r.out}`);
-    return (r.out ?? "").trim();
-  };
   t.defer("провайдер", async (go) => {
     for (const name of held) await go("hire.release", { name });
     return go("hire.set", { driver: { name: driver, def: null } });
@@ -60,7 +54,8 @@ await check(async (t) => {
   await t.step("машина с Podman стала провайдером мест", async () => void (await t.must("hire.set", { driver: { name: driver, def } })));
   await t.step(`${ROUNDS} раз: место заказано, сессия ответила, Keeper подменён — процесс сессии тот же, место отпущено`, async () => {
     for (let n = 1; n <= ROUNDS; n++) await round(n);
-    const left = await podman(`podman ps -aq --filter label=sb2.fleet=${t.fleet} --filter name=sb2-${t.fleet}-p-`);
+    const { code, out } = await t.shell(t.machine, { shell: "bash", script: `podman ps -aq --filter label=sb2.fleet=${t.fleet} --filter name=sb2-${t.fleet}-p-`, wait: 60 }), left = (out ?? "").trim();
+    if (code !== 0) throw new Failed(`Podman на ${t.machine}: ${out}`);
     if (left) throw new Failed(`контейнеры остались: ${left.split("\n").length}`);
     times.sort((a, b) => a - b);
     return `до первого ответа: медиана ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} с, дольше всего ${(times.at(-1) / 1000).toFixed(1)} с; контейнеров осталось 0; пик частей машины ${Math.max(...peaks).toFixed(2)} ГБ`;

@@ -8,6 +8,7 @@ import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
 import { atWork, Effort, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./models.ts";
+import { SecretName } from "./secrets.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
 /** Где человек сказал своё слово: сессия и номер его сообщения (id входящей записи её разговора). */
@@ -52,9 +53,9 @@ export function checkOutcome(c: Pick<Command, "run" | "for">, r: { state: string
   if (r.state === "done" && r.code === 0) return { word: "pass", text: out };
   return { word: r.code === CHECK_EARLY ? "early" : "fail", text: `проверка «${c.run}» не прошла: ${r.state === "failed" ? `код ${r.code}` : r.state === "timeout" ? `не уложилась в ${c.for}` : r.state}${out ? "\n" + out : ""}` };
 }
-/** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя ключа флота вида clickhouse с паролем
+/** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя секрета проекта с паролем
  *  пользователя: в файле пароля нет. */
-export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
+export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: SecretName });
 /** Будильники роли: every — такт расписания (тихий без повода), numbers — числа книги, чей уход от цели будит роль, pr — события
  *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url), work — события работы
  *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа; asks ничего не
@@ -70,7 +71,7 @@ export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array
  *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. effort — уровень усилия из уровней этой модели, у линии Antigravity он выбирает модель линии; не назван —
- *  новый работник идёт на уровне модели по умолчанию, а уровень живого мастерская не трогает. */
+ *  новый работник идёт на уровне новой сессии (effortFresh), а уровень живого мастерская не трогает. */
 export const RoleDef = z.strictObject({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
   at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort.optional(), tags: z.array(z.string()).optional(),
@@ -80,8 +81,9 @@ export type RoleDef = z.infer<typeof RoleDef>;
 export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
   name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.effort ? { effort: r.effort } : {}), ...(r.tags ? { tags: r.tags } : {}), title: r.title,
 });
-/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
-export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
+/** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. place — место проекта,
+ *  на которое ложатся её тикеты, когда в самом тикете места не видно. */
+export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name, place: z.string().min(1).optional() });
 export type BoardDef = z.infer<typeof BoardDef>;
 /** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению from
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
@@ -120,6 +122,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
+  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места; не названо — карты у проекта нет */
+  map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
@@ -213,6 +217,9 @@ export const WsRow = z.object({
   said: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
+  /** в полном ответе: что названо в его части для машин — файлы кода, путём или одним именем, и записи (page/имя). Куда это ложится на карте,
+   *  решает страница */
+  refs: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
@@ -244,7 +251,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json в папке проекта твоей памяти: правь там, в git его отправит машина. Папки нет — no_repo. В файле: roles (title — имя работников: роль и предмет, до " + NAME_FITS + " знаков; duties, boards, at, cwd, key, model, effort, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}]}), boards (title, about, owner — роль или human), call (кого звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — непрерывный режим). Работники ролей открываются (opened); убранной роли и лишние по size — останавливаются (closed), тикеты свободны. Сменился title — работники зовутся так же, и названные отдельно (notes). Ошибка — bad_workshop с путём, действует прежнее; доску с тикетами убрать нельзя.",
+  tool: "Применить определение мастерской: workshop.json в папке проекта твоей памяти: правь там, в git его отправит машина. Папки нет — no_repo. В файле: roles (title — имя работников: роль и предмет, до " + NAME_FITS + " знаков; duties, boards, at, cwd, key, model, effort, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}]}), boards (title, about, owner — роль или human), call (кого звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — непрерывный режим). Работники ролей открыты и запущены (opened); убранной роли и лишние по size — останавливаются (closed), тикеты свободны. Сменился title — работники зовутся так же, и названные отдельно (notes). Ошибка — bad_workshop с путём, действует прежнее; доску с тикетами убрать нельзя.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })), notes: z.array(Note).optional() }),

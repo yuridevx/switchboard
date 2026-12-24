@@ -18,7 +18,7 @@ import { NewForm } from "../shell/NewSession.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
-import { all, at, called, docs, one, redrawn } from "../test-docs.tsx";
+import { all, at, called, docs, go, one, redrawn } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
@@ -28,6 +28,15 @@ const mdOf = (name: string) => mock.text(`http://mock/${name}.md?site=bot&page=$
 const links = (root: Element | null) => [...(root?.querySelectorAll("a") ?? [])].map((a) => [a.textContent, a.getAttribute("href")]);
 /** Сообщения рабочей сессии мока «Бота». */
 const toChat = (spy: { mock: { calls: unknown[][] } }) => called(spy, message).filter((m) => m.to === "show@server").map((m) => m.text as string);
+
+const LEFT = { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" };
+/** Человек пишет комментарий на странице записи: здесь — в рамке этого экрана, тем же путём, что панель сайта: строка базы, за ней номер
+ *  написанного экрану; нет — на другом устройстве, и экран узнаёт о строке кадром «изменилось». */
+async function write(file: string, text: string, here = true): Promise<void> {
+  dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: file, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
+  const { rows } = await waitFor(() => apiModule.api.call(siteDb, LEFT));
+  if (here) dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: rows.at(-1)!.id }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow }));
+}
 
 beforeEach(async () => void (mock = await fleetUp("sample")));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
@@ -59,17 +68,17 @@ describe("эталон «Расход Cloudflare и список докумен�
 });
 
 describe("эталоны «Скилы из документов» — экран «Документы»", () => {
-  it("эталон 26 · обзоры — значками: в структуре обзоров нет, три значка в шапке с именами, открытый нажат", async () => {
+  it("эталон 26 · обзоры — значками: в структуре обзоров нет, два значка в шапке с именами, открытый нажат", async () => {
     // чьё: код — обзоры проекта значками в шапке структуры, в структуре только места и документы
     docs("/docs/bot/page/log");
-    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(3); return el; });
-    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["map", "Карта проекта"], ["session", "Сессия"]]);
-    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    const views = await waitFor(() => { const el = all("nav.tviews [data-page]"); expect(el).toHaveLength(2); return el; });
+    expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["log", "Журнал"], ["session", "Сессия"]]);
+    expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     // в структуре — документы, обзоров нет
     await waitFor(() => expect(one('nav.ttree [data-page="charter"]')).toBeTruthy());
-    for (const id of ["log", "map", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
+    for (const id of ["log", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
     // значок открывает свой обзор и встаёт нажатым
-    fireEvent.click(views[2]);
+    fireEvent.click(views[1]);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
     await waitFor(() => expect(one('nav.tviews [data-page="session"]')!.getAttribute("aria-pressed")).toBe("true"));
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
@@ -115,7 +124,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(one(".tray")).toBeNull();
   });
 
-  it("эталон 39 · Markdown отрисован: у версии для агента заголовки — элементы, знаков разметки в тексте нет, строки не склеены", async () => {
+  it("эталон 39 · Markdown отрисован: у версии для агента заголовки — элементы, знаков разметки и шапки файла в тексте нет", async () => {
     // чьё: код — MdText показывает текст службы компонентом ленты; forShow держит перенос строки жёстким
     const md = mdOf("charter");
     const title = md.split("\n").find((l) => l.startsWith("# "))!;
@@ -126,9 +135,9 @@ describe("эталоны «Скилы из документов» — экран
     expect(shown.querySelector("h1")!.textContent).toBe(title.slice(2));
     expect(shown.querySelector("h2")).toBeTruthy();
     expect(shown.textContent).not.toMatch(/(^|\n)#{1,2} /);
-    // строки шапки файла идут подряд: в отрисованном между ними перенос, а не пробел
-    const p = [...shown.querySelectorAll("p, h2")].find((x) => x.textContent.includes("type: "))!;
-    expect(p.innerHTML).toMatch(/<br\s*\/?>\s*type: /);
+    // шапки файла в отрисованном нет: ключи и пути — не текст для человека
+    expect(md).toMatch(/^---\n[\s\S]*\ntype: /);
+    expect(shown.textContent).not.toContain("type: ");
   });
 
   it("эталон 40 · исходник как в редакторе: кнопка — строки текста по одной, выбор один на экран и действует в обзоре «Сессия», второе нажатие возвращает отрисованный", async () => {
@@ -189,7 +198,7 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(selects().length).toBeGreaterThan(0));
     expect(toChat(spy)).toHaveLength(0);
     // страница пишет комментарий в базу сайта — тем же путём, что панель сайта; о записи экран узнаёт от службы сайтов кадром «изменилось»
-    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "добавь шаг дедупа", 1] } } }));
+    await write(charter.page!, "добавь шаг дедупа");
     const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]; });
     const [head, ...body] = sent.split("\n");
     expect(head).toBe(`[Бот / ${charter.title} · page/charter]`);
@@ -197,7 +206,7 @@ describe("эталоны «Скилы из документов» — экран
     // отправленное помечено именем рабочей сессии: неотправленных в базе нет
     await waitFor(() => expect(called(spy, siteDb).filter((x) => /^UPDATE sb_comments SET ticket = \? WHERE ticket IS NULL AND id IN \(\?\)$/.test(x.sql))).toHaveLength(1));
     expect(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params).toEqual(["show@server", expect.any(Number)]);
-    expect((await waitFor(() => apiModule.api.call(siteDb, { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" }))).rows).toEqual([]);
+    expect((await waitFor(() => apiModule.api.call(siteDb, LEFT))).rows).toEqual([]);
     // пометка — запись базы сайта: служба сказала «изменилось», экран перечитал базу, второго сообщения нет
     const isSelect = (c: unknown[]) => c[0] === siteDb && /^SELECT .* FROM sb_comments WHERE ticket IS NULL/.test((c[1] as { sql: string }).sql);
     const n = spy.mock.calls.findIndex((c) => c[0] === siteDb && (c[1] as { sql: string }).sql.startsWith("UPDATE"));
@@ -216,10 +225,48 @@ describe("эталоны «Скилы из документов» — экран
     docs("/docs/bot/page/charter");
     const page = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!.page;
     await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("СТО"));
-    const note = (text: string) => dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
-    note("короче");
+    await write(page!, "короче");
     await waitFor(() => expect(to()).toEqual(["cto@server"]));
+    // чьё: приёмка code-front 24 дек. — ушёл комментарий молча: кому, человек не видел
+    await waitFor(() => expect([one(".tsent")?.textContent, one(".tsent")?.getAttribute("href")]).toEqual(["Ушло, ответит cto", "/work/cto@server"]));
     expect(one(".tunsent")).toBeNull();
+  });
+  // чьё: дев-флот 24 дек. 2026, поезд 54 (pmx6r0757-w1280) — комментарий выбранной сессии увела вторая открытая страница: у неё рабочей стояла корневая
+  it("написан на другом устройстве — эта страница его не шлёт, а говорит «не отправлен»; выбрали сессию рукой — ушёл ей, один раз", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to);
+    docs("/docs/bot/page/charter");
+    const row = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    await write(row.page!, "короче", false);
+    const says = await waitFor(() => { const el = one(".tunsent"); expect(el).toBeTruthy(); return el!; });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(to()).toEqual([]);
+    fireEvent.click(within(says).getByRole("button", { name: "Рабочая сессия" }));
+    fireEvent.click(await waitFor(() => { const el = one('[data-session="cto@server"]'); expect(el).toBeTruthy(); return el!; }));
+    await waitFor(() => expect(one(".tunsent")).toBeNull());
+    expect(to()).toEqual(["cto@server"]);
+  });
+  // чьё: приёмка code-front 24 дек. — экран переживает переход в другой проект, а имена записей и номера комментариев там повторяются
+  it("перешли в другой проект, к записи с тем же именем: ни «Ушло», ни отправки чужого комментария с тем же номером", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to), of = async (project: string) => (await waitFor(() => apiModule.api.call(memoryBook, { project }))).docs;
+    const there = (await of("sb")).map((d) => d.id), both = (await of("bot")).find((d) => there.includes(d.id))!;
+    docs(`/docs/bot/page/${both.id}`);
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());
+    await write(both.page!, "короче");
+    await waitFor(() => expect(one(".tsent")).toBeTruthy());
+    // номер, который в другом проекте достанется чужому комментарию
+    const next = Number(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params!.at(-1)) + 1;
+    await act(async () => void dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: next }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow })));
+    const n = to().length;
+    await go(`/docs/sb/page/${both.id}`);
+    await waitFor(() => expect(at().textContent).toBe(`/docs/sb/page/${both.id}`));
+    await waitFor(() => expect(one(".siteframe")).toBeTruthy());
+    expect(one(".tsent")).toBeNull();
+    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "sb", page: (await of("sb")).find((d) => d.id === both.id)!.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", params: ["b1", "h2", "Путь работы", null, "чужое", 1] } } }));
+    await waitFor(() => expect(one(".tunsent")).toBeTruthy());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(to().length).toBe(n);
   });
   it("рабочей сессии нет — запись говорит, что комментарий не отправлен, и даёт выбрать кому; выбрали — ушёл, слова больше нет", async () => {
     const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { const r = await (real as any)(def, input); return def === siteGet ? { ...r, by: undefined } : r; }) as never);
@@ -227,7 +274,7 @@ describe("эталоны «Скилы из документов» — экран
     const row = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
     await waitFor(() => expect(one(".siteframe")).toBeTruthy());
     expect(one(".tunsent")).toBeNull();
-    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: row.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "короче", 1] } } }));
+    await write(row.page!, "короче");
     const says = await waitFor(() => { const el = one(".tunsent"); expect(el).toBeTruthy(); return el!; });
     expect([says.textContent, toChat(spy)]).toEqual(["Комментарий не отправлен Выбрать сессию", []]);
     fireEvent.click(within(says).getByRole("button", { name: "Рабочая сессия" }));
@@ -306,10 +353,10 @@ describe("словарь проекта — общим запросом рабо
     // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
-    // вид документа назван словом словаря мастерской
-    expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
+    // вид документа назван словом словаря мастерской; место на карте — виды стоят заголовками, в порядке словаря
+    expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 1", "Правила 1"]);
   });
 
   it("экран и чат его сессии просят словарь один раз", async () => {
@@ -323,7 +370,7 @@ describe("словарь проекта — общим запросом рабо
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
-    await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
+    await waitFor(() => expect(tree()).toEqual(["Правила проекта", "farm", "fight", "move", "Правила: Движение", "Сундуки по дороге", "doors"]));
     expect(all(".vkind").map((x) => x.textContent)).not.toContain("rules");
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();
   });
@@ -333,6 +380,11 @@ describe("forShow — текст службы для отрисовки", () => 
   it("соседние строки — жёстким переносом, пустая строка остаётся границей абзаца", () => {
     // чьё: код — перенос строки в тексте службы значим
     expect(forShow("первая\nвторая\n\nабзац")).toBe("первая  \nвторая\n\nабзац");
+    // рисунок — на странице записи: подписи без разметки склеились бы; в блоке кода он — текст
+    expect(forShow('до\n\n<svg viewBox="0 0 9 9">\n<text>да</text>\n</svg>\n\nпосле')).toBe("до\n\nпосле");
+    expect(forShow("```\n<svg><text>да</text></svg>\n```")).toBe("```\n<svg><text>да</text></svg>\n```");
+    // шапка — только в начале файла: черта посреди текста остаётся
+    expect(forShow("---\nname: а\n---\n\nтекст\n\n---\n\nещё")).toBe("текст\n\n---\n\nещё");
   });
   it("внутри блока кода текст не меняется", () => {
     // чьё: код — блок кода между ``` не трогается

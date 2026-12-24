@@ -7,6 +7,8 @@
 // · Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // · Вход пакета договора для тестов (`@sb/protocol/testing`, папка protocol/testing/) берут только тесты, стенды и моки:
 //   образцы для тестов в сборки Host, служб и страницы не едут.
+// · Папки страницы стоят по порядку: общее — разговор — оболочка — экраны (LAYERS). Нижняя верхнюю не зовёт: иначе общий кусок тянет за собой
+//   экран, а папки замыкаются в кольцо, которого линтер не видит — он смотрит файлы. Тесты и мок не в счёт.
 // · У папки страницы с общим входом (web/src/session/index.ts) соседи берут только вход. Тесты собирают части целиком — они не в счёт.
 // Ожидания:
 // · Живая проверка и тест части не ждут времени сами: таймер, сон и своё число предела — только у обвязки (tools/fleet/harness.mjs),
@@ -42,6 +44,12 @@ const pkgOf = (rel) => PACKAGES.find((p) => rel.startsWith(p + "/")) ?? rel.spli
 
 /** Папки страницы с общим входом index.ts: соседи зовут только его. */
 const ENTRY_DIRS = ["web/src/session"];
+
+/** Папки страницы снизу вверх; что не названо — общее, под ними; main.tsx собирает всё. */
+const LAYERS = ["web/src/session/", "web/src/shell/", "web/src/screens/", "web/src/main.tsx"];
+const layerOf = (rel) => LAYERS.findIndex((d) => rel.startsWith(d));
+/** Страница без тестов, их помощников и мока. */
+const PAGE = /^web\/src\/(?!mock\/|test-|(.*\/)?[^/]+\.test\.)/;
 
 /** Файлы, которые не ждут времени сами: живые проверки флота и тесты частей. Обвязка, её эталоны, стенды, моки и настройка часов теста
  *  в правило не входят: таймер — их дело. */
@@ -171,6 +179,7 @@ const STYLES = {
   [COMMON]: /./, "web/src/screens/screens.css": /^web\/src\/screens\//, "web/src/screens/work.css": /^web\/src\/screens\/Work/,
   "web/src/screens/docs/docs.css": /^web\/src\/screens\/(docs\/|Docs\.)/, "web/src/screens/fleet/fleet.css": /^web\/src\/screens\/(fleet\/|Fleet\.|Machine\.)/,
   "web/src/screens/shop/shop.css": /^web\/src\/screens\/shop\//, "web/src/session/session.css": /^web\/src\/session\//, "web/src/lib/model-picker.css": /^web\/src\/lib\/ModelPicker\./,
+  "web/src/lib/secret.css": /^web\/src\/(lib\/Secret|screens\/shop\/Safe)\./, "web/src/screens/shop/safe.css": /^web\/src\/screens\/shop\/Safe\./,
 };
 /** Классы css: все и те, что красят сами, без соседа в селекторе, — такой достаёт до любого экрана. */
 function classesOf(text) {
@@ -222,6 +231,7 @@ function imports(rel, text, pkg, uses) {
       continue;
     }
     if (to.startsWith(TESTING_DIR) && !rel.startsWith(TESTING_DIR) && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
+    if (PAGE.test(rel) && layerOf(rel) < layerOf(to)) bad.push(`${rel}: зовёт верхнюю папку (${to}) — порядок: общее, разговор, оболочка, экраны; общее для обоих — в web/src/lib или common.tsx`);
     const dir = ENTRY_DIRS.find((d) => to.startsWith(d + "/"));
     if (dir && !rel.startsWith(dir + "/") && !TEST.test(rel) && to !== dir + "/index.ts") bad.push(`${rel}: импорт внутрь ${dir} мимо входа (${to}) — зови ${dir}/index.ts`);
     const a = moduleOf(rel), b = moduleOf(to);

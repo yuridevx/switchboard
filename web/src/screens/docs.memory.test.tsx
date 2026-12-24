@@ -77,10 +77,10 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/d-memory");
     await waitFor(() => expect(one("iframe.siteframe")).toBeTruthy());
     const words = () => [...document.querySelectorAll(".tmain button, .tmain [role=tab], .tviews button")].map((x) => x.getAttribute("aria-label") ?? x.textContent);
-    expect(words()).toEqual(["Журнал", "Карта проекта", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Страница", "Версия для агента", "Связи и журнал"]);
+    expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Комментарий к месту", "Страница", "Версия для агента", "Связи и журнал"]);
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one(".jrow")).toBeTruthy());
-    expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["нарисовал"]);
+    expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["записал"]);
     // строка журнала ведёт в разговор, где запись положена
     expect(one(".pane.list")!.textContent).not.toMatch(/закреп|жд[её]т слова|нарушен/i);
   });
@@ -89,13 +89,13 @@ describe("память проекта на экране", () => {
     const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (what: string, at: number) => ({ id: `c${at}`, at, doc: "d-memory", who: "design@server", what, text: `строка ${what}`, session: "docs@laptop" });
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log: [line("gone", 2), line("drew", 1)] } : real(def, input))) as never);
     docs("/docs/sb/page/log");
-    await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "нарисовалстрока drew"]));
+    await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "записалстрока drew"]));
     expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop");
   });
   // чьё: слово владельца 23 дек. — «на телефоне раздел открывается записями, а не разбором» (задание code-design-shop)
   it("телефон: «Документы» открываются записями проекта; рабочей сессии на экране нет, выбор её — в шапке места", async () => {
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
-    setLocal("docs.project", "sb");
+    setLocal("project.last", "sb");
     page(<><At /><Docs /></>, "/docs", "/docs/:project?");
     await waitFor(() => expect(at().textContent).toBe("/docs/sb"));
     await waitFor(() => expect(one('[aria-label="Документы места"] [data-view="direction"]')).toBeTruthy());
@@ -180,27 +180,54 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
   });
 
-  // чьё: задание code-design-shop 23 дек. — отстала ли страница, видно до чтения; не отстала — слов нет
-  it("18 · страница записи отстала от текста — под шапкой её день и ход к тексту; правили её вместе с текстом или её рисует сайт — строки нет", async () => {
+  // чьё: page/d-project-map, «Две формы записи» — страницу старит новость, а не всякая правка
+  it("18 · новость позже нарисованной страницы — над ней сама новость и ход к тексту; новость того же дня, правка без новости и страница, которую рисует сайт, — слов нет", async () => {
     docs("/docs/sb/page/move-plan");
-    expect((await screen.findByRole("note")).textContent).toMatch(/^Страница на \d+ \S+, текст с тех пор правили/);
+    expect((await screen.findByRole("note")).textContent).toMatch(/^С \d+ \S+ иначе: прежнее удаляется только после сверки/);
     fireEvent.click(screen.getByRole("button", { name: "Показать текст" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("Проект переносят по записям"));
     expect(screen.queryByRole("note")).toBeNull();
-    cleanup();
+    const real = apiModule.api.call.bind(apiModule.api), drew = new Date(2026, 11, 23, 0, 30).getTime(), news = { at: Date.UTC(2026, 11, 23), text: "иначе" };
+    for (const [case_, doc] of Object.entries({ "тот же день": { drawn: drew, news }, "правка без новости": { drawn: drew, news: undefined }, "рисует сайт": { drawn: undefined, news } })) {
+      cleanup();
+      reads.clear();
+      vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
+        const r = await real(def, input) as OutputOf<typeof memoryBook>;
+        return (def as unknown) === memoryBook ? { ...r, docs: r.docs.map((d) => ({ ...d, ...doc })) } : r;
+      }) as never);
+      docs("/docs/sb/page/move-plan");
+      await frameOf("iframe.siteframe");
+      expect(screen.queryByRole("note"), case_).toBeNull();
+    }
+  });
+
+  // чьё: слово владельца 10 нояб. («не делать вложенных и скрытых вещей») — комментарий к месту открывали только клавиша C и долгое нажатие
+  it("комментарий к месту — кнопкой: страница получает то же, что от клавиши C; пока место выбирают, кнопка это говорит; у текста и журнала её нет", async () => {
     docs("/docs/sb/page/d-memory");
-    await frameOf("iframe.siteframe");
-    expect(screen.queryByRole("note")).toBeNull();
-    cleanup();
-    reads.clear();
-    const real = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
-      const r = await real(def, input) as OutputOf<typeof memoryBook>;
-      return (def as unknown) === memoryBook ? { ...r, docs: r.docs.map((d) => ({ ...d, drawn: d.at ?? undefined })) } : r;
-    }) as never);
-    docs("/docs/sb/page/move-plan");
-    await frameOf("iframe.siteframe");
-    expect(screen.queryByRole("note")).toBeNull();
+    const p = await frameOf("iframe.siteframe"), button = () => screen.queryByRole("button", { name: "Комментарий к месту" });
+    fireEvent.click(button()!);
+    expect(p.sent()).toEqual([{ sb: "c" }]);
+    await p.post({ sb: "mode", on: true });
+    expect([button()!.getAttribute("aria-pressed"), button()!.textContent]).toEqual(["true", "выберите место"]);
+    await p.post({ sb: "mode", on: false });
+    expect([button()!.getAttribute("aria-pressed"), button()!.textContent]).toEqual(["false", ""]);
+    fireEvent.click(screen.getByRole("tab", { name: "Версия для агента" }));
+    expect(button()).toBeNull();
+  });
+
+  it("страница назвала высоту — рамка в полный рост; пузырь за нижним краем колонки — колонка подвинулась к нему", async () => {
+    // чьё: приёмка code-design-shop 24 дек. — «страница в рамке — по высоте содержимого, без второй прокрутки»
+    docs("/docs/sb/page/d-memory");
+    const p = await frameOf("iframe.siteframe"), box = one(".trec")!;
+    await p.post({ sb: "size", h: 2400 });
+    expect(p.frame.style.height).toBe("2400px");
+    Object.defineProperty(box, "clientHeight", { value: 600 });
+    await p.post({ sb: "see", top: 900, bottom: 1000 });
+    expect(box.scrollTop).toBe(408);
+    await p.post({ sb: "see", top: 500, bottom: 600 });
+    expect(box.scrollTop).toBe(408);
+    await p.post({ sb: "see", top: 100, bottom: 200 });
+    expect(box.scrollTop).toBe(92);
   });
 
   it("17 · поиск не состоялся — на месте списка его причина и «Повторить», а не «Ничего не найдено»; пустой ответ — «Ничего не найдено»", async () => {
@@ -226,6 +253,11 @@ describe("память проекта на экране", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("У текста проекта один дом — папка в git"));
     expect(one(".tagent")!.textContent).toContain("Память читает и пишет машина из своего клона");
+    // шапка файла — не текст для человека; целиком файл виден исходником
+    expect(one(".tagent")!.textContent).not.toContain("description:");
+    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
+    expect(one(".tagent")!.textContent).toContain("description:");
+    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();

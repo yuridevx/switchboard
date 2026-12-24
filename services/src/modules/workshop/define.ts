@@ -49,6 +49,9 @@ export function check(text: string, project: string, open: Record<string, number
     for (const x of role.wake?.numbers ?? []) if (!def.numbers[x]) errors.push(`roles.${name}.wake.numbers: числа ${x} нет в numbers`);
   }
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
+  const place = (path: string, at?: string) => { if (at !== undefined && !def.places.some((x) => x.path === at)) errors.push(`${path}: места ${at} нет в словаре places`); };
+  place("map", def.map || undefined);
+  for (const [name, board] of Object.entries(def.boards)) place(`boards.${name}.place`, board.place);
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
   if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);
@@ -155,15 +158,25 @@ export const defineHandlers: Bound[] = [
       left.set(have.get(callsign)!, def.roles[role] ? "держатель ушёл: работник лишний по числу роли" : "держатель ушёл: роль убрана из определения");
       const r = await toMachine({ type: "session.stop", to: callsign });
       if (r.ok) closed.push(callsign);
-      else ctx.log.warn("работник убранной роли не остановлен", { module: NAME, fleet: ctx.fleet, callsign, why: r.why });
+      else {
+        ctx.log.warn("работник убранной роли не остановлен", { module: NAME, fleet: ctx.fleet, callsign, why: r.why });
+        failed.push({ worker: callsign, why: `не остановлен: ${r.why}` });
+      }
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
     const renamed: string[] = [];
     for (const { callsign, role, r } of want) {
       if (have.has(callsign)) {
+        const row = sessions.find((s) => s.callsign === callsign)!;
+        // роль вернули, а её работник стоит с тех пор, как её убирали: побудки остановленного обходят, и доска ждала бы его молча
+        if (row.state === "stopped") {
+          const up = await toMachine({ type: "session.start", to: callsign });
+          if (up.ok) opened.push(callsign);
+          else failed.push({ worker: callsign, why: `остановлен и не запустился: ${up.why}` });
+        }
         // роль назвали заново — так же зовутся все её работники; имя, данное работнику отдельно, заменено и названо в ответе
-        const old = was?.def.roles[role]?.title, own = sessions.find((s) => s.callsign === callsign)!.spec.title;
+        const old = was?.def.roles[role]?.title, own = row.spec.title;
         if (old === r.title || own === r.title) continue;
         const got = await toMachine({ type: "session.update", to: callsign, patch: { title: r.title } });
         if (!got.ok) failed.push({ worker: callsign, why: `имя роли не дошло: ${got.why}` });

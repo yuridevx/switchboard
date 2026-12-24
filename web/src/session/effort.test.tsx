@@ -74,9 +74,9 @@ describe("эталоны страницы «Усилие у каждого ха�
     expect(within(r).queryByRole("button", { name: "Усилие" })).toBeNull();
   });
 
-  it("уровень не выбран: каталог его назвал — слово и ступеньки его, в ряду и в форме; не назвал — «как у модели»", async () => {
-    // чьё: слово code-chief 23 дек. — «как у модели» не говорит, какое усилие; источник один — каталог провайдера
-    for (const [key, model, word, on] of [["chatgpt", "gpt-6.3-astra", "низкое", 1], ["claude", "claude-opus-5-5", "как у модели", 0]] as const) {
+  it("уровень не выбран: каталог его назвал — слово и ступеньки его, в ряду и в форме; не назвал — в ряду «как у модели», а в форме «высокое»: на нём новая и встанет", async () => {
+    // чьё: слово code-chief 23 дек. — «как у модели» не говорит, какое усилие; источник один — каталог провайдера; 24 дек. — новая без уровня встаёт на высоком
+    for (const [key, model, word, on, fresh] of [["chatgpt", "gpt-6.3-astra", "низкое", 1, "низкое"], ["claude", "claude-opus-5-5", "как у модели", 0, "высокое"]] as const) {
       cleanup();
       await spec("docs@laptop", { key, model, effort: undefined });
       const b = await within(await row("docs@laptop")).findByRole("button", { name: "Усилие" });
@@ -86,7 +86,7 @@ describe("эталоны страницы «Усилие у каждого ха�
       fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
       const list = await screen.findByRole("listbox", { name: "Модели" });
       fireEvent.click(await waitFor(() => { const el = list.querySelector(`[data-offer="${key}/${model}"] .mp-pick`); expect(el).toBeTruthy(); return el as HTMLElement; }));
-      await waitFor(() => { const x = screen.getAllByLabelText<HTMLInputElement>("Усилие").find((e) => e.tagName === "INPUT")!; expect([x.placeholder, x.value]).toEqual([word, ""]); });
+      await waitFor(() => { const x = screen.getAllByLabelText<HTMLInputElement>("Усилие").find((e) => e.tagName === "INPUT")!; expect([x.placeholder, x.value]).toEqual([fresh, ""]); });
     }
   });
 

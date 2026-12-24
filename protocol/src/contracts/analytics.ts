@@ -77,6 +77,8 @@ export const USES = {
   "session.call:tasks": "session-work", "session.call:taskStop": "session-work", "session.call:mcpToggle": "session-work", "session.call:mcpReconnect": "session-work", "session.call:mcpAuthenticate": "session-work",
   "session.call": null,
   "session.rewind": { page: "rewind", again: true }, "session.rest": "persist",
+  // сейф: запись фичи — «Сейф секретов»
+  "secret.put": "safe", "secret.deny": "safe", "secret.remove": "safe", "secret.list": null,
   // сессия
   "session.open:stopped": "work-list", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
   "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },
@@ -94,9 +96,9 @@ export const USES = {
   // человек
   "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
   // без запроса
-  "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
+  "screen:work": "work-list", "screen:workshop": "project-map", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
-  "screen:workshop:boards": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
+  "screen:workshop:deeds": "workshop-screen", "screen:workshop:boards": "boards", "screen:workshop:t": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
   "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
   "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
   "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
@@ -136,16 +138,16 @@ export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(),
 export type UseBy = z.infer<typeof UseBy>;
 /** Фича и люди. sign: stuck — с запинкой прошёл каждый пятый раз или чаще, и таких раз хотя бы два; none — за период никто; ok — пользуются.
  *  stuck — раз с запинкой; по видам: refused — отказ, again — то же действие ещё раз за полминуты, slow — ждал дольше 3 с, left — открыл и
- *  ничего не сделал; stuckAt — последний. page — имя записи фичи. */
+ *  ничего не сделал; stuckAt — последний; words — слова отказов и сколько раз каждое. page — имя записи фичи. */
 export const UseRow = z.object({
   page: z.string(), sign: z.enum(["stuck", "none", "ok"]), people: z.array(UseBy),
-  stuck: z.number(), refused: z.number(), again: z.number(), slow: z.number(), left: z.number(), stuckAt: z.number().optional(),
+  stuck: z.number(), refused: z.number(), again: z.number(), slow: z.number(), left: z.number(), stuckAt: z.number().optional(), words: z.record(z.string(), z.number()).optional(),
 });
 export type UseRow = z.infer<typeof UseRow>;
 /** Чем пользуются люди: строка на каждую запись из таблицы действий; of — за сколько последних дней есть данные, не больше спрошенного.
  *  Админу — все люди, остальным и их сессиям — только свои действия. */
 export const useGet = request("use.get", {
   owner: "analytics", target: "service", reads: true, example: { days: 30 },
-  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ, again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
+  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ (words — какими словами и сколько раз), again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
   input: z.object({ days: z.number().int().min(1).max(90).optional() }), output: z.object({ of: z.number(), rows: z.array(UseRow) }),
 });

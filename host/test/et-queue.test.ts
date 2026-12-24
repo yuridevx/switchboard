@@ -759,7 +759,7 @@ describe("счёт фоновых работ и подмена Host", () => {
     const { s: was, proc } = await first.open("site");
     was.input("привет", { uuid: "u-1", from: PULT });
     await first.settle(CS);
-    proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
+    proc.start("u-1");
     await busy(first);
     proc.send(AGENT);
     void was.restart(ASKER).catch(() => {});
@@ -803,24 +803,23 @@ describe("очередь сессии: что ядро называет моду
   });
 
   // hostb-chat-6, часть ядра
-  it("поле хода: кто начал ход и с какой записи идут взятые им сообщения — переживает подмену Host, снимается концом хода", async () => {
+  it("поле хода: с какой записи идут взятые им сообщения — переживает подмену Host, снимается концом хода", async () => {
     let host!: HostApi;
     const mod = (): Module => ({ name: "watch", start: (h) => void (host = h) });
     const first = keep(await stand({ modules: [mod()] }));
     const { s, proc } = await first.open("site");
     s.input("привет", { uuid: "u-1", from: PULT });
     await first.settle(CS);
-    // ход взял сообщение: процесс повторил его со своим номером
-    proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
+    proc.start("u-1");
     proc.send(running);
-    // обрыв — когда ход начат; подтверждения вывода ждать не надо: неподтверждённое эхо держатель отдаст новому Host заново,
+    // обрыв — когда ход начат; подтверждения вывода ждать не надо: неподтверждённый кусок держатель отдаст новому Host заново,
     // а тот узнает его запись по источнику и второй раз не напишет (тикет pmx6r0757-65)
     await until(() => !!(s.state === "busy" && s.rec.turn), "ход начат");
     const seq = first.talk().find((r) => r.kind === "in")!.seq;
-    expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
+    expect(host.session(CS)!.info.turn).toEqual({ since: seq });
     const st = keep(await crashed(first, { modules: [mod()] }));
     await until(() => st.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
-    expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
+    expect(host.session(CS)!.info.turn).toEqual({ since: seq });
     // слова человека модуль берёт из записей разговора с этого места
     expect(host.session(CS)!.tail(seq - 1)).toMatchObject([{ kind: "in", from: PULT, text: "привет" }]);
     expect(st.talk().filter((r) => r.kind === "in")).toHaveLength(1);
@@ -834,7 +833,7 @@ describe("очередь сессии: что ядро называет моду
     const { s, proc } = await st.open("site");
     s.input("привет", { uuid: "u-1", from: PULT });
     await st.settle(CS);
-    proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
+    proc.start("u-1");
     proc.send(running);
     await until(() => s.state === "busy" && s.rec.turn, "ход начат");
     proc.exit(0, "", null, true);

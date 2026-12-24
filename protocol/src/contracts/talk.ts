@@ -77,6 +77,9 @@ export const HALT_WORD = {
 export const Halt = z.object({ why: z.enum(Object.keys(HALT_WORD) as [keyof typeof HALT_WORD, ...Array<keyof typeof HALT_WORD>]), by: z.string(), text: z.string().optional() });
 export type Halt = z.infer<typeof Halt>;
 /** Причина словами; кто просил, стоит рядом — в by. */
+const BY_HAND = new Set<Halt["why"]>(["asked", "clear", "rewind", "stop", "remove"]);
+/** Прерванный так ход — за человеком: его прервали не затем, чтобы сессия взялась дальше сама, как срочным сообщением, и не машина. */
+export const byHand = (h: Pick<Halt, "why"> | undefined): boolean => !!h && BY_HAND.has(h.why);
 export const haltWord = ({ why, text }: Pick<Halt, "why" | "text">): string => HALT_WORD[why] + (text ? `: ${text}` : "");
 /** Остановка — в поля строки журнала. */
 export const haltFields = (h: Halt): { stop: true; word: string; by: string; why: string } => ({ stop: true, word: h.why, by: h.by, why: haltWord(h) });

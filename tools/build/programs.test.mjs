@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { holderSources, packed, pins, PLATFORMS, sdkVersion, sourcePrint } from "./programs.mjs";
+import { cacheKey, holderSources, packed, pins, PLATFORMS, sdkVersion, sourcePrint } from "./programs.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -39,6 +39,14 @@ test("agy: версия и выпуск — одна запись, адреса 
     ["9.8.7", "https://storage.googleapis.com/antigravity-public/antigravity-cli/9.8.7-123/linux-x64/cli_linux_x64.tar.gz"],
     ["9.8.7", "https://storage.googleapis.com/antigravity-public/antigravity-cli/9.8.7-123/windows-x64/cli_windows_x64.exe"],
   ]);
+});
+
+// чьё: тикет pmx6r0757-w1277 — кэш проверки переполнился копиями одних и тех же архивов
+test("ключ кэша CI: версии программ издателей этой системы, держателя в нём нет", () => {
+  const of = (name) => pins(root).find((p) => p.name === name).version;
+  for (const platform of Object.keys(PLATFORMS)) {
+    assert.equal(cacheKey(root, platform), `programs-${platform}-node-${of("node")}-claude-${of("claude")}-agy-${of("agy")}-codex-${of("codex")}`);
+  }
 });
 
 // чьё: тикет «переход Keeper на держатель-программу» — версия holder — отпечаток кода держателя: правка Keeper её не меняет

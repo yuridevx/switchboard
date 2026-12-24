@@ -117,8 +117,8 @@ const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
  *  Результат обработчика теста сверяется схемой результата. */
 export class FakeServices implements Transport {
   calls: Frame[] = [];
-  /** имя запроса → результат или отказ */
-  handlers: Record<string, (f: Frame) => unknown> = {};
+  /** имя запроса → результат или отказ; as — сессия, от чьего имени просит Host */
+  handlers: Record<string, (f: Frame, as?: string) => unknown> = {};
   call = async (given: Frame, as?: string): Promise<Reply> => {
     const def = contract.request(given.type), away = !!def && def.target !== "service" && def.target !== "fleet";
     const f = away ? { ...given, from: as ?? "@laptop" } : given;
@@ -132,7 +132,7 @@ export class FakeServices implements Transport {
       if (!input.success) return fail(f.id!, "bad_input", input.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
       const h = this.handlers[f.type] ?? EMPTY_FLEET[f.type];
       if (!h) return def.output === Done || def.output === Empty ? ok(f.id!, {}) : fail(f.id!, "unknown_request", `${def.name}: обработчика нет`);
-      const result = await h(f);
+      const result = await h(f, as);
       const out = def.output.safeParse(result);
       if (!out.success) offSchema.push(`${def.name}: ${out.error.issues.map((i) => `${i.path.join(".") || "результат"}: ${i.message}`).join("; ")}`);
       return ok(f.id!, result);

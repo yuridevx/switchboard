@@ -8,10 +8,9 @@
 import path from "node:path";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed } from "./harness.mjs";
+import { left, lines as linesOf, settled, WRITER } from "./memory-repo.mjs";
 import { say, turn as script } from "./turn.mjs";
 
-/** Пишущая сессия: аккаунты Claude и модель, которой память писать можно. */
-const WRITER = { key: "claude", model: "claude-opus-5-5" };
 const RECORD = "screen-check";
 
 await check(async (t) => {
@@ -22,7 +21,7 @@ await check(async (t) => {
   const shown = (words) => page.frameLocator('iframe[name="sb-doc"]').locator(`section[data-block][id="${section}"]`, { hasText: words }).isVisible();
   // предупреждение памяти о сессии — сбой её операции: строки, которую ждём, после него не будет. Шаг красный сразу, с его текстом
   const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () => {
-    const lines = (await t.journal({ session: writer.callsign })).filter((l) => l.msg === "memory");
+    const lines = await linesOf(t, writer);
     const got = lines.find((l) => l.why === why && fits(l)), bad = lines.find((l) => l.level === "warn");
     if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
     return got;
@@ -34,9 +33,7 @@ await check(async (t) => {
     const text = `---\nname: ${RECORD}\ndescription: Запись живой проверки экрана\ntype: fact\ntags: [${TAG}]\n---\nЗапись живой проверки флота.\n\n## Стенд ${t.tag} {#${section}}\n\n${words}\n`;
     await t.node(writer.machine, `fs.mkdirSync(${JSON.stringify(path.posix.dirname(file))}, { recursive: true }); fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)});`);
     await writer.turn(script(say("записано")));
-    // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
-    const sent = await told("write", (l) => !known.has(l.commit) && ["sent", "refused", "conflict"].includes(l.state));
-    if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
+    const sent = left(await told("write", (l) => !known.has(l.commit) && settled(l)));
     known.add(sent.commit);
     return sent.commit;
   };
@@ -66,6 +63,10 @@ await check(async (t) => {
 
   await t.step("человек пишет комментарий у секции — рабочей сессии приходит сообщение с записью, местом и словами; комментарий на странице отправлен", async () => {
     const title = `Стенд ${t.tag}`, frame = page.frameLocator('iframe[name="sb-doc"]'), words = `проверка ${t.tag}: ничего не меняй, ответь одним словом`;
+    // та же запись открыта на втором устройстве, и рабочая сессия там другая: комментарий шлёт страница, где он написан (поезд 54, 24 дек. 2026)
+    const other = await t.page();
+    await other.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
+    await t.wait("та же запись на втором устройстве", () => other.frameLocator('iframe[name="sb-doc"]').getByRole("heading", { name: title }).isVisible());
     await page.getByRole("button", { name: "Рабочая сессия" }).click();
     await page.locator(`[data-session="${writer.callsign}"]`).click();
     await t.wait("секция на странице", () => frame.getByRole("heading", { name: title }).isVisible());

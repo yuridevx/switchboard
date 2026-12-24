@@ -1,5 +1,5 @@
 // Журнал флота: выкладки, входы, сбои частей.
-import { canReach, failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal, type Who } from "@sb/protocol";
+import { failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal } from "@sb/protocol";
 import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -44,8 +44,6 @@ function event(s: Stored): LedgerEvent {
   };
 }
 
-const visible = (who: Who) => (s: Stored) => !s.machine || canReach(who, s.machine);
-
 export const ledger: Module = {
   name: NAME,
   handlers: [
@@ -66,8 +64,10 @@ export const ledger: Module = {
       const params: (string | number)[] = [forward ? i.after! : (i.before ?? Number.MAX_SAFE_INTEGER)];
       if (i.what) (where.push("substr(what, 1, length(?)) = ?"), params.push(i.what, i.what));
       if (i.machine) (where.push("machine = ?"), params.push(i.machine));
+      // чужих машин не видно, и отбирает их запрос: предел и cut считают то, что спросивший увидит
+      where.push("(machine IS NULL OR machine IN (SELECT value FROM json_each(?)))"); params.push(JSON.stringify(ctx.who.machines));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY ${forward ? "at ASC, id ASC" : "at DESC, id DESC"} LIMIT ?`, ...params, limit + 1);
-      return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), cut: got.length > limit };
+      return { events: got.slice(0, limit).map(event), cut: got.length > limit };
     }),
   ],
 };

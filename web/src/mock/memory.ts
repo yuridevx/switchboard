@@ -11,7 +11,7 @@ import type { MockCtx } from "./screens.ts";
 type H = Record<string, (f: any) => unknown>;
 /** Секция: pic — рисунок, lines — короткие строки. */
 type Section = { name: string; title: string; pic?: string; lines: string[] };
-type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** час правки страницы, нарисованной рядом */ drawn?: number; work: string; sections: Section[]; commits: string[]; at: number };
+type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** час правки страницы, нарисованной рядом */ drawn?: number; /** последнее, что стало иначе */ news?: { at: number; text: string }; work: string; sections: Section[]; commits: string[]; at: number };
 type Repo = { records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -26,6 +26,11 @@ const chain = (nodes: Array<[label: string, tip: string]>) => {
   return `<svg viewBox="0 0 ${W} ${8 + nodes.length * (BH + GAP) - GAP + 8}" role="img"><defs><marker id="mem-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${body}</svg>`;
 };
 
+/** «Направление» «Арены». */
+const ARENA_DIRECTION = {
+  vision: "Герой проходит игру сам, а человек только смотрит, где стало лучше.",
+  to: [{ place: "fight", text: "бой без смертей на любой карте" }, { place: "move", text: "ни одной остановки дольше минуты" }],
+};
 export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи больших проектов */ shelf: (project: string) => Shelf | null }): { handlers: H; text: (url: string) => string; setDown: (v: boolean) => void } {
   // машина проекта не на связи: реестр памяти отказывает — рычаг снимков и тестов (адрес страницы: ?nomemory)
   let down = !!o.down;
@@ -69,7 +74,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         sections: [{ name: "where", title: "Куда идём", lines: ["Один человек ведёт десятки сессий с телефона.", "Страница показывает, настраивает разговор."] }, { name: "taste", title: "Как решаем", lines: ["Простое раньше полного.", "Убрать раньше, чем добавить."] }],
       });
       put(g, who, T - 2 * DAY, "порядок переноса", {
-        name: "move-plan", drawn: T - 4 * DAY, place: "", kind: "design", about: "Перенос проекта в git: по записям, прежнее удаляется последним", tags: ["проект"],
+        name: "move-plan", drawn: T - 4 * DAY, news: { at: Math.floor(T / DAY - 1) * DAY, text: "прежнее удаляется только после сверки" }, place: "", kind: "design", about: "Перенос проекта в git: по записям, прежнее удаляется последним", tags: ["проект"],
         work: "Переносят агенты: документ становится записью, прежний документ убирается после сверки.",
         sections: [
           { name: "by-records", title: "Проект переносят по записям", lines: ["Экран показывает оба источника одним списком.", "Удаление прежнего — последним шагом."],
@@ -108,7 +113,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
   const docOf = (r: Record_): MemoryDoc => ({
     id: r.name, place: r.place, kind: r.kind, title: r.name === "direction" ? "Направление" : r.name, about: r.about, tags: r.tags,
     // у настоящего сайта записей адрес страницы — «место/имя.html»; в прототипе страницу рисует образец по имени записи
-    page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.drawn ? { drawn: r.drawn } : {}), ...(r.shared ? { shared: true } : {}),
+    page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.drawn ? { drawn: r.drawn } : {}), ...(r.news ? { news: r.news } : {}), ...(r.shared ? { shared: true } : {}),
   });
   // страница записи в рамке спрашивает свою запись: заголовок, секции и рабочий текст — мок рисует её из того же, что отдаёт реестр
   if (typeof window !== "undefined")
@@ -134,7 +139,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          docs: [...g.records.map(docOf), ...more.docs],
+          ...(f.project === "arena" ? { direction: ARENA_DIRECTION } : {}), docs: [...g.records.map(docOf), ...more.docs],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },

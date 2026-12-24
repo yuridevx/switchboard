@@ -95,6 +95,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
+  // ключи случайные на прогон; вопрос человеку есть только у Claude, а место, где слова ложатся в разговор, у трёх программ одно — Host
+  ["ключ в сообщении", "live-secret-words.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
   ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],
@@ -139,6 +141,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // события проекту делает сигнал машины о коммите памяти: роль — в определении третьего проекта коробки.
   // Строка — последняя: долей прежних строк не сдвигает
   ["память проекта: события", "live-memory-events.mjs", [fleet, device, machine], {}, "коробка", ALONE, ["claude", "github"]],
+  // шов четырёх частей: git, машина, службы, страница. Меняет состав проектов — идёт одна; нарисованную страницу в рамке видит только живой флот
+  ["карта проекта", "live-map.mjs", [fleet, device, machine], {}, "коробка руками", ALONE, ["github"]],
   // запись из git на экране «Документы»: страница записи стоит в рамке со своего поддомена — в коробке их нет,
   // шов идёт на живом флоте. Строка — последняя: долей прежних строк не сдвигает
   // Шумная: реестр памяти служба читает у любой машины флота с папкой проекта, и рядом с подменой Host второй машины ответом было
@@ -175,14 +179,13 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ...moves("agy → codex", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", ["agy", "codex"]),
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
   ...moves("claude → codex, младшая модель", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", ["codex", "mind"]),
-  // поручение: дочь с задачей и совет — на трёх харнесах; десятая передача правила машины не касается и идёт один раз, у двойника
+  // поручение: дочь с задачей и совет — на трёх харнесах
   ...errands("", [fleet, device, machine], {}),
   // меняет состав проекта: платформа при этом рвёт соединения всех страниц человека — идёт до всех
   ["галочка проекта в «Людях»", "live-people.mjs", [fleet, device], {}, "коробка руками", ALONE],
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
   ["поручение: проект без мастерской", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "bare" }, "коробка руками", HEAVY],
-  ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
   // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
   ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
@@ -192,8 +195,12 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // переход в другую папку: правила и скилы рядом с кодом читает сама программа модели — у каждой свои файлы, поэтому на трёх. Строки — последние:
   // долей прежних не сдвигают
   ["папка", "live-folder.mjs", [fleet, device, machine], {}, "коробка руками", HEAVY],
-  ["папка: agy", "live-folder.mjs", [fleet, device, machine], AGY, "коробка руками", HEAVY, ["agy"]],
+  ["папка: agy", "live-folder.mjs", [fleet, device, machine, second], AGY, "коробка руками", NOISY, ["agy"]],
   ["папка: codex", "live-folder.mjs", [fleet, device, machine], CODEX, "коробка руками", HEAVY, ["codex"]],
+  // секрет доходит до команды сессии и больше никуда: команду sb каждая программа модели зовёт своей оболочкой
+  ["сейф", "live-safe.mjs", [fleet, device, machine], {}, "коробка руками", HEAVY],
+  ["сейф: agy", "live-safe.mjs", [fleet, device, machine], AGY, "коробка руками", HEAVY, ["agy"]],
+  ["сейф: codex", "live-safe.mjs", [fleet, device, machine], CODEX, "коробка руками", HEAVY, ["codex"]],
   // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
   // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят
   ...(foreign ? [["смена модели: чужой провайдер", "live-switch.mjs", [fleet, device, machine, "claude/claude-haiku-5-5", foreign], { SB2_OUTER: "1" }, "руками", HEAVY, ["claude"]]] : []),

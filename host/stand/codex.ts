@@ -58,6 +58,9 @@ export class FakeCodex extends FakeHeld {
   precompact = false;
   /** ход сжатия после отметки ещё идёт: кончает его тест — end() */
   longCompact = false;
+  /** ответ на turn/steer ждёт answerSteer: Host успевает смениться раньше */
+  slowSteer = false;
+  private steered?: () => void;
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
   noThread = false;
   noCompact = false;
@@ -239,12 +242,23 @@ export class FakeCodex extends FakeHeld {
       this.reply(m.id, { turn: { id: this.turn, status: "inProgress", items: [], error: null } });
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
     } else if (m.method === "turn/steer") {
-      // ход сжатия ввода не берёт (отказ non_steerable_compact настоящей программы, 0.179.0-2)
-      if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn || this.mem(this.sid).at(-1)?.items.some((i) => (i as { type?: string }).type === "contextCompaction")) return this.fail(m.id, -32600, "no active turn to steer");
-      this.steers.push(p);
-      this.edit(this.sid, (t) => t.at(-1)!.items.push(this.user(p)));
-      this.reply(m.id, { turnId: this.turn });
+      const id = m.id;
+      const answer = () => {
+        // ход сжатия ввода не берёт (отказ non_steerable_compact настоящей программы, 0.179.0-2)
+        if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn || this.mem(this.sid).at(-1)?.items.some((i) => (i as { type?: string }).type === "contextCompaction")) return this.fail(id, -32600, "no active turn to steer");
+        this.steers.push(p);
+        this.edit(this.sid, (t) => t.at(-1)!.items.push(this.user(p)));
+        this.reply(id, { turnId: this.turn });
+      };
+      if (this.slowSteer) this.steered = answer;
+      else answer();
     } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
+  }
+
+  /** Ответить на придержанный turn/steer. */
+  answerSteer(): void {
+    this.slowSteer = false;
+    this.steered?.();
   }
 
   /** Ходы треда — из его памяти: у хода сообщения человека с номерами клиента и ответы. Памяти нет — ходов нет. */

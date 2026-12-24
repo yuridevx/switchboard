@@ -1,9 +1,9 @@
 // Работа проекта. Мастерская: числа вне цели → что держит остальных → карта досок → стопки → роли. Круг — сессия, квадрат — тикет.
 // Проект без досок показывает сделанное за сутки.
-import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, roleKnock, type RoleDef, roleSessions, type WsBoard, type WsOutcome, type WsPieces, pileOf, type WsPile } from "@sb/protocol";
+import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, nameOfRow, pileOf, type RoleDef, roleKnock, roleSessions, type WsBoard, type WsOutcome, type WsPieces, type WsPile } from "@sb/protocol";
 import { useState } from "react";
 import { act, again, useRead } from "./api.ts";
-import { lampOf, type Room, titleOf, useFleet } from "./fleet.ts";
+import { lampOf, type Room, useFleet } from "./fleet.ts";
 import { Digest } from "./Lists.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { type Jam, jamsOf, type Pace, type Shop, type Ticket, useShop } from "./shop.ts";
@@ -52,7 +52,7 @@ function Num({ n, room }: { n: BookNumber; room: Room }) {
 function Holder({ t, shop, now }: { t: Ticket; shop: Shop; now?: boolean }) {
   const f = useFleet(), s = t.holder ? f.sessions[t.holder] : undefined;
   if (!t.holder) return <>{t.waits?.length ? "никто не взял" : `свободен · ${t.boardTitle}`}</>;
-  return <>{s && <LampDot lamp={lampOf(f, s)} />}{s ? titleOf(s) : t.holder}{shop.pace(t) === "stuck" && <i className="stuckword"> · стоит</i>}{now && s?.now?.text && ` · ${s.now.text}`}</>;
+  return <>{s && <LampDot lamp={lampOf(f, s)} />}{s ? nameOfRow(s) : t.holder}{shop.pace(t) === "stuck" && <i className="stuckword"> · стоит</i>}{now && s?.now?.text && ` · ${s.now.text}`}</>;
 }
 
 /** Узкое место: слева — тикет, на котором держится цепочка, и кто его ведёт, справа — кто за ним стоит. */
@@ -133,7 +133,7 @@ export function RolePage({ room, role }: { room: Room; role: string }) {
       <Head title={nameOf(d)} back={{ at: "room", id: room.id }} />
       <div className="feed"><div className="page">
         <section className="crew">{workersOf(room, role, d).map(({ callsign, seat }) => seat
-          ? <a key={callsign} className="opened" href={href({ at: "session", id: callsign, in: room.id })}><LampDot lamp={seat.lamp} /><b>{titleOf(seat.s)}</b><span className="meta">{seat.s.now?.text ?? callsign}</span></a>
+          ? <a key={callsign} className="opened" href={href({ at: "session", id: callsign, in: room.id })}><LampDot lamp={seat.lamp} /><b>{nameOfRow(seat.s)}</b><span className="meta">{seat.s.now?.text ?? callsign}</span></a>
           : <p key={callsign} className="mark">{callsign}: сессии нет</p>)}</section>
         <Prose text={d.duties} />
         {d.boards.length > 0 && <p><b>Доски</b> {d.boards.map((b) => shop.def!.boards[b]?.title ?? b).join(", ")}</p>}
@@ -157,7 +157,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
     if (await act(boardDo, { ...x, ticket: id, ...(line.trim() ? { line: line.trim() } : {}) }, done)) (setLine(""), again(boardGet));
   };
   if (!t) return <p className="mark" data-bad={!!got.error}>{got.error}</p>;
-  const who = (by: string) => (f.sessions[by] ? <a href={href({ at: "session", id: by, in: r.in })}>{titleOf(f.sessions[by])}</a> : by === f.you?.person ? "вы" : by.replace(/^[.~]/, "").split("@")[0]);
+  const who = (by: string) => (f.sessions[by] ? <a href={href({ at: "session", id: by, in: r.in })}>{nameOfRow(f.sessions[by])}</a> : by === f.you?.person ? "вы" : by.replace(/^[.~]/, "").split("@")[0]);
   const board = shop.boards.find((b) => b.name === t.board), own: Ticket = { ...t, boardTitle: board?.title ?? "" }, behind = [...shop.tickets.values()].filter((x) => x.root === id), ups = t.root ? [t.root] : t.waits ?? [];
   const knock = async () => { if (await act(roleKnock, { project: room!.id, role: board!.owner, text: line.trim() || t.title, ticket: id }, "Постучали")) setLine(""); };
   return (

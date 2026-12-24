@@ -1,11 +1,11 @@
 // «Настройки → Люди и проекты»: кто в каких проектах, до каких машин достаёт, устройства человека; пригласить, назвать, удалить.
 import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../../api.ts";
-import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
@@ -81,7 +81,7 @@ export function People() {
       </StackTable>
       {admin && (
         <Group align="end" gap="sm">
-          <TextInput label="Пригласить человека" placeholder="почта" value={mail} onChange={(e) => setMail(e.currentTarget.value)} w={240} error={known ? "Уже во флоте: выдайте ему ссылку в «Пропусках»" : undefined} />
+          <TextInput label="Пригласить человека" placeholder="почта" value={mail} onChange={(e) => setMail(e.currentTarget.value)} w={240} error={known ? "Уже во флоте: ссылка на устройство — «Ещё» в его строке" : undefined} />
           <NameInput label="Его устройство" value={device} onName={setDevice} w={120} />
           <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !okName(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />

@@ -41,8 +41,10 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
 /** Один запуск — от просьбы до выхода процесса; события принимаются только от нынешнего. wire и held — процесс у движка и его держатель: есть
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
- *  ввода: второй раз ему они не отдаются. */
-type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+ *  ввода: второй раз ему они не отдаются, пока он не вернул их сам; у команды, снятой при отдаче, — она сама. */
+type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Map<string, Waiting | undefined>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+/** Кусок вывода держателя и сколько записей он уже дал. Новое соединение считает заново: пришедший повторно кусок даёт те же номера. */
+type Unit = { run: Run; start: number; seq: number; i: number };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
 const UNFIT_MAX = 2;
 /** Кто держит ввод: каждый отпускает только своё. */
@@ -152,7 +154,7 @@ export class Session {
    *  фоновой работы, не назвав «свободна» между ходами). «Ответила» — о новом ходе; операция «после хода» ждёт его конца. */
   private turn(): Turn {
     const { rec } = this;
-    this.answered = false;
+    rec.answered = undefined;
     this.events.disarm("told");
     this.events.disarm("calm");
     return (rec.turn = { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) });
@@ -199,9 +201,6 @@ export class Session {
   get answered(): boolean {
     return !!this.rec.answered;
   }
-  set answered(yes: boolean) {
-    this.rec.answered = yes ? true : undefined;
-  }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
   /** обрывов связи подряд: после прошлого подключения процесс ещё ничего не сказал */
@@ -230,7 +229,9 @@ export class Session {
   private views = new Map<Module, SessionApi>();
   private readonly boundary: Boundary;
   /** кусок вывода держателя, шаг которого сейчас разбирается: по нему узнаётся запись куска, пришедшего повторно */
-  private unit: { start: number; seq: number; i: number } | undefined;
+  private unit: Unit | undefined;
+  /** последний кусок этого соединения: следующий его шаг продолжает счёт записей, а не начинает заново */
+  private last: Unit | undefined;
 
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
@@ -543,7 +544,7 @@ export class Session {
           this.down(run, "drop");
         }
       })();
-      this.events.arm("stage", INIT_MS, { t: "stuck", run, phase: "open" });
+      this.timed(run);
       void wire.ready().then((ok) => (ok ? "" : "движок отказал запуску"), (e: Error) => e.message).then(async (why) => {
         if (why) return this.events.post({ t: "unready", run, why });
         // готовность — после приветствия держателя: по нему судится очередь ввода. Движок, которому при подключении к живому процессу
@@ -765,7 +766,7 @@ export class Session {
 
   /** Поднять процесс: части запуска собираются вне очереди, их готовность — событие. */
   private raise(kind: Launch, given?: Parts): void {
-    const run: Run = (this.run = { kind, phase: "build", handed: new Set() });
+    const run: Run = (this.run = { kind, phase: "build", handed: new Map() });
     this.launches++;
     // новый процесс встаёт на движке ключа сессии — и части запуска, и способ собирает уже он
     // запуск, вытеснивший собираемый, продолжает его обещание: кто ждал прежний — открытие, запуск — получает исход нового
@@ -880,22 +881,12 @@ export class Session {
     k.log[begun(this.rec.turn) ? "info" : "warn"]("session_exited", { callsign, stop: true, by: `@${k.machine}`, why: `процесс ${this.harness} вышел: ${how}`, exit: words(x) });
     k.meter.count("session.crash");
     if (this.undone(words(x))) return;
-    // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
-    if (/no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd)) {
-      this.falls = [];
-      return this.fail(`папки сессии нет: ${this.rec.cwd}`);
-    }
-    // процесс этой сессии жив у другого держателя, а записи о нём нет: подключиться не к чему, второй рядом не встал. Вторая попытка даст то же
-    if (x.word === LOCKED) {
-      this.falls = [];
-      return this.fail(HIDDEN);
-    }
     this.falls.push(words(x));
-    if (this.falls.length > 1) {
-      const why = `второй сбой до готовности: ${this.falls.join(" · ")}`;
-      this.falls = [];
-      return this.fail(why);
-    }
+    // вторая попытка ничего не даст: папки сессии больше нет; процесс жив у другого держателя, а записи о нём нет — подключиться не к чему, второй
+    // рядом не встал; либо вторая уже была
+    const end = /no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd) ? `папки сессии нет: ${this.rec.cwd}`
+      : x.word === LOCKED ? HIDDEN : this.falls.length > 1 ? `второй сбой до готовности: ${this.falls.join(" · ")}` : "";
+    if (end) return (this.falls = []), this.fail(end);
     // отданной вести процесс не пережил: она пошла бы по кругу
     const unheard = !!this.rec.broken?.told, first = this.breaks(how, works);
     if (this.rec.broken!.again || (unheard && !this.rec.broken!.human)) return this.fail(this.twiceWords(first, how));
@@ -977,15 +968,17 @@ export class Session {
     const { after } = this.rec;
     // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
     if (!after || this.holds.has("rewind") || this.changing) return;
-    const move = !after.remove && !!after.move;
-    this.changing = move;
-    // с этого места ввод — новой модели: и сообщения, и приказы
-    if (move && (this.moves(after.move!.patch) || after.move!.patch.cwd)) this.pause("move", true);
-    this.wishes(move ? { ...after, move: undefined } : undefined);
+    const { remove } = after, move = !remove && !!after.move;
+    if (remove && !this.leaves) return;
+    this.changing = move || !!remove;
+    // с этого места ввод — новой модели: и сообщения, и приказы; уходящей — ждёт, уйдёт ли она
+    if (remove || (move && (this.moves(after.move!.patch) || after.move!.patch.cwd))) this.pause("move", true);
+    // просьба убрать стоит, пока сессия не ушла: Host, сменившийся в этот миг, исполнит её сам
+    if (!remove) this.wishes(move ? { ...after, move: undefined } : undefined);
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
-    if (move || after.remove) return this.k.after(this, after);
+    if (move || remove) return this.k.after(this, after);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (this.live) this.events.post({ t: "renew", kind: "resume", cause: { why: "asked", ...after.restart } });
   }
@@ -1129,7 +1122,7 @@ export class Session {
       });
       // команда снимается в момент отдачи: «ход взял» на неё не придёт
       if (w.cmd) this.waiting.delete(id);
-      else run.handed.add(id);
+      run.handed.set(id, w.cmd ? w : undefined);
       yield this.forEngine(id, w);
     }
   }
@@ -1147,9 +1140,17 @@ export class Session {
     const given = [...this.waiting].filter(([id, w]) => !w.opts?.attach && !this.ours(id, w));
     await waitOr(this.k.clock, Promise.all(given.map(async ([id]) => {
       if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.waiting.has(id)) return;
-      this.waiting.edit(id, { given: undefined });
-      this.run?.handed.delete(id);
+      this.returned(id);
     })), STEP_MS, () => undefined);
+  }
+
+  /** Отданное процессу и не взятое снова у ядра, на своём месте очереди; команда, снятая при отдаче, встаёт в неё заново. */
+  private returned(id: string): void {
+    const cmd = this.run?.handed.get(id);
+    this.run?.handed.delete(id);
+    if (cmd) this.waiting.set(id, cmd);
+    else if (this.waiting.has(id)) this.waiting.edit(id, { given: undefined });
+    this.wake();
   }
 
   /** Процесс снят по просьбе и назвал всё, что взял: отданное ему и не взятое снова ничьё. */
@@ -1257,6 +1258,11 @@ export class Session {
     return isReady(this.state);
   }
 
+  /** Предел готовности процесса — отсюда: не назвал себя готовым — kill. */
+  private timed(run: Run): void {
+    this.events.arm("stage", INIT_MS, { t: "stuck", run, phase: "open" });
+  }
+
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. Состояние и конец хода — события очереди. */
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
@@ -1264,7 +1270,8 @@ export class Session {
     try {
       // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
       this.k.disk.tx(() => {
-        this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
+        if (step.seq === undefined || start === undefined) this.unit = undefined;
+        else this.unit = this.last = this.last?.run === run && this.last.seq === step.seq ? this.last : { run, start, seq: step.seq, i: 0 };
         try {
           this.apply(run, step);
         } finally {
@@ -1337,6 +1344,7 @@ export class Session {
   }
 
   private apply(run: Run, step: Step): void {
+    if (step.queued !== undefined && run.phase === "open") step.queued ? this.events.disarm("stage") : this.timed(run);
     if (step.records.length || step.live.length || step.state) this.cutoffs = 0;
     if (step.conversation && step.conversation !== this.rec.sessionId) {
       this.turnTo(step.conversation);
@@ -1355,6 +1363,7 @@ export class Session {
     }
     // итог хода, который сам называет взятое, хода не начинает
     const turn = this.rec.turn ?? (!step.ended && (step.answered || step.taken?.some((id) => this.waiting.get(id)?.rec)) ? this.turn() : undefined);
+    for (const id of step.back ?? []) this.returned(id);
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
@@ -1362,7 +1371,7 @@ export class Session {
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       const rec = recordOf(w);
       if (rec) this.record(rec);
-      if (w.rec?.kind === "in" && turn && turn.since === undefined) Object.assign(turn, { since: this.rec.seq, ...(w.rec.from ? { from: w.rec.from } : {}) } satisfies Turn);
+      if (w.rec?.kind === "in" && turn && turn.since === undefined) Object.assign(turn, { since: this.rec.seq } satisfies Turn);
       // письма встают за сообщением, с которым ушли: начало хода и место отката — его
       for (const a of w.carry ?? []) if (a.letter) this.record(a.letter);
       // прочие вложения записью разговора не становятся: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
@@ -1380,7 +1389,7 @@ export class Session {
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered && turn) (turn.order = undefined), (turn.since ??= (this.rec.seq ?? 0) + 1);
     if (step.answered && !this.answered && !turn?.service) {
-      this.answered = true;
+      this.rec.answered = true;
       this.save();
     }
     if (step.unfit && this.rec.turn) (this.rec.turn.unfit = step.unfit), this.save();
@@ -1476,7 +1485,7 @@ export class Session {
     return this.events.when(() => isBusy(this.state), STEP_MS);
   }
 
-  /** Отложенная смена кончилась, чем бы ни кончилась. */
+  /** Отложенная просьба — смена или уход — кончилась, чем бы ни кончилась. */
   changed(): void {
     this.changing = false;
     this.pause("move", false);
@@ -1504,10 +1513,17 @@ export class Session {
     });
   }
 
+  /** Просьба убрать стоит, и ждать ей нечего: сама сессия уходит, прочитав всё принятое, — пришедшее после её последней сверки начнёт ход, и
+   *  просьба сработает с его концом. */
+  get leaves(): boolean {
+    const by = this.rec.after?.remove;
+    return !!by && !(by.by === this.callsign && this.state === "idle" && this.messages().length);
+  }
+
   /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
-   *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся. */
-  stay(): void {
-    this.edit(() => this.rec.after?.remove?.by === this.callsign && this.wishes({ ...this.rec.after, remove: undefined }));
+   *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся; отказано — снята просьба любого (any). */
+  stay(any = false): void {
+    this.edit(() => (any || this.rec.after?.remove?.by === this.callsign) && this.wishes({ ...this.rec.after, remove: undefined }));
   }
 
   /** Правка записи сессии — через её очередь: запись и строка в картину одним шагом. */

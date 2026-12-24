@@ -15,34 +15,41 @@ shopTests();
 const book = (edit: (r: any) => any) => served((def, r) => (def === "book.get" ? edit(r) : r));
 
 describe("каркас", () => {
-  it("проект — в шапке, вкладки — адресами; проект из меню открывается на той же вкладке", async () => {
+  it("проект — в шапке, разделы — адресами; проект из меню открывается на том же разделе", async () => {
     open("/workshop/arena/numbers");
-    const nav = await screen.findByRole("tablist", { name: "Разделы мастерской" });
+    const nav = await screen.findByRole("tablist", { name: "Разделы проекта" });
+    await within(nav).findByRole("tab", { name: "Карта" });
     expect(within(nav).getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("href"), x.getAttribute("aria-selected")])).toEqual([
-      ["Роадмап", "/workshop/arena", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
+      ["Карта", "/workshop/arena", "false"], ["Документы", "/docs/arena", "false"], ["Дела", "/workshop/arena/deeds", "false"], ["Доски", "/workshop/arena/boards", "false"], ["Сессии", "/workshop/arena/people", "false"], ["Числа", "/workshop/arena/numbers", "true"], ["Устройство", "/workshop/arena/setup", "false"]]);
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Сайт/ }));
     expect(path()).toBe("/workshop/site/numbers");
   });
   it("без проекта в адресе — последний открытый, без него — первый, у которого своя папка в git", async () => {
-    setLocal("workshop.project", "");
+    setLocal("project.last", "");
     const first = open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/bot"));
     first.unmount();
-    setLocal("workshop.project", "arena");
+    setLocal("project.last", "arena");
     open("/workshop");
     await waitFor(() => expect(path()).toBe("/workshop/arena"));
   });
+  // чьё: page/d-project-map, 24 дек. — карта у проекта, который назвал её корень; у остальных на первом адресе — дела
+  it("определение корня карты не назвало — «Карты» в шапке нет, дела — на адресе проекта", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r));
+    open("/workshop/arena/boards");
+    await waitFor(() => expect(all(".sh-head nav a").slice(0, 2).map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Документы", "/docs/arena"], ["Дела", "/workshop/arena"]]));
+  });
   // чьё: свежий взгляд 23 дек. — число без слова у проекта не прочёл никто
-  it("меню проектов говорит о каждом: идёт, стоит, сколько ждёт вас; о нынешнем — то же, что шапка", async () => {
+  it("меню проектов говорит о каждом: идёт или стоит; о нынешнем — то же, что шапка", async () => {
     seat("coder-2", { state: "busy" });
     open("/workshop/arena");
     await waitFor(() => expect(text(".sh-word")).toEqual(["идёт"]));
     fireEvent.click(screen.getByRole("button", { name: "Проект" }));
     const arena = await screen.findByRole("menuitem", { name: /^Арена/ });
-    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт1"));
+    await waitFor(() => expect(arena.textContent).toBe("Аренаидёт"));
     seat("coder-2");
-    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}1`));
+    await waitFor(() => expect(arena.textContent).toBe(`Арена${text(".sh-word")[0]}`));
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
@@ -73,7 +80,7 @@ describe("каркас", () => {
     await waitFor(() => expect(names()).toEqual(usual));
     expect(all(".sh-pick[data-bare]")).toEqual([]);
     free();
-    await waitFor(() => expect(all(".sh-pick b").map((x) => x.textContent)).toEqual(["1"]));
+    await waitFor(() => expect(all(".sh-pick[data-bare]").length).toBeGreaterThan(0));
     expect(names()).toEqual(usual);
   });
   // чьё: слово владельца 15 дек. — пауза мастерской
@@ -116,8 +123,18 @@ describe("«Сессии»", () => {
     // coder держит дело с доски человека — там он и стоит
     expect(text(".men .rr-sep")).toEqual(["Проблемы никто не работает", "Перформанс работают 1 из 1", "Вопросы владельцу никто не работает", "Сессии нет 1"]);
     expect(lines()).toEqual(["move-owner", "coder-2", "crowd-owner", "coder"]);
-    expect(text(".rr-sum")).toEqual(["работают 1 из 4 · свободны 3"]);
+    expect(text(".rr-sum")).toEqual(["работают 1 из 4 · ждут 3"]);
     expect(all(".man:not([data-line])").map((x) => x.querySelector("b")!.textContent)).toEqual(["build"]);
+  });
+  // чьё: дела владельца руками, 24 дек. — «свободны 19», а у «свободной» десять дел; «13 мин» прочли как остаток отдыха
+  it("свободна — за кем тикетов нет; справа — когда была в деле, а у отдыхающей — до какого часа", async () => {
+    const at = new Date(2026, 11, 10, 14, 17).getTime();
+    seat("build", { last: Date.now() - 13 * 60_000 });
+    seat("coder", { rest: { until: at, text: "досмотреть прогон" } });
+    open("/workshop/arena/people");
+    await waitFor(() => expect(lines()).toContain("build"));
+    expect(text(".rr-sum")).toEqual(["работают 1 из 5 · ждут 2 · отдыхают 1 · свободны 1"]);
+    expect([line("build"), line("coder"), line("crowd-owner")].map((x) => x.querySelector(".rr-when")!.textContent)).toEqual(["13 мин назад", "до 14:17", ""]);
   });
   // чьё: слово владельца 23 дек. — список сам не прыгает; page/d-shop, «от занятости не переставляются»
   it("занялась, закончила, ждёт ответа — строки на своих местах, меняется знак", async () => {
@@ -237,10 +254,19 @@ describe("«Устройство»", () => {
     open("/workshop/arena/setup");
     const role = await seen('[data-role="move-owner"]');
     await waitFor(() => expect(role.querySelector(".su-crew a")?.getAttribute("href")).toBe("/work/move-owner@server"));
-    expect([...role.querySelectorAll(".su-wake > span")].map((x) => x.textContent)).toEqual(["раз в 30 мин", "запрос слит", "событие снаружи", "чисел 2"]);
+    expect([...role.querySelectorAll(".su-wake > span")].map((x) => x.textContent)).toEqual(["раз в 30 мин", "запрос слит", "событие снаружи"]);
+    // чьё: дела владельца руками, 24 дек. — «чисел 2» не нажималось и не говорило, каких
+    expect([...role.querySelectorAll(".su-wake > a")].map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Время впустую", "/workshop/arena/numbers?n=idle-share"], ["Срочные без хозяина на доске проблем", "/workshop/arena/numbers?n=urgent-free"]]);
     expect([...role.querySelectorAll(".su-boards a")].map((x) => [x.className, x.textContent, x.getAttribute("href")])).toEqual([["own", "Проблемы8", "/workshop/arena/boards?b=problems"], ["", "Перформанс", "/workshop/arena/boards?b=perf"]]);
     expect(document.querySelector('[data-role="build"] .su-crew')!.textContent).toBe("сессии нет");
     expect(text(".su-top > span").at(-1)).toBe("непрерывный режим — свой текст");
+  });
+  it("чисел у роли больше трёх — два именами, остальные счётом; текст режима — флота, о нём ни слова", async () => {
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, persist: undefined, roles: { ...r.def.roles, "move-owner": { ...r.def.roles["move-owner"], wake: { numbers: Object.keys(r.def.numbers).slice(0, 5) } } } } } : r));
+    open("/workshop/arena/setup");
+    const role = await seen('[data-role="move-owner"]');
+    expect([...role.querySelectorAll(".su-wake > a")].map((x) => x.textContent).at(-1)).toBe("и ещё 3 числа");
+    expect([role.querySelectorAll(".su-wake > *").length, document.querySelector(".su-top")!.textContent]).toEqual([3, expect.not.stringContaining("режим")]);
   });
   it("меняют словом — корневой сессии проекта; не назначена — ссылки нет", async () => {
     const free = open("/workshop/arena/setup");

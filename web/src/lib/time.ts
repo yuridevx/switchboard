@@ -6,6 +6,14 @@ export function hhmm(t: number | Date = new Date()) {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 export const day = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+const MONTH = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const HOUR = /(?:\b(\d{4})-(\d\d)-(\d\d)[ T]|\b(\d{1,2}) (янв(?:аря)?|фев(?:раля)?|мар(?:та)?|апр(?:еля)?|ма[йя]|июн[ья]?|июл[ья]?|авг(?:уста)?|сен(?:т(?:ября)?)?|окт(?:ября)?|ноя(?:б(?:ря)?)?|дек(?:абря)?)\.?,? )?\b(\d{1,2}):(\d{2}) ?(?:UTC|Z)\b/g;
+/** Час по Гринвичу в словах службы и сессий — часом того, кто их читает: ночью сменится и день, поэтому дата переводится вместе с часом; даты не было —
+ *  только час. Правило одно на «Историю» и строки тикета. */
+export const localWord = (text: string) => text.replace(HOUR, (_, y?: string, mo?: string, d?: string, dd?: string, mm?: string, h = "0", min = "0") => {
+  const now = new Date(), month = mo ? Number(mo) - 1 : mm ? MONTH.findIndex((x) => mm.startsWith(x)) : now.getUTCMonth(), at = Date.UTC(Number(y ?? now.getUTCFullYear()), month, Number(d ?? dd ?? now.getUTCDate()), Number(h), Number(min));
+  return `${d || dd ? `${day(at)} ` : ""}${hhmm(at)}`;
+});
 
 /** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
 export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;

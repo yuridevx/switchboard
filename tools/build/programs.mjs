@@ -113,6 +113,9 @@ export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
   });
 }
 
+/** Ключ кэша Actions с архивами программ одной системы: их имена и версии. Ключ по файлам, где версии записаны, за неделю до 24 дек. 2026
+ *  сменился 21 раз, а версии — 4, и каждая ветка клала свою копию. Держателя в ключе нет: он наш, и сборщик собирает его за секунды. */
+export const cacheKey = (root, platform = OWN) => ["programs", platform, ...pins(root).filter((p) => p.platform === platform && !p.go).map((p) => `${p.name}-${p.version}`)].join("-");
 /** Папка кэша сборщика. */
 export const cacheDir = () => process.env.SB2_PROGRAMS ?? path.join(os.homedir(), ".cache", "switchboard", "programs");
 /** Отпечаток файла — потоком: программа весит сотни мегабайт. */

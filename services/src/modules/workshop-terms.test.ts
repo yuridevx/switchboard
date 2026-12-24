@@ -126,7 +126,7 @@ describe("ожидания тикета", () => {
     expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: true });
     expect((await ticket(s, id)).fact).toBe("запрос team/site#7 слит");
     expect(await github(s, 9, true)).toBe(200);
-    expect((await rows(s)).get(open)!.waits).toBeUndefined();
+    expect((await ticket(s, open)).state).toBe("closed");
   });
 });
 
@@ -210,6 +210,21 @@ describe("вопрос человеку", () => {
     wakes(s);
     expect(await s.ask("board.do", { do: "add", ticket: held, line: "подписывайте" })).toMatchObject({ ok: true, result: { state: "taken" } });
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${held} «Договор с подрядчиком»: ${HUMAN} — подписывайте`] }]);
+  });
+
+  // чьё: находка совета prod72 (Neon, 24 дек.) — ответ человека лежал, пока не закроют соседний кусок
+  it("спросившая держит дело, которое ссылается и на вопрос, и на открытый кусок: ответ человека будит её сразу; кусок закрыт, а ждать есть чего — не будит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    for (const who of ["coder@laptop", "coder-2@laptop", "move-owner@laptop"]) busy(s, who);
+    const deal = await post(s, "move-owner@laptop", "Выкладка"), [piece, other] = [await post(s, "move-owner@laptop", "Кусок первый"), await post(s, "move-owner@laptop", "Кусок второй")];
+    const question = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", ...TERM }));
+    await act(s, "coder@laptop", { do: "take", ticket: deal, links: [question, piece, other] });
+    wakes(s);
+    expect(await s.ask("board.do", { do: "add", ticket: question, line: "в пятницу" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`— твой ${deal} «Выкладка»: ${HUMAN} — тикет ${question} `)] }]);
+    expect(await s.ask("board.do", { do: "close", ticket: piece, outcome: "done", line: "готово" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
   });
 
   // чьё: приёмка code-5, 22 дек. — вопрос начинает держать, когда его берут или уносят с доски человека
@@ -300,7 +315,7 @@ describe("вопрос человеку", () => {
     await apply(s);
     const piece = await taken(s, "Кусок", { links: ["team/site#5"] });
     expect(await github(s, 5, true)).toBe(200);
-    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" }))).toBe("ok");
+    expect((await ticket(s, piece)).state).toBe("closed");
     const q = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос", ...TERM })), deal = await taken(s, "Дело", { links: [piece, q] });
     expect(refused(await act(s, "coder@laptop", { do: "close", ticket: deal, outcome: "done" }))).toBe("ok");
     expect((await ticket(s, deal)).fact).toBe(`тикеты из ссылок закрыты: ${piece} — сделано`);

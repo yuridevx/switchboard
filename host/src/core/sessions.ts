@@ -5,6 +5,7 @@ import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, u
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
+import { unkeyed } from "./keyish.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
 type Move = NonNullable<After["move"]>;
@@ -112,7 +113,21 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, { remove, move }: After): void => {
-    if (remove) return void quiet(s.remove(remove.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: say(e) })));
+    /** Просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает. */
+    const tell = (to: string, why: string): void => {
+      if (kindOf(to) === "session") quiet(k.call(notice, { to, kind: "news", text: `${s.callsign}: ${why}` }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to, why: say(no) })));
+    };
+    if (remove) {
+      const by = remove.by ?? `@${k.machine}`;
+      // с просьбы прошёл ход, и корневой за него могли назначить эту сессию: спрашиваем в миг ухода. Ввод до ответа придержан, просьба стоит
+      return void quiet(k.roots.keep(s, "убрать").then(() => (s.leaves ? s.remove(by) : s.changed())).catch((e: unknown) => {
+        const why = `убрать после хода не вышло — ${say(e)}`;
+        k.log.warn("remove_after", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why });
+        tell(by, why);
+        s.stay(true);
+        s.changed();
+      }));
+    }
     // перевод на другой харнес, переход в папку и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const op = move!, ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
     quiet(Promise.resolve().then(() => {
@@ -125,8 +140,7 @@ export function coreModule(k: Kernel): CoreModule {
         const why = `${moveWords(op.patch)} не состоялось — ${say(e)}`;
         // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
         if ((e as Refusal).word !== "open_failed") k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
-        // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
-        if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
+        tell(ctx.from, why);
       }));
   };
 
@@ -370,6 +384,8 @@ export function coreModule(k: Kernel): CoreModule {
       // новая в корне — последняя по часу открытия: картина ей не нужна
       const spot: Spot = place ? (place.under === null ? {} : await spotOf(place, await field())) : forked ? await nearby(forked, spec.project) : bySession && !source?.move ? { under: (await mother())?.serial } : {};
       const child: Partial<Spec> = { ...spec, ...spot };
+      // первая строка задачи — заголовок сессии: он встаёт раньше, чем задача дойдёт сообщением и ключ из неё уйдёт в сейф
+      const title = bySession ? prompt : prompt && unkeyed(prompt, () => "[ключ]");
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
@@ -378,8 +394,8 @@ export function coreModule(k: Kernel): CoreModule {
       let opened: { callsign: string };
       try {
         opened = source
-          ? await openFrom(source, child, { mkdir, number, title: prompt, ...(place ? { placed: true } : {}), ...ask }, ctx)
-          : { callsign: (await k.open(child as Spec, { by: ctx.from, title: prompt, mkdir, number, ...(stopped ? { stopped } : {}), ...ask })).callsign };
+          ? await openFrom(source, child, { mkdir, number, title, ...(place ? { placed: true } : {}), ...ask }, ctx)
+          : { callsign: (await k.open(child as Spec, { by: ctx.from, title, mkdir, number, ...(stopped ? { stopped } : {}), ...ask })).callsign };
       } catch (e) {
         if (!(e instanceof OpenFailed)) throw e;
         opened = { callsign: e.session.callsign };
@@ -395,6 +411,8 @@ export function coreModule(k: Kernel): CoreModule {
           await k.known(s);
           return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
         }
+        // ключ из задачи ляжет в сейф от имени самой сессии: флот должен её уже знать
+        if (title !== prompt) await k.known(s);
         await k.call(message, { to: s.callsign, text }, { from: ctx.from, trace: ctx.trace });
         return undefined;
       };

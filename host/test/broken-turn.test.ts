@@ -24,6 +24,7 @@ async function busy(st: Stand, proc: FakeProc): Promise<void> {
   proc.send(running);
   proc.send({ type: "assistant", uuid: randomUUID(), user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
   await until(() => !!st.kernel.sessions.get(CS)!.rec.turn?.since, "ход идёт");
+  await proc.settle();
 }
 async function working(holders = new FakeHolders(), from = BOSS): Promise<Stand> {
   const st = keep(await stand({ holders, modules: [chat()] }));
@@ -237,7 +238,7 @@ describe("процесс умер посреди хода", () => {
   });
 
   const REBOOT = async (st: Stand) => {
-    if (st.holders.procs.has(CS)) await st.settle(CS);
+    if (st.holders.procs.get(CS)?.alive) await st.settle(CS);
     await st.holders.reboot();
     return keep(await crashed(st, { modules: [chat()] }));
   };
@@ -517,7 +518,7 @@ describe("процесс умер посреди хода", () => {
     const off = async (was: Stand) => {
       if (how === "остановка ОС") {
         was.proc(CS).exit(0, "", null, true);
-        await until(() => was.kernel.sessions.get(CS)!.state === "stopped", "остановка ОС");
+        await until(() => was.kernel.sessions.get(CS)!.state === "stopped" && !was.holders.procs.has(CS), "остановка ОС, держатель ушёл");
       }
       return REBOOT(was);
     };
