@@ -1,6 +1,6 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, within } from "@sb/protocol";
-import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi, unkeyed } from "../../core/contract.ts";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, unkeyed, within } from "@sb/protocol";
+import { type DecideOpts, type HostApi, type PermissionResult, type SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
@@ -16,7 +16,7 @@ function actionOf<T extends object>(id: string, answer: unknown, names: readonly
 }
 
 type Q = { question?: string; multiSelect?: boolean; header?: string; options?: Array<{ label?: string; description?: string }> };
-type Pending = { ask: Ask; settle(answer: unknown, by: string, via?: "push"): void };
+type Pending = { ask: Ask; settle(answer: unknown, by: string): void };
 
 /** О чём спрашивают — целиком: команда всеми строками, путь, у инструмента сервера — все поля. Сокращать нельзя: разрешают ровно то, что
  *  прочли; уведомление режет по своему пределу и ставит «…» само. */
@@ -49,7 +49,7 @@ export function askWords(ask: Ask): string {
 
 /** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро; asked — вопрос, который ждёт ответа, в раздел сессии: процесс умрёт —
  *  вопрос останется. Снял его сигнал — раздел не тронут: так же он снимается и смертью процесса */
-type Feed = { viewers(cs: string): string[]; asked(s: SessionApi, ask: Ask | undefined): void; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void };
+type Feed = { viewers(cs: string): string[]; asked(s: SessionApi, ask: Ask | undefined): void; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown } }): void };
 
 export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed) {
   const open = new Map<string, Map<string, Pending>>();
@@ -109,15 +109,15 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       signal.addEventListener("abort", abort);
       of(cs).set(ask.id, {
         ask,
-        settle(answer, by, via) {
+        settle(answer, by) {
           const result = answered(answer, by);
           close();
           feed.asked(s, first(cs) ?? undefined);
-          host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
-          // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
+          host().log.info("answered", { callsign: cs, ask: ask.id, from: by });
+          // итог вопроса — отметкой в разговоре: кто ответил и чем;
           // отметка несёт сам вопрос: из него страница собирает карточку ответа
           // поля формы ушли серверу как есть, а отметку читают все: ключа в ней нет
-          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer: ask.kind === "form" ? unkeyed(answer, () => "[ключ]") : answer, ...(via ? { via } : {}) } });
+          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer: ask.kind === "form" ? unkeyed(answer, () => "[ключ]") : answer } });
           resolve(result);
         },
       });
@@ -197,11 +197,11 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     /** Ответ на вопрос — поля формы сервера, а не слова сессии. */
     fields: (cs: string, id: string): boolean => open.get(cs)?.get(id)?.ask.kind === "form",
     /** Запрос answer: первый ответ выигрывает. */
-    answer(cs: string, id: string, answer: unknown, from: string, via?: "push"): void {
+    answer(cs: string, id: string, answer: unknown, from: string): void {
       const p = open.get(cs)?.get(id);
       if (!p) throw done(cs).has(id) ? new Refusal("already_answered", "на вопрос уже ответили") : new Refusal("unknown_question", "вопрос уже снят: ждущего вопроса с таким номером нет");
       if (p.ask.kind !== "question" && !isHuman(from)) throw new Refusal("not_client", `${id}: это решает человек, а не ${from}`);
-      p.settle(answer, from, via);
+      p.settle(answer, from);
     },
   };
 }

@@ -210,6 +210,15 @@ describe("кто пришёл и что может", () => {
     expect(await api.who(t.fleet + ":abcdef1234:0123456789abcdef0123")).toMatchObject({ error: "bad_key" });
   });
 
+  // чьё: код — службы спрашивали проект пришедшей сессии вторым запросом, строками всех сессий флота
+  it("кто пришёл: у сессии — её проект из картины; вне проекта, у машины и у сессии без строки поля нет", async () => {
+    const t = await trio(), h = await host(t.fleet, "laptop", t.laptop), site = row("site@laptop");
+    h.send({ type: "machine.hello", build: 1, sessions: [{ ...site, spec: { ...site.spec, project: "site" } }, row("free@laptop")] });
+    expect(await h.sync()).toBe("pong");
+    await vi.waitFor(async () => expect(await api.who(t.laptop, "site@laptop")).toMatchObject({ addr: "site@laptop", project: "site" }));
+    for (const as of ["free@laptop", "new@laptop", undefined]) expect(await api.who(t.laptop, as)).not.toHaveProperty("project");
+  });
+
   it("Host и Keeper входят только пропуском своей машины", async () => {
     const t = await trio();
     expect((await (await host(t.fleet, "laptop", t.server)).closed).reason).toBe("forbidden");

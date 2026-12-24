@@ -1,5 +1,5 @@
 // Доски проектов — одна копия списку «Работы», меню «Мастерской» и общему поиску.
-import { boardGet, forHuman, type Project, type WsBoard, type WsOver, type WsPause, type WsRow } from "@sb/protocol";
+import { boardGet, type Project, type WsBoard, type WsOver, type WsPause } from "@sb/protocol";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -18,5 +18,3 @@ export function useProjectBoards(projects: Project[] = []): { boards: Map<string
   const read = useSame(got.map((x) => (x.isPending ? undefined : (x.data as BoardsRead | undefined) ?? UNREAD)));
   return { boards: useMemo(() => new Map(shops.flatMap((p, i) => (read[i] ? [[p, read[i]] as const] : []))), [shops, read]), ready: !read.includes(undefined) };
 }
-/** Что доски спрашивают у человека. */
-export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));

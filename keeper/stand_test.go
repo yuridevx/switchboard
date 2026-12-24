@@ -494,7 +494,7 @@ type fleet struct {
 	pongs      int           // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
 	planRefuse string
 	planHold   chan struct{}            // придержать ответ на следующий вопрос о плане, пока канал не закрыт
-	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла
+	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла; lostFile — обрыв без ответа
 	fileHold   map[string]chan struct{} // придержать файл сборки, пока канал не закрыт
 	redeem     func(f map[string]any) map[string]any
 	revokes    []map[string]any         // отзывы пропусков, как пришли: тело запроса и его заголовок пропуска в auth
@@ -529,6 +529,9 @@ type linkView struct {
 	pings int
 	over  bool
 }
+
+// lostFile — «код» файла, за которым сеть не дошла: соединение рвётся без ответа.
+const lostFile = -1
 
 func newFleet(t *testing.T) *fleet {
 	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, names: map[string]string{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, gates: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
@@ -571,6 +574,9 @@ func newFleet(t *testing.T) *fleet {
 			case <-r.Context().Done(): // спросивший ушёл: отдавать некому
 				return
 			}
+		}
+		if code == lostFile {
+			panic(http.ErrAbortHandler) // соединение оборвано без ответа
 		}
 		if code != 0 {
 			http.Error(w, "AccessDenied", code)

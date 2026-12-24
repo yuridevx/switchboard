@@ -1,20 +1,14 @@
-// Разговор с сессией: ввод человека и других сессий, файлы для «@», лента зрителям — записи разговора и живые куски, — «прочитано» и вопросы человеку.
+// Разговор с сессией: ввод человека и других сессий, лента зрителям — записи разговора и живые куски, — «прочитано» и вопросы человеку.
 // Историю разговора отдаёт служба истории флота; модуль ведёт подписку зрителей, очередь ввода и то, что видно, только пока идёт.
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { opendir } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, sealed, type SessionApi } from "../../core/contract.ts";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { askWords, questions } from "./ask.ts";
 
 /** Окно пачки ленты. */
 export const WINDOW_MS = 100;
-/** Предел обхода папки для «@». */
-const FILES_MS = 5000;
-const FILES_MAX = 50;
 /** Начало ответа в строке сессии. */
 const RESULT_MAX = 240;
 /** Строка «чем занят ход» меняется не чаще: шаги идут десятками в минуту, картина флота — не лента. */
@@ -40,25 +34,6 @@ const MOVED = "Ты перенесена на новую машину, файл�
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
-/** Файлы папки, путь содержит q: в git — без скрытого .gitignore, иначе обход; предел — FILES_MAX, FILES_MS и остановка Host. */
-async function files(cwd: string, q: string, signal: AbortSignal, now: () => number): Promise<string[]> {
-  const fit = (f: string) => f.toLowerCase().includes(q);
-  const listed = await new Promise<string[] | null>((done) =>
-    execFile("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd, timeout: FILES_MS, maxBuffer: 1 << 26, signal }, (e, out) => done(e ? null : out.split("\n").filter(Boolean))),
-  );
-  if (listed) return listed.filter(fit).slice(0, FILES_MAX);
-  const until = now() + FILES_MS;
-  const found: string[] = [];
-  for await (const e of await opendir(cwd, { recursive: true })) {
-    if (signal.aborted) throw new Refusal("shutting_down", "обход папки остановлен");
-    if (now() > until) throw new Refusal("timeout", `список файлов не собран за ${FILES_MS} мс`);
-    if (!e.isFile()) continue;
-    const path = relative(cwd, join(e.parentPath, e.name)).split(sep).join("/");
-    if (fit(path) && found.push(path) >= FILES_MAX) break;
-  }
-  return found;
-}
-
 /** Сообщение соседа прервало ход. Программа модели всякое прерывание называет словом человека: «пользователь велел остановиться и ждать» — и
  *  сессия ждала бы его (23 дек. 2026 — 70 минут). Кто прервал, знает машина. */
 const cutBy = (from: string) => `Твой ход прервало это сообщение от ${from}, а не человек: человек тебя не останавливал, и ждать его не нужно. Ответь и продолжай дело. Прерванный вызов мог выполниться частично — проверь, прежде чем повторять.`;
@@ -325,10 +300,6 @@ export function make(): Module {
         return { cancelled };
       },
 
-      async "session.files"({ to, q }: { to: string; q: string }, ctx: Ctx) {
-        return { files: await files(session(to).info.cwd, q.toLowerCase(), ctx.signal, () => host.clock.now()) };
-      },
-
       /** Смотреть ленту. after — место последней записи у зрителя: записи после неё — из файла разговора машины; следующей за ней там нет — gap:
        *  зритель дочитывает историю. Очередь ввода и идущие работы — живыми кусками: в записях их нет. */
       "session.watch"({ to, after }: { to: string; after?: number }, ctx: Ctx) {
@@ -378,11 +349,11 @@ export function make(): Module {
         return {};
       },
 
-      async answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
+      async answer({ to, ask: id, answer }: { to: string; ask: string; answer: unknown }, ctx: Ctx) {
         if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился — ответьте сообщением");
         // ответ ложится отметкой в разговор — слова человека в нём идут тем же путём, что сообщение. Поля формы — не слова сессии: их ждёт сервер
         const own = isHuman(ctx.from) && !ask.fields(to, id);
-        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from, via);
+        ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from);
         return {};
       },
     },
@@ -426,7 +397,8 @@ export function make(): Module {
         if ((!isUp(state) || (state === "starting" && s.info.launch !== "attach")) && part(s).ended !== undefined) merge(s, { ended: undefined });
         if (state === "idle" && isBusy(was)) turnEnd(s);
         const { broken, launch } = s.info;
-        if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
+        // подключились к живому: о прежнем процессе сказал ему прежний Host — если успел, пока новый поднимался
+        if (broken && was === "starting" && isReady(state) && (launch !== "attach" || !broken.told)) revived(s, broken);
       },
       removed(cs) {
         viewers.delete(cs);

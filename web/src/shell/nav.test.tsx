@@ -126,7 +126,7 @@ describe("клавиши оболочки", () => {
     expect(at()).toBe("/work/docs@laptop");
   });
 
-  it("поиск открывается на русской раскладке и из поля сообщения: набранное — в черновике; с вложением — нет", async () => {
+  it("поиск открывается на русской раскладке и из поля сообщения: набранное и приложенное ждут на месте", async () => {
     shell("/work/docs@laptop");
     const field = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     fireEvent.change(field, { target: { value: "не отправлено" } });
@@ -139,7 +139,10 @@ describe("клавиши оболочки", () => {
     fireEvent.paste(back, { clipboardData: { files: [new File(["x"], "план.txt")] } });
     await screen.findByText("план.txt");
     ctrlK(back);
-    expect(at()).toBe("/work/docs@laptop");
+    expect(at()).toBe("/find");
+    cleanup();
+    shell("/work/docs@laptop");
+    expect(await screen.findByText("план.txt")).toBeTruthy();
   });
 
   // чьё: приёмка code-front 23 дек. 2026 — поиск — отдельный экран: набранное в поле без черновика пропало бы

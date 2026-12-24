@@ -520,4 +520,19 @@ describe("сверка модели и «/model»", () => {
     expect(journal("engine.model")).toMatchObject([{ level: "warn", word: "model_unknown", model: `${OPUS}[1m]` }]);
     expect(journal("engine.model")[0]).not.toHaveProperty("callsign");
   });
+  // чьё: факт прода 24 дек. — Host с новым выпуском подключился к живым процессам прежнего и сказал «0.3.357 не знает Opus 5.6», хотя он её знает
+  it("Host сменился, а процесс прежний: о его незнакомой модели — ни слова, выпуск у него свой; новый процесс не узнал её — предупреждение есть", async () => {
+    await fleet();
+    await st!.open("site", claude(OPUS));
+    const { home, holders } = st!;
+    await st!.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [model()], start: false });
+    services();
+    st.sdk.later = [OPUS];
+    await st.kernel.start();
+    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "сессия подключена к пережившему процессу");
+    expect(journal("engine.model")).toEqual([]);
+    await st.open("new", claude(OPUS));
+    expect(journal("engine.model")).toMatchObject([{ word: "model_unknown", model: `${OPUS}[1m]` }]);
+  });
 });

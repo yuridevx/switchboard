@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Component, Suspense, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { lazyPart, lazyScreen } from "./chunk.tsx";
+import { useFleet } from "../store/fleet.ts";
+import { lazyPart, lazyScreen, readAhead } from "./chunk.tsx";
 
 class Edge extends Component<{ children: ReactNode }> {
   state = { broken: false };
@@ -32,4 +33,19 @@ it("нет куска экрана — страница просит переч�
   render(<Edge><Suspense fallback="грузится"><Screen /></Suspense></Edge>);
   await screen.findByText("экран сломан");
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+// чьё: тикет «После новой сборки страница на телефоне открывается на 0,7 секунды дольше» (24 дек.)
+it("куски разделов едут заранее, но после первой картины флота", () => {
+  vi.useFakeTimers();
+  const load = vi.fn(gone);
+  lazyScreen(load);
+  readAhead();
+  useFleet.getState().setLink("open");
+  vi.runAllTimers();
+  expect(load).not.toHaveBeenCalled();
+  useFleet.getState().apply({ type: "roster", you: { addr: "pult~a@b.c", person: "~a@b.c", admin: true }, machines: [], sessions: [] });
+  vi.runAllTimers();
+  expect(load).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
 });

@@ -4,7 +4,7 @@ import { CLAUDE, effortCarry, effortsOf, findModels, isAccount, keysList, keysMo
 import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo, type ReactNode, useEffect, useRef, useState } from "react";
 import { QUIET, readOf, useCall, usePins } from "../common.tsx";
 import { kilo } from "./time.ts";
 import { familyWord } from "./ModelIcon.tsx";
@@ -46,9 +46,10 @@ export function arrange(offers: Offer[], q: string, pins: string[]): { pinned: O
 /** Все модели флота: каталог каждого провайдера. */
 export function useOffers(quiet = false): Offer[] {
   const keys = useCall(keysList, {}, { quiet });
-  const names = providersOf(keys.data?.keys ?? []);
-  const lists = useQueries({ queries: names.map((name) => ({ ...readOf(keysModels, { name }), staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
-  return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
+  const names = useMemo(() => providersOf(keys.data?.keys ?? []), [keys.data]);
+  // список собирается, когда ответил каталог, а не на каждый кусок ответа модели
+  const combine = useCallback((lists: Array<{ data?: { models: Model[] } }>) => offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] }))), [names]);
+  return useQueries({ queries: names.map((name) => ({ ...readOf(keysModels, { name }), staleTime: 60_000, ...(quiet ? QUIET : {}) })), combine });
 }
 
 /** Имя модели для человека: название из каталога; в каталоге её нет — по правилу имён. model — имя из документа сессии или из ответа модели. */

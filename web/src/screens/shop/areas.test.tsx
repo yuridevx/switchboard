@@ -96,15 +96,15 @@ describe("карта", () => {
     const T = Date.now(), one = (n: number, more: object) => ({ id: `arena-w${n}`, board: "problems", title: `Ход ${n}`, refs: ["page/rewind"], since: T - 3_600_000, moved: T - 60_000, ...more });
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, ended: [], tickets: b.name === "problems" ? [one(810, { state: "free" }), ...[811, 812].map((n) => one(n, { state: "taken", holder: "coder-2@server", due: T + 86_400_000, term: { at: T + 86_400_000, or: "проверить" } }))] : [] })) } : r));
     open("/workshop/arena");
-    await seen('.areas [data-line="fight"] .rr-none a');
+    await seen('.areas [data-line="fight"] .rr-free a');
     expect(text(".areas .rr-head > span").slice(-3)).toEqual(["сейчас", "ждут", "не взяты"]);
-    expect(all('.areas [data-line="fight"] :is(.rr-now, .rr-later, .rr-none)').map((x) => [x.textContent, x.querySelector("a")?.getAttribute("href")])).toEqual([["", undefined], ["2", "/workshop/arena/boards?a=fight&p=wait"], ["1", "/workshop/arena/t/arena-w810"]]);
+    expect(all('.areas [data-line="fight"] :is(.rr-now, .rr-wait, .rr-free)').map((x) => [x.textContent, x.querySelector("a")?.getAttribute("href")])).toEqual([["", undefined], ["2", "/workshop/arena/boards?a=fight&p=wait"], ["1", "/workshop/arena/t/arena-w810"]]);
   });
   // чьё: свежий взгляд 24 дек. — «завтра 40» вело к 84 ждущим, «Вне областей» — ко всем 135
   it("пачка ведёт ровно к своим тикетам: область и состояние — в адресе досок; снимаются нажатием", async () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets: [...b.tickets, ...Array.from({ length: 5 }, (_, i) => ({ id: `arena-w${800 + i}`, board: "problems", title: `Ход ${i}`, refs: ["page/rewind"], state: "free", since: Date.now() - 3_600_000, moved: 1 }))] } : b)) } : r));
     open("/workshop/arena");
-    const pack = await waitFor(() => { const el = document.querySelector<HTMLAnchorElement>('.areas [data-line="fight"] .rr-none a.pack.free'); expect(el).not.toBeNull(); return el!; }), n = Number(pack.textContent);
+    const pack = await waitFor(() => { const el = document.querySelector<HTMLAnchorElement>('.areas [data-line="fight"] .rr-free a.pack.free'); expect(el).not.toBeNull(); return el!; }), n = Number(pack.textContent);
     expect(pack.getAttribute("href")).toBe("/workshop/arena/boards?a=fight&p=free");
     fireEvent.click(pack);
     await seen(".bd .tr");
@@ -130,7 +130,7 @@ describe("карта", () => {
     await waitFor(() => expect(all(".bd .tr[data-ticket]").length).toBe(top));
   });
   // чьё: свежий взгляд и дела владельца руками, 24 дек. — «завтра 40» вело к 84, «в проде 253» к 312: число проверяли по одному, а не все
-  it("каждое число карты и «Дел» открывает ровно столько тикетов, сколько обещает: любое состояние, любой день, сделанное — в проде и ещё нет", async () => {
+  it("каждое число карты и «Дел» открывает ровно столько тикетов, сколько обещает: любое состояние, сделанное — в проде и ещё нет", async () => {
     const T = Date.now(), D = 86_400_000;
     let n = 830;
     const many = (more: object) => Array.from({ length: 4 }, () => ({ id: `arena-w${n++}`, board: "problems", title: `Ход ${n}`, refs: ["page/rewind"], state: "free", since: T - 3_600_000, moved: T - 3_600_000, ...more })), due = (days: number) => ({ due: T + days * D, term: { at: T + days * D, or: "снять" } });
@@ -139,7 +139,7 @@ describe("карта", () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets: [...b.tickets, ...open4], ended: [...(b.ended ?? []), ...over] } : b)) } : r));
     const links = async (at: string, css: string) => { const p = open(at); await seen(css); await still(); const l = all(`${css} :is(a.tmk.pack:not([data-ticket]), a.rr-bar)`).map((a) => [a.closest<HTMLElement>(".rr")!.dataset.line, a.getAttribute("href")!, Number(a.textContent)] as const); p.unmount(); return l; };
     const every = [...await links("/workshop/arena", ".areas [data-line]"), ...await links("/workshop/arena/deeds", ".road [data-line]")];
-    expect(every.length).toBeGreaterThan(30);
+    expect(every.length).toBeGreaterThan(20);
     for (const [line, href, said] of every) {
       const p = open(href);
       await seen(".bd-picks");

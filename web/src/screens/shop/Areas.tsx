@@ -6,6 +6,7 @@ import { memo } from "react";
 import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
+import { Head } from "./Grid.tsx";
 import type { Shop } from "./model.ts";
 import { Row } from "./Road.tsx";
 import { FATE_WORD } from "./model.ts";
@@ -32,7 +33,7 @@ export const Areas = memo(function Areas({ s, map, home, project, root }: { s: S
   const counted = areas.some((a) => a.feats.some((f) => f.use));
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
-      <div className="rr rr-head"><span className="rr-name"><span className="rr-is"><span>{map.about ? <Link to={docsPath(project, `page/${map.about}`)}>что есть</Link> : "что есть"}{map.areas.some((a) => a.to) && <> → <Link to={docsPath(project, `at/${root}`)}>куда идём</Link></>}</span>{counted && <Legend of={map.of} project={project} />}</span></span>{s.prod !== undefined && <span className="rr-live">в проде<i>за сутки</i></span>}<span className="rr-done">сделано<i>за сутки</i></span><span className="rr-now">сейчас</span><span className="rr-later">ждут</span><span className="rr-none">не взяты</span></div>
+      <Head prod={s.prod} day say={<span className="rr-is"><span>{map.about ? <Link to={docsPath(project, `page/${map.about}`)}>что есть</Link> : "что есть"}{map.areas.some((a) => a.to) && <> → <Link to={docsPath(project, `at/${root}`)}>куда идём</Link></>}</span>{counted && <Legend of={map.of} project={project} />}</span>} />
       <Row l={all} {...same} aim="" />
       {areas.map((a) => <Row key={a.path} l={line(a.path, a.title, a)} {...same} to={docsPath(project, `at/${a.path}`)} area={a.path} is={counted && <Tiles feats={a.feats} />} aim={a.to} what={a.about} />)}
       {rest.open.length > 0 && <Row l={line("rest", "Вне областей", rest)} {...same} area={REST} aim="" />}

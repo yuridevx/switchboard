@@ -1,6 +1,7 @@
 // Кэш чтений страницы: копии ответов флота. У копий один хозяин — этот файл: он узнаёт, что копия устарела.
 // Хозяин записей сказал «изменилось» (кадр changed) — устарели чтения его модуля; снимок картины пришёл повторно —
-// связь рвалась, кадры могли пройти мимо — устарели все чтения договора. Открытые чтения перечитываются сами, обычным запросом.
+// связь рвалась, кадры могли пройти мимо — устарели все чтения договора. Открытые чтения перечитываются сами, обычным запросом:
+// на странице, которую видно, — сразу, а в скрытой вкладке — когда её снова откроют: забытая на ночь перечитывала бы доски на каждую правку.
 import { changedKind, contract, type Frame, passes, type RequestDef, serviceOf } from "@sb/protocol";
 import { type Query, QueryClient } from "@tanstack/react-query";
 
@@ -14,7 +15,9 @@ const projectOf = (q: Query): string | undefined => (q.queryKey[1] as { project?
 
 /** Копии устарели. Запрос, который уже идёт, мог уйти до записи: его ответ не годится — он снимается и чтение берётся заново
  *  (первую загрузку кэш иначе не перезапускает: «перечитай» присоединяется к идущему запросу). */
-const stale = (predicate: (q: Query) => boolean): void => void reads.cancelQueries({ predicate, fetchStatus: "fetching" }).then(() => reads.invalidateQueries({ predicate }));
+const stale = (predicate: (q: Query) => boolean): void => void reads.cancelQueries({ predicate, fetchStatus: "fetching" }).then(() => reads.invalidateQueries({ predicate, refetchType: hidden() ? "none" : "active" }));
+const hidden = (): boolean => document.visibilityState === "hidden";
+document.addEventListener("visibilitychange", () => void (hidden() || reads.refetchQueries({ type: "active", predicate: (q) => q.state.isInvalidated })));
 
 /** Кадр соединения страницы → кэш. again — картина у страницы уже была: этот снимок повторный. */
 export function staleBy(f: Frame, again: boolean): void {

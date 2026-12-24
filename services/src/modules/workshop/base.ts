@@ -2,9 +2,9 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
+import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
-import { projectFor, projects } from "../../project.ts";
+import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { ensure, set } from "../clock/contract.ts";
@@ -25,7 +25,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, board TEXT NOT NULL, title TEXT NOT NULL, gist TEXT NOT NULL, ready TEXT NOT NULL,
     machine TEXT NOT NULL, links TEXT NOT NULL, state TEXT NOT NULL, holder TEXT, outcome TEXT, fact TEXT, urgent INTEGER NOT NULL, by TEXT NOT NULL,
     since INTEGER NOT NULL, moved INTEGER NOT NULL, rev TEXT NOT NULL, key TEXT, count INTEGER NOT NULL DEFAULT 1)`,
-  "CREATE INDEX IF NOT EXISTS tickets_board ON tickets (state, board)",
+  // счёт закрытых по доскам и исходам — по одному индексу: закрытых больше тысячи, и строк таблицы он не открывает
+  "CREATE INDEX IF NOT EXISTS tickets_ended ON tickets (state, board, outcome, moved)",
   "CREATE INDEX IF NOT EXISTS tickets_key ON tickets (key) WHERE key IS NOT NULL",
   // sys — чья строка и о чём (LINE): 0 — слова роли или человека, иначе строка службы
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
@@ -148,7 +149,6 @@ export const running = async (env: Env, w: Outside, fleet: string, project: stri
 
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
 export const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
-export const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
 /** Чья сессия: работник роли — сессия с позывным работника И проектом этой мастерской. Сессия с тем же позывным в другом проекте или без
  *  проекта работником не бывает: её не останавливают, не будят и строкой роли не показывают. Правило одно — здесь; через него идут применение,
  *  побудка, панель и «держатель — работник роли». */
@@ -262,8 +262,8 @@ export async function holding(d: Db, project: string, def: WorkshopDef): Promise
 
 /** Ожидания тикета: открытые ссылки и срок. till — час, раньше которого не ответит проверка: ожидание → час; ни одна не назвала — поля нет. */
 export type Waits = { waits: string[]; term?: WsTerm; till?: Record<string, number> };
-/** Последний ответ проверки о тикете. */
-type Answer = { n: number; name: string; word: string; text: string };
+/** Последний ответ проверки о тикете: at — когда он сменился. */
+type Answer = { n: number; name: string; word: string; text: string; at: number };
 /** Час в начале слов «рано» — тем видом, каким службы пишут сроки: «до 2026-12-24 14:50 UTC: прошло 4 ч из 24». */
 const TILL = /(?<=^check:.* — рано: )до \d{4}-\d\d-\d\d \d\d:\d\d UTC(: |$)/;
 /** Слова ожидания без часа — там, где он сказан числом. */
@@ -271,13 +271,14 @@ export const bare = (wait: string): string => wait.replace(TILL, "").replace(/: 
 /** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
  *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
  *  одно доске, панели, такту и «сделано». answer — последний ответ проверки по её имени. */
-export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits & { answer(name: string): Answer | undefined }>> {
+export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits & { answer(name: string): Answer | undefined; /** когда последний раз сменился ответ «рано» */ answered?: number }>> {
   if (!held.length) return new Map();
   const ns = JSON.stringify(held.map((t) => t.n)), mine = "WHERE n IN (SELECT value FROM json_each(?))";
   const [facts, terms, answers] = await d.batch([
-    ["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(held.flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => linkOf(l).name)))], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
+    ["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(held.flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => linkOf(l).name)))], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text, at FROM answers ${mine}`, ns],
   ]);
-  const lastOf = new Map((answers as Answer[]).map((a) => [`${a.n} ${a.name}`, a]));
+  const lastOf = new Map((answers as Answer[]).map((a) => [`${a.n} ${a.name}`, a])), early = new Map<number, number>();
+  for (const a of answers as Answer[]) if (a.word === "early") early.set(a.n, Math.max(a.at, early.get(a.n) ?? 0));
   const termOf = new Map((terms as { n: number; at: number; text: string }[]).map((x) => [x.n, { at: x.at, or: x.text }]));
   const decided = new Set((facts as { link: string }[]).map((f) => f.link));
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ring)
@@ -290,7 +291,7 @@ export async function waiting(d: Db, project: string, def: WorkshopDef, held: { 
       return (kind === "pr" ? !decided.has(name) : alive.has(l)) ? [l] : [];
     });
     const till = Object.fromEntries(waits.flatMap((w) => { const at = utcOf(TILL.exec(w)?.[0] ?? ""); return at === undefined ? [] : [[w, at]]; }));
-    return [t.n, { waits, answer, ...(term ? { term } : {}), ...(Object.keys(till).length ? { till } : {}) }];
+    return [t.n, { waits, answer, ...(early.has(t.n) ? { answered: early.get(t.n)! } : {}), ...(term ? { term } : {}), ...(Object.keys(till).length ? { till } : {}) }];
   }));
 }
 
