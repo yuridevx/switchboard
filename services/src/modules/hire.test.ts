@@ -857,7 +857,7 @@ describe("ничего не теряется и не стоит молча", () 
   it("своя машина без связи, первый заказ не прошёл предел, а ей в этот миг написали — отправитель узнаёт, такт не крутится", async () => {
     const w = await world({}, 1), { platform } = w.s;
     w.row("boss@laptop");
-    w.s.machines.push({ name: "box", owner: YURI, online: false, since: 1 } as MachineRow);
+    w.s.machines.push({ name: "box", owner: YURI, online: false, since: 1 });
     for (const p of w.s.whos.values()) p.machines.push("box");
     w.row("site@box");
     await records(w.s.env, w.s.fleet, "hire", []).run("CREATE TRIGGER letter AFTER INSERT ON orders BEGIN INSERT INTO waiting (name, frame) VALUES ('box', '{\"type\":\"message\",\"id\":\"m1\",\"to\":\"site@box\",\"from\":\"boss@laptop\",\"text\":\"ау\"}'); END");
