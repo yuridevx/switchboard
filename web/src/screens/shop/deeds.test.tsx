@@ -82,14 +82,15 @@ describe("дела рядом с картой", () => {
 describe("вы просили", () => {
   const ask = (n: number, title: string, text: string, more: object = {}) => t(n, { title, asked: { at: Date.now() - n * 60_000, by: ME, text }, ...more });
   const asks = () => all(".asks .deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, x.querySelector(":scope > span")!.textContent]);
-  it("просьба — его словами, и что из неё вышло; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
+  it("просьба — именем тикета, и что из неё вышло; его слов на экране нет; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
     boards([
       ask(20, "Дизайн «Щит»: держит удар", "сделай щит", { pieces: { all: [id(7), id(9)] } }), t(9), ask(21, "Чужое", "и мне", { asked: { at: Date.now(), by: "~other@example.com", text: "и мне" } }),
-    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", `наточи меч ${"и ещё раз ".repeat(12)}`, { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
+    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", "наточи меч", { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
     open("/workshop/arena");
     await seen(".asks .deed");
     expect(text(".asks h2")).toEqual(["Вы просили · 1 из 2 ещё не готово"]);
-    expect(asks()).toEqual([["Щит", "«сделай щит» — в работе: Кусок 9", "в работе"], ["Меч", expect.stringMatching(/^«наточи меч .{60,80}…» — Меч точится сам$/), "в проде"]]);
+    expect(asks()).toEqual([["Дизайн «Щит»: держит удар", "в работе: Кусок 9", "в работе"], ["Дизайн «Меч»: точится сам", "Меч точится сам", "в проде"]]);
+    expect(document.querySelector(".asks")!.outerHTML).not.toMatch(/сделай щит|наточи меч/);
   });
   it("просьб много — пять, на своём списке все; ничего не просил — раздела нет", async () => {
     boards([...Array.from({ length: 9 }, (_, i) => ask(30 + i, `Просьба ${i}`, `слова ${i}`))], []);
