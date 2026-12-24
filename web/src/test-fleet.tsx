@@ -13,6 +13,7 @@ import { wipeDevice } from "./lib/local.ts";
 import { useList } from "./lib/worklist.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { reads } from "./reads.ts";
+import { useFields } from "./session/index.ts";
 import { Steps } from "./lib/Page.tsx";
 import { pageDown, pageUp } from "./test-page.ts";
 
@@ -41,6 +42,7 @@ export async function fleetUp(feed: "empty" | "sample" = "empty"): Promise<Mock>
 export function fleetDown(): void {
   cleanup();
   notifications.clean();
+  useFields.setState({}, true);
   pageDown();
   apiModule.mock!.stop();
 }

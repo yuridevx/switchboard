@@ -1,5 +1,5 @@
 // Эталоны ожиданий мастерской, 1–5 и 16–18 договора «Работа не встаёт молча» (page/d-deadlock): ждать можно только того, кто
-// кончит, а вопрос человеку никого не держит (слово владельца 22 дек. — слова не ждём, идём по рекомендации). чьё: дизайн, принятый по умолчанию 22 дек. (у владельца вето); 6 — повтор по ключу — в workshop-wake.test.ts.
+// кончит, а вопрос человеку никого не держит (слово владельца 22 дек. — слова не ждём, идём по рекомендации). чьё: дизайн, принятый по умолчанию 22 дек. (у владельца вето); 6 — повтор по ключу — в workshop-facts.test.ts.
 import { describe, expect, it } from "vitest";
 import { pileOf, utcWord, type WsBoard } from "@sb/protocol";
 import { act, apply, as, busy, github, HUMAN, MIN, notes, NUMBERED, phones, post, refused, serial, session, shop, ticket, trail, wakes, WORKERS } from "../../test/coders.ts";
@@ -362,7 +362,7 @@ describe("ждёт тикет, а не сессия", () => {
     expect(wakes(s)).toEqual([]);
     Object.assign(cmd, { code: 0, out: "MERGED\n" });
     await tick(s, t0 + 22 * MIN);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие выполнено: начну второй кусок — MERGED`] }]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие выполнено раньше срока (на срок было: начну второй кусок) — MERGED`] }]);
     await tick(s, at);
     expect([wakes(s), cmd.runs.length, (await ticket(s, id)).state]).toEqual([[], 2, "taken"]);
   });
@@ -378,7 +378,7 @@ describe("ждёт тикет, а не сессия", () => {
     Object.assign(cmd, { code: 2, out: "gh: not found" });
     await act(s, "coder@laptop", { do: "add", ticket: id, in: "3h", or: "начну второй кусок", when: WHEN });
     await tick(s, at + 11 * MIN);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие сломано: начну второй кусок — код 2: gh: not found`] }]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Жду слияния»: .workshop — условие сломано (на срок было: начну второй кусок) — код 2: gh: not found`] }]);
   });
 
   it("новый срок без команды или тикет отдан — прежнюю команду больше не спрашивают", async () => {
@@ -438,7 +438,7 @@ describe("ждёт тикет, а не сессия", () => {
     await s.ask("workshop.pause", { project: "site", on: true });
     await act(s, "coder-2@laptop", { do: "add", ticket: held, line: "замер готов" });
     await tick(s, t0 + 11 * MIN);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${early} «Жду слияния»: .workshop — условие выполнено: начну второй кусок — MERGED`] }]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${early} «Жду слияния»: .workshop — условие выполнено раньше срока (на срок было: начну второй кусок) — MERGED`] }]);
     expect(cmd.runs).toHaveLength(1);
     await tick(s, (await ticket(s, late)).term!.at);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${late} «Жду выкладку»: .workshop — срок пришёл: начну второй кусок`] }]);

@@ -2,7 +2,7 @@
 export { type Aim, parse, wordsOf, type Head, type Section, type MemoryRecord } from "./record.ts";
 export { index, memoryMessage, memoryChanged, PARTS, skillsOf, type Entry, type Memory, type Skill } from "./message.ts";
 export { FLEET, home, inRoot, isDirection, layout, placed, type Place } from "./layout.ts";
-export { check, type Write, type Verdict, type Refusal, type Note } from "./check.ts";
+export { check, MARKS, type Write, type Verdict, type Refusal, type Note } from "./check.ts";
 export { aimsOf, visionOf } from "./direction.ts";
 export { page, type Page } from "./page.ts";
 export { LINE_MAX, SERVICE, TEXT_MAX, undoes } from "./notes.ts";

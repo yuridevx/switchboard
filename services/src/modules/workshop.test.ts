@@ -184,8 +184,10 @@ describe("мастерская: доски и тикет", () => {
     const few = await cost();
     await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
       INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
+    // и ответы их проверок: они копятся с историей проекта
+    await shopDb(s).run("INSERT INTO answers (n, name, word, text, at, rounds) SELECT n, 'after', 'early', '', 0, 1 FROM tickets WHERE state = 'closed'");
     const { board, ...rest } = await cost();
-    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 2 });
+    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 1 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
@@ -204,13 +206,18 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+    // чьё: page/d-one-api — чтение отвечает коротко, целиком — по просьбе: чужую мастерскую сессия читает ради ролей, досок и имён
+    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual({ project: "site", repo: expect.any(String), commit: "c1", at: expect.any(Number), def: {
+      roles: { coder: { title: "Кодер", boards: ["problems"], at: "@laptop", size: 2 }, "move-owner": { title: "Хозяин движения", boards: ["problems"], at: "@laptop" } },
+      boards: { problems: { title: "Проблемы", owner: "move-owner" }, human: { title: "Ждёт вас", owner: "human" } }, numbers: ["idle-share"], connections: ["journal"],
+    } });
     // карта проекта: корень областей и место доски — из словаря мест
     const places = [{ path: "system", title: "Система" }, { path: "system/page", title: "Страница" }];
     put({ ...DEF, places, map: "sistem", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/links" } } }, "c6");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "map: места sistem нет в словаре places; boards.problems.place: места system/links нет в словаре places" });
     put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
     expect((await apply(s)).ok).toBe(true);
-    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
     // пустая строка — области — верхние места: словаря для неё не нужно
     put({ ...DEF, map: "" }, "c8");
     expect((await apply(s)).ok).toBe(true);
@@ -236,12 +243,12 @@ describe("мастерская: доски и тикет", () => {
   it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {
     const { s, repo } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1" } });
-    const applied = (await s.ask("workshop.get", { project: "site" })).result;
+    const applied = (await s.ask("workshop.get", { project: "site", full: true })).result;
     // папка снята с записи проекта: новое определение не читается, прежнее действует
     s.state.projects = s.state.projects.map(({ repo: _, ...p }) => p);
     repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
-    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toEqual(applied);
     // названа папка репозитория: файл читается из неё, в записи «откуда применено» — она и commit
     const net = s.state.net;
     s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);

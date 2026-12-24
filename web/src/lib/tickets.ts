@@ -1,4 +1,4 @@
-// Тикет словами: чего он ждёт и почему стоит — одни слова доске, странице тикета, «Обзору» и строке сессии на «Работе».
+// Тикет словами: чего он ждёт и почему стоит — одни слова доске, странице тикета, «Обзору» и карточке сессии на «Работе».
 import { linkOf, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import type { St } from "./state.tsx";
 import type { Hands } from "./worklist.ts";
@@ -34,9 +34,6 @@ export const whyStands = (t: WsRow, titles: Titles, o: { checks?: Parameters<typ
 
 /** Что с тикетом в руках у сессии. Стоит ли он сейчас, уже решил тот, кто раскладывал (handsOf): держатель взялся — не стоит, хотя доска ещё помнит. */
 const heldWord = (t: WsRow, stuck: boolean, titles: Titles, seat?: St): string => (stuck ? `стоит${t.stands ? ` с ${resetWord(t.stands)}` : ""}: ${whyStands(t, titles, { seat })}` : waitWord(t, titles, (w) => waitHuman(w)));
-const each = <T,>({ stuck, holds }: Hands, say: (t: WsRow, stuck: boolean) => T): T[] => [...stuck.map((t) => say(t, true)), ...holds.map((t) => say(t, false))];
-/** Подсказка знака у сессии: строка на тикет, стоящие первыми. seat — что с самой сессией. */
-export const ticketsSay = (hands: Hands, titles: Titles, seat?: St): string => each(hands, (t, stuck) => `«${t.title}» — ${heldWord(t, stuck, titles, seat) || "в работе"}`).join("\n");
-/** Строки карточки сессии: заголовок и, если есть что сказать, что с тикетом. */
-export const ticketLines = (hands: Hands, titles: Titles, seat?: St): Array<{ id: string; stuck: boolean; text: string }> =>
-  each(hands, (t, stuck) => ({ id: t.id, stuck, text: [t.title, heldWord(t, stuck, titles, seat)].filter(Boolean).join(" — ") }));
+/** Строки карточки сессии, стоящие первыми: заголовок и, если есть что сказать, что с тикетом. seat — что с самой сессией. */
+export const ticketLines = ({ stuck, holds }: Hands, titles: Titles, seat?: St): Array<{ id: string; stuck: boolean; text: string }> =>
+  [...stuck, ...holds].map((t) => ({ id: t.id, stuck: stuck.includes(t), text: [t.title, heldWord(t, stuck.includes(t), titles, seat)].filter(Boolean).join(" — ") }));

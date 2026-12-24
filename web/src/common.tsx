@@ -1,5 +1,5 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
-import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { callSession, hireGet, isReady, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -37,9 +37,14 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   notifications.show({ id, autoClose: false, withCloseButton: false, message: <Undo label={o.label} onUndo={() => (clearTimeout(timer), done())} /> });
 }
 /** Уведомление с отменой: что сделано и кнопка. */
-export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
+const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
   <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
 );
+/** Сделано, и шесть секунд это можно вернуть; прежнее уведомление о том же уходит. Возвращать нечего — одни слова. */
+export function undoable(id: string, label: string, back?: () => unknown) {
+  notifications.hide(id);
+  notifications.show({ id, autoClose: 6000, message: back ? <Undo label={label} onUndo={() => (notifications.hide(id), void back())} /> : label });
+}
 
 /** Чья сессия, если не моя: имя человека. */
 export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): string | undefined => {
@@ -70,9 +75,10 @@ export function useSpanCall<D extends Asked>(def: D, span: number, rest: Omit<In
   });
 }
 
-/** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
+/** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. Процесс ещё не готов — ждёт его: машина бы отказала. */
 export function useSessionCall<M extends SdkMethod>(to: string | null, method: M, args?: unknown[], refetch?: number): UseQueryResult<CallReply<M>> {
-  return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: to !== null, retry: false, refetchInterval: refetch });
+  const ready = useFleet((f) => to !== null && isReady(f.sessions[to]?.state ?? "idle"));
+  return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: ready, retry: false, refetchInterval: refetch });
 }
 
 /** Нынешнее время, пока оно на экране нужно: рисует заново раз в секунду или в every мс. */

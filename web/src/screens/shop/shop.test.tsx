@@ -25,6 +25,13 @@ describe("каркас", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Сайт/ }));
     expect(path()).toBe("/workshop/site/numbers");
   });
+  it("проекта из адреса во флоте нет — одно слово: его досок, книги и сейфа не спрашивают, полос отказа нет", async () => {
+    open("/workshop/utf8/boards");
+    await waitFor(() => expect(text(".hole")).toEqual(["Проекта utf8 нет"]));
+    await flush(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(all(".banner")).toEqual([]);
+  });
+
   it("без проекта в адресе — последний открытый, без него — первый, у которого своя папка в git", async () => {
     setLocal("project.last", "");
     const first = open("/workshop");

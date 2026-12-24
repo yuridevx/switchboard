@@ -39,7 +39,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   const agy = () => feed(...turn("agy", "gemini-3.5-pro", "run_command", "edit_file"));
   /** Что видит человек: текст ленты с раскрытыми карточками. */
   const seen = (v: ReturnType<typeof fold>) => {
-    const { container, unmount } = render(<MantineProvider><Rows rows={v.rows} view={v} /></MantineProvider>);
+    const { container, unmount } = render(<MantineProvider><Rows rows={v.rows} /></MantineProvider>);
     for (const b of screen.queryAllByRole("button", { expanded: false })) fireEvent.click(b);
     const said = container.textContent ?? "";
     unmount();
@@ -50,7 +50,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   it("тот же ход от claude и от agy — те же строки и те же карточки: «команда» с командой и выводом, «правка» с диффом", () => {
     const a = claude(), b = agy();
     // чей ответ, строка помнит для выгрузки; на экране это не разнится
-    const plain = (v: ReturnType<typeof fold>) => v.rows.map((r) => (r.k === "reply" ? { ...r, model: undefined } : r));
+    const plain = (v: ReturnType<typeof fold>) => v.rows.map((r) => (r.k === "reply" ? { ...r, model: undefined, parts: r.parts.map((p) => (p.k === "tool" ? p.tool.id : p)) } : r));
     expect(plain(a)).toEqual(plain(b));
     expect(kinds(a.rows)).toEqual(["me", "reply", "reply", "reply", "res"]);
     const look = (v: ReturnType<typeof fold>) => Object.values(v.tools).map((t) => ({ ...toolLook(t), result: t.result }));
@@ -74,13 +74,14 @@ describe("эталон 24 · одна лента у двух харнесов", 
   });
 
   /** Ход с вызовом, который кончился ошибкой: команда у харнеса своя, текст результата — его слова. */
-  const failed = (harness: string, tool: string, said: string, more: object = {}) =>
-    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), { ...got("c1", said, T, undefined, true), ...more });
+  const failed = (harness: string, tool: string, said: string, ...before: Ev[]) =>
+    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), ...before, got("c1", said, T, undefined, true));
   const CLAUDE_NO = "The user doesn't want to proceed with this tool use. Reason: не надо", AGY_NO = "User rejected the tool call";
 
-  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись результата, а не слова харнеса в её тексте
-  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
-    const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись разговора, а не слова харнеса в тексте результата
+  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из отметки ответа; слов харнеса на карточке нет", () => {
+    const no: Ev = { kind: "mark", what: "answer", id: "c1", by: "pult~yuri@example.com", asked: { q: { id: "c1", kind: "permission", title: "Команда", text: "rm -rf dist", options: [] }, answer: { action: "deny", message: "не надо" } }, at: T };
+    const a = failed("claude", "Bash", CLAUDE_NO, no), b = failed("agy", "run_command", AGY_NO, no);
     for (const v of [a, b]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("denied");
       const said = seen(v);
@@ -91,8 +92,8 @@ describe("эталон 24 · одна лента у двух харнесов", 
     }
   });
 
-  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля: error без denied у любого харнеса
-  it("ошибка без denied — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
+  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля — ошибка, а не отказ, у любого харнеса
+  it("ошибка без отказа человека — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
     for (const v of [failed("claude", "Bash", CLAUDE_NO), failed("agy", "run_command", AGY_NO), failed("claude", "Bash", "cancelled"), failed("agy", "run_command", "тикет не взят")]) {
       expect(toolState(v.tools.c1, undefined, false)).toBe("error");
       expect(seen(v)).not.toContain("Отклонено");
@@ -294,11 +295,11 @@ describe("живые куски", () => {
     // субагент: его работа привязана к вызову — строка у вызова, в ленте своей нет
     const agent = feed(say("Найди", T), reply([use("a1", "Agent", "agent", { description: "поиск" })], T), bg("t1", { call: "a1", title: "поиск", agent: true }), bg("t1", { end: "done", text: "нашёл три файла" }));
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
-    expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
+    expect([agent.tools.a1.task?.id, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
   });
   // чьё: находка на w864, 23 дек. — процесс умер посреди команды, и она стояла идущей часами
   it("вызов без итога идёт, только пока идёт его ход: конец хода и сессия без хода его кончают; фон и поздний итог — главнее", () => {
-    const call = reply([use("c1", "Bash", "command", { command: "npm test" })], T), at = (v: ReturnType<typeof fold>, id = "c1") => toolState(v.tools[id], v.tasks[v.tools[id].task ?? ""], false);
+    const call = reply([use("c1", "Bash", "command", { command: "npm test" })], T), at = (v: ReturnType<typeof fold>, id = "c1") => toolState(v.tools[id], v.tools[id].task, false);
     const still = (...e: Ev[]) => fold(seated(e, "site@laptop"), false);
     expect(at(feed(say("Прогони", T), call))).toBe("running");
     expect(at(feed(say("Прогони", T), call, say("И линтер", T)))).toBe("running");

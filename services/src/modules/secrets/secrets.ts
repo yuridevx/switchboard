@@ -1,10 +1,10 @@
 // Сейф: секреты проекта — токены, ключи, пароли, файлы входа. Значение кладёт человек со страницы, команда на машине из ввода или Host — ключ, пришедший
 // сообщением; отдаёт его один запрос, secret.value, и только пропуску машины. Чтение описаний столбца со значением не называет: строка сейфа собирается
 // без него. Чужому проекту — ни имени: «такого нет» одно и то же и у чужого, и у того, чего нет.
-import { type InputOf, kindOf, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord } from "@sb/protocol";
+import { bySerial, type InputOf, kindOf, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { member, projectOf, projects, rootOf } from "../../project.ts";
+import { member, projects, rootOf, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { drop, on, set } from "../clock/contract.ts";
 
@@ -26,12 +26,14 @@ const FROM_SECRETS = "FROM secrets s LEFT JOIN secrets o ON o.project = s.same_p
 const COLUMNS = `s.project, s.name, s.about, s.vars, s.page, s.same_project, s.same_name, coalesce(o.put_by, s.put_by) AS put_by, coalesce(o.put_at, s.put_at) AS put_at, s.ask, s.no,
   CASE WHEN o.name IS NULL THEN s.until ELSE o.until END AS until`;
 type Stored = { project: string; name: string; about: string; vars: string; page: string | null; same_project: string | null; same_name: string | null; put_by: string | null; put_at: number | null; ask: string | null; no: string | null; until: number | null };
-type Ask = NonNullable<SecretRow["ask"]>;
+/** Просьба в записи: serial — постоянный номер просившей: её переименовали или перенесли — новость всё равно её. by — имя на час просьбы. */
+type Ask = NonNullable<SecretRow["ask"]> & { serial?: string };
+const askOf = (json: string): SecretRow["ask"] => { const { serial: _serial, ...ask } = JSON.parse(json) as Ask; return ask; };
 
 const find = (d: Db, project: string, name: string): Promise<Stored | null> => d.first<Stored>(`SELECT ${COLUMNS} ${FROM_SECRETS} WHERE s.project = ? AND s.name = ?`, project, name);
 const rowOf = (s: Stored, used: SecretRow["used"] = []): SecretRow => ({
   project: s.project, name: s.name, about: s.about, vars: JSON.parse(s.vars) as SecretRow["vars"], ...(s.page ? { where: s.page } : {}),
-  ...(s.put_by ? { put: { by: s.put_by, at: s.put_at! } } : {}), ...(s.ask ? { ask: JSON.parse(s.ask) as Ask } : {}), ...(s.no ? { no: JSON.parse(s.no) as SecretRow["no"] } : {}),
+  ...(s.put_by ? { put: { by: s.put_by, at: s.put_at! } } : {}), ...(s.ask ? { ask: askOf(s.ask) } : {}), ...(s.no ? { no: JSON.parse(s.no) as SecretRow["no"] } : {}),
   ...(s.same_project ? { same: { project: s.same_project, name: s.same_name! } } : {}), ...(s.until === null ? {} : { until: s.until }), ...(used.length ? { used } : {}),
 });
 /** Положен человеком — значение, слова и адрес меняет и убирает только человек: по этому адресу он пойдёт за новым ключом, и чужой адрес стал бы приманкой.
@@ -46,7 +48,7 @@ const none = (...names: (string | undefined)[]) => new Refusal("not_found", `в 
 async function safeOf(ctx: Ctx, named?: string): Promise<string | undefined> {
   const { addr } = ctx.who;
   if (kindOf(addr) === "session") {
-    const own = await projectOf(ctx, ctx.fleet, addr);
+    const own = ctx.who.project;
     if (!own) throw new Refusal("no_project", `${addr} вне проекта: сейф есть только у проекта`);
     return named === undefined || named === own ? (await member(ctx, own)).id : undefined;
   }
@@ -61,9 +63,9 @@ const tell = async (w: Outside, fleet: string, trace: string, to: string, text: 
   if (!r.ok) w.log.warn("весть о секрете не дошла", { module: NAME, fleet, to, why: r.why });
 };
 /** Просьба кончилась не по воле просившей — она узнаёт чем. */
-const answer = (ctx: Ctx, s: Stored | null, text: (a: Ask) => string): void => {
-  const a = s?.ask ? (JSON.parse(s.ask) as Ask) : undefined;
-  if (a && a.by !== ctx.who.addr) ctx.after(tell(ctx, ctx.fleet, ctx.trace, a.by, text(a)));
+const answer = (ctx: Ctx, json: string | null, text: (a: Ask) => string): void => {
+  const a = json ? (JSON.parse(json) as Ask) : undefined;
+  if (a) ctx.after(sessionsOf(ctx, ctx.fleet).then((all) => { const to = bySerial(all, a.serial)?.callsign; return to && to !== ctx.who.addr ? tell(ctx, ctx.fleet, ctx.trace, to, text(a)) : undefined; }));
 };
 
 /* ===== Срок ===== */
@@ -77,7 +79,18 @@ on(UNTIL, async (env, fleet, input, w) => {
   if (root) await tell(w, fleet, newId("t"), root, `Секрет ${name} — «${s!.about}» — действует до ${utcWord(s!.until!)}. ${byHuman(s!) ? "Его положил человек: новый попроси той же просьбой, secret_ask с bad; можешь выпустить сама — положи под другим именем" : `Можешь выпустить новый сама — положи его: … | sb secret put ${name}${Object.keys(JSON.parse(s!.vars) as object).map((v) => ` --var ${v}`).join("")}. Не можешь — попроси у человека: secret_ask с bad`}.`);
 });
 
-/* ===== Положить ===== */
+/* ===== Положить и убрать ===== */
+/** Сам секрет и ссылки на него. */
+const HERE = "((project = ?1 AND name = ?2) OR (same_project = ?1 AND same_name = ?2))";
+/** Секрет ушёл, без имени — все секреты проекта: с ним запуски, срок и ссылки на него; ссылка, чьей замены просят, остаётся просьбой. */
+async function forget(env: Env, fleet: string, project: string, name: string | null = null): Promise<void> {
+  await db(env, fleet).batch([
+    ["DELETE FROM secrets WHERE (project = ?1 AND name = coalesce(?2, name)) OR (same_project = ?1 AND same_name = coalesce(?2, same_name) AND ask IS NULL)", project, name],
+    ["UPDATE secrets SET same_project = NULL, same_name = NULL WHERE same_project = ?1 AND same_name = coalesce(?2, same_name)", project, name],
+    ["DELETE FROM uses WHERE NOT EXISTS (SELECT 1 FROM secrets s WHERE s.project = uses.project AND s.name = uses.name)"],
+  ]);
+  await drop(env, fleet, name === null ? { prefix: timer(project) } : { id: timer(project, name) });
+}
 /** Имя ключу, пришедшему без имени: то же значение уже лежит — его имя; иначе по переменной, занятое — со следующим номером. */
 async function unnamed(d: Db, project: string, { values, vars, about, where, until, same: link }: InputOf<typeof secretPut>, by: string): Promise<string> {
   if (!values || !vars || !about || where || until !== undefined || link) throw new Refusal("bad_input", "ключу без имени — values, vars и about, и только они");
@@ -126,12 +139,22 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   const r = await d.batchUnless(stop, !putting ? [words] : [
     ["INSERT INTO secrets (project, name, about, vars) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", project, name, about, JSON.stringify(vars)],
     words,
-    ["UPDATE secrets SET vals = ?, same_project = ?, same_name = ?, put_by = ?, put_at = ?, ask = NULL, no = NULL WHERE project = ? AND name = ?",
+    ["UPDATE secrets SET vals = ?, same_project = ?, same_name = ?, put_by = ?, put_at = ? WHERE project = ? AND name = ?",
       i.values ? JSON.stringify(i.values) : null, from?.project ?? null, from?.name ?? null, from ? null : by, from ? null : now, project, name],
+    // новое значение — ответ и тем, кто просил замену по ссылке на него
+    [`SELECT name, about, vars, ask FROM secrets WHERE ask IS NOT NULL AND ${HERE}`, project, name],
+    [`UPDATE secrets SET ask = NULL, no = NULL WHERE ${HERE}`, project, name],
   ]);
   if ("stopped" in r) throw new Refusal("changed", `секрет ${name} сменили, пока шла правка: повтори`);
   if (until !== (was?.same_project ? null : was?.until ?? null)) await watch(ctx.env, ctx.fleet, project, name, until, now);
-  if (putting) answer(ctx, was, () => `Секрет ${name} — «${about}» — в сейфе. Запуск: sb secret run ${name} -- команда; значение придёт в ${Object.keys(vars).join(", ")}.`);
+  if (putting) for (const s of r.rows[3] as unknown as Stored[]) answer(ctx, s.ask, () => `Секрет ${s.name} — «${s.about}» — в сейфе. Запуск: sb secret run ${s.name} -- команда; значение придёт в ${Object.keys(JSON.parse(s.vars) as object).join(", ")}.`);
+  return name;
+}
+
+/** Положить и сказать страницам: запрос человека и сосед по службам — о ключе, пришедшем словами. Ответ — имя секрета. */
+export async function keep(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
+  const name = await put(ctx, i);
+  await changed(ctx, NAME);
   return name;
 }
 
@@ -154,19 +177,16 @@ export async function password(env: Env, fleet: string, project: string, name: s
 export const secrets: Module = {
   name: NAME,
   // проект убран: его строки, ссылки на них, запуски и сроки
-  async gone(env, _w, fleet, project) {
-    await drop(env, fleet, { prefix: timer(project) });
-    await db(env, fleet).batch([["DELETE FROM secrets WHERE project = ?1 OR same_project = ?1", project], ["DELETE FROM uses WHERE project = ?", project]]);
-  },
+  gone: (env, _w, fleet, project) => forget(env, fleet, project),
   handlers: [
     handle(secretAsk, async (i, ctx) => {
       const by = ctx.who.addr;
       if (kindOf(by) !== "session") throw new Refusal("forbidden", "secret.ask — только сессии: человек кладёт секрет сам");
       const d = db(ctx.env, ctx.fleet), project = (await safeOf(ctx))!, was = await find(d, project, i.name), own = was && rowOf(was);
       // лежит, человек отказал или просьба уже у него — второй раз его не просят; просившей больше нет — просит эта
-      const alive = own?.ask && (await projectOf(ctx, ctx.fleet, own.ask.by)) === project;
+      const all = await sessionsOf(ctx, ctx.fleet), alive = was?.ask && bySerial(all, (JSON.parse(was.ask) as Ask).serial)?.spec.project === project;
       if (own && (own.no || (own.put && !i.bad) || alive)) return own;
-      const now = Date.now(), asked: Ask = { by, at: now, why: i.why, without: i.without, ...(i.bad && own?.put ? { bad: i.bad } : {}) };
+      const now = Date.now(), asked: Ask = { by, serial: all.find((x) => x.callsign === by)?.serial, at: now, why: i.why, without: i.without, ...(i.bad && own?.put ? { bad: i.bad } : {}) };
       // у положенного человеком просьба несёт только своё: слова, переменные и адрес прежние
       const words = was && byHuman(was) ? [was.about, was.vars, was.page] : [i.about, JSON.stringify(i.vars), i.where ?? was?.page ?? null];
       await d.run("INSERT INTO secrets (project, name, about, vars, page, ask) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (project, name) DO UPDATE SET about = ?3, vars = ?4, page = ?5, ask = ?6 WHERE ask IS ?7 AND put_at IS ?8",
@@ -185,35 +205,24 @@ export const secrets: Module = {
       return { secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })))) };
     }),
 
-    handle(secretPut, async (i, ctx) => {
-      const name = await put(ctx, i);
-      await changed(ctx, NAME);
-      return { name };
-    }),
+    handle(secretPut, async (i, ctx) => ({ name: await keep(ctx, i) })),
 
     handle(secretDeny, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet), project = (await safeOf(ctx, i.project))!, was = await find(d, project, i.name);
       if (!was?.ask) throw new Refusal("not_found", `секрета ${i.name} никто не просит`);
       await d.run("UPDATE secrets SET ask = NULL, no = ? WHERE project = ? AND name = ?", JSON.stringify({ by: ctx.who.addr, at: Date.now() }), project, i.name);
-      answer(ctx, was, (a) => `Секрет ${i.name} человек не дал. Делай, как сказала в просьбе: ${a.without}.`);
+      answer(ctx, was.ask, (a) => `Секрет ${i.name} человек не дал. Делай, как сказала в просьбе: ${a.without}.`);
       await changed(ctx, NAME);
       return {};
     }),
 
     handle(secretRemove, async (i, ctx) => {
-      const d = db(ctx.env, ctx.fleet), project = await safeOf(ctx, i.project), was = project ? await find(d, project, i.name) : null;
+      const project = await safeOf(ctx, i.project), was = project ? await find(db(ctx.env, ctx.fleet), project, i.name) : null;
       if (!project || !was) throw none(i.name);
       // и отказ человека — его слово: убрав строку, сессия попросила бы снова
       if (kindOf(ctx.who.addr) !== "device" && (byHuman(was) || was.no)) throw new Refusal("forbidden", `секрет ${i.name} ${was.no ? "человек не дал: его отказ" : "положил человек: его"} убирает только он`);
-      await d.batch([
-        ["DELETE FROM secrets WHERE project = ? AND name = ?", project, i.name],
-        ["DELETE FROM uses WHERE project = ? AND name = ?", project, i.name],
-        // ссылки на него уходят вместе с ним; та, чьей замены просят, остаётся просьбой
-        ["DELETE FROM secrets WHERE same_project = ? AND same_name = ? AND ask IS NULL", project, i.name],
-        ["UPDATE secrets SET same_project = NULL, same_name = NULL WHERE same_project = ? AND same_name = ?", project, i.name],
-      ]);
-      await drop(ctx.env, ctx.fleet, { id: timer(project, i.name) });
-      answer(ctx, was, (a) => `Секрет ${i.name} убран вместе с твоей просьбой. Делай, как сказала в ней: ${a.without}.`);
+      await forget(ctx.env, ctx.fleet, project, i.name);
+      answer(ctx, was.ask, (a) => `Секрет ${i.name} убран вместе с твоей просьбой. Делай, как сказала в ней: ${a.without}.`);
       await changed(ctx, NAME);
       return {};
     }),

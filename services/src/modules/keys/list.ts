@@ -33,7 +33,7 @@ export const listHandlers: Bound[] = [
    *  следом, по имени; за ними — ключи провайдеров. */
   handle(keysList, async (_i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
-    const [{ rows, accounts, ladder: l }, on, credits] = await Promise.all([seenAll(d), sessionsOn(ctx), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
+    const [{ rows, accounts, ladder: l }, on, credits] = await Promise.all([seenAll(d, ctx), sessionsOn(ctx), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
     const turn = [...new Set([...orderAccounts(channelRungs(l, "other")), ...l.accounts.map((a) => a.name), ...rows.map((s) => s.name)])];
     return {
       keys: rows.sort((x, y) => turn.indexOf(x.name) - turn.indexOf(y.name)).map((s) => {
