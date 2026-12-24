@@ -103,6 +103,15 @@ describe("файлы: человек загружает", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  // чьё: приёмка code-triage, 24 дек. (w1461)
+  it("svg стоит адресом data:, остальные картинки — blob:", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', events = turn(), ask = events[0] as Extract<Rec, { kind: "in" }>;
+    BLOBS.set("f".repeat(64), new Blob([svg]));
+    feed([{ ...ask, files: [{ name: "схема.svg", hash: "f".repeat(64), size: svg.length }] }, ...events.slice(1)]);
+    const pic = await waitFor(() => { const img = document.querySelector<HTMLImageElement>('.me-pic[data-file="схема.svg"] img'); expect(img).toBeTruthy(); return img!; });
+    expect(pic.src).toBe(`data:image/svg+xml,${encodeURIComponent(svg)}`);
+  });
+
   it("эталон 16 · сообщение человека с файлами: превью картинки; документ строкой с размером и «скачать»", async () => {
     feed(turn());
     const pic = await waitFor(() => {
