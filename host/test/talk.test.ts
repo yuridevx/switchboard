@@ -581,6 +581,7 @@ describe("записи разговора в базе машины", () => {
   // субагентом держатель присылает новому Host снова с самого начала
   it("запись, которую прежняя сборка вела файлом дня, узнаётся по источнику — из большого файла берётся одна её строка; файла нет — записи нет", () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-was-")), disk = new Disk(join(home, "store")), dir = join(home, "journal"), log = new TalkLog(dir, disk);
+    mkdirSync(dir); // у Host её заводит журнал
     const lines = [1, 2, 3].map((seq) => JSON.stringify({ talk: "t1", seq, at: 1, session: "site@laptop", kind: "tool", id: `c${seq}`, text: `итог ${seq}` })), file = "talk-2026-12-23.jsonl";
     writeFileSync(join(dir, file), `${lines.join("\n")}\n`);
     const pos = Buffer.byteLength(`${lines[0]}\n`);

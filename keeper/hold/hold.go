@@ -418,21 +418,15 @@ func removeRecord(dir string, r wire.WireProcRecord) bool {
 }
 
 // Check — сверка записи: жив ли её держатель. Жив — метка загрузки нынешняя и замок записи занят: его держит сам держатель. Ни pid, ни
-// времени создания у ОС не спрашивается, к держателю не подключаются. Иначе держатель мёртв, и запись убирается: под взятым замком — сама
-// запись, пока в файле те же holder и start, затем файл замка.
+// времени создания у ОС не спрашивается, к держателю не подключаются. Иначе держатель мёртв, и запись убирается, пока в файле те же holder и
+// start, затем файл замка: в его имени метка старта, поэтому новому держателю под тем же id он не нужен.
 func Check(dir string, r wire.WireProcRecord) bool {
 	lock := filepath.Join(dir, wire.WireProcFileLock(r))
-	if r.Boot == Boot() {
-		l, err := lockFile(lock)
-		if err != nil {
-			return true
-		}
-		defer os.Remove(lock) // после Close: открытый файл Windows не удалит
-		defer l.Close()
-	} else {
-		defer os.Remove(lock)
+	if r.Boot == Boot() && Busy(lock) {
+		return true
 	}
 	removeRecord(dir, r)
+	os.Remove(lock)
 	return false
 }
 

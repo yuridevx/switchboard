@@ -90,9 +90,8 @@ const WAY: Record<string, string> = {
 type Refused = { say: string; why?: string };
 /** Ответа не было — сессия могла и открыться. */
 function refusedWord(e: unknown): Refused {
-  if (!(e instanceof CallError)) return { say: sayError(e) };
-  if (e.word === "timeout") return { say: "Машина не ответила: сессия могла и открыться — посмотрите в «Работе», прежде чем повторить" };
-  const way = WAY[e.word];
+  if (e instanceof CallError && e.word === "timeout") return { say: "Машина не ответила: сессия могла и открыться — посмотрите в «Работе», прежде чем повторить" };
+  const way = e instanceof CallError && WAY[e.word];
   return way ? { say: `${sayWord(e.word)}: ${way}`, why: e.why } : { say: sayError(e) };
 }
 
