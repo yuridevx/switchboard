@@ -506,6 +506,25 @@ describe("рамка карты", () => {
     expect(s.told("to").at(-1)).toEqual({ sb: "to", to: "up" });
   });
 
+  // чьё: совет перед выкладкой 24 дек. (w1486): рамка уходила на чужой сайт вместе с каналом экрана
+  it("ссылка наружу — новой вкладкой, рамка остаётся: у рисунка, с пояснением, с target=_top; страница того же сайта — просьбой пульту; место страницы и ссылка вглубь — как были", async () => {
+    const s = await site({ comments: true, marks: false }, `<main id="m" data-block><svg><a href="https://foreign.example/a" target="_top"><rect id="pic" data-tip="слова"/></a><a xlink:href="https://foreign.example/b"><rect id="old"/></a></svg>
+      <a id="top" href="https://foreign.example/c" target="_top">наружу</a><a id="near" href="/two.html">рядом</a><a id="hash" href="#m">сюда</a><a id="deep" href="https://foreign.example/d" data-to="page/x" data-tip="слова">вглубь</a></main>`, {}, { frame: "sb-doc" });
+    const tabs: unknown[][] = [], went = () => s.msgs.filter((m) => m.sb === "to");
+    s.win.open = ((...a: unknown[]) => (tabs.push(a), null));
+    // click отвечает, досталось ли нажатие самому браузеру
+    expect(["pic", "old", "top", "near", "deep", "hash"].map((id) => s.click(s.$(`#${id}`)))).toEqual([false, false, false, false, false, true]);
+    // место той же страницы happy-dom открывает сам — в этом же окне
+    expect(tabs.filter((x) => x[1] !== "_self")).toEqual(["a", "b", "c"].map((x) => [`https://foreign.example/${x}`, "_blank", "noopener"]));
+    expect(went()).toEqual([{ sb: "to", href: "https://inbox-secret-t.sites.test/two.html" }]);
+  });
+
+  // чьё: w1486 — один такой id ронял разметку, и пропадали все метки страницы
+  it("кавычка в id элемента меток не роняет: стоят обе", async () => {
+    const s = await site({ comments: true, marks: false }, `<section id="q" data-block><h2>Раздел</h2><p id='a"b'>раз</p><p id="c">два</p></section>`, { comments: [`#a"b`, "#c"].map((el, i) => ({ id: i + 1, block: "q", el, label: "", quote: null, text: "т", ticket: null, reply: null })) });
+    expect(s.all(".sb-pin")).toHaveLength(2);
+  });
+
   it("комментарий с карты ложится на страницу записи тем же путём: блок, номера детей; на другом листе его метки нет", async () => {
     const s = await map();
     await sheet(s, { sb: "sheet", page: "system.html", name: "" });

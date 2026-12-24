@@ -245,7 +245,10 @@ describe("память проекта на экране", () => {
     docs("/docs/sb/page/d-memory");
     const p = await frameOf("iframe.siteframe"), button = () => screen.queryByRole("button", { name: "Комментарий к месту" });
     fireEvent.click(button()!);
-    expect(p.sent()).toEqual([{ sb: "c" }]);
+    expect(p.win.postMessage.mock.calls).toEqual([[{ sb: "c" }, new URL(p.frame.src).origin]]);
+    // чьё: w1486 — рамка ушла на чужой сайт: его слов экран не слушает
+    await p.post({ sb: "mode", on: true }, "https://foreign.example");
+    expect(button()!.getAttribute("aria-pressed")).toBe("false");
     await p.post({ sb: "mode", on: true });
     expect([button()!.getAttribute("aria-pressed"), button()!.textContent]).toEqual(["true", "выберите место"]);
     await p.post({ sb: "mode", on: false });

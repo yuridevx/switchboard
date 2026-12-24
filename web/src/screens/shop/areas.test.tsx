@@ -225,6 +225,18 @@ describe("карта", () => {
     await step("at/game/fight", "game/fight", "fight", "", true);
     await step("at/game", "", "game", "", true);
   });
+  // чьё: совет перед выкладкой 24 дек. (w1486) — рамка ушла на чужой сайт, и числа проекта ушли ему
+  it("числа и листы — только сайту записей; чужая страница в той же рамке экран не ведёт; адрес со страницы открывается, только если он http(s)", async () => {
+    home();
+    open("/workshop/arena");
+    const m = await map(), ours = new URL(m.frame.src).origin, tab = vi.spyOn(window, "open").mockReturnValue(null);
+    expect([...new Set(m.win.postMessage.mock.calls.map((c) => c[1]))]).toEqual([ours]);
+    const was = m.sent().length;
+    for (const say of [{ sb: "ready" }, { sb: "to", to: "at/game/fight" }, { sb: "to", href: "https://foreign.example/" }]) m.post(say, "https://foreign.example");
+    expect([at(), m.sent().length, tab.mock.calls]).toEqual(["", was, []]);
+    for (const href of ["javascript:alert(1)", "data:text/html,1", "https://other.example/a"]) m.post({ sb: "to", href });
+    expect(tab.mock.calls).toEqual([["https://other.example/a", "_blank", "noopener"]]);
+  });
   it("перезагрузка на любом листе стоит на нём же: рамка просит его, шапка зовёт именем листа, стрелка ведёт на лист выше", async () => {
     root();
     home();
@@ -242,13 +254,14 @@ describe("карта", () => {
     home();
     const first = open("/workshop/arena"), m = await map();
     m.answer(null);
-    expect([text(".mv-none"), path()]).toEqual([["Здесь ещё ничего не нарисовано"], "/workshop/arena"]);
+    // спрятана видимостью: без размеров (hidden) лист в рамке лёг бы пустым и остался таким
+    expect([text(".mv-none"), path(), m.frame.style.visibility, m.frame.hidden]).toEqual([["Здесь ещё ничего не нарисовано"], "/workshop/arena", "hidden", false]);
     m.answer("Игра");
     m.post({ sb: "to", to: "at/game/fight" });
     await waitFor(() => expect(m.sheet().page).toContain("fight.html"));
     m.post({ sb: "shown", page: HOME, name: "", title: null });
     m.answer(null, { error: "сайт ответил 502" });
-    expect([all(".mv-none").length, path(), !!screen.getByText("сайт ответил 502"), m.frame.hidden]).toEqual([0, "/workshop/arena", true, false]);
+    expect([all(".mv-none").length, path(), !!screen.getByText("сайт ответил 502"), m.frame.style.visibility]).toEqual([0, "/workshop/arena", true, ""]);
     const asked = m.sent().filter((x) => x.sb === "sheet").length;
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(m.sent().filter((x) => x.sb === "sheet").length).toBe(asked + 1);

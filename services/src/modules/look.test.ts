@@ -4,31 +4,36 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { stand } from "../../test/stand.ts";
 
 /** Чего просят страница и рамка в ней и что им ответили; before — скрипт до первого своего, url — что открыто, leads — куда увело нажатие; stuck — браузер не поднимается. */
-let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; before: string; closed: number; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean;
+let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean;
 vi.mock("@cloudflare/puppeteer", () => ({
   launch: async () => {
     if (stuck) { seen.url = "поднимается"; await new Promise(() => {}); }
     return {
       newPage: async () => {
-        const main = { evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
-        let on!: (r: object) => void;
-        const go = async (how: string) => { seen.pressed.push(how); if (leads) seen.url = new URL(leads, seen.url).href; for (const r of after) await send(r.url, r.method, inner); };
-        const send = (url: string, method: string, frame: object, f?: Frame) => new Promise<void>((done) => {
+        const main = { url: () => seen.url, evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
+        let on!: (r: object) => void, at = "";
+        const go = async (how: string) => {
+          seen.pressed.push(how);
+          // переход внутри страницы запроса не шлёт; наружу — шлёт, и оборванный кончается страницей отказа браузера
+          if (leads && new URL(leads, seen.url).origin !== new URL(seen.url).origin) { await send(leads, "GET", main, undefined, true); seen.url = seen.past.at(-1) === "GET оборван" ? "chrome-error://chromewebdata/" : leads; for (const f of asks) await send(new URL("/call", at).href, "POST", main, f); return; }
+          if (leads) seen.url = new URL(leads, seen.url).href;
+          for (const r of after) await send(r.url, r.method, inner); };
+        const send = (url: string, method: string, frame: object, f?: Frame, nav = false) => new Promise<void>((done) => {
           const end = (x: any) => async (a?: any) => { if (f) got[f.type] = a ? JSON.parse(a.body) : x; else seen.past.push(`${method} ${x}`); done(); };
-          on({ url: () => url, method: () => method, frame: () => frame, fetchPostData: async () => JSON.stringify(f), respond: end("ответ"), continue: end("ушёл"), abort: end("оборван") });
+          on({ url: () => url, method: () => method, frame: () => frame, isNavigationRequest: () => nav, fetchPostData: async () => JSON.stringify(f), respond: end("ответ"), continue: end("ушёл"), abort: end("оборван") });
         });
         return {
           setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, inner], url: () => seen.url,
-          setViewport: async () => {}, emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
-          goto: async (url: string) => { seen.url = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
-          evaluate: async () => 3, screenshot: async () => new Uint8Array([137, 80, 78, 71]),
+          setViewport: async (v: object) => void (seen.view = v), emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
+          goto: async (url: string) => { seen.url = seen.home = at = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
+          evaluate: async () => 3, screenshot: async (o: object) => (Object.assign(seen.view, o), new Uint8Array([137, 80, 78, 71])),
         };
       },
       close: async () => void seen.closed++,
     };
   },
 }));
-beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = false; seen = { url: "", before: "", closed: 0, pressed: [], past: [] }; });
+beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = false; seen = { url: "", home: "", before: "", closed: 0, view: {}, pressed: [], past: [] }; });
 
 const row = (callsign: string, project?: string) => ({ callsign, state: "idle", since: 1, spec: { name: callsign.split("@")[0], cwd: "~", ...(project ? { project } : {}) } }) as unknown as SessionRow;
 const yard = (env: object = { BROWSER: {} }) => {
@@ -71,11 +76,29 @@ it("рамке в странице не отвечают и картины в н
   framed = [{ type: "whoami", id: "1" }];
   after = [{ url: "https://site.example/_sb/db", method: "POST" }, { url: "https://site.example/page.html", method: "GET" }];
   expect((await s.ask("page.look", { project: "arena", press: "Склад" })).ok).toBe(true);
-  expect([got.whoami.error, seen.past, seen.before.startsWith("if (window === top)")]).toEqual(["forbidden", ["POST оборван", "GET ушёл"], true]);
+  expect([got.whoami.error, seen.past, seen.before.startsWith("if (window === top && ")]).toEqual(["forbidden", ["POST оборван", "GET ушёл"], true]);
 });
 it("нажатие увело со страниц проекта — отказ вместо снимка; внутри проекта — снимок", async () => {
   const s = yard(), at = async (to: string) => { leads = to; return (await s.ask("page.look", { project: "arena", press: "Склад" })).error; };
   expect([await at("/#/work/his@oleg-mac"), await at("/#/workshop/arena2"), await at("/#/fleet"), await at("/#/docs/arena/page/x"), await at("/#/workshop/arena?at=a")]).toEqual(["forbidden", "forbidden", "forbidden", undefined, undefined]);
+});
+// чьё: совет prod90, 24 дек. (w1487) — ссылка с target=_top открывала чужой сайт, и он получал картину раньше отказа
+it("нажатие ведёт на чужой сайт — переход оборван до загрузки, картины и ответов служб он не получает, снимка нет", async () => {
+  const s = yard();
+  asks = [{ type: "whoami", id: "1" }];
+  leads = "https://evil.example/";
+  const r = await s.ask("page.look", { project: "arena", press: "Склад" });
+  expect([r.error, seen.past, got.whoami.error]).toEqual(["forbidden", ["GET оборван"], "forbidden"]);
+  /** Что получит документ с таким адресом: картину — только сама страница. */
+  const given = (origin: string, framed = false) => { const w: Record<string, unknown> = {}; new Function("window", "top", "location", "localStorage", "EventTarget", seen.before)(w, framed ? {} : w, { origin }, { setItem: () => {} }, class {}); return !!w.WebSocket; };
+  const { origin } = new URL(seen.home);
+  expect([given(origin), given(origin, true), given("https://evil.example")]).toEqual([true, false, false]);
+});
+it("запросы к службе машины и снимок в снимке со страницы не идут, хотя и читают", async () => {
+  const s = yard();
+  asks = [{ type: "shell.wait", id: "1", to: "@laptop", run: "r1" }, { type: "page.look", id: "2" }];
+  expect((await s.ask("page.look", { project: "arena" })).ok).toBe(true);
+  expect([got["shell.wait"].error, got["page.look"].error]).toEqual(["forbidden", "forbidden"]);
 });
 it("браузер не поднялся за минуту — отказ, а не вечное ожидание", async () => {
   stuck = true;
@@ -88,6 +111,11 @@ it("браузер не поднялся за минуту — отказ, а н
     await vi.advanceTimersByTimeAsync(70_000);
     expect(await r).toMatchObject({ ok: false, error: "timeout" });
   } finally { vi.useRealTimers(); }
+});
+// чьё: проба на дев-флоте 24 дек. — при удвоенной плотности лист карты стоял на снимке вполовину места
+it("телефон снят вдвое крупнее, а плотность экрана не тронута: рамка с другого адреса стоит в полный рост", async () => {
+  await yard().ask("page.look", { project: "arena", phone: true });
+  expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, type: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
 });
 it("нажимает мышью, на телефоне — пальцем", async () => {
   const s = yard();

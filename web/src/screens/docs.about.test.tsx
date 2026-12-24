@@ -116,7 +116,7 @@ it("корень карты: фраза проекта и схемы под ка
 });
 it("рисунок стоит в свой рост: размер называет его страница, чужое сообщение его не меняет", async () => {
   docs("/docs/arena/page/fork");
-  const frame = await waitFor(() => { const x = one<HTMLIFrameElement>(".scheme iframe"); expect(x).toBeTruthy(); return x!; }), told = (source: unknown) => fireEvent(window, Object.defineProperty(new MessageEvent("message", { data: { sb: "size", h: 181 } }), "source", { value: source }));
+  const frame = await waitFor(() => { const x = one<HTMLIFrameElement>(".scheme iframe"); expect(x).toBeTruthy(); return x!; }), told = (source: unknown) => fireEvent(window, Object.defineProperty(new MessageEvent("message", { data: { sb: "size", h: 181 }, origin: new URL(frame.src).origin }), "source", { value: source }));
   told(window);
   expect(frame.style.height).toBe("220px");
   told(frame.contentWindow);

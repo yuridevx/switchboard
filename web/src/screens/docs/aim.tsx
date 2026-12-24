@@ -8,14 +8,14 @@ import { aimAt } from "../../lib/map.ts";
 import { thumbOf } from "../../lib/thumb.ts";
 import { day } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
-import { type FromPage, Part, useDocs } from "./shared.tsx";
+import { heard, Part, useDocs } from "./shared.tsx";
 
 /** Главный рисунок дизайна, под ним — куда идём и с какого дня. of — о чём схема, где место само этого не говорит. */
 function Scheme({ aim, of, project, url }: { aim: MemoryAim; of?: string; project: string; /** страница дизайна */ url?: string }) {
   const frame = useRef<HTMLIFrameElement>(null), [h, setH] = useState(220);
   // рост рисунка называет его страница
   useEffect(() => {
-    const on = (e: MessageEvent) => { const m = e.data as FromPage; if (m?.sb === "size" && m.h && e.source === frame.current?.contentWindow) setH(m.h); };
+    const on = (e: MessageEvent) => { const m = heard(frame.current, e); if (m?.sb === "size" && m.h) setH(m.h); };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
   }, []);

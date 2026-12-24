@@ -10,7 +10,7 @@ import { fileOf, useLog, useText } from "./book.ts";
 import { MdText } from "./md.tsx";
 import { Journal, LogPage, SessionPage } from "./pages.tsx";
 import { UsePage } from "./use.tsx";
-import { Crumbs, FEATURE, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
+import { Crumbs, FEATURE, follow, heard, type Overview, PhoneBar, sayTo, useDocs, useStill } from "./shared.tsx";
 
 /** Виды документа: страница — для человека; текст, который читает сессия; сведения — о чём запись, её теги, связи и журнал. */
 const VIEWS = [["page", "Страница", IconPhoto], ["agent", "Текст", IconMarkdown], ["info", "Сведения", IconInfoCircle]] as const;
@@ -65,8 +65,8 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
   const [view, setView] = useState<View>("page"), [h, setH] = useState(0), [aiming, setAiming] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      const m = e.data as FromPage;
-      if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
+      const m = heard(frame.current, e);
+      if (!m || !frame.current) return;
       if (m.sb === "to") follow(now.current, m, row);
       else if (m.sb === "size" && m.h) setH(m.h);
       // листается колонка, а не рамка: пузырь у места страница сама на вид не подвинет
@@ -79,7 +79,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
   }, [row, wrote]);
   useEffect(() => {
     if (!url) return;
-    bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));
+    bind((m) => sayTo(frame.current, m));
     return () => bind(null);
   }, [url, bind]);
   // шапка — одна плоская строка: путь и имя; на телефоне путь — строка вверх, а имя стоит заголовком на самой странице
@@ -92,7 +92,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
         <span className="grow" />
         {unsent ? <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span> : sent && !aiming && <Link to={`/work/${sent}`} className="tsent" role="status">Ушло, ответит {sessionName(sent)}</Link>}
         {/* то же, что клавиша C и долгое нажатие: следующее нажатие на странице выбирает место */}
-        {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => frame.current?.contentWindow?.postMessage({ sb: "c" }, "*")}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
+        {url && view === "page" && <button type="button" className="tnote" aria-pressed={aiming} aria-label="Комментарий к месту" title="Комментарий к месту на странице — клавиша C" onClick={() => sayTo(frame.current, { sb: "c" })}><IconMessagePlus size={16} stroke={1.6} />{aiming && "выберите место"}</button>}
         <span className="tforms" role="tablist" aria-label="Вид">{VIEWS.map(([id, w, Icon]) => { const word = id === "page" && row.kind === FEATURE ? "Как сейчас" : w; return <button key={id} type="button" role="tab" aria-selected={view === id} title={word} onClick={() => setView(id)}><Icon size={16} stroke={1.6} /><span>{word}</span></button>; })}</span>
       </header>
       {(soon || isBehind(row)) && view === "page" && <div className="tuse" role="note"><span>{soon ? "Ещё не в проде" : `С ${day(row.news!.at)} иначе`}: {row.news!.text}</span>{isBehind(row) && <button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button>}</div>}
