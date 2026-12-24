@@ -1059,7 +1059,6 @@ export function createMock(o: MockOptions = {}) {
       return { url: URL.createObjectURL(blob) };
     },
     "memory.skills": () => ({ skills: SKILLS.map(([name, about]) => ({ name, about })) }),
-    "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */
     "session.watch": (f) => {
