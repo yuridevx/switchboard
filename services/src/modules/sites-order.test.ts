@@ -95,7 +95,7 @@ describe("сайты: одна запись — один путь", () => {
     await git(s);
     await s.ask("site.db", { name: "report", sql: "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '', 'x', 'Прежний', 1)" }, "klaptop", CS);
     s.rows.fail = once((m) => m === "wipe");
-    const push = (commit: string, gone: boolean) => s.ask("memory.pushed", { repo: "team/roles", commit, project: "site", by: CS, paths: [], records: [], sites: [{ name: "report", ...(gone ? { gone } : {}) }], fixed: [], dropped: [], broken: [], asked: [] }, "klaptop");
+    const push = (commit: string, gone: boolean) => s.ask("memory.pushed", { repo: "team/roles", commit, project: "site", by: CS, paths: [], records: [], sites: [{ name: "report", ...(gone ? { gone } : {}) }] }, "klaptop");
     await push("c1", true);
     // тот же сигнал машина повторяет с восстановлением связи
     await push("c1", true);
