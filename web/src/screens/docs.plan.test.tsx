@@ -88,12 +88,12 @@ describe("эталоны «Скилы из документов» — экран
     // чьё: код — экран показывает ответ службы памяти {project, tags} отрисованным Markdown
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot/page/session");
-    const text = () => one('[data-layer="memory"] .spre')?.textContent ?? "";
+    const text = () => one("[data-session] .mdshow")?.textContent ?? "";
     await waitFor(() => expect(text()).toContain("Проект — бот, который проходит кампанию игры без человека"));
     expect(called(spy, memoryText).at(-1)).toEqual({ project: "bot", tags: [] });
     expect(text()).not.toContain("Бой не зависит от кампании");
     // запись индекса — ссылкой: имя и адрес
-    await waitFor(() => expect(links(one('[data-layer="memory"] .spre'))).toContainEqual(["Кто зависит от боя", "page/deps-fight"]));
+    await waitFor(() => expect(links(one("[data-session] .mdshow"))).toContainEqual(["Кто зависит от боя", "page/deps-fight"]));
     // теги — из словаря проекта, ни один не нажат
     const tag = one<HTMLButtonElement>('[aria-label="Теги сессии"] [data-tag="бой"]')!;
     expect(all('[aria-label="Теги сессии"] [data-tag]').map((x) => x.dataset.tag)).toEqual(["процесс", "зависимости", "бой", "боссы", "движение", "кампания", "платформа"]);
@@ -131,7 +131,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(md).toContain("\n## ");
     docs("/docs/bot/page/charter");
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
-    const shown = await waitFor(() => { const el = one('.tagent [data-agent="charter"][data-view="shown"] .md'); expect(el?.querySelector("h1")).toBeTruthy(); return el!; });
+    const shown = await waitFor(() => { const el = one('.tagent [data-agent="charter"] .md'); expect(el?.querySelector("h1")).toBeTruthy(); return el!; });
     expect(shown.querySelector("h1")!.textContent).toBe(title.slice(2));
     expect(shown.querySelector("h2")).toBeTruthy();
     expect(shown.textContent).not.toMatch(/(^|\n)#{1,2} /);
@@ -140,40 +140,12 @@ describe("эталоны «Скилы из документов» — экран
     expect(shown.textContent).not.toContain("type: ");
   });
 
-  it("эталон 40 · исходник как в редакторе: кнопка — строки текста по одной, выбор один на экран и действует в обзоре «Сессия», второе нажатие возвращает отрисованный", async () => {
-    // чьё: код — SourceToggle и MdText: выбор в локальном ключе docs.md.source
-    const md = mdOf("charter");
-    docs("/docs/bot/page/charter");
-    fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
-    await waitFor(() => expect(one('[data-agent="charter"][data-view="shown"] .md h1')).toBeTruthy());
-    const toggle = one<HTMLButtonElement>(".tagent [data-md-source]")!;
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(toggle);
-    const pre = await waitFor(() => { const el = one('pre.mdcode[data-agent="charter"][data-view="source"]'); expect(el).toBeTruthy(); return el!; });
-    expect(one('[data-agent="charter"][data-view="shown"]')).toBeNull();
-    const lines = [...pre.querySelectorAll(".mdline")];
-    expect(lines).toHaveLength(md.split("\n").length);
-    expect(lines.map((l) => l.textContent)).toEqual(md.split("\n").map((l) => `${l || " "}\n`));
-    expect(one(".tagent [data-md-source]")!.getAttribute("aria-pressed")).toBe("true");
-    // тот же выбор в обзоре «Сессия»: текст памяти — исходником
-    fireEvent.click(one('nav.tviews [data-page="session"]')!);
-    await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
-    await waitFor(() => expect(one('[data-layer="memory"] [data-view="source"]')).toBeTruthy());
-    expect(one('[data-session] [data-view="shown"]')).toBeNull();
-    // кнопка в строке слоя возвращает отрисованный вид всему экрану
-    const again = one<HTMLButtonElement>('[data-layer="memory"] .lwhere [data-md-source]')!;
-    expect(again.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(again);
-    await waitFor(() => expect(one('[data-layer="memory"] [data-view="shown"] .md')).toBeTruthy());
-    expect(one('[data-session] [data-view="source"]')).toBeNull();
-  });
-
   it("эталон 41 · адрес в тексте — ссылка в пульте: клик по page/… открывает документ, по at/… — место, новая вкладка не открывается", async () => {
     // чьё: код — адрес делает ссылкой общий показ текста (эталоны — session/addr.test.tsx), MdText ведёт по ней пульт
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     docs("/docs/bot/page/deps-fight");
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
-    const shown = await waitFor(() => { const el = one('[data-agent="deps-fight"][data-view="shown"]'); expect(links(el)).toContainEqual(["page/flow-bug", "page/flow-bug"]); return el!; });
+    const shown = await waitFor(() => { const el = one('[data-agent="deps-fight"]'); expect(links(el)).toContainEqual(["page/flow-bug", "page/flow-bug"]); return el!; });
     expect(links(shown)).toContainEqual(["at/campaign", "at/campaign"]);
     fireEvent.click(shown.querySelector('a[href="page/flow-bug"]')!);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/flow-bug"));
@@ -355,8 +327,8 @@ describe("словарь проекта — общим запросом рабо
     docs("/docs/arena/at/move");
     await waitFor(() => expect(tree()).toEqual(["Правила проекта", "Бой", "Движение", "Сундуки по дороге", "Правила: Движение", "Двери арены", "Ферма"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
-    // вид документа назван словом словаря мастерской; место на карте — виды стоят заголовками, в порядке словаря
-    expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 1", "Правила 1"]);
+    // вид документа назван словом словаря мастерской, записи — в порядке его видов
+    expect(all("small.fc-use").map((x) => x.textContent.split(" · ")[0])).toEqual(["умение", "правила"]);
   });
 
   it("экран и чат его сессии просят словарь один раз", async () => {

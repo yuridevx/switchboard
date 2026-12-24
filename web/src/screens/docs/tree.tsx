@@ -24,8 +24,7 @@ function Tree({ at, sel, find }: { at: string; /** выбранная строк
   const docRow = (p: MemoryDoc, level: number, where?: boolean) => (
     <button key={"p:" + p.id} type="button" className={`tnode tfile${sel === "page:" + p.id ? " sel" : ""}`} style={{ paddingLeft: 12 + level * 12 }} data-page={p.id} title={p.about ?? undefined} onClick={() => t.toPage(p.id)}>
       <Glyph />
-      <span className="trunc">{p.title}</span>
-      {where && <span className="tpath trunc">{t.titleOf(p.place)}</span>}
+      {where ? <span className="thit">{p.title}<small>{t.titleOf(p.place)}</small></span> : <span className="trunc">{p.title}</span>}
     </button>
   );
   if (find) {
