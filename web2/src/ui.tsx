@@ -7,7 +7,7 @@ import { type Lamp, titleOf, useFleet } from "./fleet.ts";
 import { href, useRoute } from "./route.ts";
 import { useToast } from "./toast.ts";
 
-const LAMP: Record<Lamp, string> = { ask: "ждёт ответа", fail: "сбой", new: "закончила, не прочитано", busy: "работает", rest: "отдыхает", idle: "свободна", off: "остановлена" };
+const LAMP: Record<Lamp, string> = { ask: "ждёт ответа", fail: "сбой", new: "закончила, не прочитано", busy: "работает", rest: "отдыхает", idle: "свободна", off: "не работает" };
 export const LampDot = ({ lamp }: { lamp: Lamp }) => <i className="lamp" data-lamp={lamp} role="img" aria-label={LAMP[lamp]} />;
 
 /** Модель словами: «Opus 5.5», «Astra 6.3», «Neon High 4» — из её имени, без таблицы семейств. */

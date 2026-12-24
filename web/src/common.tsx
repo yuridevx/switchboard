@@ -1,5 +1,5 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
-import { callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -10,7 +10,7 @@ import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import type { Asked } from "./lib/asks.ts";
 import { shortPerson } from "./lib/names.tsx";
-import { useLink } from "./store/fleet.ts";
+import { ownerOf, type Picture, type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -40,10 +40,10 @@ export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) =
   <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
 );
 
-/** Чья сессия, если не моя: имя человека, который её открыл. */
-export const ownerOf = (s: SessionRow, me: string): string | undefined => {
-  const owner = personOf(s.by);
-  return owner && owner !== me ? shortPerson(owner) : undefined;
+/** Чья сессия, если не моя: имя человека. */
+export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): string | undefined => {
+  const owner = ownerOf(p, s);
+  return owner && owner !== p.you?.person ? shortPerson(owner) : undefined;
 };
 
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
@@ -97,22 +97,31 @@ export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду знач
 export const NONE: never[] = [];
 /** Прежний список, пока в нём те же значения: собранное на показе само по себе изменением не считается. */
 export const useSame = <T,>(list: T[]): T[] => useShallow((x: T[]) => x)(list);
-/** Свои настройки человека: порядок проектов, фильтры, закреплённые модели. Запись видна сразу. */
+/** Что с заказанным компьютером, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
+export function usePower(name: string, slept = true): { power?: Power; at: number; driver?: string } {
+  const away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true }), order = got.data?.orders.find((o) => o.name === name);
+  return { power: away ? powerOf(order, false, slept) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
+}
+/** Свои настройки человека: порядок проектов, фильтры, закреплённые модели. Запись видна сразу. Пишется правка прочитанного, а не само значение:
+ *  служба кладёт его целиком, и список, собранный до ответа, стёр бы записанное. Ответа нет — он берётся, не пришёл — не пишется ничего. */
 export function useMyPrefs() {
   const qc = useQueryClient();
   const q = useCall(prefsGet, {});
-  const save = async (name: string, value: unknown) => {
-    qc.setQueryData([prefsGet.name, {}], (old: any) => ({ values: { ...old?.values, [name]: value } }));
+  const save = async <T,>(name: string, change: (was: T | undefined) => T) => {
+    const { queryKey } = readOf(prefsGet, {}), old = qc.getQueryData<OutputOf<typeof prefsGet>>(queryKey) ?? (await act(prefsGet, {}));
+    if (!old) return;
+    const value = change(old.values[name] as T | undefined);
+    qc.setQueryData(queryKey, { values: { ...old.values, [name]: value } });
     // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
     if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
-  return { values: (q.data?.values ?? {}), /** настройки прочитаны */ ready: !!q.data, save };
+  return { values: (q.data?.values ?? {}), /** настройки прочитаны */ ready: !!q.data, /** ответа ещё нет — ни настроек, ни отказа */ pending: q.isPending, save };
 }
 
 /** Закреплённое человеком — список номеров под своим именем настройки. same — под какими ещё номерами он мог закрепить то же самое. */
 export function usePins(name: string) {
   const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? NONE;
-  return { pins, toggle: (id: string, same = [id]) => prefs.save(name, same.some((p) => pins.includes(p)) ? pins.filter((p) => !same.includes(p)) : [...pins, id]) };
+  return { pins, toggle: (id: string, same = [id]) => prefs.save(name, (was: string[] = []) => (same.some((p) => pins.includes(p)) ? was.filter((p) => !same.includes(p)) : was.includes(id) ? was : [...was, id])) };
 }
 
 /** Отказы, чья причина уже стоит на экране блоком: полоса отказов чтения наверху их не повторяет. */

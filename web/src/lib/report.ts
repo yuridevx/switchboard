@@ -1,6 +1,7 @@
 // Отчёты страницы об ошибках в наблюдение флота: одна ошибка — один отчёт, не чаще пяти в минуту.
 import { obsReport } from "@sb/protocol";
 import { api, quietly } from "../api.ts";
+import { standalone } from "./push.ts";
 
 /** У ошибки без текста сообщение события — голое «Uncaught»: тогда берём имя и текст самой ошибки. */
 export const errorText = (message: string, error?: { name?: string; message?: string }) => (error?.message ? `${error.name ?? "Error"}: ${error.message}` : message.replace(/^Uncaught\s*/, "") || "ошибка без текста");
@@ -27,7 +28,7 @@ export function reporter(send: (msg: string, stack?: string) => void) {
   return (msg: string, stack?: string): void => {
     if (sent++ >= 5) return;
     // где это случилось: экран, приложение с экрана «Домой» или вкладка, браузер — без этого ошибку с телефона не разобрать
-    const where = `${location.hash.split("?")[0] || "#/"} · ${window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone ? "с экрана Домой" : "вкладка"} · ${navigator.userAgent.replace("Mozilla/5.0 ", "").slice(0, 110)}`;
+    const where = `${location.hash.split("?")[0] || "#/"} · ${standalone() ? "с экрана Домой" : "вкладка"} · ${navigator.userAgent.replace("Mozilla/5.0 ", "").slice(0, 110)}`;
     send(`${msg.slice(0, 380)} · ${where}`, stack ? stack.slice(0, 4000) : undefined);
   };
 }

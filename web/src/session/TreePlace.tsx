@@ -1,6 +1,6 @@
 // Место сессии в дереве: поставить и вернуть, на строку выше или ниже, ветку в другой проект, завести и убрать папку. Место держит документ сессии — его же
 // меняют сами сессии своим инструментом. Страница называет верхнюю или соседа, число места считает машина.
-import { aboveOf, branchOf, CLAUDE, machineOf, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { aboveOf, atBefore, atLast, branchOf, CLAUDE, machineOf, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
@@ -37,7 +37,9 @@ export async function putAt(c: string, place: Spot, how = "на новом ме�
   const up = overOf(rows), mates = matesOf(rows, s), was = { top: up(s), next: mates[mates.indexOf(s) + 1] }, top = next ? up(next) : place.under ? rowNow(place.under) : undefined;
   // она там и стоит
   if (top === was.top && next === was.next) return;
-  if (!(await put(c, place))) return;
+  // строка стоит на новом месте сразу, число места — то же, что поставит машина; отказала — на прежнем
+  const peers = peersOf(rows.filter((x) => x.spec.project === s.spec.project), top).filter((x) => x !== s), restore = useFleet.getState().seat(c, { under: top?.serial, at: next ? atBefore(peers, next) : atLast(peers, Date.now()) });
+  if (!(await put(c, place))) return restore();
   const id = "place:" + c, back = () => {
     const now = rowsNow(), mate = was.next && rowNow(was.next.callsign), over = was.top && rowNow(was.top.callsign);
     // соседа на прежнем месте уже нет — последней под прежней верхней; нет и её — в корень

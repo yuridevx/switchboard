@@ -8,8 +8,8 @@ import { sayError } from "../api.ts";
 import { useInPlace } from "../common.tsx";
 import { askSays } from "../lib/asks.ts";
 
-/** Полоса с действиями: слова слева, кнопки справа. */
-export const Bar = ({ text, role = "status", children }: { text: string; role?: "status" | "alert"; children: ReactNode }) => <div className="banner" role={role} style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ flex: 1, minWidth: 0 }}>{text}</span>{children}</div>;
+/** Полоса с действиями: слова слева, кнопки справа. over — приходит и уходит сама: стоит над экраном и его не сдвигает. */
+export const Bar = ({ text, role = "status", over, children }: { text: string; role?: "status" | "alert"; over?: boolean; children: ReactNode }) => <div className={over ? "banner over" : "banner"} role={role} style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ flex: 1, minWidth: 0 }}>{text}</span>{children}</div>;
 
 /** Строки полосы: по одной на отказавшее чтение. */
 export function failedReads(qc: QueryClient, inPlace: readonly unknown[]): string[] {
