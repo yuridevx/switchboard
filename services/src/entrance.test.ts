@@ -180,6 +180,17 @@ describe("вход: только владелец машины", () => {
     expect(s.seen.delivered).toHaveLength(7);
   });
 
+  // чьё: приёмка code-triage 24 дек. — отказ перечислял любому вошедшему все проекты флота, и чужие тоже
+  it.each([
+    ["человек", "koleg1", undefined, "проекта нет-такого нет"],
+    ["сессия участника", "kolegm", "site@oleg-mac", "проекта нет-такого нет; ваши: site — Сайт"],
+    ["сессия админа", "klaptop", "site@laptop", "проекта нет-такого нет; ваши: site — Сайт, docs — Документы"],
+  ])("проекта нет: %s — в отказе только то, что ему видно", async (_, key, as, why) => {
+    const s = stand();
+    s.state.projects = [{ id: "site", name: "Сайт", members: ["~oleg@example.com"] }, { id: "docs", name: "Документы", members: ["~anya@example.com"] }];
+    expect(await s.ask("board.get", { project: "нет-такого" }, key, as)).toMatchObject({ ok: false, error: "no_project", why });
+  });
+
   it("машина для скриптов: запрос сессии и запрос Host — scripts_only, кадр не доставлен; на обычной машине те же запросы доставлены", async () => {
     const s = stand();
     s.machines.find((m) => m.name === "server")!.kind = "scripts";

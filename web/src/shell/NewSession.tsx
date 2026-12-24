@@ -12,7 +12,7 @@ import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "../lib/Page.tsx";
-import { termEnd, TERMS } from "../session/index.ts";
+import { firstRefused, termEnd, TERMS } from "../session/index.ts";
 import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
@@ -197,6 +197,8 @@ export function NewForm() {
     if (!callsign && driver) await act(hireRelease, { name: at });
     setBusy(asked.current = false);
     if (callsign) {
+      // открылась, а задачу не взяла: слова человека ждут его в поле ввода, причина — в ленте
+      if (r?.failed && said) firstRefused(callsign, said, r.failed.replace(/^задача не доставлена: /, ""));
       go(`/work/${callsign}`, { replace: true, state: { form: { ...form, project } } });
     }
   };
