@@ -239,7 +239,8 @@ func (c caller) put(args []string, in io.Reader, out io.Writer) error {
 var second = regexp.MustCompile(`^[A-Za-z][\w.:-]{0,30}$`)
 
 // shellLead — ведущие строки оболочки, которые готовят место для команды: «set -o pipefail; cd app && node deploy.mjs» — это node deploy.mjs.
-var shellLead = regexp.MustCompile(`^\s*(?:(?:set|cd|export)\s[^;&\n]*(?:;|&&|\n)\s*)+`)
+// Строка в кавычках — одно целое: кусок значения из неё подписью не станет.
+var shellLead = regexp.MustCompile(`^\s*(?:(?:set|cd|export)\s(?:[^;&\n"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')*(?:;|&&|\n)\s*)+`)
 
 func runLabel(argv []string) string {
 	for i, a := range argv[:len(argv)-1] { // оболочка с командой строкой: подпись — о самой команде
