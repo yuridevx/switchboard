@@ -222,7 +222,7 @@ export function make(): Module {
           throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места, загруженное — в хранилище`);
         });
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        ctx.log.info("site_publish", { callsign: to, ...(s.spec.project ? { project: s.spec.project } : {}), site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
       },
 
