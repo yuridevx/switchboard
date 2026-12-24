@@ -3,21 +3,39 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-/** Снять процесс вместе с потомками. */
-export function killTree(pid) {
+const win = process.platform === "win32", GONE_MS = 10_000; // предел выхода снятого процесса
+
+/** Жив ли процесс с этим номером; отрицательный — жив ли кто-то в группе. */
+export function alive(pid) {
   try {
-    if (process.platform === "win32") execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
-    else process.kill(-pid, "SIGKILL");
-  } catch {
-    // процесса уже нет
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // процесс есть, но чужой — тоже жив
+    return e.code === "EPERM";
   }
 }
 
-/** Снять всё, что у держателей машины: home — её папка флота, держатели записаны в procs/. */
-export function killHolders(home) {
-  const procs = path.join(home, "procs");
-  for (const f of fs.existsSync(procs) ? fs.readdirSync(procs).filter((n) => n.endsWith(".json")) : []) {
-    try { killTree(JSON.parse(fs.readFileSync(path.join(procs, f), "utf8")).pid); } catch { /* файл держателя дописывают */ }
+/** Снять процесс вместе с потомками и дождаться, пока вышли. */
+export async function killTree(pid) {
+  const all = win ? pid : -pid;
+  try {
+    if (win) execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    else process.kill(all, "SIGKILL");
+  } catch {
+    // процесса уже нет
   }
+  for (const end = Date.now() + GONE_MS; alive(all); await sleep(20)) if (Date.now() > end) throw new Error(`процесс ${pid} снят, но за ${GONE_MS / 1000} с не вышел`);
+}
+
+/** Снять всё, что у держателей машины: home — её папка флота, держатели записаны в procs/. Держатель уходит вместе с программой: оставшись, он
+ *  дописывал бы журнал машины, и папка, которую под ним убирают, появлялась снова. */
+export async function killHolders(home) {
+  const procs = path.join(home, "procs");
+  const live = () => (fs.existsSync(procs) ? fs.readdirSync(procs) : []).filter((n) => n.endsWith(".json")).flatMap((f) => {
+    try { const { holder, pid } = JSON.parse(fs.readFileSync(path.join(procs, f), "utf8")); return [holder, pid].filter((x) => x && alive(x)); } catch { return []; /* файл держателя дописывают */ }
+  });
+  for (let held; (held = live()).length;) await Promise.all(held.map(killTree));
 }

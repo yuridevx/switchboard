@@ -44,17 +44,16 @@ await check(async (t) => {
     down = false;
     run();
   };
-  const kill = () => {
+  const kill = async () => {
     down = true;
-    if (child) killTree(child.pid);
-    killHolders(home);
-    if (child) killTree(child.pid);
+    if (child) await killTree(child.pid);
+    await killHolders(home);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   t.defer(`машина ${machine}`, async (go) => {
     // сессию убирает её Host: он уходит после неё
     if (s) await go("session.remove", { to: s.callsign });
-    kill();
+    await kill();
     fs.rmSync(work, { recursive: true, force: true });
     const kid = (await t.must("passes", { kind: "machine" })).passes.find((p) => p.addr === "@" + machine)?.kid;
     return kid ? go("revoke", { kid }) : { ok: true };
@@ -83,7 +82,7 @@ await check(async (t) => {
       if (where === "после снимка") await t.must("points.save", { to: s.callsign });
       if (where === "посреди хода") await s.hold();
       else await s.history(end.seq);
-      kill();
+      await kill();
       fs.rmSync(work, { recursive: true, force: true });
       const had = (await t.must("session.history", { talk, limit: 200 })).records;
       // чего нет ни в истории, ни в снимке, погибло вместе с компьютером: такое слово не в счёт
