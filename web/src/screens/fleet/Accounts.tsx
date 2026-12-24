@@ -43,8 +43,8 @@ function TokenForm({ account, onDone }: { /** ресурс, чей токен м
       {!account && <SegmentedControl aria-label="Вид аккаунта" value={kind} onChange={(v) => setKind(v)} data={(Object.keys(TYPED) as TypedKind[]).map((k) => ({ value: k, label: KIND_WORD[k] }))} />}
       <TextInput aria-label={of.name === "почта" ? "Почта аккаунта" : "Имя аккаунта"} placeholder={of.name} leftSection={<IconUser size={15} />} disabled={!!account} autoFocus={!account} value={name} onChange={(e) => setName(e.currentTarget.value)} />
       <Group gap={6} wrap="nowrap">
-        <Text size="sm" className="mono" style={{ background: "var(--surface-2)", borderRadius: 6, padding: "5px 10px" }}>{of.from}</Text>
-        <CopyButton value={of.from}>{({ copied, copy }) => <Tooltip label="Копировать"><ActionIcon variant="subtle" color="gray" aria-label="Копировать" onClick={copy}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</ActionIcon></Tooltip>}</CopyButton>
+        <Text size="sm" className="mono" style={{ background: "var(--surface-2)", borderRadius: 6, padding: "5px 10px" }}>{of.link ? <a href={of.from} target="_blank" rel="noreferrer">{hostOf(of.from)}</a> : of.from}</Text>
+        {!of.link && <CopyButton value={of.from}>{({ copied, copy }) => <Tooltip label="Копировать команду"><ActionIcon variant="subtle" color="gray" aria-label="Копировать команду" onClick={copy}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</ActionIcon></Tooltip>}</CopyButton>}
       </Group>
       <PasswordInput aria-label="Токен" placeholder={of.starts} className="mono" leftSection={<IconKey size={15} />} autoFocus={!!account} value={token} onChange={(e) => setToken(e.currentTarget.value)} />
       <Tooltip label={word}><ActionIcon size="lg" variant="filled" aria-label={word} disabled={!ok} onClick={async () => (await act(keysSet, { name: account?.name ?? resourceName(kind, name.trim().toLowerCase()), protocol: kind, value: token.trim() }, account ? "Токен заменён" : "Аккаунт добавлен")) && onDone()}><IconCheck size={18} /></ActionIcon></Tooltip>
