@@ -91,24 +91,22 @@ export function RoutePage({ title, wide, whole, home, children }: { title: React
   return <Sheet title={title} whole={whole} wide={wide} onBack={back}>{children}</Sheet>;
 }
 
-/** Страница, открытая из кода: подтверждение опасного действия или шаг со своим содержимым. Одна на всю страницу. */
-type Asked = { title: string; name?: string; body?: ReactNode | ((close: () => void) => ReactNode); confirm?: string; onConfirm?: () => unknown };
+/** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». Одна на всю страницу. */
+type Asked = { title: string; body?: ReactNode; confirm: string; onConfirm: () => unknown };
 const useAsked = create<{ asked: Asked | null }>(() => ({ asked: null }));
-export const openStep = (asked: Asked) => useAsked.setState({ asked });
+export const confirmDanger = (asked: Asked) => useAsked.setState({ asked });
 
 export function Steps() {
   const asked = useAsked((s) => s.asked);
   const close = () => useAsked.setState({ asked: null });
   if (!asked) return null;
   return (
-    <Page opened whole onClose={close} title={asked.title} name={asked.name ?? "confirm"}>
-      <div style={{ fontSize: 14, display: "flex", flexDirection: "column", gap: 8 }}>{typeof asked.body === "function" ? asked.body(close) : asked.body}</div>
-      {asked.confirm && (
-        <Group mt="md" gap="sm">
-          <Button color="red" onClick={() => (close(), void asked.onConfirm?.())}>{asked.confirm}</Button>
-          <Button variant="default" onClick={close}>Отмена</Button>
-        </Group>
-      )}
+    <Page opened whole onClose={close} title={asked.title} name="confirm">
+      <div style={{ fontSize: 14, display: "flex", flexDirection: "column", gap: 8 }}>{asked.body}</div>
+      <Group mt="md" gap="sm">
+        <Button color="red" onClick={() => (close(), void asked.onConfirm())}>{asked.confirm}</Button>
+        <Button variant="default" onClick={close}>Отмена</Button>
+      </Group>
     </Page>
   );
 }

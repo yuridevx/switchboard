@@ -35,7 +35,8 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
     const t = o.now(), name = c.account, fresh = read(c.kind, r.headers, t);
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
-    const line = (kind?: string) => o.log[r.status < 400 || r.mends ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    // справочный запрос программы (настройки, каталог, вход) прошёл — строки нет: их больше, чем вызовов модели; отказ виден у любого
+    const line = (kind?: string) => (r.status >= 400 || r.line.model !== undefined) && o.log[r.status < 400 || r.mends ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     const out = o.ladder.current()?.accounts.find((a) => a.name === name && a.tail === c.tail)?.ok === false;
     if (barred(c.kind, r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера

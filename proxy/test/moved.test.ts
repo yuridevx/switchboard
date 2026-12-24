@@ -130,8 +130,12 @@ describe("Antigravity: служебный запрос", () => {
     expect([q.req.url, q.body, by(q)]).toEqual(["/v1internal:loadCodeAssist", raw, A]);
     expect(q.req.headers.authorization).not.toContain(entry);
     expect([(await res).status]).toEqual([200]);
-    await until(() => lines(s, "call").length === 1, "строка журнала вызова");
-    expect(lines(s, "call")[0]).toMatchObject({ callsign: "gem@laptop", account: A, status: 200, path: "/v1internal:loadCodeAssist" });
+    // чьё: разбор журнала 23 дек. (pmx6r0757-w1096) — справочные запросы программ давали 71 тысячу строк в сутки, все об удаче
+    const no = ask(s, entry, { body: raw }, `/agy/${S1}/v1internal:loadCodeAssist`);
+    await reply(s, 1, 400, {}, '{"error":{"message":"нет"}}');
+    await no;
+    await until(() => lines(s, "call").length === 1, "строка журнала об отказе");
+    expect(lines(s, "call")[0]).toMatchObject({ callsign: "gem@laptop", account: A, status: 400, path: "/v1internal:loadCodeAssist" });
     expect(lines(s, "call")[0]).not.toHaveProperty("rules");
     expect(lines(s, "call")[0]).not.toHaveProperty("model");
   });
