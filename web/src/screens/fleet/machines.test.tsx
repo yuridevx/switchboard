@@ -99,11 +99,11 @@ describe("экран машины", () => {
     expect(screen.queryByText("Числа Host")).toBeNull();
   });
   // чьё: условие code-front 23 дек. — строка та же, что в списке; карточки по наведению здесь нет, поэтому имя из позывного видно всегда
-  it("сессии машины — строками списка: значок состояния, имя из позывного, несохранённая точка словами; ручки и тикета нет", async () => {
+  it("сессии машины — строками списка: значок состояния, имя из позывного, несохранённая словами; ручки и тикета нет", async () => {
     page(<Machine />, "/machine/server", "/machine/:name");
     const line = await waitFor(() => document.querySelector<HTMLElement>('[data-call="migrate@server"]')!);
     expect(line.querySelector(".st")!.getAttribute("data-st")).toBe("stopped");
-    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate", "точка не сохранилась · просьба остановить · lead@laptop"]);
+    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate", "не сохранилась в архив · просьба остановить · lead@laptop"]);
     expect(document.querySelector(".here .handle, .here .tk")).toBeNull();
   });
 });

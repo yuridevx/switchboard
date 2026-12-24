@@ -300,14 +300,7 @@ export class Session {
         compact: async () => void (await self.act("compact", [])),
         halt: (h) => self.halt(h),
         stop: (h) => quiet(self.stop(h)),
-        start: (memory, moving) => {
-          // память из точки полна до её места: вида к ней не нужно, а кончается она там же, где кончалась в час точки
-          if (memory) self.edit(() => {
-            if (memory.id !== self.rec.sessionId) self.turnTo(memory.id), (self.rec.view = undefined);
-            self.rec.upto = memory.upto;
-          });
-          return quiet(self.start(m.name, moving));
-        },
+        start: (moving) => quiet(self.start(m.name, moving)),
         // те же три таблицы, что стирает dropSession
         rows: () => ({ session: self.rec, section: self.k.disk.sections(self.rec.serial), input: self.k.disk.inputs(self.rec.serial) }),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
@@ -1599,11 +1592,6 @@ export class Session {
   /** Кем и почему прерван кончившийся ход: просили прервать; сессию останавливают; не просил никто — программа модели сама. */
   private haltOf(): Halt {
     return this.rec.turn?.stopped ?? (this.want !== "run" ? this.rec.halt : undefined) ?? { why: "harness", by: `@${this.k.machine}` };
-  }
-
-  /** Память харнеса подменена при стоящем процессе: возврат к точке. */
-  replaced(): void {
-    this.edit(() => (this.rec.replaced = true));
   }
 
   /** Откат разговора до сообщения id: процесс снимается и поднимается на памяти, которая кончается местом kept, — её обрезает харнес при

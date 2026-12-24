@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type FleetLine, type MachineRow,
+  type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type FleetLine, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, KIMI, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
@@ -454,24 +454,18 @@ export function createMock(o: MockOptions = {}) {
     ["deploy", "server", 12, 25], ["nightcheck", "server", 31, 7 * 60], ["migrate", "server", 3, 2 * 24 * 60],
     ["landing", "anya-pc", 5, 20], ["design", "anya-pc", 7, 42], ["crawler", "base2", 14, 3 * 60],
     ["auth", "laptop", 8, 5 * 24 * 60], ["search", "server", 11, 6 * 24 * 60], ["invoices", "server", 5, 9 * 24 * 60],
-  ].map(([name, machine, points, minAgo], i) => ({
+  ].map(([name, machine, n, minAgo], i) => ({
     sid: `s${(1000 + i * 37).toString(16)}`, machine: machine as string, callsign: `${name}@${machine}`, model: i % 4 === 3 ? "claude-sonnet-5-5" : M,
-    cwd: `~/projects/${name}`, project: ["site", "site", "research", "infra", "infra", "infra", "site", "site", "research", "site", "infra", "infra"][i], points: points as number,
+    cwd: `~/projects/${name}`, project: ["site", "site", "research", "infra", "infra", "infra", "site", "site", "research", "site", "infra", "infra"][i], point: `p${n}`,
     last: T - (minAgo as number) * MIN, bytes: 400_000 + i * 173_000,
-    // провайдер из документа точки: у трёх старых сессий — точки прежней системы, провайдера и точной модели в них нет
-    ...(i < 9 ? { key: CLAUDE } : {}),
-    // номер сессии, клавшей последнюю точку: у сессии на машине — её номер, у ушедшей — свой
+    // провайдер из документа и место точки в разговоре флота — последняя запись; у трёх давних сессий их нет
+    ...(i < 9 ? { key: CLAUDE, talk: talkOf(`${name}@${machine}`), seq: talks.get(`${name}@${machine}`)?.length ?? 0 } : {}),
+    // номер сессии, клавшей точку: у сессии на машине — её номер, у ушедшей — свой
     serial: sessions[`${name}@${machine}`]?.serial ?? nextSerial(),
   }));
   /** Строка сессии архива в картине — по постоянному номеру, как у архива; «идёт» — она есть и не остановлена. */
   const rowOf = (a: ArchSession): SessionRow | undefined => Object.values(sessions).find((s) => s.serial === a.serial);
   const liveOf = (a: ArchSession): boolean => { const s = rowOf(a); return !!s && s.state !== "stopped" && s.state !== "failed"; };
-  /** Место точек сессии архива в разговоре флота, по точке: разговор и место его записи. У точек прежней системы места нет. */
-  const places = new Map<string, Array<{ talk: string; seq: number }>>();
-  for (const a of archive) if (a.key) places.set(a.sid, Array.from({ length: a.points }, (_, i) => ({ talk: talkOf(a.callsign), seq: Math.round(((talks.get(a.callsign)?.length ?? 0) * (i + 1)) / a.points) })));
-  const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
-  /** Точка называется тем, чем закончился ход. */
-  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], ...places.get(s.sid)?.[i] }));
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
@@ -718,8 +712,8 @@ export function createMock(o: MockOptions = {}) {
     delta({ sessions: [{ callsign: c, row: sessions[c] }] });
     return c;
   };
-  /** Открыть сессию с прошлым разговора, как машина. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса.
-   *  Иначе прошлое — из точки архива: откат на месте, копия или перенос. Копия ведёт свой разговор — он начинается отметкой открытия;
+  /** Открыть сессию с прошлым разговора, как машина. Источник — сессия этой машины: копия своей памятью харнеса.
+   *  Иначе прошлое — из архива: копия или перенос. Копия ведёт свой разговор — он начинается отметкой открытия;
    *  перенос, который прежняя машина отпустила, продолжает её разговор. Памяти нет — отказ no_memory. */
   /** копии, чья история ещё не догнала события машины */
   const lagging = new Set<string>();
@@ -728,7 +722,7 @@ export function createMock(o: MockOptions = {}) {
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
     const open = (way: "own" | "memory" | "history", o: { from?: string; upto?: number; text?: string }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}), ...(o.text ? { text: o.text } : {}) });
     const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
-    if (here && !source.point) {
+    if (here) {
       if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
@@ -741,34 +735,24 @@ export function createMock(o: MockOptions = {}) {
       lagging.add(c);
       return { callsign: c };
     }
-    if (source.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
+    if (source.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из архива разговор берётся целиком");
     // сессия архива — по разговору флота или по позывному: тогда последняя с ним
-    const src = [...archive].sort((a, b) => b.last - a.last).find((a) => (source.talk ? places.get(a.sid)?.some((p) => p.talk === source.talk) : a.callsign === source.session));
-    const pts = src ? archPoints(src) : [], pt = source.point ? pts.find((p) => p.point === source.point) : pts.at(-1);
-    if (!src || !pt) throw new Refusal("no_memory", `памяти разговора нет: ${!src ? (source.talk ? `точек разговора ${source.talk}` : `сессии ${source.session}`) : `точки ${source.point}`} в архиве нет`);
-    // откат на месте: сессия этого разговора стоит на этой машине, новой не называют
-    const back = !source.move && !given.name && machineOf(src.callsign) === m ? rowOf(src) : undefined;
-    if (back && back.state !== "stopped" && back.state !== "failed") throw new Refusal("running", `${back.callsign} ещё идёт: остановите её перед откатом`);
-    if (back) {
-      // та же сессия запускается с памятью точки: отметка в её разговоре скрывает записи после точки
-      setRow(back.callsign, { state: "idle", last: now(), error: undefined });
-      emit(back.callsign, [{ ...open("memory", { upto: pt.seq }), text: `Откат к точке${pt.label ? ` «${pt.label}»` : ""}` }]);
-      return { callsign: back.callsign };
-    }
-    // документ — тот, с каким сессия сохранялась, с названными отличиями: провайдер и модель точки, если их не назвали
+    const src = [...archive].sort((a, b) => b.last - a.last).find((a) => (source.talk ? a.talk === source.talk : a.callsign === source.session));
+    if (!src) throw new Refusal("no_memory", `памяти разговора нет: ${source.talk ? `разговора ${source.talk}` : `сессии ${source.session}`} в архиве нет`);
+    // документ — тот, с каким сессия сохранялась, с названными отличиями
     const was = rowOf(src);
     const name = given.name ?? src.callsign.split("@")[0]!;
     const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
     const c = seat(m, doc, { number: f.number }, { last: now(), title: title ?? was?.title });
-    // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
+    // перенос: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
     const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
-    if (gone && !source.point) {
+    if (gone) {
       live.delete(was.callsign);
       moved.set(c, talkOf(was.callsign));
       talks.set(c, talk(was.callsign));
       talks.delete(was.callsign);
       emit(c, [open("memory", { text: `Сессия перенесена с ${machineOf(was.callsign)}` })]);
-    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: pt.talk, upto: pt.seq, ...(source.move ? { text: "Сессия поднята из архива" } : {}) })]);
+    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: src.talk, upto: src.seq, ...(source.move ? { text: "Сессия поднята из архива" } : {}) })]);
     // прежняя машина убирает сессию у себя, и та продолжается здесь со своим номером; не на связи — сессия остаётся на ней, её уберёт человек
     if (gone) (setRow(was.callsign, null), setRow(c, { serial: was.serial }));
     if (source.move) Object.assign(src, { machine: m, callsign: c, serial: sessions[c]!.serial });
@@ -1177,7 +1161,7 @@ export function createMock(o: MockOptions = {}) {
         return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || tier(y) - tier(x) || need(y) - need(x);
       });
   };
-  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, numbers, catalogs, moves, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
+  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, numbers, catalogs, moves, archive, liveOf, prefs, ledger, obs, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

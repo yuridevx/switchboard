@@ -49,15 +49,13 @@ describe.each([ASLEEP, OFF])("до машины не достать — %s", (c)
     expect(said(items["Место в списке…"]).slice(1)).toEqual([true, WHY[c]]);
     expect([said(items["Выгрузить разговор в Markdown"])[1], said(items["Убрать сессию"])[1]]).toEqual([false, c === OFF]);
   });
-  it("«Контекст» говорит, почему пуст, и машину не спрашивает; точку не сохранить", async () => {
+  it("«Контекст» говорит, почему пуст, и машину не спрашивает", async () => {
     await open(c);
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(screen.getByRole("tab", { name: "Контекст" }));
     await waitFor(() => expect(document.querySelector(".insp")!.textContent).toContain(c === OFF ? "Нет связи с машиной: контекст виден у работающей" : "Компьютер спит: контекст виден у работающей"));
     await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)));
     expect(spy.mock.calls.filter(([, i]) => (i as { to?: string })?.to === c)).toEqual([]);
-    fireEvent.click(screen.getByRole("tab", { name: "Точки" }));
-    expect(said(await screen.findByRole("button", { name: "Сохранить точку" })).slice(1)).toEqual([true, WHY[c]]);
   });
 });
 
