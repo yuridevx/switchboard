@@ -43,7 +43,7 @@ export const runTime = (r: Run, now: number): string => { const at = startedOf(r
 const agentOf = (r: Run) => !!r.task?.agent || (!!r.tool && isAgent(r.tool));
 const descOf = (r: Run): string => r.task?.desc || (typeof r.tool?.input?.description === "string" ? r.tool.input.description : "");
 
-function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view: View; now: number }) {
+function RunRow({ callsign, run, now }: { callsign: string; run: Run; now: number }) {
   const [open, setOpen] = useState(false);
   const { unable } = useFeedEnv();
   const { task, tool } = run, agent = agentOf(run), desc = descOf(run) || run.id;
@@ -66,7 +66,7 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
         {task && <EnvAct method="taskStop" id={task.id}>стоп</EnvAct>}
       </div>
       {open && (agent
-        ? <div className="run-steps">{tool?.input?.prompt && <pre><Linked text={String(tool.input.prompt)} /></pre>}{tool?.steps.length ? <Rows rows={tool.steps} view={view} /> : <span className="muted">шагов пока нет</span>}</div>
+        ? <div className="run-steps">{tool?.input?.prompt && <pre><Linked text={String(tool.input.prompt)} /></pre>}{tool?.steps.length ? <Rows rows={tool.steps} /> : <span className="muted">шагов пока нет</span>}</div>
         : task && (unable?.taskOutput ? <div className="bg-out"><pre>{unable.taskOutput}</pre></div> : <TaskOutput callsign={callsign} id={task.id} />))}
     </>
   );
@@ -84,7 +84,7 @@ export function Running({ callsign, view }: { callsign: string; view: View }) {
         {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}<span>идут: {runs.length}</span>
         {!open && <span className="trunc muted">{runs.map(descOf).filter(Boolean).join(" · ")}</span>}
       </button>
-      {open && runs.map((r) => <RunRow key={r.id} callsign={callsign} run={r} view={view} now={now} />)}
+      {open && runs.map((r) => <RunRow key={r.id} callsign={callsign} run={r} now={now} />)}
     </div>
   );
 }
