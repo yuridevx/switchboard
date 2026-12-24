@@ -35,7 +35,7 @@ export const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA)
 export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "swaps", "credits", "subs", "pays"];
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
-export type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub };
+export type Opts = { proxy?: string; env?: Record<string, string>; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub };
 /** Действующая запись подписки ресурса любого вида: её пишет план подписок (счёт или границы руками); at — когда записана. */
 export type Sub = Omit<Bill, "account"> & { at: number };
 /** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо. */

@@ -7,10 +7,10 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KIMI, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
-import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
+import { cacheOf, hours, launchEnv, launchSig, namesOf, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
@@ -37,7 +37,7 @@ const CONTINUE = "Продолжай";
 /** Сколько последних записей разговора читается, чтобы узнать аккаунт и кэш его последнего ответа. */
 const CARRY = 20;
 /** Настройки ключа провайдера из списка ключей флота: значения ключа в нём нет. */
-type KeyConfig = { protocol: string; env?: Record<string, string>; settings?: Record<string, unknown>; cache?: number };
+type KeyConfig = { protocol: string; env?: Record<string, string> };
 /** Предел шага смены: сколько ждём, пока живой процесс примет новую модель, — как у остальных шагов сессии. */
 const SWAP_MS = 30_000;
 const CHECK_PROMPT = "Ответь одним словом: ok";
@@ -90,12 +90,12 @@ export function make(): Module {
   /** Каталог моделей провайдера: спрашивается у службы каждый раз, своей копии нет. */
   const catalog = async (key: string): Promise<Model[]> => (await limit(host.call(keysModels, { name: key }), READ_MS, `каталог ${key}: службы не ответили за ${READ_MS / 1000} с`)).models;
 
-  /** Настройки ключа провайдера — строка списка ключей флота: протокол, окружение и настройки сессии, срок кэша. Значение ключа Host не читает. */
+  /** Настройки ключа провайдера — строка списка ключей флота: протокол и окружение сессии. Значение ключа Host не читает. */
   async function keyConfig(name: string): Promise<KeyConfig> {
     const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
     const k = keys.find((x) => x.name === name);
     if (!k) throw new Refusal("no_key", `${name}: такого ключа флота нет`);
-    return { protocol: k.protocol, ...(k.env ? { env: k.env } : {}), ...(k.settings ? { settings: k.settings } : {}), ...(k.cache ? { cache: k.cache } : {}) };
+    return { protocol: k.protocol, ...(k.env ? { env: k.env } : {}) };
   }
 
   /** Пара по каталогу и настройкам ключа провайдера: одно чтение каталога. Модели в каталоге нет — отказ словом с похожими именами.
@@ -112,9 +112,10 @@ export function make(): Module {
       throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")}); снять уровень — effort: null`
         : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся: снять уровень — effort: null`);
     }
+    const env = key === KIMI ? namesOf(models, model) : opts?.env;
     return {
       key, model, protocol: m.protocol ?? (isAccount(key) ? key : ((opts?.protocol as Protocol | undefined) ?? "anthropic")), ...(m.window ? { window: m.window } : {}),
-      ...(opts?.env ? { env: opts.env } : {}), ...(opts?.settings && Object.keys(opts.settings).length ? { settings: opts.settings } : {}), ...(opts?.cache ? { cache: opts.cache } : {}),
+      ...(env ? { env } : {}),
     };
   }
 
@@ -211,7 +212,7 @@ export function make(): Module {
       const outs = records.filter((r): r is Extract<TalkRecord, { kind: "out" }> => r.kind === "out" && !r.under && !!r.usage && !!r.model);
       const last = outs.at(-1);
       if (!last?.account || last.model !== pair.model) return;
-      const cache = outs.reduce<Cache | undefined>((was, r) => cacheOf(r.usage!, r.model!, pair, was, r.at), undefined)!;
+      const cache = outs.reduce<Cache | undefined>((was, r) => cacheOf(r.usage!, r.model!, pair.key, was, r.at), undefined)!;
       if ((hours(cache).until ?? 0) <= now()) return;
       caches.set(s.callsign, cache);
       seatOf(s).update((x) => ({ ...x, seat: { account: last.account!, at: last.at }, cache }));
@@ -224,7 +225,7 @@ export function make(): Module {
   /** Размер запроса и прочитанное из кэша — в запись кэша. Запись ответа без счёта её не трогает. */
   function used(s: SessionApi, model: string, pair: Pair, usage: Parameters<typeof cacheOf>[0] | undefined): void {
     if (!usage) return;
-    const c = cacheOf(usage, model, pair, cacheOfSession(s), now());
+    const c = cacheOf(usage, model, pair.key, cacheOfSession(s), now());
     if (c.size > 0) caches.set(s.callsign, c);
   }
 
@@ -411,7 +412,6 @@ export function make(): Module {
         model: pair.model,
         ...(pair.window ? { window: pair.window } : {}),
         env: launchEnv(pair, compact),
-        ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };
     },
     proxied(s) {

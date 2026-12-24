@@ -1,18 +1,23 @@
 // Пара «провайдер · модель» глазами процесса: имя, которое получает Claude Code, окружение запуска и срок кэша ответа.
 // Имя модели процессу идёт как в каталоге, вместе с окном: знак широкого окна к имени ставит движок харнеса, которому он нужен.
-import { CLAUDE, contextOf, harnessOf, type Protocol, type Usage } from "@sb/protocol";
+import { CLAUDE, contextOf, harnessOf, latestModels, type Model, modelFits, type Protocol, type Usage } from "@sb/protocol";
 
 /** Что машина знает о паре документа: из каталога провайдера и из его ключа. Пишется при смене и при запуске процесса. */
 export type Pair = {
   key: string; model: string; protocol: Protocol;
   /** окно контекста модели по каталогу, токены */
   window?: number;
-  /** окружение и настройки сессии на этом ключе */
+  /** окружение сессии на этом ключе; у Kimi — её модели под именами Claude */
   env?: Record<string, string>;
-  settings?: Record<string, unknown>;
-  /** срок кэша разговора у провайдера, минуты: поле ключа */
-  cache?: number;
 };
+
+/** Модели Kimi под именами Claude: так помощники сессии и фоновые вызовы Claude Code называют модели сами — haiku, sonnet, opus, fable. Имён моделей
+ *  здесь нет: малые — последняя flash каталога, большие — последняя pro; семейства в каталоге нет — модель сессии. */
+export function namesOf(models: Model[], model: string): Record<string, string> {
+  const last = (word: string) => latestModels(models.filter((m) => modelFits(word, m.id)).map((m) => ({ key: "", model: m.id })))[0]?.model ?? model;
+  const small = last("flash"), big = last("pro");
+  return { ANTHROPIC_DEFAULT_HAIKU_MODEL: small, ANTHROPIC_DEFAULT_SONNET_MODEL: small, ANTHROPIC_DEFAULT_OPUS_MODEL: big, ANTHROPIC_DEFAULT_FABLE_MODEL: big };
+}
 
 /** Суффикс Claude Code у имени модели в каталоге провайдера: знак широкого окна. */
 const WIDE = "[1m]";
@@ -39,18 +44,19 @@ export function launchEnv(p: Pair, compact?: number): Record<string, string> {
   return { ...p.env, ...(cap ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(cap) } : {}) };
 }
 
-/** Подпись окружения запуска: по ней видно, поднят ли процесс с тем, что нужно паре. */
-export const launchSig = (p: Pair, compact?: number): string => JSON.stringify([Object.entries(launchEnv(p, compact)).sort(), p.settings ?? {}]);
+/** Подпись окружения запуска: по ней видно, поднят ли процесс с тем, что нужно паре. Она лежит в записях живых сессий, и форма её постоянна
+ *  вместе с пустым местом в конце: с другой формой первая смена модели у каждой из них ждала бы нового процесса. */
+export const launchSig = (p: Pair, compact?: number): string => JSON.stringify([Object.entries(launchEnv(p, compact)).sort(), {}]);
 
-/** Запись кэша разговора: о модели, которая ответила. ttl — срок, мс: нет — провайдер его не называет и на ключе он не задан. */
+/** Запись кэша разговора: о модели, которая ответила. ttl — срок, мс: нет — провайдер его не называет. */
 export type Cache = { at: number; size: number; read: number; ttl?: number; model: string };
 
-/** Кэш после ответа модели: размер разговора, прочитанное из кэша и срок. Claude срок называет сам; у остальных он — поле ключа. */
-export function cacheOf(u: Usage, model: string, pair: Pair, was: Cache | undefined, at: number): Cache {
+/** Кэш после ответа модели: размер разговора, прочитанное из кэша и срок. Срок называет только Claude. */
+export function cacheOf(u: Usage, model: string, key: string, was: Cache | undefined, at: number): Cache {
   const read = u.cached ?? 0, size = contextOf(u);
   // срок кэша называет запись ответа, если его назвал провайдер; ответ без записи в кэш срока не называет: у той же модели он прежний
   const said = u.ttl ? u.ttl * 1000 : was?.model === model ? was.ttl : undefined;
-  const ttl = pair.key === CLAUDE ? (said ?? SHORT_MS) : pair.cache ? pair.cache * 60_000 : undefined;
+  const ttl = key === CLAUDE ? (said ?? SHORT_MS) : undefined;
   return { at, size, read, ...(ttl ? { ttl } : {}), model };
 }
 

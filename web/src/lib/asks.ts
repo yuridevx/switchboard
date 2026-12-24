@@ -14,7 +14,7 @@ const ASKS = {
   "memory.book": "записи проекта", "memory.text": "текст записи", "memory.log": "история записей", "memory.grep": "поиск по записям", "memory.md": "текст записи", "files.bytes": "файл", "site.get": "сайт проекта", "site.db": "комментарии сайта", "sites.fresh": "свежие сайты",
   "secret.list": "сейф проекта", "secret.put": "запись в сейф", "secret.deny": "отказ дать секрет", "secret.remove": "удаление из сейфа",
   // флот
-  "machine.dirs": "папки машины", "machine.journal": "журнал машины", "keeper.state": "состояние машины", "part.restart": "перезапуск службы машины", "builds.list": "список выпусков", "builds.keeper": "команда установки", "builds.deploy": "выкладка",
+  "machine.dirs": "папки машины", "machine.journal": "журнал машины", "keeper.state": "состояние машины", "part.restart": "перезапуск службы машины", "builds.list": "список выпусков", "builds.keeper": "команда установки",
   "hire.get": "заказанные компьютеры", "hire.order": "заказ компьютера", "hire.release": "снятие компьютера", "ledger.read": "журнал флота", "log.query": "журнал", "analytics.query": "расход", "analytics.state": "состояние аналитики",
   "obs.health": "здоровье частей", "obs.recent": "последние события", "obs.series": "график", "obs.stats": "числа наблюдения",
   // аккаунты и ключи
