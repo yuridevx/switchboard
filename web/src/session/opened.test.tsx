@@ -15,7 +15,7 @@ vi.hoisted(() => {
 import { agentModel, fold } from "../chat/fold.ts";
 import { done, type Ev, got, reply, say, seated, text, trouble, use } from "../mock/convo.ts";
 import { useFleet } from "../store/fleet.ts";
-import { AddrOpen } from "./addr.ts";
+import { AddrOpen, ticketPath } from "./addr.ts";
 import { Conversation } from "./Conversation.tsx";
 import { Md, Rows } from "./Feed.tsx";
 // Markdown лента грузит лениво: модуль в кэше заранее — текст встаёт по сигналу, а не по времени загрузки
@@ -131,6 +131,17 @@ describe("позывной живой сессии в тексте — ссыл�
     await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server", "lead@server", "poe2-judge-path-opus@server"]));
     expect([...document.querySelectorAll("a.addr")].map((a) => a.textContent)).toEqual(["poe2-own-boss", "lead", "poe2-judge-path-opus"]);
     expect(document.querySelector('.md a:not(.addr)')!.getAttribute("href")).toBe("poe2-own-boss");
+  });
+  // чьё: поручение code-front 24 дек. (w1352) — номер тикета тоже ссылка, без чтения доски
+  it("номер тикета — ссылка на его страницу, в тексте и в кавычках; короткий без проекта и в пути — текст; сессия с таким именем главнее", async () => {
+    const { sessions } = useFleet.getState(), one = sessions["poe2-own-boss@server"];
+    useFleet.setState({ sessions: { ...sessions, "judge-w2@server": { ...one, callsign: "judge-w2@server" } } });
+    md("Закрыт pmx6r0757-w1352, следом `docs-test-w7`. Не ссылки: w1352, ready/site-w12, site-w0. Сессия — judge-w2.", null);
+    await waitFor(() => expect(calls()).toEqual(["pmx6r0757-w1352", "docs-test-w7", "judge-w2@server"]));
+    expect([...document.querySelectorAll("a.addr")].map((a) => a.getAttribute("href"))).toEqual([`#${ticketPath("pmx6r0757-w1352")}`, `#${ticketPath("docs-test-w7")}`, "#/work/judge-w2@server"]);
+    cleanup();
+    rows(feed(say("Что с site-w12?", T)));
+    expect(document.querySelector(".me a.addr")!.getAttribute("href")).toBe(`#${ticketPath("site-w12")}`);
   });
   it("простой текст ленты: своё сообщение, строка вызова и его тело, отметка — тем же правилом; разметка в словах человека не разбирается", async () => {
     const S = "poe2-own-boss@server";

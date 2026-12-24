@@ -44,11 +44,11 @@ describe("эталоны страницы «Связь сессий»", () => {
     // чьё: стык дизайнов 22 дек. — итог с поручением — «поручение вернулось», номер ведёт на тикет
     const errand = card("Поручение вернулось от coder-2@server")[0];
     expect(errand.className).toBe("pcard pk-result");
-    expect(within(errand).getByRole("link", { name: "arena-w66" }).getAttribute("href")).toBe("#/workshop/arena/t/arena-w66");
+    expect(within(errand).getAllByRole("link", { name: "arena-w66" }).map((a) => a.getAttribute("href"))).toEqual(["#/workshop/arena/t/arena-w66", "#/workshop/arena/t/arena-w66"]);
     // побудка от службы «Мастерская»: отправитель — служба, не ссылка
     const wake = card("Побудка от .workshop")[0];
     expect(wake.className).toBe("pcard pk-wake");
-    expect(within(wake).queryByRole("link")).toBeNull();
+    expect(within(wake).getAllByRole("link").map((a) => a.textContent)).toEqual(["site-w12"]);
     // тега в ленте нет: текст входящего — без обёртки
     expect(document.querySelector(".feed, body")!.textContent).not.toContain("<fleet");
   });

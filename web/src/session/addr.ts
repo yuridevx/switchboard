@@ -1,4 +1,5 @@
 // Адреса в тексте: документ, сессия, тикет — и кто открывает адрес документа.
+import { ticketPath } from "@sb/protocol";
 import { createContext } from "react";
 
 /** Кто открывает адрес документа («page/имя») или места («at/путь»): экран, в котором стоит текст; link — нажатая ссылка.
@@ -6,8 +7,8 @@ import { createContext } from "react";
 export const AddrOpen = createContext<((addr: string, link: Element) => void) | null>(null);
 
 const NAME = "[A-Za-z0-9][\\w-]*";
-/** Адрес в тексте: документ («page/имя»), место («at/путь»), позывной сессии («имя@машина») и её имя без машины — слово с дефисом: «lead» и «main»
- *  посреди фразы — просто слова. Имена — по правилу протокола (NAME). Правило одно на ленту разговора и на текст документов. */
+/** Адрес в тексте: документ («page/имя»), место («at/путь»), позывной сессии («имя@машина»), её имя без машины и номер тикета
+ *  («проект-w12») — слово с дефисом: «lead» и «main» посреди фразы — просто слова. Имена — по правилу протокола (NAME). Правило одно на ленту разговора и на текст документов. */
 export const ADDR = new RegExp(`(?<![\\w/#.])(?:page\\/[a-z0-9][\\w-]*|at\\/[\\w-]+(?:\\/[\\w-]+)*)|(?<![\\w/#.~@-])(?:${NAME}@${NAME}(?!\\.?[\\w@-])|[A-Za-z0-9](?=\\w*-)[\\w-]*(?![\\w@/-]|\\.[\\w@-]))`, "g");
 export const isAddr = (s: string) => /^(?:page|at)\//.test(s);
 export const isCall = (s: string) => new RegExp(`^(?:${NAME})?@${NAME}$`).test(s);
@@ -20,7 +21,7 @@ export const urlOf = (s: string) => (isAddr(s) || s.includes("@") ? s : `@${s}`)
 /** Имя без машины → позывной; одно имя у двоих — null: чьё оно, неизвестно. Собирается один раз на картину флота. */
 const byName = new WeakMap<object, Map<string, string | null>>();
 /** Сессия, которую называет слово: позывной или её имя без машины. Сессии нет — пусто. */
-export function callOf(sessions: Record<string, unknown>, word: string): string | undefined {
+function callOf(sessions: Record<string, unknown>, word: string): string | undefined {
   if (word.indexOf("@") > 0) return sessions[word] ? word : undefined;
   let names = byName.get(sessions);
   if (!names) {
@@ -29,10 +30,15 @@ export function callOf(sessions: Record<string, unknown>, word: string): string 
   }
   return names.get(word.replace("@", "")) ?? undefined;
 }
+const TICKET = /^@?([\w-]+-w[1-9]\d*)$/;
+/** Что называет слово: сессию — позывным — или тикет — номером. Есть ли такой тикет, скажет его страница: спрашивать доску о каждом номере незачем. */
+export const aimOf = (sessions: Record<string, unknown>, word: string): string | undefined => callOf(sessions, word) ?? TICKET.exec(word)?.[1];
+/** Адрес разговора сессии или страницы тикета. */
+export const hrefOf = (aim: string): string => (aim.includes("@") ? talkHref(aim) : `#${ticketPath(aim)}`);
 /** Ссылка страницы на разговор сессии. Лента, в которой она стоит, запоминает своё место по нажатию. */
 export const talkHref = (callsign: string): string => `#/work/${callsign}`;
 
-export { ticketPath } from "@sb/protocol";
+export { ticketPath };
 
 /** Путь экрана «Документы» по адресу. */
 export const docsPath = (project: string, addr: string): string => `/docs/${project}/${addr.replace(/\/$/, "")}`;

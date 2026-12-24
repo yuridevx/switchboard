@@ -3,7 +3,7 @@
 import { isValidElement, memo, Suspense, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { ADDR, isAddr, isCall, isCode, urlOf } from "./addr.ts";
 import { Copy } from "./Here.tsx";
-import { Addr, Call } from "./Linked.tsx";
+import { Addr, Named } from "./Linked.tsx";
 import { Page } from "../lib/Page.tsx";
 import { Mermaid } from "./Md.tsx";
 import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
@@ -92,7 +92,7 @@ const COMPONENTS: ComponentProps<typeof ReactMarkdown>["components"] = {
       return <a {...rest} href={`#${id}`} onClick={(e) => toFootnote(e, id)}>{children}</a>;
     }
     if (href && isAddr(href)) return <Addr addr={href}>{children}</Addr>;
-    if (href && isCall(href)) return <Call call={href}>{children}</Call>;
+    if (href && isCall(href)) return <Named word={href}>{children}</Named>;
     return <a href={safeHref(href)} target="_blank" rel="noreferrer noopener">{children}</a>;
   },
   // data: — только картинка
