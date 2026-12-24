@@ -42,12 +42,13 @@ describe("«Доски»", () => {
     expect((await line("w41")).querySelector(".tr-why")!.textContent).toBe("vizmem-lead: решили сами: второй · без ответа — добор оставлен: акт длиннее, но бой живее");
   });
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим, ссылок у такого тикета нет
-  it("ждёт только срока — до какого часа и что будет сделано", async () => {
+  // чьё: дела владельца руками, 24 дек. — голое «завтра 02:29» прочли как срок сдачи
+  it("ждёт только срока — раньше какого часа не кончится и что будет сделано", async () => {
     const at = new Date(2026, 11, 10, 14, 30).getTime();
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w61" ? { ...t, term: { at, or: "снять замер суток" }, due: at } : t)) })) } : r));
     open("/workshop/arena/boards");
     const w61 = await line("w61");
-    expect([w61.className, w61.querySelector(".tr-when")!.textContent]).toEqual(["tr wait", "1 ч · 14:30"]);
+    expect([w61.className, w61.querySelector(".tr-when")!.textContent]).toEqual(["tr wait", "1 ч · после 14:30"]);
     expect(w61.querySelector(".tr-why")!.textContent).toContain("снять замер суток");
   });
   // чьё: дизайн поручения, слово владельца 22 дек.

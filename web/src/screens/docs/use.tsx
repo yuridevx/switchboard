@@ -1,5 +1,5 @@
 // «Чем пользуются люди»: обзор по фичам проекта и раздел у самой записи фичи. Считает служба, экран только показывает.
-import { useGet, type UseRow } from "@sb/protocol";
+import { sayWord, useGet, type UseRow } from "@sb/protocol";
 import { IconDeviceMobile } from "@tabler/icons-react";
 import type { CSSProperties } from "react";
 import { Failed, personWord, useCall } from "../../common.tsx";
@@ -10,9 +10,11 @@ import { Part, useDocs } from "./shared.tsx";
 const who = (p: string) => personWord(p).split("@")[0];
 const many = (n: number, one: string, few: string, lot: string) => `${num(n)} ${plural(n, one, few, lot)}`;
 const times = (n: number) => many(n, "раз", "раза", "раз"), daysWord = (n: number) => many(n, "день", "дня", "дней");
-/** Где споткнулись — словами: только то, что было. */
-const stumbles = (r: UseRow) => [
-  r.refused && many(r.refused, "отказ", "отказа", "отказов"), r.again && many(r.again, "повтор", "повтора", "повторов"),
+/** Чем отказывал флот: частое — первым. */
+const said = (r: UseRow) => { const l = Object.entries(r.words ?? {}).sort((a, b) => b[1] - a[1]); return l.length ? `: ${l.map(([w, n]) => `«${sayWord(w)}»${l.length > 1 ? ` ${num(n)}` : ""}`).join(", ")}` : ""; };
+/** Где споткнулись — словами: только то, что было; у записи фичи — и чем отказано. */
+const stumbles = (r: UseRow, why?: boolean) => [
+  r.refused && `${many(r.refused, "отказ", "отказа", "отказов")}${why ? said(r) : ""}`, r.again && many(r.again, "повтор", "повтора", "повторов"),
   r.slow && many(r.slow, "долгое ожидание", "долгих ожидания", "долгих ожиданий"), r.left && `бросили ${times(r.left)}`,
 ].filter(Boolean).join(" · ");
 /** Не админ видит только свои действия: «никто» о чужих было бы неправдой. */
@@ -29,7 +31,7 @@ export function Used({ id }: { id: string }) {
       <ul data-use-line={id}>
         {r.people.map((p) => <li key={p.person}><b>{who(p.person)}</b> {times(p.n)}, {daysWord(p.days)} из {data.of}{p.phone > 0 && <> <Phone />{num(p.phone)}</>}</li>)}
         {!r.people.length && <li>{all ? "никто" : "вы — ни разу"} за {daysWord(data.of)}</li>}
-        {r.stuck > 0 && <li className={r.sign === "stuck" ? "bad" : undefined}>{stumbles(r)}{r.stuckAt !== undefined && ` · последний раз ${ago(r.stuckAt)}`}</li>}
+        {r.stuck > 0 && <li className={r.sign === "stuck" ? "bad" : undefined}>{stumbles(r, true)}{r.stuckAt !== undefined && ` · последний раз ${ago(r.stuckAt)}`}</li>}
       </ul>
     </Part>
   );
