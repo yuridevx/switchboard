@@ -44,7 +44,7 @@ func TestSecretRunPowerShell(t *testing.T) {
 }
 
 // чьё: дизайн, «Команда sb»: команда кончилась — файла нет. Сигнала о закрытом выводе в Windows не бывает: вывод закрыли, пока она пишет, —
-// она кончается отказом записи, и файл уходит с ней.
+// её снимает sb, и файл уходит с ней.
 func TestSecretFileLeavesWhenOutputClosed(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "sb.exe")
 	if b, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
