@@ -125,8 +125,8 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
     }
     for (const e of svg.querySelectorAll("[data-to], [data-tip]")) { e.setAttribute("tabindex", "0"); e.setAttribute("role", "button"); if (!e.hasAttribute("aria-label")) e.setAttribute("aria-label", K.nameOf(e)); }
     const box = el("div", "sb-leaf"); box.append(block);
-    const over = [...page.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(from) & 4).at(-1), title = svg.dataset.name || (page.querySelector("h1")?.textContent ?? page.title).trim();
-    return { key: `${path}#${name}`, path, name, svg, box, block, narrow: innerWidth < NARROW, title, head: svg.dataset.name || (over ? K.nameOf(over) : title) };
+    const title = svg.dataset.name || (page.querySelector("h1")?.textContent ?? page.title).trim();
+    return { key: `${path}#${name}`, path, name, svg, box, block, narrow: innerWidth < NARROW, title };
   };
 
   /** Вид листа, при котором место r закрывает всё окно, и вид, при котором весь лист стоит в месте r. */
