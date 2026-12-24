@@ -1111,7 +1111,7 @@ export function createMock(o: MockOptions = {}) {
       }, 1500 * (i + 1)));
       return { told, rev: ++rev };
     },
-    "reach.devices": () => ({ devices }),
+    "reach.devices": () => ({ devices, key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),
     "use.get": () => ({ of: 30, rows: useOf(T, ME, false) }),

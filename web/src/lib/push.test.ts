@@ -1,9 +1,9 @@
 // Уведомления: подписка браузера и ответ прямо из уведомления.
-import { answer, createApi, reachDevices, reachKey, reachSubscribe } from "@sb/protocol";
+import { answer, createApi, reachDevices, reachSubscribe } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { worker } from "../screens/sw-harness.ts";
-import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "./push.ts";
+import { deviceLabel, enablePush, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "./push.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -65,8 +65,26 @@ describe("уведомления", () => {
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
   });
-  it("пуши выключены при данном разрешении: открытие страницы читает только список устройств, ключ флота не спрашивает", async () => {
-    // чьё: находка совета о выкладке прода 10 дек.: при выключенных пушах каждое открытие страницы звало и reach.key
+  it("ключа у флота нет: открытие страницы подписку устройства не снимает и не переписывает, а «Включить» отвечает причиной словом", async () => {
+    // чьё: page/d-one-api, «Вторая пачка», кусок 4
+    const api = ask(quiet()), call = api.call.bind(api), wrote: unknown[] = [];
+    vi.spyOn(api, "call").mockImplementation((async (def: any, input: any, o?: any) => (def === reachDevices ? { devices: (await call(reachDevices, {})).devices } : (wrote.push(def), call(def, input, o)))) as never);
+    const unsubscribe = vi.fn(async () => true), subscribe = vi.fn();
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/b", options: { applicationServerKey: new Uint8Array(65).fill(4).buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted", requestPermission: async () => "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub, subscribe } }) } });
+    try {
+      await renewPush(api, "k1a2b3");
+      await expect(enablePush(api)).rejects.toMatchObject({ word: "no_vapid" });
+      expect([unsubscribe.mock.calls.length, subscribe.mock.calls.length, wrote]).toEqual([0, 0, []]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+  it("пуши выключены при данном разрешении: открытие страницы читает только список устройств", async () => {
     const api = ask(quiet());
     const called = vi.spyOn(api, "call");
     vi.stubGlobal("PushManager", class {});
@@ -98,7 +116,7 @@ describe("уведомления", () => {
   it("переподписка сорвалась после снятия старой подписки: следующее открытие страницы подписывает устройство снова", async () => {
     // чьё: находка совета о выкладке прода 10 дек.: старая подписка снята, новая не сделана — устройство оставалось «выключенным» до ручного «Включить»
     const api = ask(quiet());
-    const key = (await api.call(reachKey, {})).key;
+    const key = (await api.call(reachDevices, {})).key!;
     const made = (by: Uint8Array, endpoint: string) => ({ endpoint, options: { applicationServerKey: by.buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe: async () => ((now = null), true) });
     // подписка прежним ключом флота; запись устройства у службы на месте (мок ставит ей номер пропуска k1a2b3)
     let now: ReturnType<typeof made> | null = made(new Uint8Array(65).fill(4), "https://fcm.googleapis.com/fcm/send/old");
@@ -128,7 +146,7 @@ describe("уведомления", () => {
   it("браузер сменил адрес подписки: открытие страницы записывает у службы нынешний адрес, подписка остаётся как есть", async () => {
     // чьё: находка совета о выкладке прода 10 дек.: сверка смотрела только, есть ли запись пропуска, — служба писала на прежний адрес до первого отказа службы пушей
     const api = ask(quiet());
-    const key = (await api.call(reachKey, {})).key;
+    const key = (await api.call(reachDevices, {})).key!;
     const unsubscribe = vi.fn(async () => true);
     const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/b", options: { applicationServerKey: keyBytes(key).buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
     const subscribe = vi.fn();
