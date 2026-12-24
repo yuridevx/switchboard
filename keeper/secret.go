@@ -34,8 +34,8 @@ const (
 
 const secretUsage = `sb secret list — что лежит в сейфе проекта и чего просят
 sb secret run <имя>[,<имя>] [--file <ПЕРЕМЕННАЯ>] -- <команда> — команда с секретом в переменной, с --file — в файле, а в переменной путь; одна строка в кавычках идёт через оболочку: -- 'curl -H "Authorization: Bearer $HCLOUD_TOKEN" …'
-sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ[=слово] [--where https://…] < значение — положить; две --var — строки ПЕРЕМЕННАЯ=значение
-sb secret put <имя> --until 2027-03-12 | --about "…" — без --var правит срок и слова; у положенного человеком — только срок
+sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ[=слово] [--where https://…] [--until 2027-03-12] < значение — положить; две --var — строки ПЕРЕМЕННАЯ=значение
+sb secret edit <имя> --until 2027-03-12 | --about "…" | --where https://… — поправить, значение прежнее; у положенного человеком — только срок
 sb secret rm <имя> — убрать своё`
 
 // caller — куда и с чем идёт запрос сейфа.
@@ -55,6 +55,11 @@ func secretCaller(fleet string) (caller, error) {
 	if err != nil {
 		return caller{}, err
 	}
+	return machineCaller(home)
+}
+
+// machineCaller — флоту под пропуском машины из её папки.
+func machineCaller(home string) (caller, error) {
 	c, err := readConf(home)
 	if err != nil {
 		return caller{}, fmt.Errorf("keeper.json не прочитан: %w", err)
@@ -72,7 +77,7 @@ func (c caller) ask(f map[string]any, out any) error {
 	defer cancel()
 	var r reply
 	if err := postCall(ctx, c.base, c.key, f, &r); err != nil {
-		return fmt.Errorf("сейф не ответил: %w", err)
+		return fmt.Errorf("флот не ответил: %w", err)
 	}
 	if !r.OK {
 		return fmt.Errorf("%s: %s", r.Error, r.Why)
@@ -94,8 +99,8 @@ func secretCommand(fleet string, args []string, in io.Reader, out, errOut io.Wri
 	switch args[0] {
 	case "list":
 		return 0, c.list(out)
-	case "put":
-		return 0, c.put(args[1:], in, out)
+	case "put", "edit":
+		return 0, c.put(args[0] == "edit", args[1:], in, out)
 	case "rm":
 		if len(args) != 2 {
 			return 2, errors.New("sb secret rm <имя>")
@@ -165,7 +170,9 @@ func (c caller) list(out io.Writer) error {
 	return nil
 }
 
-func (c caller) put(args []string, in io.Reader, out io.Writer) error {
+// put — положить значение из ввода; edit — поправить описание. Различает их слово, а не пустой ввод: у команд Antigravity на вводе открытая труба
+// без конца, и чтение её не кончилось бы.
+func (c caller) put(edit bool, args []string, in io.Reader, out io.Writer) error {
 	words := map[string]string{}
 	f, vars := map[string]any{"type": "secret.put", "vars": words}, []string{}
 	for i := 0; i < len(args); i++ {
@@ -194,44 +201,45 @@ func (c caller) put(args []string, in io.Reader, out io.Writer) error {
 		}
 	}
 	if f["name"] == nil {
-		return errors.New(`sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ < значение`)
+		return errors.New(secretUsage)
 	}
-	if len(vars) == 0 {
+	said := "в сейфе"
+	switch {
+	case edit && (len(vars) > 0 || len(f) == 3): // type, vars и name есть всегда
+		return errors.New("что править: --until, --about или --where")
+	case edit:
+		said = "поправлено"
 		delete(f, "vars")
-		var got struct{}
-		return c.ask(f, &got)
-	}
-	b, err := io.ReadAll(io.LimitReader(in, 64_000*int64(len(vars))+1))
-	if err != nil {
-		return err
-	}
-	values := map[string]string{}
-	if len(vars) == 1 {
-		values[vars[0]] = strings.TrimRight(string(b), "\r\n")
-	} else {
-		for line := range strings.Lines(string(b)) {
-			k, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
-			values[strings.TrimPrefix(k, "export ")] = strings.Trim(v, `"'`)
+	case len(vars) == 0:
+		return errors.New("ключ не сохранён: назови --var ПЕРЕМЕННАЯ. Срок, описание и адрес правит sb secret edit")
+	default:
+		b, err := io.ReadAll(io.LimitReader(in, 64_000*int64(len(vars))+1))
+		if err != nil {
+			return err
 		}
-	}
-	for _, v := range vars {
-		if values[v] == "" {
-			return fmt.Errorf("во вводе нет значения %s", v)
+		read, values := map[string]string{}, map[string]string{}
+		if len(vars) == 1 {
+			read[vars[0]] = strings.TrimRight(string(b), "\r\n")
+		} else {
+			for line := range strings.Lines(string(b)) {
+				k, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+				read[strings.TrimPrefix(k, "export ")] = strings.Trim(v, `"'`)
+			}
 		}
-	}
-	for k := range values {
-		if !slices.Contains(vars, k) {
-			delete(values, k)
+		for _, v := range vars {
+			if values[v] = read[v]; values[v] == "" {
+				return fmt.Errorf("во вводе нет значения %s", v)
+			}
 		}
+		f["values"] = values
 	}
-	f["values"] = values
 	var got struct {
 		Name string `json:"name"`
 	}
 	if err := c.ask(f, &got); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "в сейфе: %s\n", got.Name)
+	fmt.Fprintf(out, "%s: %s\n", said, got.Name)
 	return nil
 }
 
@@ -352,10 +360,8 @@ type mask struct {
 
 func newMask(to io.Writer, values []string) *mask {
 	m := &mask{to: to}
-	seen := map[string]bool{}
 	add := func(s string) {
-		if len(s) >= maskMin && !seen[s] {
-			seen[s] = true
+		if len(s) >= maskMin {
 			m.hide = append(m.hide, []byte(s))
 		}
 	}

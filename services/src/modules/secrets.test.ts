@@ -54,14 +54,14 @@ describe("просьба и ответ на неё", () => {
     expect(values(await value(s, CODER))).toEqual([{ CLOUDFLARE_API_TOKEN: VALUE }]);
   });
 
-  it("«не дам»: просьба снята, просившая знает чьими словами, второй раз не просят и сессия отказ не убирает; положили — отказа нет", async () => {
+  it("«не дам»: просьба снята, просившая знает, второй раз не просят и сессия отказ не убирает; положили — отказа нет", async () => {
     const s = safe();
     await by(s, CODER, "secret.ask", { ...DNS, ...WHY });
     expect(word(await by(s, BUILD, "secret.deny", { project: "arena", name: DNS.name }))).toBe("forbidden");
-    expect(word(await s.ask("secret.deny", { project: "arena", name: DNS.name, why: "не для этого" }))).toBe("ok");
-    expect(news(s)).toEqual([[CODER, "news", "Секрет cloudflare-dns человек не дал: не для этого. Делай, как сказала в просьбе: выложу на служебный адрес."]]);
+    expect(word(await s.ask("secret.deny", { project: "arena", name: DNS.name }))).toBe("ok");
+    expect(news(s)).toEqual([[CODER, "news", "Секрет cloudflare-dns человек не дал. Делай, как сказала в просьбе: выложу на служебный адрес."]]);
     const again = (await by(s, BUILD, "secret.ask", { ...DNS, ...WHY })).result as SecretRow;
-    expect([again.no, again.ask]).toEqual([{ by: "pult~yuri@example.com", at: expect.any(Number), why: "не для этого" }, undefined]);
+    expect([again.no, again.ask]).toEqual([{ by: "pult~yuri@example.com", at: expect.any(Number) }, undefined]);
     expect([word(await by(s, BUILD, "secret.remove", { name: DNS.name })), word(await s.ask("secret.deny", { project: "arena", name: DNS.name }))]).toEqual(["forbidden", "not_found"]);
     await put(s);
     expect((await row(s))!.no).toBeUndefined();
@@ -218,31 +218,36 @@ describe("ссылка и ключ из сообщения", () => {
     expect([word(await link({ until: null })), word(await link({ values: { CLOUDFLARE_API_TOKEN: NEXT } }, "klaptop", CODER))]).toEqual(["bad_input", "forbidden"]);
     await put(s, { project: "infra", name: "main", values: { CLOUDFLARE_API_TOKEN: NEXT } });
     expect([values(await value(s, CODER)), (await row(s))!.until]).toEqual([[{ CLOUDFLARE_API_TOKEN: NEXT }], undefined]);
-    // ссылка на ссылку ведёт на сам секрет
-    await s.ask("secret.put", { project: "infra", name: "vtoroy", about: "Тот же", vars: DNS.vars, same: { project: "arena", name: DNS.name } });
-    expect((await row(s, "vtoroy", "infra"))!.same).toEqual(same);
+    // ссылка ведёт на сам секрет, а не на другую ссылку; положенный ссылкой не становится: ссылки на него остались бы пустыми
+    await put(s, { project: "infra", name: "drugoy" });
+    const more = (name: string, to: object) => s.ask("secret.put", { project: "infra", name, about: "Тот же", vars: DNS.vars, same: to });
+    expect([word(await more("vtoroy", { project: "arena", name: DNS.name })), word(await more("main", { project: "infra", name: "drugoy" }))]).toEqual(["not_found", "bad_input"]);
+    expect([(await row(s))!.same, values(await value(s, CODER))]).toEqual([same, [{ CLOUDFLARE_API_TOKEN: NEXT }]]);
     await s.ask("secret.remove", { project: "infra", name: "main" });
     expect([await row(s), await row(s, "vtoroy", "infra")]).toEqual([undefined, undefined]);
   });
 
   it("у ссылки и источника одни переменные; сама на себя она не ведёт", async () => {
     const s = safe();
-    await put(s);
     await s.ask("secret.put", { project: "infra", name: "para", about: "Вход", vars: { LOGIN: "Логин", PAROL: "Пароль" }, values: { LOGIN: "a", PAROL: "b" } });
     expect(word(await put(s, { values: undefined, same: { project: "infra", name: "para" } }))).toBe("bad_input");
-    expect(word(await put(s, { values: undefined, same: { project: "arena", name: DNS.name } }))).toBe("bad_input");
+    const self = { values: undefined, same: { project: "arena", name: DNS.name } };
+    expect(word(await put(s, self))).toBe("not_found");
+    await put(s);
+    expect(word(await put(s, self))).toBe("bad_input");
     expect(values(await value(s, CODER))).toEqual([{ CLOUDFLARE_API_TOKEN: VALUE }]);
   });
 
   it("ключу без имени имя даёт сейф: по переменной, занятое — со следующим номером, то же значение — его прежним; такой ключ правит и убирает сессия", async () => {
-    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
+    const UNNAMED = { about: "Ключ Cloudflare: из сообщения человека", vars: { CLOUDFLARE_API_TOKEN: "Ключ" } };
+    const s = safe(), drop = async (v: string) => ((await by(s, CODER, "secret.put", { ...UNNAMED, values: { CLOUDFLARE_API_TOKEN: v } })).result as { name: string }).name;
     await put(s, { name: "lezhit" });
     expect([await drop(VALUE), await drop(NEXT), await drop("vydumka-9"), await drop(NEXT)]).toEqual(["lezhit", "cloudflare-api-token", "cloudflare-api-token-2", "cloudflare-api-token"]);
-    expect(await row(s, "cloudflare-api-token")).toMatchObject({ about: "Ключ из сообщения", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, put: { by: CODER } });
+    expect(await row(s, "cloudflare-api-token")).toMatchObject({ ...UNNAMED, put: { by: CODER } });
     expect(word(await by(s, BUILD, "secret.remove", { name: "cloudflare-api-token" }))).toBe("ok");
-    // about и vars названы — берутся они
-    await by(s, CODER, "secret.put", { about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" }, values: { GH_TOKEN: "vydumka-10" } });
-    expect(await row(s, "gh-token")).toMatchObject({ about: "Токен GitHub: из сообщения человека", vars: { GH_TOKEN: "Токен" } });
+    // без имени — только значение, переменная и слова: остальное — отказ, а не молчаливая потеря
+    const full = { ...UNNAMED, values: { CLOUDFLARE_API_TOKEN: "vydumka-10" } };
+    for (const odd of [{ about: undefined }, { vars: undefined }, { values: undefined }, { where: "https://example.com/" }, { until: Date.now() + DAY }, { same: { project: "infra", name: "main" } }]) expect(word(await by(s, CODER, "secret.put", { ...full, ...odd })), Object.keys(odd)[0]).toBe("bad_input");
   });
 });
 
@@ -270,10 +275,10 @@ describe("запуски, срок и уборка", () => {
     expect(await timers(s.env, s.fleet, "secrets/")).toMatchObject([{ id: "secrets/arena/cloudflare-dns", at: t0 + 53 * DAY }]);
     await put(s, { values: { CLOUDFLARE_API_TOKEN: NEXT } });
     expect([(await row(s))!.until, await timers(s.env, s.fleet, "secrets/")]).toEqual([undefined, []]);
-    // положенный сессией корневая меняет сама
-    await by(s, BUILD, "secret.put", { name: "svoy", about: "Своё", vars: { SVOY_KEY: "Ключ" }, values: { SVOY_KEY: "a-1" }, until: t0 + DAY });
+    // положенный сессией корневая меняет сама: команда в новости названа целиком, без --var она отказала бы
+    await by(s, BUILD, "secret.put", { name: "svoy", about: "Своё", vars: { SVOY_LOGIN: "Логин", SVOY_KEY: "Ключ" }, values: { SVOY_LOGIN: "a", SVOY_KEY: "a-1" }, until: t0 + DAY });
     await fire(s.env, s.fleet, outside(s), t0 + DAY);
-    expect(news(s)).toEqual([[CODER, "news", expect.stringContaining("Можешь выпустить новый сама — положи его: sb secret put svoy.")]]);
+    expect(news(s)).toEqual([[CODER, "news", expect.stringContaining("Можешь выпустить новый сама — положи его: … | sb secret put svoy --var SVOY_LOGIN --var SVOY_KEY. ")]]);
     await put(s, { project: "infra", until: t0 + DAY });
     await fire(s.env, s.fleet, outside(s), t0 + DAY);
     expect(news(s)).toEqual([]);
