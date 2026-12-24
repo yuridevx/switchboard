@@ -44,4 +44,13 @@ describe("«Идут сейчас»", () => {
     const after = feed([...events, got("a3", "готово", T + 40), { t: "task", id: "t1", end: "done" }]);
     expect(runningOf(after).map((r) => r.id)).toEqual(["t2", "bg"]);
   });
+  // чьё: слово владельца 24 дек. (w1466) — полоса вставала и уходила с каждой командой, и лента прыгала
+  it("команда хода строки не даёт — ни своя, ни у субагента; ушла в фон — даёт", () => {
+    const events: Ev[] = [
+      say("собери", T), reply([use("c1", "Bash", "command", { command: "npm test" }), use("a1", "Agent", "agent", { description: "поиск" })], T + 1), reply([use("s1", "Bash", "command", { command: "ls" })], T + 2, "a1"),
+      started("t1", "c1", false, false, T + 3), started("ta", "a1", true, false, T + 4), started("ts", "s1", false, false, T + 5),
+    ];
+    const ids = (more: Ev[] = []) => runningOf(feed([...events, ...more])).map((r) => r.id);
+    expect([ids(), ids([{ t: "task", id: "t1", bg: true }])]).toEqual([["ta"], ["ta", "t1"]]);
+  });
 });
