@@ -209,6 +209,28 @@ describe("откат разговора", () => {
     expect(st.proc(CS).inputs.some((i) => i.message.content === "а ещё вот это")).toBe(false);
   });
 
+  // чьё: факт — pmx6r0757-w1101, 23 дек.: отправителю отвечено «принято», а сообщение, пришедшее, пока откат прерывал ход, снималось с прежней очередью
+  it("сообщение, пришедшее, пока откат прерывает ход, — новому процессу; о ждавшем до просьбы в разговоре остаётся след", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    withTalk(st, SIX);
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    const say = async (text: string) => ((await st!.request("message", { to: CS, text }, PULT)).result as { uuid: string }).uuid;
+    const early = await say("до отката"), was = proc.interrupts;
+    proc.noInterrupt = true;
+    const back = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
+    await until(() => proc.interrupts > was, "откат прерывает ход");
+    await say("после просьбы");
+    proc.play("interrupt", (m) => m.type === "result");
+    proc.play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    expect((await back).ok).toBe(true);
+    const next = st.proc(CS), heard = () => JSON.stringify(next.inputs.map((i) => i.message.content));
+    await until(() => heard().includes("после просьбы"), "сообщение у нового процесса");
+    expect([next === proc, heard().includes("до отката")]).toEqual([false, false]);
+    expect(st.talk().flatMap((r) => (r.kind === "mark" && r.what === "dropped" ? [[r.id, r.text]] : []))).toEqual([[early, "до отката"]]);
+  });
+
   it("без сообщения — очистка: в сессию ушёл ввод /clear; разговор сессии — новый; в ленте — одна отметка очистки", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");

@@ -311,9 +311,10 @@ const AGY_SERVICE = {
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
   fetchAdminControls: {},
   // флаги опытов, которые у настоящего Antigravity включены (опыты 2 дек.): без первых трёх agy подключает сервер MCP, но инструментов модели
-  // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без последнего не объявляет команду «/compact» и шлёт её текст
+  // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без kind-rule и kind-skill не читает правил и скилов рабочей
+  // папки; без последнего не объявляет команду «/compact» и шлёт её текст
   // модели обычным сообщением (находка 16 дек.: настоящий бэкенд этот флаг отдаёт)
-  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status", "enable-compact-slash-command"].map((name) => ({ name, boolValue: true })) },
+  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status", "enable-customization-kind-rule", "enable-customization-kind-skill", "enable-compact-slash-command"].map((name) => ({ name, boolValue: true })) },
 };
 /** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
  *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */
@@ -404,7 +405,7 @@ function chatgpt(req, res, url, raw, log) {
   }
   // какими токенами службы просили обмен этого входа — спрашивает живая проверка
   if (req.method === "GET" && url.pathname === "/oauth/spent") return json(200, spent.get(url.searchParams.get("family")) ?? []), true;
-  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, default_reasoning_level: "low", supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
   // отвергнутый токен доступа: словами OpenAI, тело не читается
   if (/\.r001$/.test(req.headers.authorization ?? "")) return log("ChatGPT · первый токен доступа одноразового входа → отказ 401"), json(401, { error: { message: "Your authentication token has expired." } }), true;

@@ -131,7 +131,7 @@ describe("«Работа»: поиск в шапке списка", () => {
   it("найденное стоит под своими проектами, в их порядке: у шапки — сколько в нём нашлось; свёрнутый не прячет; строки не таскают и проект не сворачивают", async () => {
     work();
     await ready();
-    const heads = () => [...list().querySelectorAll<HTMLElement>(".proj")].map((p) => ({ name: p.querySelector(".grp .trunc")!.textContent, n: Number(p.querySelector(".grp .n")!.textContent), calls: [...p.querySelectorAll<HTMLElement>("[data-call]")].map((x) => x.dataset.call!) }));
+    const heads = () => [...list().querySelectorAll<HTMLElement>(".proj")].map((p) => ({ name: p.querySelector(".grp .name")!.firstChild!.textContent, n: Number(p.querySelector(".grp .n")?.textContent), calls: [...p.querySelectorAll<HTMLElement>(".rowwrap [data-call]")].map((x) => x.dataset.call!) }));
     const was = heads().map((x) => x.name), home = (c: string) => useFleet.getState().sessions[c].spec.project;
     type("e");
     await waitFor(() => expect(list().querySelector(".find .n")).toBeTruthy());
@@ -144,7 +144,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     // проект свёрнут — его найденное видно всё равно, а после поиска он свёрнут, как был
     type("");
     await ready();
-    fireEvent.click(list().querySelector<HTMLElement>('[data-drop-group="farm"] .grp-name')!);
+    fireEvent.click(list().querySelector<HTMLElement>('[data-drop-group="farm"] .grp .chev')!);
     expect(rows()).toEqual([]);
     type("judge");
     await waitFor(() => expect(found().sort()).toEqual(hits("judge")));

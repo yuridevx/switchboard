@@ -1,5 +1,6 @@
-// Смена модели на другой харнес: строка над полем ввода говорит, на что меняем и чего ждём; «сейчас» и «отменить».
-// чьё: договор смены модели, шаг 5 — «смена ждёт тишины»; чего ждёт — по состоянию строки сессии
+// Смена модели на другой харнес и переход в другую папку: строка над полем ввода говорит, на что меняем и чего ждём; «сейчас» и «отменить».
+// чьё: договор смены модели, шаг 5 — «смена ждёт тишины»; чего ждёт — по состоянию строки сессии. Папка — дизайн «Корневая сессия проекта и
+// перезапуск в другой папке», секция «Папку меняет новый процесс на том же разговоре» (слово владельца 23 дек.)
 import { sessionCall, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
+import { Inspector } from "./Inspector.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -42,8 +44,12 @@ it("чего ждёт смена, говорит состояние сессии
   await put("docs@laptop", { state: "busy", background: undefined, wait: Date.now() + 3_600_000 });
   expect((await wait()).textContent).toContain("после сброса лимита");
   expect(await now()).toBeTruthy();
+  // ждать нечего: модель меняется, в папку переходят
+  const { key, model } = mock.state.sessions["docs@laptop"].spec;
+  await put("docs@laptop", { state: "idle", wait: undefined, next: { key: key!, model: model!, cwd: "~/projects/docs-next" } });
+  expect((await screen.findByRole("group", { name: "Ждёт перехода в папку" })).textContent).toContain("переходим");
   await put("docs@laptop", { state: "stopped" });
-  expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
+  expect(screen.queryByRole("group", { name: /^Ждёт/ })).toBeNull();
 });
 
 it("«сейчас» снимает фоновую работу и ход; у свободной сессии прерывать нечего — уходит только снятие работы", async () => {
@@ -86,4 +92,59 @@ it("весь путь на моке: выбрали модель у занято
   expect(mock.state.sessions["ingest@server"].spec.model).toBe(next.model);
   fireEvent.click(line);
   expect(await screen.findByText(/новых зависимостей не добавлять/)).toBeTruthy();
+});
+
+/** Панель сессии рядом с разговором: строка — из картины флота. */
+const Held = () => <Inspector s={useFleet((f) => f.sessions["ingest@server"])} />;
+const DIR = "~/projects/ingest-next";
+const bar = (name: string) => screen.findByRole("group", { name });
+const own = () => { const { key, model } = mock.state.sessions["ingest@server"].spec; return { key: key!, model: model! }; };
+
+it("ждёт то, чем next отличается от документа: папка, модель или обе; «отменить» называет нынешнее ровно у того, что ждёт", async () => {
+  page(<Conversation callsign="ingest@server" />, "/work/ingest@server");
+  await screen.findByRole("group", { name: "Идут сейчас" });
+  const spy = vi.spyOn(apiModule.api, "call").mockImplementation((async () => ({})) as never), was = own(), cwd = mock.state.sessions["ingest@server"].spec.cwd;
+  for (const [name, to, shown, back] of [
+    ["Ждёт перехода в папку", { ...was, cwd: DIR }, [DIR], { cwd }],
+    ["Ждёт смены модели", next, [expect.stringMatching(/astra/i)], was],
+    ["Ждёт смены модели и папки", { ...next, cwd: DIR }, [expect.stringMatching(/astra/i), DIR], { ...was, cwd }],
+  ] as const) {
+    await put("ingest@server", { next: to });
+    const row = await bar(name);
+    expect([...row.querySelectorAll(".trunc")].map((x) => x.textContent), name).toEqual(shown);
+    spy.mockClear();
+    fireEvent.click(within(row).getByRole("button", { name: "отменить" }));
+    await waitFor(() => expect(sent(spy), name).toEqual([back]));
+  }
+});
+
+it("весь путь на моке: папку назвали в панели у занятой сессии — ждёт, поле показывает новую; «сейчас» — перешла, разговор тот же, сути нет", async () => {
+  page(<><Conversation callsign="ingest@server" /><Held /></>, "/work/ingest@server");
+  await screen.findByRole("group", { name: "Идут сейчас" });
+  const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: /^Папка/ }), was = own();
+  fireEvent.change(field(), { target: { value: DIR } });
+  fireEvent.blur(field());
+  const row = await bar("Ждёт перехода в папку");
+  expect([field().value, mock.state.sessions["ingest@server"].spec.cwd]).toEqual([DIR, "~/projects/ingest"]);
+  fireEvent.click(within(row).getByRole("button", { name: "сейчас" }));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+  await waitFor(() => expect(screen.queryByRole("group", { name: /^Ждёт/ })).toBeNull());
+  expect(mock.state.sessions["ingest@server"].spec).toMatchObject({ cwd: DIR, ...was });
+  expect(screen.queryByText(/суть разговора/)).toBeNull();
+});
+
+it("прежняя папка в поле панели — то же, что «отменить»; папки нет — отказ, и ждать нечего", async () => {
+  page(<><Conversation callsign="ingest@server" /><Held /></>, "/work/ingest@server");
+  await screen.findByRole("group", { name: "Идут сейчас" });
+  const name = (v: string) => { const f = screen.getByRole<HTMLInputElement>("textbox", { name: /^Папка/ }); fireEvent.change(f, { target: { value: v } }); fireEvent.blur(f); };
+  name(DIR);
+  await bar("Ждёт перехода в папку");
+  // модель выбрана следом: ждут обе, отказ в папке ждущего не трогает
+  await act(async () => void (await Promise.all([apiModule.api.call(sessionUpdate, { to: "ingest@server", patch: next }), vi.advanceTimersByTimeAsync(200)])));
+  await bar("Ждёт смены модели и папки");
+  await act(async () => void (await Promise.all([expect(apiModule.api.call(sessionUpdate, { to: "ingest@server", patch: { cwd: "~/nope" } })).rejects.toMatchObject({ word: "bad_dir" }), vi.advanceTimersByTimeAsync(200)])));
+  await bar("Ждёт смены модели и папки");
+  name("~/projects/ingest");
+  await bar("Ждёт смены модели");
+  expect(mock.state.sessions["ingest@server"].next).toEqual(next);
 });
