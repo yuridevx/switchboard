@@ -243,6 +243,38 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [line(next, "Кнопка не жмётся")] }]);
   });
 
+  // чьё: pmx6r0757-w1330 — за 27 часов 48 побудок ради слов соседа в ничьём тикете, 42 из них впустую
+  it("слова соседней сессии в свободном тикете такт не будят и приходят со следующей побудкой; строка человека, возврат на доску и исход ссылки будят", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const t0 = Date.now(), lines: string[] = [];
+    let n = 0;
+    const beat = async () => { await fire(s.env, s.fleet, outside(s), t0 + ++n * 30 * MIN + 1); return wakes(s); };
+    const id = await post(s, "move-owner@laptop", "Дверь арены", { links: ["team/site#12"] }), said = (by: string, text: string) => `— свободный ${id} «Дверь арены»: ${by} — ${text}`;
+    // о самом тикете услышали оба
+    expect([(await beat()).length, (await beat()).length]).toEqual([1, 1]);
+    for (let i = 1; i <= 2; i++) { await act(s, "move-owner@laptop", { do: "add", ticket: id, line: `журнал ${i}` }); lines.push(said("move-owner@laptop", `журнал ${i}`)); }
+    expect([await beat(), await beat()]).toEqual([[], []]);
+    const fresh = await post(s, "move-owner@laptop", "Журнал пуст");
+    expect(await beat()).toEqual([{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${fresh} «Журнал пуст» — от move-owner@laptop`, ...lines] }]);
+    await beat();
+
+    expect(await s.ask("board.do", { do: "add", ticket: id, line: "и ночью тоже" })).toMatchObject({ ok: true });
+    expect(await beat()).toEqual([{ to: "coder@laptop", lines: [said(HUMAN, "и ночью тоже")] }]);
+    await beat();
+
+    // строк соседа больше, чем вмещает сводка: повод стоит за ними, и такт его видит
+    for (let i = 1; i <= 21; i++) await act(s, "move-owner@laptop", { do: "add", ticket: id, line: `ещё ${i}` });
+    expect(await beat()).toEqual([]);
+    expect(await github(s, 12, false)).toBe(200);
+    expect(await beat()).toEqual([{ to: "coder@laptop", lines: [...Array.from({ length: 20 }, (_, i) => said("move-owner@laptop", `ещё ${i + 1}`)), "— и ещё: доски — board_get"] }]);
+    await beat();
+
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
+    await act(s, "coder-2@laptop", { do: "give", ticket: id, line: "нужен стенд" });
+    expect(await beat()).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("отдал — нужен стенд")] }]);
+  });
+
   // чьё: то же решение — стук роли 11 дек. ушёл работнику с тикетом, а пустой свободный стоял
   it("стук роли приходит свободному работнику, который держит меньше тикетов", async () => {
     const { s } = await shop();
@@ -1776,7 +1808,6 @@ describe("мастерская: роль называет семейство м�
       return got;
     }
     const worker = (o: object) => WORKERS.map((r) => ({ ...r, spec: { ...r.spec, key: "claude", model: "claude-opus-5-5", ...o } }));
-    const updates = (s: Stand) => sent(s, "session.update").map((f) => [f.to, (f as unknown as { patch: unknown }).patch]);
 
     it("новый работник открыт с уровнем роли; роль без уровня — без него; уровня у модели нет — определение не принято, отказ называет её уровни", async () => {
       const { s, repo } = await leveled("high", ["claude-opus-5-5"]);
@@ -1787,37 +1818,16 @@ describe("мастерская: роль называет семейство м�
       expect(r).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.effort: у claude-opus-5-5 уровни: low, medium, high — max нет") });
     });
 
-    it("живому уровень ставится перед побудкой, вторая побудка правки не несёт; роль без уровня вписанное рукой не трогает", async () => {
-      const { s } = await leveled("high", ["claude-opus-5-5"]);
-      await apply(s);
-      s.state.sessions = worker({ effort: "low" });
-      s.seen.delivered.length = 0;
-      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
-      const [to] = updates(s).map((x) => x[0]);
-      expect(updates(s)).toEqual([[to, { effort: "high" }]]);
-      expect(s.seen.delivered.filter((f) => f.type === "session.update" || f.type === "role.wake").map((f) => f.type)).toEqual(["session.update", "role.wake"]);
-      s.state.sessions = worker({ effort: "high" });
-      s.seen.delivered.length = 0;
-      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" });
-      expect([updates(s), sent(s, "role.wake").length]).toEqual([[], 1]);
-      s.state.sessions = worker({ effort: "low" });
-      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" });
-      expect(updates(s)).toEqual([]);
-    });
-
-    it("работник ещё на прежней модели — эта побудка меняет модель, уровень встаёт следующей; отказ машины побудке не мешает", async () => {
+    // чьё: дизайн «Единый API», «Вторая пачка», кусок 3 (вердикт архитектора 24 дек.) — уровень живому, как и модель, ставит машина
+    it("побудка несёт в документе модель и уровень роли; сама служба живого не правит; у роли без уровня его нет и в документе", async () => {
       const { s } = await leveled("high", ["claude-opus-5-5", "claude-opus-5-6"]);
       await apply(s);
-      s.state.sessions = worker({});
+      s.state.sessions = worker({ model: "claude-opus-5-6", effort: "low" });
       s.seen.delivered.length = 0;
       await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
-      expect([updates(s), models(s, "role.wake").map((m) => m[1])]).toEqual([[], ["claude-opus-5-6"]]);
-      s.state.sessions = worker({ model: "claude-opus-5-6" });
-      const answer = s.state.answer;
-      s.state.answer = (f) => (f.type === "session.update" ? fail(f.id!, "bad_effort", "уровня нет") : answer(f));
-      s.seen.delivered.length = 0;
-      expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" })).toMatchObject({ ok: true });
-      expect([updates(s).length, sent(s, "role.wake").length]).toEqual([1, 1]);
+      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" });
+      expect(sent(s, "role.wake").map((f) => [f.spec?.model, f.spec?.effort])).toEqual([["claude-opus-5-6", "high"], ["claude-opus-5-6", undefined]]);
+      expect(sent(s, "session.update")).toEqual([]);
     });
 
     it("у линии Antigravity уровень — модель линии: параметра в документе нет; уровня у линии нет — отказ", async () => {

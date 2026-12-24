@@ -41,7 +41,6 @@ func TestWireGolden(t *testing.T) {
 		"Run":               func() any { return new(WireRun) },
 		"ShellRunIn":        func() any { return new(WireShellRunIn) },
 		"ShellRunRef":       func() any { return new(WireShellRunRef) },
-		"ShellInfo":         func() any { return new(WireShellInfo) },
 	}
 	for name, mk := range structs {
 		if len(golden.Structs[name]) == 0 {

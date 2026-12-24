@@ -19,8 +19,12 @@ export type HireAddress = z.infer<typeof HireAddress>;
 /** Драйвер container — место в контейнере на машине флота machine: от обычного пользователя, без прав root. loopback — место видит петлю машины: нужно, когда флот живёт на ней же. */
 export const HireContainer = z.strictObject({ kind: z.literal("container"), machine: Name, loopback: z.boolean().optional(), sizes });
 export type HireContainer = z.infer<typeof HireContainer>;
+/** Драйвер hetzner — серверы Hetzner Cloud с ключом флота key: имя размера — тип сервера у Hetzner, location — место, ssh — имя
+ *  ключа входа в проекте Hetzner: без него на каждый сервер владельцу идёт письмо с паролем root. */
+export const HireHetzner = z.strictObject({ kind: z.literal("hetzner"), key: z.string().min(1), location: Name, ssh: z.string().min(1), sizes });
+export type HireHetzner = z.infer<typeof HireHetzner>;
 /** Драйвер — три действия у провайдера. sizes: первый — по умолчанию. */
-export const HireDriver = z.discriminatedUnion("kind", [HireAddress, HireContainer]);
+export const HireDriver = z.discriminatedUnion("kind", [HireAddress, HireContainer, HireHetzner]);
 export type HireDriver = z.infer<typeof HireDriver>;
 
 /** Заказ глазами читателя. state: rising — компьютер создан и на связи ещё не был, up — был, asleep — компьютера нет, сессии сохранены. born — когда
@@ -35,7 +39,7 @@ export type HireOrder = z.infer<typeof HireOrder>;
 
 export const hireSet = request("hire.set", {
   owner: "hire", target: "service", admin: true,
-  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def: kind address — просьбы POST на url с ключом флота key (его кладёт keys_set), sizes — размеры с настоящей ценой часа в долларах: по ней держится предел, 0 — только тому, за что никто не платит, step — шаг счёта, foreign: true — у компьютера свой адрес выхода; kind container — контейнер на своей машине machine: цена 0, нужен podman, прав root не нужно; def: null — убрать. limit — сколько долларов можно потратить за месяц: month (null — снять), project — для одного проекта, без него — на весь флот; без предела флота платный компьютер не закажется.",
+  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def: kind address — просьбы POST на url с ключом флота key (его кладёт keys_set), sizes — размеры с настоящей ценой часа в долларах: по ней держится предел, 0 — только тому, за что никто не платит, step — шаг счёта, foreign: true — у компьютера свой адрес выхода; kind container — контейнер на своей машине machine: цена 0, нужен podman, прав root не нужно; kind hetzner — сервер Hetzner Cloud: размер — тип сервера, location — место, ssh — имя ключа входа в их проекте; def: null — убрать. limit — сколько долларов можно потратить за месяц: month (null — снять), project — для одного проекта, без него — на весь флот; без предела флота платный компьютер не закажется.",
   example: { limit: { month: 100 } },
   input: z.object({
     driver: z.object({ name: Name, def: HireDriver.nullable() }).optional(),

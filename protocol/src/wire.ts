@@ -74,7 +74,7 @@ export const Ready = z.object({ type: z.literal("ready"), part: MachinePart, bui
 export type Ready = z.infer<typeof Ready>;
 
 /* ===== Скрипты на машине =====
-   Запросы shell.run, shell.wait, shell.kill и shell.info: формы запуска и ответа — одни для того, кто исполняет скрипт на машине. */
+   Запросы shell.run, shell.wait и shell.kill: формы запуска и ответа — одни для того, кто исполняет скрипт на машине. */
 
 /** Предел жизни запуска: дольше скрипт на машине не идёт — исполнитель снимает его, состояние stopped. */
 export const RUN_LIFE_MS = 6 * 60 * 60 * 1000;
@@ -93,7 +93,6 @@ export const ShellRunIn = z.object({
 });
 /** Запуск по номеру: дождаться (wait — секунды) или снять. */
 export const ShellRunRef = z.object({ run: z.string(), wait: z.number().optional() });
-export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
 
 /* ===== Запись о процессе =====
    Запись procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС. Имена файлов — PROC_FILES.
@@ -331,7 +330,7 @@ export const GO = {
   lists: { StopWords: [...STOP_WORDS] },
   /** имена файлов из полей структуры: функции <Группа><Имя>(запись) */
   names: { ProcFile: { of: "ProcRecord", files: PROC_FILES } },
-  structs: { Hello, HelloOk, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit, Run, ShellRunIn, ShellRunRef, ShellInfo },
+  structs: { Hello, HelloOk, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit, Run, ShellRunIn, ShellRunRef },
   /** необязательные числа, у которых ноль значим: в Go — указатель, «поля нет» отличимо от нуля */
   zeros: { Run: ["code"] },
   enums: { MachinePart, ProgramName, MachinePartState },
