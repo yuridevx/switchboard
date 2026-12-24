@@ -78,11 +78,13 @@ describe("карта", () => {
     expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
     expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
   });
-  it("строка ведёт на страницу области; под именем — куда она идёт, а не сказано — ничего", async () => {
+  // чьё: проба 24 дек. — «где искать» по одним именам 6 из 10, со словом о том, что это, 10 из 10; за направление его не приняли
+  it("строка ведёт на страницу области; под именем — куда она идёт, а не сказано — что это", async () => {
     open("/workshop/arena");
     const fight = await row("fight"), farm = await row("farm");
     expect(fight.querySelector(".rr-name")!.getAttribute("href")).toBe("/docs/arena/at/fight");
-    expect([fight.querySelector(".rr-aim")!.textContent, farm.querySelector(".rr-aim")]).toEqual(["бой без смертей на любой карте", null]);
+    const said = (r: Element) => [".rr-aim", ".rr-what"].map((c) => r.querySelector(c)?.textContent);
+    expect([said(fight), said(farm)]).toEqual([["бой без смертей на любой карте", undefined], [undefined, "Окна, сборка и числа"]]);
   });
   // чьё: свежий взгляд 24 дек. — «завтра 40» вело к 84 ждущим, «Вне областей» — ко всем 135
   it("пачка ведёт ровно к своим тикетам: область, день и состояние — в адресе досок; снимаются нажатием", async () => {

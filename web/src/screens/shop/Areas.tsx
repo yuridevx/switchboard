@@ -35,7 +35,7 @@ export const Areas = memo(function Areas({ s, map, home, project, root }: { s: S
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
       <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is"><span>{map.about ? <Link to={docsPath(project, `page/${map.about}`)}>что есть</Link> : "что есть"}{map.areas.some((a) => a.to) && <> → <Link to={docsPath(project, `at/${root}`)}>куда идём</Link></>}</span>{counted && <Legend of={map.of} project={project} />}</span>} live={<>в проде<i> за сутки</i></>} />
       <Row l={all} {...same} aim="" />
-      {areas.map((a) => <Row key={a.path} l={line(a.path, a.title, a)} {...same} to={docsPath(project, `at/${a.path}`)} area={a.path} is={counted && <Tiles feats={a.feats} />} aim={a.to} />)}
+      {areas.map((a) => <Row key={a.path} l={line(a.path, a.title, a)} {...same} to={docsPath(project, `at/${a.path}`)} area={a.path} is={counted && <Tiles feats={a.feats} />} aim={a.to} what={a.about} />)}
       {rest.open.length > 0 && <Row l={line("rest", "Вне областей", rest)} {...same} area={REST} aim="" />}
     </div>
   );

@@ -13,7 +13,7 @@ import { DAY } from "./words.ts";
 /** Запись под корнем карты: у sbdev — фича. use — чем пользуются люди; учёта о ней нет — людям она не видна. */
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; /** новое, которого на рабочем флоте ещё нет: его день начался позже всего, что туда дошло */ soon?: boolean; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт: фраза схемы, которую одобрил человек; нет такой — пусто. */
-export type Area = { path: string; title: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
+export type Area = { path: string; title: string; /** что это — словами словаря проекта */ about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
 export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot; /** места и записи со своей одобренной схемой */ aims: Set<string> };
 type Book = OutputOf<typeof memoryBook>;
 
