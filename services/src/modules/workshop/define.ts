@@ -2,9 +2,9 @@
 import { actingDef, CALL_MS, canReach, type Dictionary, goalUnit, HUMAN, kindOf, NAME_FITS, type Note, openSpec, PROD_UNITS, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, termMs, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { projectFor } from "../../project.ts";
+import { projectFor, sessionsOf } from "../../project.ts";
 import { file, fleetRepos } from "../github/contract.ts";
-import { applied, db, history, NAME, OPEN, ours, paused, placeIn, said, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
+import { applied, db, history, NAME, OPEN, ours, paused, placeIn, said, saved, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
 import { pauseOver, pauseTill, scheduled } from "./rounds.ts";
