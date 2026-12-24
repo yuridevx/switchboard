@@ -1,12 +1,12 @@
 // Лента разговора: строки свёртки. Вызовы инструментов — одной строкой с сутью, раскрываются по клику.
 // Живой ответ идёт с кареткой, размышление сворачивается, своё сообщение показывает свой статус.
-import { CopyButton, Text } from "@mantine/core";
+import { Text } from "@mantine/core";
 import {
   IconChevronRight,
   IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
-import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, answer, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
@@ -22,6 +22,7 @@ import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { AskedCard } from "./Ask.tsx";
+import { Copy, Here } from "./Here.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 import { SecretCard } from "../lib/Secret.tsx";
@@ -315,7 +316,7 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
       {out}
       {done && (
         <div className="reply-acts">
-          <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply byhover" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>
+          <Copy text={said} />
           {end && env.fork && env.canAct && <button type="button" className="linkbtn copy-reply byhover" onClick={(e) => env.fork!({ ...end, from: e.currentTarget })}>Форк отсюда</button>}
         </div>
       )}
@@ -336,9 +337,6 @@ function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" |
     ...(fork && r.seq !== undefined ? [<Here key="fork" word="Форк отсюда" I={icons && IconGitFork} onClick={(e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })} />] : []),
   ];
 }
-const Here = ({ word, I, ...rest }: { word: string; /** значком; нет — словами */ I?: false | typeof IconTool; onClick(e: MouseEvent<HTMLButtonElement>): void }) => (I
-  ? <button {...rest} type="button" className="pcard-act byhover" aria-label={word} title={word}><I size={14} stroke={1.7} /></button>
-  : <button {...rest} type="button" className="linkbtn byhover">{word}</button>);
 
 function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const env = useContext(Env);
@@ -346,7 +344,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const from = personOf(r.from ?? ""), other = env.me && from !== env.me && from?.slice(1);
   const note = state && ME_NOTE[state];
   const button = (word: string, run?: (id: string) => void) => uuid && run && <button type="button" className="linkbtn" onClick={() => run(uuid)}>{word}</button>;
-  const acts = note ? [] : fromHere(env, r);
+  const acts = [...(note ? [] : fromHere(env, r)), ...(r.text ? [<Copy key="copy" text={r.text} />] : [])];
   return (
     <div className={`me${note && state !== "sending" ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
       {other && <div className="me-from mono">{other}</div>}
@@ -377,7 +375,7 @@ function Clamp({ text, children }: { text: string; children: ReactNode }) {
 /** Слова машины сессии — строкой с отправителем: вида у них нет. */
 const Incoming = ({ r }: { r: Extract<Row, { k: "in" }> }) => (
   <div className="peer" data-row={r.key}>
-    <Text size="xs" className="muted peer-from"><span><span className="mono">{r.from}</span> · служба{r.at ? ` · ${r.at}` : ""}</span></Text>
+    <Text size="xs" className="muted peer-from"><span><span className="mono">{r.from}</span> · служба{r.at ? ` · ${r.at}` : ""}</span> <Copy text={r.text} /></Text>
     <Clamp text={r.text}><Md text={r.text} /></Clamp>
   </div>
 );
@@ -406,6 +404,7 @@ function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
         {errand && r.ticket && <a className="pcard-from mono" href={`#${ticketPath(r.ticket)}`} data-ticket={r.ticket}>{r.ticket}</a>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state === "queued" && r.quiet ? "к сведению" : r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
+        {r.text && <Copy text={r.text} />}
         {r.via === "session" && fromHere(env, r, true)}
       </div>
       <Clamp text={r.text}><Md text={r.text} /></Clamp>
