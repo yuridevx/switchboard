@@ -25,9 +25,10 @@ export const Areas = memo(function Areas({ s, map, home, project, open }: { s: S
   const all = line("all", "Весь проект", { done: [...areas, rest].flatMap((a) => a.done), open: [...areas, rest].flatMap((a) => a.open) }), most = Math.max(1, all.done.filter((x) => x.at! > s.now - DAY).length), same = { s, most, home, whole: true, slim: true };
   /** Что в руках, чего ждут и что сделано за сутки — у каждой области; ведут к её тикетам. */
   const facts = (p: Place): ReactNode => {
-    const a = areas.find((x) => x.path === p.path)!, day = a.done.filter((x) => x.at! > s.now - DAY), to = (c: string, n: number, word: string, q: Record<string, string>) => n > 0 && <Link key={word} className={c} to={`${home}/boards?${new URLSearchParams({ a: a.path, ...q })}`}><b>{n}</b> {word}</Link>;
+    const a = areas.find((x) => x.path === p.path)!, day = a.done.filter((x) => x.at! > s.now - DAY), out = day.filter((x) => isOut(x, s)).length, to = (c: string, n: number, word: string, q: Record<string, string>) => n > 0 && <Link key={word} className={c} to={`${home}/boards?${new URLSearchParams({ a: a.path, ...q })}`}><b>{n}</b> {word}</Link>;
     const is = (f: Fate, one: string, many = one) => { const n = a.open.filter((x) => x.fate === f).length; return to(f, n, plural(n, one, many, many), { p: f }); };
-    return <><span className="ar-n">{is("work", "в работе")}{is("stuck", "стоит", "стоят")}{is("wait", "ждёт", "ждут")}{is("free", "не взят", "не взяты")}</span><span className="ar-n">{to("done", day.length, "сделано", { p: "done" })}{to("done", day.filter((x) => isOut(x, s)).length, "в проде", { p: "done", d: "live" })}</span></>;
+    const made = (n: number, word: string, q: Record<string, string>) => n > 0 && <Link to={`${home}/boards?${new URLSearchParams({ a: a.path, p: "done", ...q })}`}>{word}<b>{n}</b></Link>;
+    return <><span className="ar-n">{is("work", "в работе")}{is("stuck", "стоит", "стоят")}{is("wait", "ждёт", "ждут")}{is("free", "не взят", "не взяты")}</span>{/* выложенное в «за сутки» не входит: те же два числа, что у всего проекта */}{day.length > 0 && <span className="ar-n day">за сутки:{made(day.length - out, "", s.prod === undefined ? {} : { d: "made" })}{made(out, "в проде ", { d: "live" })}</span>}</>;
   };
   if (open) return <div className="road"><Region p={places.find((p) => p.path === open.path)!} places={places} back={home} names={namesOf(open, map, project)} /></div>;
   return (
