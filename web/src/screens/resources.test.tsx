@@ -13,7 +13,7 @@ import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { columns, poolLeft, sizeOf, type Column } from "../lib/accounts.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { Steps } from "../shell/Page.tsx";
+import { Steps } from "../lib/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
 import { Fleet } from "./Fleet.tsx";

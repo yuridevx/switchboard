@@ -1,11 +1,11 @@
 // «Настройки → Люди и проекты»: кто в каких проектах, до каких машин достаёт, устройства человека; пригласить, назвать, удалить.
 import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../../api.ts";
-import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";

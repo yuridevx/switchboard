@@ -4,13 +4,13 @@
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
 import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type FleetLine, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Loader, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { type Column, columns } from "../../lib/accounts.ts";
 import { Resources, useIcon, Who } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";

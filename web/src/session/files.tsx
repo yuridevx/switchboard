@@ -7,7 +7,7 @@ import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Answered, answer } from "../chat/tools.ts";
 import { download, type FileRef, useBytes } from "../lib/files.ts";
 import { bytesWord } from "../lib/time.ts";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { extOf, HtmlFrame, IMAGE_TYPES, showKind } from "./html.tsx";
 import { Md, Mermaid } from "./Md.tsx";
 

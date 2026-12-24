@@ -14,7 +14,7 @@ import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";
-import { RoutePage } from "./Page.tsx";
+import { RoutePage } from "../lib/Page.tsx";
 import { LAMP, NAV, REST } from "./nav.ts";
 
 type Found = { id: string; label: string; about?: string; words: string[]; run: () => void };
