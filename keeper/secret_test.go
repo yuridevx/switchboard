@@ -79,8 +79,8 @@ func sbSecret(t *testing.T, in string, args ...string) (code int, out string, er
 }
 
 func TestSecretRun(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("оболочка sh")
+	if runtime.GOOS == "windows" { // зовут из Git Bash
+		t.Setenv("PATH", filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	v, pw := random(30), random(12)
 	secrets := map[string]map[string]string{"cf": {"CF_TOKEN": v}, "game": {"LOGIN": "yuri-21", "PASSWORD": pw}}
@@ -90,6 +90,11 @@ func TestSecretRun(t *testing.T) {
 	t.Setenv("WANT", v)
 	if code, out, err := sbSecret(t, "", "run", "cf", "--", "sh", "-c", `test "$CF_TOKEN" = "$WANT" && test "$1" = --name && exit 7`, "sh", "--name", "night-2"); code != 7 || err != nil {
 		t.Fatalf("код %d, %v, %s", code, err, out)
+	}
+	if runtime.GOOS != "windows" { // снятая команда — не успех
+		if code, _, err := sbSecret(t, "", "run", "cf", "--", "kill -9 $$"); code == 0 || err == nil {
+			t.Fatalf("снятая команда: код %d, %v", code, err)
+		}
 	}
 	// вывод: само значение, base64, адресная запись, JSON и кусками с паузой
 	os.Unsetenv("WANT")

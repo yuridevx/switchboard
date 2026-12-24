@@ -20,7 +20,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -259,12 +258,10 @@ func runLabel(argv []string) string {
 }
 
 func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Writer) (int, error) {
-	if len(argv) == 1 && strings.ContainsAny(argv[0], " \t\n") { // одна строка — команда оболочки: переменную в ней раскроет оболочка, а не тот, кто звал sb
-		if line := argv[0]; runtime.GOOS == "windows" {
-			argv = append(append([]string{"powershell"}, psArgs...), "-Command", line)
-		} else {
-			argv = []string{"sh", "-c", line}
-		}
+	line := "" // одна строка — команда оболочки: переменную в ней раскроет оболочка, а не тот, кто звал sb
+	if len(argv) == 1 && strings.ContainsAny(argv[0], " \t\n") {
+		line = argv[0]
+		argv = []string{"sh", "-c", line}
 	}
 	var got struct {
 		Secrets []struct {
@@ -282,7 +279,7 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err := c.ask(f, &got); err != nil {
 		return 1, err
 	}
-	env, hide, dir := os.Environ(), []string{}, ""
+	env, vars, hide, dir := os.Environ(), []string{}, []string{}, ""
 	defer func() {
 		if dir != "" {
 			os.RemoveAll(dir)
@@ -306,11 +303,14 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 				}
 				v = path
 			}
-			env = append(env, k+"="+v)
+			env, vars = append(env, k+"="+v), append(vars, k)
 		}
 		if len(pair) == 2 { // «имя:пароль» в заголовке Basic
 			hide = append(hide, base64.StdEncoding.EncodeToString([]byte(pair[0]+":"+pair[1])), base64.StdEncoding.EncodeToString([]byte(pair[1]+":"+pair[0])))
 		}
+	}
+	if line != "" {
+		argv = shellLine(line, vars)
 	}
 	so, se := newMask(out, hide), newMask(errOut, hide)
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -333,7 +333,10 @@ func (c caller) run(names, files, argv []string, in io.Reader, out, errOut io.Wr
 	if err != nil && !errors.As(err, &exit) {
 		return 1, err
 	}
-	return max(cmd.ProcessState.ExitCode(), 0), nil
+	if code := cmd.ProcessState.ExitCode(); code >= 0 {
+		return code, nil
+	}
+	return 1, errors.New("команда снята: " + cmd.ProcessState.String())
 }
 
 // mask — вывод команды, где на месте значений точки. Значение может прийти двумя кусками: хвост, с которого оно могло начаться, ждёт следующего куска.
