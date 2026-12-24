@@ -6,7 +6,7 @@ import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { act, api, quietly, sayError } from "../api.ts";
-import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
+import { behind, type Event, FLEETING, fold, isLocal, type Local, settledId, type View } from "../chat/fold.ts";
 import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
 import { holding } from "../lib/tabs.ts";
@@ -27,8 +27,8 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
   return out;
 }
 
-/** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
-const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
+/** Номер сообщения, о котором говорит событие машины: кусок очереди или запись. */
+const told = (e: FeedEvent): string | undefined => (isRecord(e) ? settledId(e) : e.t === "queue" ? e.id : undefined);
 
 const fell = (why: string) => `компьютер не встал: ${why}`;
 

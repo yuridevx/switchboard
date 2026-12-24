@@ -14,6 +14,8 @@ export type Local = { local: string; text: string; state: "sending" | "waking" |
 export type Event = FeedEvent | Local;
 export const isLocal = (e: Event): e is Local => "local" in e;
 const isRec = (e: Event): e is TalkRecord => !isLocal(e) && isRecord(e);
+/** Номер сообщения, судьба которого этой записью решена: ход его взял либо оно до сессии не дошло. */
+export const settledId = (r: TalkRecord): string | undefined => (r.kind === "in" || (r.kind === "mark" && r.what === "dropped") ? r.id : undefined);
 type Rec<K extends TalkRecord["kind"]> = Extract<TalkRecord, { kind: K }>;
 type Chunk<T extends Live["t"]> = Extract<Live, { t: T }>;
 
@@ -65,8 +67,8 @@ type Work = {
   n: number;
   /** живая печать потока: основной разговор — "", субагент — номер его вызова */
   typing: Map<string, { row: Extract<Row, { k: "reply" }>; list: Row[] }>;
-  /** номера входящих, которые ход уже взял: их кусок очереди не рисуется */
-  taken: Set<string>;
+  /** номера сообщений, о которых говорит запись: их кусок очереди не рисуется */
+  taken: Set<string | undefined>;
   /** строки сообщений в очереди ввода по номеру */
   queued: Map<string, Extract<Row, { k: "me" | "in" }>>;
   /** вызовы, у которых итога ещё нет: номер → вызов субагента, под которым он идёт */
@@ -428,7 +430,7 @@ export function fold(events: readonly Event[], turn = true): View {
   const w: Work = {
     v: { rows: [], tools: {}, tasks: {}, hint: "", compacting: false, thinking: null, open: false },
     sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), waiting: [], mine: [], steps: 0, ctx: 0,
-    taken: new Set(records.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : []))),
+    taken: new Set(records.map(settledId)),
   };
   for (const e of events) {
     if (isLocal(e)) (w.at = undefined), local(w, e);
