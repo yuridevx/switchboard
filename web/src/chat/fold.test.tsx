@@ -197,6 +197,9 @@ describe("отметки разговора", () => {
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор копии начинается отметкой «из разговора T до записи N»:
     // она — строка ленты, а место в исходном разговоре записей копии не скрывает
     expect(feed({ kind: "mark", what: "open", harness: "claude", way: "memory", from: "t-1", upto: 40, at: T }, say("Дальше", T)).rows).toMatchObject([{ k: "sys", text: "Копия разговора" }, { k: "me", text: "Дальше" }]);
+    // чьё: pmx6r0757-w1191 — поднятая и перенесённая — та же сессия, а не копия: говорит её машина, страница повторяет
+    const own = (more: object) => feed({ kind: "mark", what: "open", harness: "claude", way: "memory", at: T, ...more }).rows.map((x) => (x as { text: string }).text);
+    expect([own({ from: "t-1", upto: 40, text: "Сессия поднята из архива" }), own({ text: "Сессия перенесена с server" })]).toEqual([["Сессия поднята из архива"], ["Сессия перенесена с server"]]);
   });
 });
 

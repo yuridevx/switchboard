@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы шага «открыть разговор» дизайна «Gemini во флоте: один разговор, любые харнесы»: подъём, перенос и копия —
 // один вход session.open с source; у копии свой разговор, и начинается он отметкой открытия.
-import { message, pointsList, sessionHistory, sessionOpen, type ArchSession, type Frame } from "@sb/protocol";
+import { CallError, message, pointsList, sessionHistory, sessionOpen, type ArchSession, type Frame } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
@@ -94,6 +94,19 @@ describe("на какую машину поднимать", () => {
     page(<Raise kind="move" s={s} onDone={() => {}} onClose={() => {}} />);
     expect((await offered("Машина")).sort()).toEqual(hold.filter((m) => m !== s.machine));
   });
+});
+
+// чьё: pmx6r0757-w1191 — запрос у окна один: на каком шаге он встал, оно не знает и сорванным ни один не называет
+it("подъём отказан — причина под шагами, ни один шаг не назван сорванным или сделанным; «Назад» возвращает форму", async () => {
+  const s = await archived("site@laptop"), call = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { if (def.name === "session.open") throw new CallError("name_taken", "имя site занято на server"); return call(def, input, o); }) as never);
+  page(<Raise kind="move" s={s} onDone={() => {}} onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Перенести" }));
+  const way = await screen.findByRole("status", { name: "Ход" });
+  await waitFor(() => expect(way.textContent).toMatch(/имя site занято на server$/));
+  expect([way.querySelectorAll("ol > li").length, way.querySelectorAll(".lamp").length, way.querySelector("ol")!.textContent!.includes("занято")]).toEqual([3, 0, false]);
+  fireEvent.click(screen.getByRole("button", { name: "Назад" }));
+  expect(screen.getByRole("button", { name: "Перенести" })).toBeTruthy();
 });
 
 describe("разговор копии", () => {

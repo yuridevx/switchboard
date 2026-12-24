@@ -444,7 +444,7 @@ describe("открытие из точки архива", () => {
     expect(st.journal().filter((l) => l.msg === "update")).toMatchObject([{ callsign: "docs@laptop", keys: ["human"] }]);
     // разговор флота прежний: первая запись этой машины — отметка открытия памятью на следующем месте, дальше — следующие места
     expect(s.rec.talk).toBe("t-old");
-    expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude" }]);
+    expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude", text: "Сессия перенесена с server" }]);
     expect(recordsOf(st, "t-old")[0]).not.toHaveProperty("from");
     // место в дереве прежнее: под той же верхней и между теми же соседями; очередь, отдых и сводка непрерывного режима приехали с сессией
     expect(s.rec.spec).toMatchObject({ under: TOP, at: 12.5 });
@@ -506,6 +506,11 @@ describe("открытие из точки архива", () => {
     expect(Object.keys(raised.rec.spec).filter((k) => k in HIS)).toEqual([]);
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
+    // чьё: pmx6r0757-w1191 — та же сессия или вторая, говорит её отметка: у копии слов нет, поднятая (move) названа поднятой
+    expect(recordsOf(st, raised.rec.talk)[0]).not.toHaveProperty("text");
+    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    expect(await st.request("session.open", { to: "@laptop", spec: { cwd: back }, source: { session: CS, move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    expect(recordsOf(st, st.kernel.sessions.get(CS)!.rec.talk)[0]).toMatchObject({ kind: "mark", what: "open", way: "memory", text: "Сессия поднята из архива" });
   });
 
   // чьё: факт — 22 дек. 2026 на Windows открытие упало на базе agy, которую в этот миг читала последняя точка только что убранной сессии
