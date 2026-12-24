@@ -803,7 +803,7 @@ describe("очередь сессии: что ядро называет моду
   });
 
   // hostb-chat-6, часть ядра
-  it("поле хода: кто начал ход и с какой записи идут взятые им сообщения — переживает подмену Host, снимается концом хода", async () => {
+  it("поле хода: с какой записи идут взятые им сообщения — переживает подмену Host, снимается концом хода", async () => {
     let host!: HostApi;
     const mod = (): Module => ({ name: "watch", start: (h) => void (host = h) });
     const first = keep(await stand({ modules: [mod()] }));
@@ -817,10 +817,10 @@ describe("очередь сессии: что ядро называет моду
     // а тот узнает его запись по источнику и второй раз не напишет (тикет pmx6r0757-65)
     await until(() => !!(s.state === "busy" && s.rec.turn), "ход начат");
     const seq = first.talk().find((r) => r.kind === "in")!.seq;
-    expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
+    expect(host.session(CS)!.info.turn).toEqual({ since: seq });
     const st = keep(await crashed(first, { modules: [mod()] }));
     await until(() => st.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
-    expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
+    expect(host.session(CS)!.info.turn).toEqual({ since: seq });
     // слова человека модуль берёт из записей разговора с этого места
     expect(host.session(CS)!.tail(seq - 1)).toMatchObject([{ kind: "in", from: PULT, text: "привет" }]);
     expect(st.talk().filter((r) => r.kind === "in")).toHaveLength(1);
