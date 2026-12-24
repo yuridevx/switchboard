@@ -473,6 +473,7 @@ describe("рамка карты", () => {
   const REC = (inner: string) => `<html><head><title>Запись</title></head><body><header><h1>Сессии</h1></header>${inner}</body></html>`;
   const PAGES: Record<string, string> = {
     "/system.html": REC(`<section id="map" data-block hidden><h2>Общий вид</h2><p>сверху</p><div><svg data-sheet="" data-name="Проект" viewBox="0 0 10 10"><g data-to="at/work" data-tip="Доски"><text>Работа <tspan data-live="work">▶ <tspan data-value></tspan></tspan></text></g><text data-live="wait" id="own"><tspan data-value></tspan></text><text data-live="zebra" id="odd">?</text></svg><svg data-sheet="" data-narrow viewBox="0 0 5 10"><g id="slim"/></svg></div></section>`),
+    "/long.html": REC(`<svg data-sheet="" viewBox="0 0 10 10" preserveAspectRatio="xMidYMin slice"></svg>`),
     "/work.html": REC(`<p>текст</p><svg data-sheet="" viewBox="0 0 10 10"><g data-to="up"><text>Назад</text></g></svg>`),
   };
   const map = () => site({ comments: true, marks: false }, "<h1>Любая страница сайта</h1>", {}, { frame: "sb-map", pages: PAGES });
@@ -523,6 +524,17 @@ describe("рамка карты", () => {
   it("кавычка в id элемента меток не роняет: стоят обе", async () => {
     const s = await site({ comments: true, marks: false }, `<section id="q" data-block><h2>Раздел</h2><p id='a"b'>раз</p><p id="c">два</p></section>`, { comments: [`#a"b`, "#c"].map((el, i) => ({ id: i + 1, block: "q", el, label: "", quote: null, text: "т", ticket: null, reply: null })) });
     expect(s.all(".sb-pin")).toHaveLength(2);
+  });
+
+  // чьё: проба poe2-act 24 дек. (w1480) — снимок телефона не доставал до края листа, который возят
+  it("снимку лист называет свои экраны и встаёт на названный: первый — как открылся, дальше куски слева направо; вошёл целиком — экран один", async () => {
+    const s = await map(), side = (name: string, n: number) => Object.defineProperty(s.win.HTMLElement.prototype, name, { configurable: true, get: () => n });
+    side("clientWidth", 100); side("clientHeight", 200);
+    await sheet(s, { sb: "sheet", page: "long.html", name: "" });
+    const turn = (n: number) => [(s.win as any).sb.turn(n), /translate\((-?[\d.]+)px/.exec(s.$("svg[data-sheet]").style.transform)![1]];
+    expect([turn(1), turn(2), turn(3)]).toEqual([[3, "-50"], [3, "0"], [3, "-100"]]);
+    await sheet(s, { sb: "sheet", page: "work.html", name: "" });
+    expect((s.win as any).sb.turn(1)).toBe(1);
   });
 
   it("комментарий с карты ложится на страницу записи тем же путём: блок, номера детей; на другом листе его метки нет", async () => {
