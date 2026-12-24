@@ -110,9 +110,10 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   const ask = (method: string, params: unknown, w?: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; if (w) waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
   return {
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
-     *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
+     *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. Процесс уже вышел или его ввод закрыт — отказ сразу. */
     call: (method: string, params: unknown, limit?: { ms: number; timer: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void } }) =>
       new Promise<any>((done, fail) => {
+        if (over || closing) return fail(new Error(`процесс ${who} вышел`));
         if (!limit) return ask(method, params, { done, fail });
         const id = `${mark}:${n + 1}`;
         const late = limit.timer.setTimeout(() => (waits.delete(id), fail(new Error(`${who} не ответил на ${method} за ${limit.ms / 1000} с`))), limit.ms);

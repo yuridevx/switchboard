@@ -554,7 +554,7 @@ export class Session {
           this.down(run, "drop");
         }
       })();
-      this.events.arm("stage", INIT_MS, { t: "stuck", run, phase: "open" });
+      this.timed(run);
       void wire.ready().then((ok) => (ok ? "" : "движок отказал запуску"), (e: Error) => e.message).then(async (why) => {
         if (why) return this.events.post({ t: "unready", run, why });
         // готовность — после приветствия держателя: по нему судится очередь ввода. Движок, которому при подключении к живому процессу
@@ -1270,6 +1270,11 @@ export class Session {
     return isReady(this.state);
   }
 
+  /** Предел готовности процесса — отсюда: не назвал себя готовым — kill. */
+  private timed(run: Run): void {
+    this.events.arm("stage", INIT_MS, { t: "stuck", run, phase: "open" });
+  }
+
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. Состояние и конец хода — события очереди. */
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
@@ -1351,6 +1356,7 @@ export class Session {
   }
 
   private apply(run: Run, step: Step): void {
+    if (step.queued !== undefined && run.phase === "open") step.queued ? this.events.disarm("stage") : this.timed(run);
     if (step.records.length || step.live.length || step.state) this.cutoffs = 0;
     if (step.conversation && step.conversation !== this.rec.sessionId) {
       this.turnTo(step.conversation);
