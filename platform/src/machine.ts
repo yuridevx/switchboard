@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, ok, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
+import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, newId, ok, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, type RowsChange, send, shut, spanned } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -18,7 +18,7 @@ const SILENT_MS = 2 * PING_MS;
 const SWEEP_MS = 60_000;
 
 export class MachineObject extends DurableObject<Env> {
-  /** кто ждёт ответ Host или Keeper по id запроса */
+  /** кто ждёт ответ Host или Keeper — по номеру, который дал запросу объект */
   private pending = new Map<string, Waiting>();
   /** вход соединения в работе: кадры, пришедшие до его конца, ждут */
   private entering = new Map<WebSocket, Promise<void>>();
@@ -84,16 +84,18 @@ export class MachineObject extends DurableObject<Env> {
     }
   }
 
-  /** Отдать кадр-запрос и дождаться ответа по id; предел — CALL_MS. */
+  /** Отдать кадр-запрос и дождаться ответа; предел — CALL_MS. На машину запрос уходит под своим номером, ответ возвращается под номером
+   *  спросившего: у двух спросивших номера бывают одинаковые, и чужой ответ достался бы другому. */
   private ask(ws: WebSocket, role: Part, f: Frame): Promise<Reply> {
-    const id = f.id!;
-    return new Promise<Reply>((resolve) => {
+    const id = newId("a");
+    return new Promise<Reply>((done) => {
+      const resolve = (r: Reply) => done({ ...r, id: f.id! });
       const timer = setTimeout(() => {
         this.pending.delete(id);
         resolve(fail(id, "timeout", "машина не ответила за отведённое время"));
       }, Number(this.env.CALL_MS) || CALL_MS);
       this.pending.set(id, { resolve, role, timer });
-      send(ws, f);
+      send(ws, { ...f, id });
     });
   }
 
