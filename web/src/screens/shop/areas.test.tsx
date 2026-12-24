@@ -1,13 +1,12 @@
 // Карта — первый экран проекта: области, что в них есть, что делается и куда идут. Дизайн — page/d-project-map, «делай» архитектора 24 дек. 2026.
 import { CallError } from "@sb/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { shopOf } from "./model.ts";
-import { Cards } from "./News.tsx";
-import { atlasOf, type Feat, spotOf } from "./useMap.ts";
+import { atlasOf, spotOf } from "./useMap.ts";
 import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
@@ -220,7 +219,7 @@ describe("карта", () => {
   it("под картой — новое за неделю: что стало иначе, ссылкой на запись; старше недели — уже не новое", async () => {
     open("/workshop/arena");
     const news = await screen.findByRole("region", { name: "Новое за неделю" });
-    expect([...news.querySelectorAll(".fc")].map((x) => [x.getAttribute("href"), x.querySelector(".fc-new")!.textContent])).toEqual([["/docs/arena/page/work-list", "дверь на Валах поместья бот больше не ждёт"], ["/docs/arena/page/rewind", "у Лахланна кувырок больше не ведёт в стену"]]);
+    expect([...news.querySelectorAll("a")].map((x) => [x.getAttribute("href"), x.querySelector("span")!.textContent])).toEqual([["/docs/arena/page/work-list", "дверь на Валах поместья бот больше не ждёт"], ["/docs/arena/page/rewind", "у Лахланна кувырок больше не ведёт в стену"]]);
     served((def, r) => (def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: Date.now() - 8 * 86_400_000 } } : d)) } : r));
     void reads.invalidateQueries();
     await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
@@ -228,25 +227,26 @@ describe("карта", () => {
   // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «это уже в проде?»
   it("новое, до которого прод ещё не дошёл, так и названо; прода проект не назвал — ни слова", async () => {
     const T = Date.now(), at = (h: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod: T - h * 3_600_000 } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: T - (d.id === "rewind" ? 30 : 6) * 3_600_000 } } : d)) } : r);
-    const heads = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return text(".nw h3"); };
-    for (const [change, want] of [[at(12), ["Сегодня 1ещё не в проде", "Вчера 1"]], [at(48), ["Сегодня 1ещё не в проде", "Вчера 1ещё не в проде"]], [at(1), ["Сегодня 1", "Вчера 1"]], [(def: string, r: any) => ({ ...at(48)(def, r), ...(def === "book.get" && { prod: undefined }) }), ["Сегодня 1", "Вчера 1"]]] as const) {
+    const when = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return Object.fromEntries(all(".nw a[data-page]").map((x) => [x.dataset.page, x.querySelector("small")!.textContent])); }, soon = "ещё не в проде";
+    for (const [change, want] of [[at(12), { "work-list": soon, rewind: "Вчера" }], [at(48), { "work-list": soon, rewind: soon }], [at(1), { "work-list": "Сегодня", rewind: "Вчера" }], [(def: string, r: any) => ({ ...at(48)(def, r), ...(def === "book.get" && { prod: undefined }) }), { "work-list": "Сегодня", rewind: "Вчера" }]] as const) {
       reads.clear();
       served(change);
       const p = open("/workshop/arena");
-      expect(await heads()).toEqual(want);
+      expect(await when()).toEqual(want);
       p.unmount();
       vi.restoreAllMocks();
     }
   });
-  // чьё: свежий взгляд 24 дек. — на телефоне лента нового в 13 загрузках из 20 начиналась с девятнадцатой карточки
-  it("пришёл счёт пользования, порядок карточек сменился — лента снова с начала; тот же порядок ленту не трогает", () => {
-    const feat = (id: string) => ({ id, area: "fight", doc: { id, title: id } }) as unknown as Feat, card = (f: Feat) => <i key={f.id}>{f.id}</i>, strip = () => document.querySelector(".fcs")!;
-    const { rerender } = render(<Cards list={[feat("a"), feat("b")]}>{card}</Cards>);
-    strip().scrollLeft = 240;
-    rerender(<Cards list={[feat("a"), feat("b")]}>{card}</Cards>);
-    expect(strip().scrollLeft).toBe(240);
-    rerender(<Cards list={[feat("b"), feat("a")]}>{card}</Cards>);
-    expect(strip().scrollLeft).toBe(0);
+  // чьё: свежий взгляд 24 дек. — 63 карточки, на телефоне 28 экранов вбок; порядок и пределы — приёмка code-front: совсем нового в счёте пользования ещё нет
+  it("нового много — первым совсем новое, за ним то, чем пользуется смотрящий, дальше свежее; остальное — счётом по областям, на телефоне раньше; отметки нет ни у кого — список стоит и без неё", async () => {
+    const T = Date.now(), DAY = 86_400_000, feat = (id: string, place: string, days: number, more: object = {}) => ({ id, place, kind: "feature", title: `Фича ${id}`, code: [], news: { at: T - days * DAY, text: `слова ${id}`, ...more } });
+    const docs = [...["a", "b", "c", "d", "e", "f"].map((id, i) => feat(id, "fight", i % 3)), feat("used", "move", 5), feat("often", "farm", 6), feat("born", "move/doors", 6, { fresh: true }), feat("old", "farm", 4)];
+    const use = (page: string, n: number) => ({ page, sign: "ok", stuck: 0, refused: 0, again: 0, slow: 0, left: 0, people: [{ person: useFleet.getState().you!.person, n, days: 1, phone: 0, last: T }, { person: "~anya@example.com", n: 900, days: 9, phone: 0, last: T }] });
+    const names = async (list: object[]) => { reads.clear(); served((def, r) => (def === "memory.book" ? { ...r, docs: list } : def === "use.get" ? { of: 30, rows: [use("used", 2), use("often", 40)] } : r)); const p = open("/workshop/arena"); await waitFor(() => expect(all(".nw a[data-page]").length).toBeGreaterThan(0)); await still(); const got = [all(".nw a[data-page]").map((x) => x.dataset.page), text(".nw em"), text(".nw p"), all(".nw p a").map((x) => x.getAttribute("href"))]; p.unmount(); vi.restoreAllMocks(); return got; };
+    expect(await names(docs)).toEqual([["born", "often", "used", "a", "d", "b", "e", "c"], ["впервые"], ["ещё 2: Бой 1Ферма 1"], ["/docs/arena/at/fight", "/docs/arena/at/farm"]]);
+    expect((await names(docs.map((d) => ({ ...d, news: { ...d.news, fresh: undefined } })))).slice(0, 2)).toEqual([["often", "used", "a", "d", "b", "e", "c", "f"], []]);
+    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
+    expect((await names(docs))[0]).toEqual(["born", "often", "used", "a", "d"]);
   });
   it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
     let asked = false;

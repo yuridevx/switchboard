@@ -126,7 +126,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      const project = def.target === "project" ? (await member({ platform, fleet, who: who! }, String(input.project))).id : undefined;
+      // проект назван адресом или в документе сессии — открывают ли её в нём или переводят в него: спросивший — его участник
+      const project = def.target === "project" ? String(input.project) : undefined, named = project ?? ((input.spec ?? input.patch) as { project?: string | null } | undefined)?.project;
+      if (named) await member({ platform, fleet, who: who! }, named);
       reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {

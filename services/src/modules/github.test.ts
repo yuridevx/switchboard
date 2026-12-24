@@ -74,6 +74,13 @@ describe("GitHub", () => {
     expect((issue.init!.headers as Record<string, string>).authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     expect(await s.ask("github.token", { repo: "yuri/other" }, "klaptop")).toMatchObject({ ok: false, error: "not_installed" });
     expect(await s.ask("github.token", { repo: "yuri/site" }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+    // источник: тикет w1299 — в репозитории память проекта: машине, чей владелец ни в одном из таких проектов не участник, токена нет
+    expect((await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).ok).toBe(true);
+    const at = (id: string, ...members: string[]) => ({ id, name: id, repo: `yuri/site/${id}`, members });
+    s.state.projects = [at("docs", "~yuri@example.com")];
+    expect(await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
+    s.state.projects = [at("docs", "~yuri@example.com"), at("site", "~oleg@example.com")];
+    expect((await s.ask("github.token", { repo: "yuri/site" }, "kolegm")).ok).toBe(true);
     expect(await s.ask("github.token", { repo: "не репозиторий" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
     // замена приложения на подписанное на события. Без replace формы нет; с ним — форма: названной организации либо, без неё, личному аккаунту
     expect((await s.ask("github.setup", { redirect: "https://fleet.test/settings" })).result).toEqual({ installed: true, url: "https://github.com/apps/switchboard-test/installations/new" });

@@ -1,9 +1,9 @@
 // Запись памяти — файл .md: шапка, секции второго уровня, рисунки секций. Разбор один на всё: проверку записи, сообщение памяти, страницу.
 import { plain } from "./figure.ts";
 
-/** Шапка файла. code — пути кода, которые держит запись; news — последнее, что в ней стало иначе: день (полночь UTC, мс) и слова;
+/** Шапка файла. code — пути кода, которые держит запись; news — последнее, что в ней стало иначе: день (полночь UTC, мс) и слова, fresh — запись о совсем новом;
  *  null — строка есть, а дня или слов в ней нет. */
-export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string } | null };
+export type Head = { name: string; description: string; type: string; tags: string[]; code: string[]; news?: { at: number; text: string; fresh?: true } | null };
 
 /** Секция записи: name — имя из {#имя}, его может не быть — тогда ""; body — текст секции, как в файле. */
 export type Section = { name: string; title: string; body: string };
@@ -30,10 +30,10 @@ function outline(text: string): { lines: string[]; head: number; sections: { fro
   return { lines, head, sections: starts.map((from, n) => ({ from, to: starts[n + 1] ?? lines.length })) };
 }
 
-/** Строка «2026-12-24 что стало иначе». Дня или слов нет — null. */
+/** Строка «2026-12-24 что стало иначе», а о совсем новом — «2026-12-24 новое: что это». Дня или слов нет — null. */
 function newsOf(s: string): Head["news"] {
-  const m = /^(\d{4}-\d\d-\d\d)(?:\s*[—–:-])?\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[1]!) : NaN;
-  return Number.isNaN(at) ? null : { at, text: m![2]! };
+  const m = /^(\d{4}-\d\d-\d\d)(?:\s*[—–:-])?\s+(новое:\s*)?(\S.*)$/i.exec(s), at = m ? Date.parse(m[1]!) : NaN;
+  return Number.isNaN(at) ? null : { at, text: m![3]!, ...(m![2] ? { fresh: true } : {}) };
 }
 
 /** Шапка: строки «ключ: значение». */
