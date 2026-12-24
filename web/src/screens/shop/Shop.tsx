@@ -55,7 +55,8 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
     if (tab === "setup") return <Setup project={project} root={root} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        {!tab && <div className="aim-row">{has ? map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link> : <Look list={sites} now={s.now} />}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own?.name ?? project} /></div>}
+        {!tab && <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own?.name ?? project} /></div>}
+        {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
         {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}

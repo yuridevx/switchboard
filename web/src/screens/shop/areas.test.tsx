@@ -263,12 +263,19 @@ describe("карта", () => {
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
     expect((await names(docs))[0]).toEqual(["born", "often", "used", "a", "d"]);
   });
-  it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
-    let asked = false;
-    served((def, r) => { if (def === "memory.book") asked = true; return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+  // чьё: слово владельца 24 дек. — «трудно понять … куда идем»; проба: чего хочет проект без карты, не назвал ни один из четырёх читателей
+  it("определение карты не назвало — первым стоят «Дела», над ними — куда идёт проект; память не ответила — нет ни фразы, ни отказа", async () => {
+    let down = false;
+    served((def, r) => { if (def === "memory.book" && down) throw new CallError("no_repo", "папки нет"); return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+    const first = open("/workshop/arena");
+    expect((await seen(".aim")).getAttribute("href")).toBe("/docs/arena/page/direction");
+    expect([text(".sh-head nav a"), all(".areas").length]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], 0]);
+    first.unmount();
+    reads.clear();
+    down = true;
     open("/workshop/arena");
     await seen('.road[aria-label="Роадмап"]');
     await still();
-    expect([text(".sh-head nav a"), asked]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], false]);
+    expect(all(".aim, .bad").length).toBe(0);
   });
 });
