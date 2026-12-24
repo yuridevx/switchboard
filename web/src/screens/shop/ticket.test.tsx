@@ -57,6 +57,13 @@ describe("что видно", () => {
     expect(at("details.tp-machine")!.hasAttribute("open")).toBe(false);
   });
 
+  // чьё: свежий взгляд 24 дек. — дизайн и прототип названы в данных у двенадцати дел из семнадцати, а на странице дела их не было
+  it("что посмотреть — под последним словом: запись по имени, страница сайта — заголовком, а неизвестный — именем без секрета; адрес, названный дважды, стоит один раз", async () => {
+    const show = "https://doors-a1b2c3d4e5f6g7h8-s.example.app", old = "https://doors-old-a1b2c3d4e5f6g7h8-s.example.app";
+    served((def, r) => (def === "sites.fresh" ? { sites: [{ name: "doors", title: "Двери: прототип", url: `${show}/`, by: "coder@server", at: Date.now() }] } : asked({ refs: ["bot/doors.ts", "page/rewind", "page/no-such", show, old], lines: [{ at: Date.now(), by: "coder@server", text: `вот: ${show}/` }] })(def, r)));
+    open(41);
+    await waitFor(() => expect([...document.querySelectorAll(".tp-links a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Карточки боссов", "/docs/arena/page/rewind"], ["Двери: прототип", show], ["doors-old", old]]));
+  });
   // чьё: page/d-shop — у дела видны его части: что сделано и что осталось
   it("у дела — его части строками, сделанные ниже; у обычного тикета их нет", async () => {
     open(52);

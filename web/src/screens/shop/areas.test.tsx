@@ -23,7 +23,8 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("all");
     await still();
-    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "look", "pulse", "road", "nw"]);
+    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "pulse", "mp", "nw"]);
+    expect([...document.querySelector(".mp")!.children].map((x) => x.className.split(" ")[0])).toEqual(["road", "deeds", "look"]);
     expect(all(".areas [data-line]").map((x) => [x.dataset.line, x.querySelector("b")!.textContent])).toEqual([["all", "Весь проект"], ["fight", "Бой"], ["move", "Движение"], ["farm", "Ферма"], ["rest", "Вне областей"]]);
     expect([text(".aim"), document.querySelector(".aim")!.getAttribute("href")]).toEqual([["Герой проходит игру сам, а человек только смотрит, где стало лучше."], "/docs/arena/page/direction"]);
   });
@@ -77,16 +78,11 @@ describe("карта", () => {
     expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
     expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
   });
-  it("строка ведёт на страницу области; под именем — куда она идёт, а не сказано — ничего; справа — над чем в ней работают сейчас", async () => {
+  it("строка ведёт на страницу области; под именем — куда она идёт, а не сказано — ничего", async () => {
     open("/workshop/arena");
-    const fight = await row("fight"), farm = await row("farm"), move = await row("move");
+    const fight = await row("fight"), farm = await row("farm");
     expect(fight.querySelector(".rr-name")!.getAttribute("href")).toBe("/docs/arena/at/fight");
     expect([fight.querySelector(".rr-aim")!.textContent, farm.querySelector(".rr-aim")]).toEqual(["бой без смертей на любой карте", null]);
-    const doing = (el: Element) => [el.querySelector(".rr-to")!.textContent, el.querySelector(".rr-to a")?.getAttribute("href")];
-    // за ним ждут — он и назван, хотя в руках есть и другие
-    expect(fight.querySelectorAll(".rr-now .tmk").length).toBeGreaterThan(0);
-    expect(doing(fight)[1]).toMatch(/^\/workshop\/arena\/t\/arena-w\d+$/);
-    expect([move, farm].map((el) => el.querySelectorAll(".rr-now .tmk").length > 0 === (doing(el)[0] !== ""))).toEqual([true, true]);
   });
   // чьё: свежий взгляд 24 дек. — «завтра 40» вело к 84 ждущим, «Вне областей» — ко всем 135
   it("пачка ведёт ровно к своим тикетам: область, день и состояние — в адресе досок; снимаются нажатием", async () => {
