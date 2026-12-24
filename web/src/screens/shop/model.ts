@@ -30,11 +30,11 @@ export type Shop = {
 
 /** Работа — всё, кроме доски человека: его ответ на вопрос — не сделанная работа. */
 export const workOf = (s: Shop): Item[] => { const ours = new Set(s.boards.map((b) => b.id)); return [...s.items.values()].filter((x) => ours.has(x.t.board)); };
-/** Сделанное уже в проде: слитое — после выкладки, сделанное без кода — сразу; дело — когда там все его части. */
-export const isOut = ({ t }: Item, { prod = 0, items }: Pick<Shop, "prod" | "items">): boolean => [t, ...(t.pieces?.all ?? []).flatMap((p) => items.get(p)?.t ?? [])].every((x) => x.merged === undefined || x.merged <= prod);
+/** Дошло ли сделанное до прода: слитое — после выкладки, дело — когда там всё его слитое. Слитого нет — прод тут ни при чём: ни «да», ни «нет». */
+export const isOut = ({ t }: Item, { prod = 0, items }: Pick<Shop, "prod" | "items">): boolean | undefined => { const at = [t, ...(t.pieces?.all ?? []).flatMap((p) => items.get(p)?.t ?? [])].flatMap((x) => x.merged ?? []); return at.length ? Math.max(...at) <= prod : undefined; };
 
 /** То же словом. Части, которой страница не знает, двое суток как нет: прод новее — она в нём, старше — сказать нечего. */
-export const liveWord = (x: Item, s: Pick<Shop, "prod" | "items" | "now">): string => (s.prod === undefined ? "" : !isOut(x, s) ? "ещё не в проде" : s.prod < s.now - 2 * DAY && x.t.pieces?.all?.some((p) => !s.items.has(p)) ? "" : "в проде");
+export const liveWord = (x: Item, s: Pick<Shop, "prod" | "items" | "now">): string => { const out = isOut(x, s); return s.prod === undefined || out === undefined ? "" : !out ? "ещё не в проде" : s.prod < s.now - 2 * DAY && x.t.pieces?.all?.some((p) => !s.items.has(p)) ? "" : "в проде"; };
 
 type Fleet = Pick<Picture, "sessions" | "machines" | "you">;
 /** Чьё состояние меняет картину: держатели открытых тикетов и работники ролей. */

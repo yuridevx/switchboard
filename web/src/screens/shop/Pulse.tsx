@@ -91,7 +91,7 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 function sayHold(c: Cause): ReactNode {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
   const down = `${stand}: ${downWord(c)}`;
-  return { pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{plural(c.n, "ждёт", "ждут", "ждут")} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
+  return { pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: <>{wait} <strong>«{c.x && nameParts(c.x.t.title)[0]}»</strong></>, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {

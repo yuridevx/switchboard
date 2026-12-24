@@ -28,8 +28,8 @@ const PICKS: Array<[string, string, Fate, (x: Item, s: Shop) => boolean]> = [
   ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["over", "дела готовы", "done", (x, s) => s.over.includes(x)], ["done", "сделано за сутки", "done", (x, s) => x.fate === "done" && x.at! > s.now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 
-/** Клетка, с которой пришли: у сделанного — в проде оно или ещё нет, у остального — день. */
-const isMade = (col: string) => col === "live" || col === "made", inCell = (col: string, x: Item, s: Shop) => (isMade(col) ? x.fate === "done" && isOut(x, s) === (col === "live") : inCol(col, x.at, s.now));
+/** Клетка, с которой пришли: у сделанного — в проде оно или нет, у остального — день. */
+const isMade = (col: string) => col === "live" || col === "made", inCell = (col: string, x: Item, s: Shop) => (isMade(col) ? x.fate === "done" && !!isOut(x, s) === (col === "live") : inCol(col, x.at, s.now));
 /** Тихие тикеты доски — те, кому сейчас ничего не нужно: одной строкой, сколько и когда; нажал — списком. */
 function Quiet({ list, fate, now, to }: { list: Item[]; fate: Fate; now: number; to: string }) {
   const days = ["сегодня", "завтра", "дальше", "без срока"].flatMap((w, i) => { const n = list.filter((x) => (x.at === undefined ? 3 : Math.min(2, Math.max(0, daysTo(x.at, now)))) === i).length; return n ? [`${w} ${n}`] : []; });

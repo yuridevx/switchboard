@@ -108,9 +108,11 @@ describe("готово за сутки", () => {
     expect(shown()).toEqual([3, ["ещё 5 дел"]]);
   });
   // чьё: приёмка code-front 24 дек. — доски отдают закрытое за двое суток: старой части дела страница не знает
-  it("часть дела закрыта раньше, чем помнит страница: прод новее двух суток — «в проде», старше — когда кончилось, а не догадка", async () => {
-    const where = async (out: number) => { night([over(910, "Форк", [11, 12]), done(11)], [], out); const page = open("/workshop/arena"); await seen(strip); await waitFor(() => expect(lines()[0][2]).toBeTruthy()); const [[, , said]] = lines(); page.unmount(); vi.restoreAllMocks(); reads.clear(); return said; };
-    expect([await where(2), await where(72)]).toEqual(["в проде", "1 ч назад"]);
+  it("часть дела закрыта раньше, чем помнит страница: прод новее двух суток — «в проде», старше — когда кончилось, а не догадка; слитого в деле нет — тоже когда", async () => {
+    const where = async (out: number, merged?: number) => { night([over(910, "Форк", [11, 12]), { ...done(11), ...(merged ? { merged: Date.now() - merged * HOUR } : {}) }], [], out); const page = open("/workshop/arena"); await seen(strip); await waitFor(() => expect(lines()[0][2]).toBeTruthy()); const [[, , said]] = lines(); page.unmount(); vi.restoreAllMocks(); reads.clear(); return said; };
+    expect([await where(2, 5), await where(72, 90)]).toEqual(["в проде", "1 ч назад"]);
+    // чьё: проба 24 дек. на 74 его вопросах — девять частей без запроса стояли «в проде», и карту сочли выложенной
+    expect(await where(2)).toBe("1 ч назад");
   });
   it("за сутки ни дела, ни снятого вопроса — полосы нет, над картой счёт тикетов", async () => {
     night([done(7)]);
