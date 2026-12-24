@@ -1,6 +1,6 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
-import { boardGet, forHuman, linkOf, type WsTicket } from "@sb/protocol";
+import { boardGet, HUMAN, forHuman, linkOf, type WsTicket } from "@sb/protocol";
 import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
@@ -47,7 +47,7 @@ export function WorkshopTicket() {
   if (broken) return <RoutePage title={t?.title ?? id} home={home}><Failed error={broken} retry={() => (void got.refetch(), retry())} /></RoutePage>;
   if (!t || !s || !def || !boards) return <RoutePage title={name ?? ""} home={home}>{null}</RoutePage>;
   const closed = t.state === "closed", me: Item = s.items.get(t.id) ?? { t, fate: closed ? (t.outcome === "done" ? "done" : "cut") : "wait" }, board = boards.find((b) => b.name === t.board), human = !closed && !!board && forHuman(board, t);
-  const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
+  const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), crew = [...new Set(left.flatMap((x) => (x.t.holder && !x.t.holder.startsWith("~") ? [x.t.holder] : [])))], done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
   const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
@@ -63,11 +63,12 @@ export function WorkshopTicket() {
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
             {!closed && !human && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
+            {!t.holder && crew.slice(0, 3).map((c) => <Link key={c} to={`/work/${c}`}><Who holder={c} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
             {!closed && (human || !asker) && (asker ?? t.by) && !(asker ?? t.by).startsWith(".") && t.by !== t.holder && <span>{human && asker ? "спрашивает" : "завела"} {(asker ?? t.by).startsWith("~") ? nameOf(t.by) : <Link to={`/work/${asker ?? t.by}`} data-session={asker ?? t.by}>{nameOf(asker ?? t.by)}</Link>}</span>}
             {!human && t.asker && <span>{t.asker === t.holder ? "принимает" : "поручил"} {nameOf(t.asker)}</span>}
             {!!t.round && <span className="hot">круг {t.round}: правка не удержала число</span>}
-            {!human && <Link to={`${home}/boards?b=${t.board}`}>{board?.title ?? t.board}</Link>}
+            {board?.owner !== HUMAN && <Link to={`${home}/boards?b=${t.board}`}>{board?.title ?? t.board}</Link>}
             <span className="mono">{t.id.split("-").at(-1)}</span>
             {!!t.count && t.count > 1 && <span title="сколько раз пришло событие">×{t.count}</span>}
           </div>

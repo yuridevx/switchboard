@@ -39,24 +39,25 @@ function Quiet({ list, fate, now, to }: { list: Item[]; fate: Fate; now: number;
   );
 }
 
+const phrases = (text: string) => text.split(/(?<=[.!?])\s+/), firstOf = (text: string) => phrases(text)[0].replace(/\.$/, "");
 /** Новая задача словами человека: первая фраза — заголовок, остальное — суть. */
 function Post({ text, boards, project }: { text: string; boards: WsBoard[]; project: string }) {
-  const go = useNavigate(), [first = "", ...rest] = text.split(/(?<=[.!?])\s+/), title = first.replace(/\.$/, ""), gist = rest.join(" ");
+  const go = useNavigate(), title = firstOf(text), gist = phrases(text).slice(1).join(" ");
   const send = async (board: string) => { const r = await act(boardDo, { do: "post", project, board, title, ...(gist ? { gist } : {}) }, "Завели"); if (r) go(ticketPath(r.id)); };
   return <div className="bd-post"><span>Завести «{title}» на доску</span>{boards.map((b) => <button key={b.name} type="button" onClick={() => void send(b.name)}><IconPlus size={14} stroke={2.2} />{b.title}</button>)}</div>;
 }
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string; /** карта проекта: с неё приходят к тикетам одной области */ map?: Atlas };
 export function Boards({ s, boards, def, hands, numbers, points, home, project, map }: Given) {
-  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", area = map ? q.get("a") ?? "" : "", col = q.get("d") ?? "", said = q.get("q") ?? "", [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
+  const [q, setQ] = useSearchParams(), { key } = useLocation(), go = useNavigate(), field = useRef<HTMLInputElement>(null), strip = useRef<HTMLDivElement>(null), pick = q.get("p") ?? "", board = q.get("b") ?? "", area = map ? q.get("a") ?? "" : "", col = q.get("d") ?? "", said = q.get("q") ?? "", making = q.has("new"), [text, type] = useState(said), [seen, see] = useState(said), [find] = useDebouncedValue(text.trim(), 250);
   // набранное живёт в поле, а в адрес уходит, когда рука остановилась: адрес догоняет не сразу, и поле, привязанное к нему, теряло буквы.
   // Адрес сменили мимо поля — «Назад», «Все доски», отбор — поле берёт его
   if (said !== seen) (see(said), said !== find && type(said));
   // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку
-  const put = (key: "p" | "q" | "a" | "d", v: string) => setQ((x) => { for (const k of key === "q" ? ["new", "p", "a", "d"] : ["new", "q"]) x.delete(k); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
+  const put = (key: "p" | "q" | "a" | "d", v: string) => setQ((x) => { for (const k of key === "q" ? ["p", "a", "d"] : ["new", "q"]) x.delete(k); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
   useEffect(() => { if (find !== said) put("q", find); }, [find]); // eslint-disable-line react-hooks/exhaustive-deps -- пишет только остановившаяся рука
   // «Задача» из шапки ведёт сюда с любого раздела, и отсюда же — ещё раз
-  useEffect(() => { if (q.has("new")) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (making && !text) field.current!.focus(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // на телефоне отбор — лента: выбранный — на виду, откуда бы ни пришли
   useEffect(() => { inView(strip.current, '[aria-checked="true"]'); }, [pick]);
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
@@ -79,7 +80,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
         </>
       )}
       <div className="bd-bar">
-        <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
+        <label className="bd-find"><IconSearch size={16} stroke={2} /><input ref={field} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.preventDefault(), enter()); }} placeholder={making ? "Что сделать? Первая фраза — название" : "Найти или завести"} aria-label="Найти или завести" /></label>
         <div ref={strip} className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
           {/* с клетки карты приходят к её тикетам: область и день снимаются нажатием */}
           {([["a", area && (area === REST ? "Вне областей" : map?.areas.find((x) => x.path === area)?.title ?? area)], ["d", col && colWord(col, s.now)]] as const).map(([k, w]) => w && <button key={k} type="button" className="bd-cut" aria-label={`Убрать отбор: ${w}`} onClick={() => put(k, "")}>{w}<IconX size={13} stroke={2.2} /></button>)}
@@ -99,7 +100,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
       })}
       {find && on.error && <Failed error={on.error} retry={() => void on.refetch()} />}
       {!groups.length && (!find || got) && <p className="bd-none">Такого нет</p>}
-      {find.length > 2 && !/^w?\d+$/.test(find) && roles.length > 0 && <Post text={find} boards={roles.filter((b) => !board || b.name === board)} project={project} />}
+      {find.length > 2 && !/^w?\d+$/.test(find) && roles.length > 0 && (making || !groups.length ? <Post text={find} boards={roles.filter((b) => !board || b.name === board)} project={project} /> : <div className="bd-post"><button type="button" onClick={() => setQ((x) => (x.set("new", ""), x), { replace: true })}><IconPlus size={14} stroke={2.2} />Завести «{firstOf(find)}»</button></div>)}
     </div>
   );
 }

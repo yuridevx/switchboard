@@ -161,7 +161,7 @@ describe("пульс", () => {
     const crew = await tile("Сессии");
     await waitFor(() => expect(crew.querySelector("h2")!.textContent).toBe("2 сессии работают из 3"));
     expect([...crew.querySelectorAll(".ps-lines > a")].map((x) => [x.textContent, x.querySelectorAll(".ps-marks > *").length])).toEqual([["Бот стоит у двери арены", 1], ["Снять запись боя с псом для разбора", 1]]);
-    expect([crew.querySelector("p")!.textContent, text(".sh-word")]).toEqual(["свободны 1", ["идёт"]]);
+    expect([crew.querySelector("p")!.textContent, text(".sh-word")]).toEqual(["ждут 1", ["идёт"]]);
     for (const x of ["coder-2", "crowd-owner"]) seat(x);
     expect(text(".sh-word")).toEqual(["стоит 2 ч"]);
   });

@@ -144,9 +144,24 @@ describe("отбор и поиск", () => {
     fireEvent.click(link);
     const field = await screen.findByLabelText("Найти или завести");
     expect([path(), document.activeElement === field]).toEqual(["/workshop/arena/boards", true]);
+    expect((field as HTMLInputElement).placeholder).toBe("Что сделать? Первая фраза — название");
     field.blur();
     fireEvent.click(link);
     await waitFor(() => expect(document.activeElement).toBe(field));
+    // пришли завести — доски под полем сразу, хоть похожее и нашлось
+    find("кувырок");
+    await waitFor(() => expect([ids(), !!screen.queryByRole("button", { name: "Проблемы" })]).toEqual([["w49"], true]));
+  });
+  // чьё: дела владельца руками, 24 дек. — под любым поиском восемь кнопок досок, треть экрана телефона
+  it("искали и нашли — «Завести» одной кнопкой, доски — по нажатию; не нашлось — сразу доски", async () => {
+    open("/workshop/arena/boards");
+    await line("w57");
+    find("кувырок");
+    const one = await screen.findByRole("button", { name: "Завести «кувырок»" });
+    expect(screen.queryByRole("button", { name: "Проблемы" })).toBeNull();
+    fireEvent.click(one);
+    await screen.findByRole("button", { name: "Проблемы" });
+    expect([ids(), screen.getByLabelText<HTMLInputElement>("Найти или завести").value]).toEqual([["w49"], "кувырок"]);
   });
   it("досок ролей у проекта нет — завести некуда, «Задачи» в шапке нет", async () => {
     open("/workshop/sb");

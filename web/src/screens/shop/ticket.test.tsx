@@ -232,7 +232,7 @@ describe("действия человека", () => {
     expect(sent).toEqual([{ ticket: "arena-w41", do: "close", outcome: "done", line: "проверил сам" }]);
   });
 
-  it("тикет в работе: слово уходит сразу и стоит в хронологии, поле пусто; «Срочно» ставит и снимает; «Снять» без причины — «не нужно»", async () => {
+  it("тикет в работе: слово уходит сразу и стоит в хронологии, поле пусто; «Срочно» ставит и снимает; «Снять» спрашивает причину, без неё — «не нужно»", async () => {
     const sent = served();
     open(57);
     await read();
@@ -244,9 +244,28 @@ describe("действия человека", () => {
     fireEvent.click(button("Срочно"));
     await waitFor(() => expect(button("Срочно").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(button("Снять"));
+    // чьё: дела владельца руками, 24 дек. — ждал вопроса «почему», а дело закрылось с чужой причиной
+    expect([field().placeholder, document.activeElement === field(), button("Снять").getAttribute("aria-pressed")]).toEqual(["Почему? Можно без причины", true, "true"]);
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(field().placeholder).toBe("Сказать coder-2");
+    fireEvent.click(button("Снять"));
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(sent).toHaveLength(2);
+    fireEvent.click(button("Снять"));
     await vi.advanceTimersByTimeAsync(UNDO_MS);
     expect(sent.map(({ ticket: _t, ...f }) => f)).toEqual([{ do: "add", line: "сперва дверь на Валах" }, { do: "urgent", urgent: true }, { do: "close", outcome: "dropped", line: "не нужно" }]);
     await waitFor(() => expect(text(".tp-fate")).toMatch(/^снято/));
+  });
+
+  it("«Снять», причина, Enter — снято с ней", async () => {
+    const sent = served(), toast = vi.spyOn(notifications, "show");
+    open(57);
+    await read();
+    fireEvent.click(button("Снять"));
+    type("оставляем");
+    fireEvent.click(button("Отправить"));
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect([sent.map(({ ticket: _t, ...f }) => f), toast.mock.calls.length]).toEqual([[{ do: "close", outcome: "dropped", line: "оставляем" }], 1]);
   });
 
   // чьё: page/d-shop, «Когда чего-то нет»: тикет закрыли из второй вкладки — отказ словами, набранное остаётся

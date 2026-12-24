@@ -5,7 +5,7 @@ import { IconPlus } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
 import { StateMark } from "../../lib/state.tsx";
-import { lasts } from "../../lib/time.ts";
+import { back, lasts, resetWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Cell, DayHead, Days } from "./Grid.tsx";
 import { boardOf, type Hand, restOf } from "./hands.ts";
@@ -37,7 +37,7 @@ export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def
                 <Link to={to} className="rr-name" data-session={r.callsign}><StateMark st={st} /><b>{nameOf(r.callsign)}</b>{r.spec.human && <em title="С ней говорит человек: роль её не будит">{r.spec.human === me ? "с вами" : "с человеком"}</em>}{does(h, now, wait, s.now)}</Link>
                 <span className="rr-now"><Cell list={now} cap={3} to={to} /></span>
                 <Days list={wait} now={s.now} near={near} to={to} />
-                <span className="rr-when">{live ? "" : lasts(r.last ?? r.since, s.now)}</span>
+                <span className="rr-when">{live ? "" : r.rest ? `до ${resetWord(r.rest.until, s.now)}` : back(r.last ?? r.since, s.now)}</span>
               </div>
             );
           })}
