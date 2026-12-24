@@ -38,6 +38,14 @@ const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
   return list.filter((e) => !(isLocal(e) && said.has(e.local)));
 };
 
+/** Кусок печати — к прежнему куску той же части: иначе лента копила бы их десятками тысяч, и каждый новый сворачивал бы её всю. */
+function grow(list: Event[], e: FeedEvent): Event[] {
+  const was = list.at(-1);
+  if (was && !isLocal(was) && !isRecord(was) && was.t === "delta" && !isRecord(e) && e.t === "delta" && was.part === e.part && was.under === e.under) list[list.length - 1] = { ...e, text: was.text + e.text };
+  else list.push(e);
+  return list;
+}
+
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
  *  запись дальше следующего места — дыра: с неё события не берутся. Сообщение, о котором сказала машина, — уже не своя строка страницы. */
 export function append(list: readonly Event[], add: readonly FeedEvent[], last: number): { list: Event[]; last: number; hole: boolean } {
@@ -51,7 +59,7 @@ export function append(list: readonly Event[], add: readonly FeedEvent[], last: 
     } // запись уже в ленте: печать и слова перед ней — о ней же
     else fresh = fresh.filter((x) => isRecord(x) || !FLEETING.has(x.t));
   }
-  return { list: [...unsaid(list, fresh), ...fresh], last, hole };
+  return { list: fresh.reduce(grow, unsaid(list, fresh)), last, hole };
 }
 
 /** Отрезок истории встаёт в ленту за местом after, 0 — первым. Что из него лента уже показала — записи до его конца, беды, свои сообщения, — уступает ему. */
