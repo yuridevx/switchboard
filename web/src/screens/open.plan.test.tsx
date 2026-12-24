@@ -104,7 +104,7 @@ it("подъём отказан — причина под шагами, ни о�
   fireEvent.click(await screen.findByRole("button", { name: "Перенести" }));
   const way = await screen.findByRole("status", { name: "Ход" });
   await waitFor(() => expect(way.textContent).toMatch(/имя site занято на server$/));
-  expect([way.querySelectorAll("ol > li").length, way.querySelectorAll(".lamp").length, way.querySelector("ol")!.textContent!.includes("занято")]).toEqual([3, 0, false]);
+  expect([way.querySelectorAll("ol > li").length, way.querySelectorAll(".lamp").length, way.querySelector("ol")!.textContent.includes("занято")]).toEqual([3, 0, false]);
   fireEvent.click(screen.getByRole("button", { name: "Назад" }));
   expect(screen.getByRole("button", { name: "Перенести" })).toBeTruthy();
 });
