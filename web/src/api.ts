@@ -1,10 +1,9 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
-import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
+import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, sayError, sayWord, type SdkMethod, sessionCall } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
 import { kept } from "./lib/local.ts";
-import { sayWord } from "./lib/words.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
 
@@ -81,11 +80,7 @@ export async function acceptInvite(invite: string): Promise<void> {
   connect();
 }
 
-/** Слова отказов — человеку: словарь один, в lib/words.ts. */
-export { sayWord };
-/** До флота запрос не дошёл или ответ потерялся: отказал не вход, а связь этой страницы — ответа частей в нём нет. */
-const cutOff = (e: unknown): boolean => e instanceof CallError && e.word === "offline" && !e.spans;
-export const sayError = (e: unknown): string => (cutOff(e) ? "Нет связи с флотом" : e instanceof CallError ? `${sayWord(e.word)}${e.why ? `: ${e.why}` : ""}` : e instanceof Error ? e.message : String(e));
+export { sayError, sayWord };
 
 /** Действие — запрос вне кэша чтений: отказ — красным тостом с запросом, адресатом и причиной; ответа тогда нет.
  *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: тем, кому важно, отказ это

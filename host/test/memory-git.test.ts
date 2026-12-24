@@ -487,11 +487,11 @@ describe("после сжатия и когда ветка ушла вперёд
     await open(CLAUDE);
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
     const { fetch } = await vi.importActual<typeof git>("@memory/git");
-    vi.mocked(git.fetch).mockRejectedValue(new Refusal("no_net", "ветка не отвечает"));
+    vi.mocked(git.fetch).mockRejectedValue(new Refusal("github_failed", "ветка не отвечает"));
     changed();
     changed();
     const book = () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
-    for (const r of await Promise.all([book(), book()])) expect(r).toMatchObject({ ok: false, error: "no_net", why: "ветка не отвечает" });
+    for (const r of await Promise.all([book(), book()])) expect(r).toMatchObject({ ok: false, error: "github_failed", why: "ветка не отвечает" });
     const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => [l.callsign, l.word, l.why]);
     await until(() => warned().length > 0, "раздача назвала отказ");
     vi.mocked(git.fetch).mockImplementation(fetch);
@@ -499,7 +499,7 @@ describe("после сжатия и когда ветка ушла вперёд
     changed();
     await until(() => givenTo() === tip, "копия на последнем коммите");
     // сигналов было два: второй мог застать первое получение ещё не начатым
-    expect([...new Set(warned().map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify([undefined, "no_net", "правки ветки не получены — no_net: ветка не отвечает"])]);
+    expect([...new Set(warned().map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify([undefined, "github_failed", "правки ветки не получены — github_failed: ветка не отвечает"])]);
     expect(warned().length).toBeLessThanOrEqual(2);
   });
 
@@ -509,13 +509,13 @@ describe("после сжатия и когда ветка ушла вперёд
     await open(CLAUDE);
     for (const name of ["two", "three"]) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
-    vi.mocked(git.fetch).mockRejectedValueOnce(new Refusal("no_net", "ветка не отвечает"));
+    vi.mocked(git.fetch).mockRejectedValueOnce(new Refusal("github_failed", "ветка не отвечает"));
     changed();
     const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why);
     await until(() => warned().length > 0, "раздача назвала отказ");
     changed();
     await until(() => givenTo() === tip, "копия на последнем коммите");
-    expect(warned()).toEqual(["правки ветки не получены — no_net: ветка не отвечает"]);
+    expect(warned()).toEqual(["правки ветки не получены — github_failed: ветка не отвечает"]);
   });
 
   // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — текст записи был от одного коммита, а номер от следующего

@@ -1,13 +1,12 @@
 // Файлы в ленте: то, что сессия отправила человеку (file_send), сайт, который она подняла (site_publish), и то, что человек загрузил сессии.
 // В разговоре — имя, хэш и размер; содержимое страница берёт из хранилища по хэшу. Одно место на вид показа и на лист «целиком».
 import { ActionIcon } from "@mantine/core";
-import { CallError, type FileNote } from "@sb/protocol";
+import { CallError, type FileNote, sayWord } from "@sb/protocol";
 import { IconArrowsMaximize, IconDownload, IconFile } from "@tabler/icons-react";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Answered, answer } from "../chat/tools.ts";
 import { download, type FileRef, useBytes } from "../lib/files.ts";
 import { bytesWord } from "../lib/time.ts";
-import { sayWord } from "../lib/words.ts";
 import { Page } from "../shell/Page.tsx";
 import { extOf, HtmlFrame, IMAGE_TYPES, showKind } from "./html.tsx";
 import { Md, Mermaid } from "./Md.tsx";

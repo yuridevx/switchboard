@@ -4,9 +4,9 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
-import { stIn, wordOf } from "../lib/state.tsx";
+import { GROUP, stIn, waitsYou, wordOf } from "../lib/state.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { groupOf, useFleet, waitsYou } from "../store/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 import type { Hearing } from "../speech/contract.ts";
 import * as speechModule from "../speech/index.ts";
 import { AskCard, typed } from "./Ask.tsx";
@@ -220,7 +220,7 @@ describe("процесс умер, пока ждал ответа человек
   const row = (c: string) => useFleet.getState().sessions[c];
 
   it("вопрос стоит в ленте с вариантами и без единой кнопки, сессия — в «Ждёт вас»; ответ уходит сообщением, а с новым ходом зова уже нет", async () => {
-    const C = "site-tests@laptop", spy = vi.spyOn(apiModule.api, "call"), me = useFleet.getState().you!.person;
+    const C = "site-tests@laptop", spy = vi.spyOn(apiModule.api, "call");
     page(<Conversation callsign={C} />, `/work/${C}`);
     await screen.findByRole("button", { name: "main" });
     act(() => mock.die(C));
@@ -232,7 +232,7 @@ describe("процесс умер, пока ждал ответа человек
     // лента, открытая заново, встаёт на него так же, как на живой вопрос
     expect(gone().dataset.open).toBe("");
     const st = stIn(useFleet.getState(), row(C));
-    expect([row(C).state, st, wordOf(row(C), st), groupOf(row(C), me), waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "ask", "ждёт вас", "wait", true]);
+    expect([row(C).state, st, wordOf(row(C), st), GROUP[st], waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "ask", "ждёт вас", "wait", true]);
     const box = screen.getByLabelText("Сообщение сессии");
     fireEvent.change(box, { target: { value: "main" } });
     fireEvent.keyDown(box, { key: "Enter" });

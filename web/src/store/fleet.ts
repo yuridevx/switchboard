@@ -1,8 +1,8 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, serials, works, type You } from "@sb/protocol";
+import { applyFrame, emptyPicture, type Frame, type HireOrder, linkTo, type LinkState, type MachineLink, type MachineRow, personOf, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
 import { create } from "zustand";
 
-export { applyFrame, emptyPicture };
+export { applyFrame, emptyPicture, linkTo as linkOf };
 export type { Picture, You };
 
 type Store = Picture & { link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
@@ -23,26 +23,22 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
-/** Что со связью машины сессии: потеряна — до сессии не достать; заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
-export type Link = "off" | "asleep" | undefined;
-export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
-export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => linkOf(p.machines, c) === "off";
-export const useLink = (c: string): Link => useFleet((f) => linkOf(f.machines, c));
+export const useLink = (c: string): MachineLink => useFleet((f) => linkTo(f.machines, c));
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
-/** Почему заказанный компьютер в прошлый раз не встал. У работающего why — почему он не уснул. */
-export const notUp = (o?: Pick<HireOrder, "state" | "why">): string | undefined => (o?.state === "asleep" ? o.why : undefined);
 /** Что с заказанным компьютером, до которого не достать, — одними словами на всех экранах; на связи — undefined. why — почему не встал: у него, как и
  *  у заказа, прежняя причина молчит, пока просьба ждёт подъёма. slept — на нём есть сессии: такой просыпается, а новый — поднимается. */
 export type Power = { state: "asleep" | "rising" | "gone"; word: string; why?: undefined } | { state: "failed"; word: string; why: string };
 export const powerOf = (o: Pick<HireOrder, "state" | "why" | "waits"> | undefined, online: boolean, slept: boolean): Power | undefined => {
   if (!o) return undefined;
   if (o.state === "rising" || (o.state === "asleep" && o.waits)) return { state: "rising", word: slept ? "просыпается" : "поднимается" };
-  const why = notUp(o);
-  if (why) return { state: "failed", word: "не встал", why };
+  // у работающего why — почему он не уснул
+  if (o.state === "asleep" && o.why) return { state: "failed", word: "не встал", why: o.why };
   return o.state === "asleep" ? { state: "asleep", word: "спит" } : online ? undefined : { state: "gone", word: "без связи" };
 };
+/** То же одной строкой; заказ ещё не прочитан — спит. */
+export const awayWord = (p?: Power): string => [p?.word ?? "спит", p?.why].filter(Boolean).join(": ");
 /** Служба машины (Keeper) на связи: её спрашивают и просят, и когда Host упал. Прежняя служба о себе не говорит — тогда по связи машины. */
 export const keeperOn = (m: Pick<MachineRow, "online" | "keeper">): boolean => m.keeper ?? m.online;
 /** Host упал или не поднят, а служба машины жива: поднять его можно отсюда. Машина для скриптов Host не держит. */
@@ -52,14 +48,6 @@ export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !=
 /** Где сейчас можно открыть или поднять сессию. */
 export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
 
-/** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
-export function waitsYou(p: Picture): boolean {
-  const me = p.you?.person ?? "";
-  return Object.values(p.sessions).some((s) => (asks(s, me) && !outOf(p, s.callsign)) || (s.state !== "failed" && s.unread?.includes(me)));
-}
-
-/** Открыл сессию сам этот человек — с любого своего устройства. */
-export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Номер → строка: одна карта на картину. Новый кадр — новый объект sessions; «Мои» спрашивают открывшую о каждой строке, и карта на вопрос
  *  стоила бы на 280 сессиях десятки миллисекунд кадра. */
 const numbers = new WeakMap<Picture["sessions"], Map<string, SessionRow>>();
@@ -70,23 +58,13 @@ function numbered(sessions: Picture["sessions"]): Map<string, SessionRow> {
 }
 /** Строка сессии, которая открыла эту. Она могла переехать: её находят по номеру, а у открытых до него — по адресу. */
 export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? numbered(p.sessions).get(s.openerSerial) : p.sessions[s.by]);
-/** Моя ли сессия: открыл я или сессия, которую открыл я. */
-export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
-  const me = p.you;
-  if (!me) return false;
-  if (openedBy(me, s)) return true;
-  if (seen.has(s.callsign)) return false;
-  seen.add(s.callsign);
-  const parent = openerOf(p, s);
-  return parent ? isMine(p, parent, seen) : false;
+/** Чья сессия: человек, который открыл её сам или ту, что её открыла. Открывшей уже нет — неизвестно. */
+export function ownerOf(p: Pick<Picture, "sessions">, s: SessionRow): string | undefined {
+  const seen = new Set<SessionRow>();
+  for (let x: SessionRow | undefined = s; x && !seen.has(x); x = openerOf(p, x)) {
+    const person = personOf(x.by);
+    if (person) return person;
+    seen.add(x);
+  }
 }
-
-/** Группа списка: ждёт этого человека — вопрос ему или сбой; работает — ходом или фоном; свободна; стоит. Вопрос другому — ход, который идёт. */
-export type Group = "wait" | "run" | "idle" | "down";
-export const groupOf = (s: SessionRow, me: string): Group => (s.state === "failed" || asks(s, me) ? "wait" : works(s) ? "run" : s.state === "idle" ? "idle" : "down");
-const ORDER: Group[] = ["wait", "run", "idle", "down"];
-/** Срочность для человека: вопрос ему, дальше — по группам; внутри — новые первыми. */
-export const byUrgency = (me: string) => {
-  const rank = (s: SessionRow) => (asks(s, me) ? -1 : ORDER.indexOf(groupOf(s, me)));
-  return (a: SessionRow, b: SessionRow) => rank(a) - rank(b) || (b.last ?? b.since) - (a.last ?? a.since);
-};
+export const isMine = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): boolean => !!p.you && ownerOf(p, s) === p.you.person;

@@ -65,7 +65,7 @@ export function UseBar() {
   if (!on || known) return null;
   return (
     <Bar text="Флот записывает, какими функциями вы пользуетесь, — без текста">
-      <Button size="compact-xs" onClick={() => void prefs.save(KNOWN, true)}>Понятно</Button>
+      <Button size="compact-xs" onClick={() => void prefs.save(KNOWN, () => true)}>Понятно</Button>
     </Bar>
   );
 }
