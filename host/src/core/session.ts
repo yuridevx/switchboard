@@ -7,13 +7,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { current, cutOf, goes, KILLED, loneAfter, twice, wrote } from "./broken.ts";
+import { current, cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import { Events } from "./events.ts";
-import type { Exit, Group, Hold } from "./holders.ts";
+import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
 import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
 import { type After, begun, type CoreRecord, type Old, type Task, type Turn, type Waiting } from "./store.ts";
@@ -887,6 +887,11 @@ export class Session {
     if (/no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd)) {
       this.falls = [];
       return this.fail(`папки сессии нет: ${this.rec.cwd}`);
+    }
+    // процесс этой сессии жив у другого держателя, а записи о нём нет: подключиться не к чему, второй рядом не встал. Вторая попытка даст то же
+    if (x.word === LOCKED) {
+      this.falls = [];
+      return this.fail(HIDDEN);
     }
     this.falls.push(words(x));
     if (this.falls.length > 1) {
