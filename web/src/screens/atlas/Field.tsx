@@ -44,31 +44,37 @@ function Star({ s, near, open, dim, word, at, names, children }: { s: Spot; near
   );
 }
 
-/** Во сколько раз подойти, чтобы это был вход, и сколько после него не слушать: хвост того же движения. */
-const ENTER = 0.62, LEAVE = 0.74, REST = 650;
-/** Имени предмета нужно не меньше этого до соседа той же высоты. */
-const WORD = 86;
+/** Подошли во столько раз — вошли; отошли от вплотную до такой доли — вышли; сколько после этого не слушать хвост того же движения и сколько молчать, чтобы
+ *  движение считалось новым. */
+const ENTER = 2.2, LEAVE = 0.74, REST = 650, PAUSE = 500;
 export function Field({ places, open, wide, say, facts, names, back }: { places: Place[]; /** область, в которую вошли */ open?: string; wide: boolean; say?: ReactNode; /** слова о работе области */ facts: (p: Place) => ReactNode; names?: Map<string, Named>; back: string }) {
   const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null), view = useRef<View>({ x: 0, y: 0, k: 1 }), rest = useRef(0), go = useNavigate(), [size, setSize] = useState<{ w: number; h: number }>(), [near, setNear] = useState(false), [on, pick] = useState<string>(), [step, turn] = useState<number>();
   useLayoutEffect(() => { const el = box.current!, see = () => setSize((s) => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight })), eye = new ResizeObserver(see); see(); eye.observe(el); return () => eye.disconnect(); }, []);
   const spots = useMemo(() => (size ? places.map((p, i): Spot => { const [x, y] = slot(i, wide), w = (size.w * (wide ? PIC.wide : PIC.slim) * (i ? 1 : PIC.first)) / 100; return { p, x: (x * size.w) / 100, y: (y * size.h) / 100, w, h: (w * H) / W }; }) : []), [places, size, wide]);
   const ties = useMemo(() => places.flatMap((p) => p.gives.flatMap((g): Tie[] => (places.some((o) => o.path === g.to) ? [{ from: p.path, to: g.to, text: g.text }] : []))), [places]);
   const into = spots.find((s) => s.p.path === open), scene = useScene(into?.p.scene), things = (scene?.things ?? []).filter((t) => names?.has(t.id)), at = step === undefined ? undefined : things[step];
-  // вплотную: рисунок во всё поле, а именам предметов тесно — ещё ближе, и тогда поле возят пальцем
-  const tight = Math.min(W, ...things.flatMap((t, i) => things.slice(i + 1).flatMap((o) => (Math.abs(t.y + t.r - o.y - o.r) < 80 ? Math.abs(t.x - o.x) : [])))), fit = (s: Spot) => Math.min((size!.w * 0.98) / s.w, (size!.h * 0.94) / s.h), full = (s: Spot) => (s === into && !wide ? Math.max(fit(s), (WORD * W) / tight / s.w) : fit(s));
+  // вплотную — рисунок целиком; именам предметов места столько, сколько до соседа той же высоты
+  const tight = Math.min(W, ...things.flatMap((t, i) => things.slice(i + 1).flatMap((o) => (Math.abs(t.y + t.r - o.y - o.r) < 80 ? Math.abs(t.x - o.x) : [])))), full = (s: Spot) => Math.min((size!.w * (wide ? 0.98 : 0.94)) / s.w, (size!.h * 0.94) / s.h);
   const put = (v: View, fly: boolean) => {
     const k = Math.max(1, v.k), x = Math.min(0, Math.max(size!.w * (1 - k), v.x)), y = Math.min(0, Math.max(size!.h * (1 - k), v.y)), el = world.current!;
     view.current = { x, y, k }; el.classList.toggle("fly", fly); for (const [n, q] of [["--x", `${x}px`], ["--y", `${y}px`], ["--k", `${k}`]]) el.style.setProperty(n, q);
-    setNear(k > 1.8); if (k > 1.05) pick(undefined);
+    setNear(k > ENTER); if (k > 1.05) pick(undefined);
   };
   // адрес сменился — поле летит туда; первый показ и новый размер окна — сразу на месте
   const shown = useRef<{ open?: string; size: object }>(undefined);
   useLayoutEffect(() => { if (!size) return; const fly = !!shown.current && shown.current.size === size; shown.current = { open, size }; turn(undefined); pick(undefined); if (!into) put({ x: 0, y: 0, k: 1 }, fly); else { const k = full(into); put({ x: size.w / 2 - into.x * k, y: size.h * 0.49 - into.y * k, k }, fly); } }, [open, size, !!into, into ? tight : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // куда ведёт движение: область, что была под рукой в его начале. Приближаясь, поле само ставит её посередине — у края она не обрезается
+  const goal = useRef<{ s: Spot; at: number }>(undefined);
   const zoom = (f: number, px: number, py: number, fly = false) => {
     if (!size || performance.now() < rest.current) return;
-    const { x, y, k } = view.current, to = Math.max(1, k * f), s = into ?? spots.reduce((a, b) => (Math.hypot((px - x) / k - a.x, (py - y) / k - a.y) < Math.hypot((px - x) / k - b.x, (py - y) / k - b.y) ? a : b)), whole = full(s);
-    if (into ? to < whole * LEAVE : to > whole * ENTER) { rest.current = performance.now() + REST; void go(into ? back : s.p.href); return; }
-    const top = Math.min(to, whole * (into && !wide ? 1.6 : 1)); put({ k: top, x: px - ((px - x) * top) / k, y: py - ((py - y) * top) / k }, fly);
+    const { x, y, k } = view.current, to = Math.max(1, k * f), now = performance.now(), far = (s: Spot) => Math.hypot((px - x) / k - s.x, (py - y) / k - s.y);
+    if (into) { const whole = full(into); if (to < whole * LEAVE) { rest.current = now + REST; goal.current = undefined; void go(back); return; } const top = Math.min(to, whole * (wide ? 1 : 1.6)); put({ k: top, x: px - ((px - x) * top) / k, y: py - ((py - y) * top) / k }, fly); return; }
+    if (!goal.current || now - goal.current.at > PAUSE) goal.current = { s: spots.reduce((a, b) => (far(a) < far(b) ? a : b)), at: now };
+    goal.current.at = now;
+    const { s } = goal.current;
+    if (to >= ENTER) { rest.current = now + REST; goal.current = undefined; void go(s.p.href); return; }
+    const u = (to - 1) / (ENTER - 1), mix = (hand: number, centre: number) => hand * (1 - u) + centre * u;
+    put({ k: to, x: mix(px - ((px - x) * to) / k, size.w / 2 - s.x * to), y: mix(py - ((py - y) * to) / k, size.h / 2 - s.y * to) }, fly);
   };
   const latest = useRef(zoom); latest.current = zoom;
   useEffect(() => {
