@@ -145,13 +145,15 @@ describe("экран «План»: отрезок и листание", () => {
     // неделей раньше идущее окно ещё задевает отрезок — его заливка стоит в его времени
     await waitFor(() => expect(spanWord()).not.toMatch(/^$/));
     fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
-    await waitFor(() => expect(document.querySelector(`${CAL} .gl-win.live:not([data-span="kimi-month"])`)).toBeNull());
+    // месяц Kimi длиннее отрезка и ещё идёт: его заливка здесь стоит в своём времени
+    const WEEKS = `${CAL} .gl-win:not([data-span="kimi-month"])`;
+    await waitFor(() => expect(document.querySelector(`${WEEKS}.live`)).toBeNull());
     const past = await plans(spanOf("week", -2));
     const work = past.find((p) => p.account === E("work"))!;
     expect(work.lanes.find((l) => l.name === WEEK)!.windows.length).toBeGreaterThan(0);
     await waitFor(() => expect(blocks(E("work"), WEEK)).toHaveLength(work.lanes.find((l) => l.name === WEEK)!.windows.length));
-    for (const b of document.querySelectorAll(`${CAL} .gl-win:not([data-span="kimi-month"])`)) expect(pctOf(b.querySelector(".mt-fill"), "width")).toBe(0);
-    expect(document.querySelector(`${CAL} .gl-win .mt-lag, ${CAL} .gl-win em`)).toBeNull();
+    for (const b of document.querySelectorAll(WEEKS)) expect(pctOf(b.querySelector(".mt-fill"), "width")).toBe(0);
+    expect(document.querySelector(`${WEEKS} .mt-lag, ${WEEKS} em`)).toBeNull();
   });
 });
 
