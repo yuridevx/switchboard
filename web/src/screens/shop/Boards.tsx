@@ -18,10 +18,10 @@ import { TicketRow } from "./Row.tsx";
 import type { Points } from "./Spark.tsx";
 import { DAY } from "./words.ts";
 
-const RANK: Fate[] = ["you", "stuck", "work", "held", "free", "wait", "done", "cut"];
-/** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и то, что держит ваш ответ, и ничьё, которое никто не берёт. */
+const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
+/** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
 const PICKS: Array<[string, string, Fate, (x: Item, now: number) => boolean]> = [
-  ["you", "ждёт вас", "you", (x) => x.fate === "you"], ["stuck", "стоит", "stuck", (x) => x.fate === "stuck" || x.fate === "held"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
+  ["you", "ждёт вас", "you", (x) => x.fate === "you"], ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
   ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["done", "сделано за сутки", "done", (x, now) => x.fate === "done" && x.at! > now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 

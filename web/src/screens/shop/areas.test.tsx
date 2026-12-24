@@ -1,0 +1,141 @@
+// Карта — первый экран проекта: области, что в них есть, что делается и куда идут. Дизайн — page/d-project-map, «делай» архитектора 24 дек. 2026.
+import { CallError } from "@sb/protocol";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import * as apiModule from "../../api.ts";
+import { reads } from "../../reads.ts";
+import { useFleet } from "../../store/fleet.ts";
+import { shopOf } from "./model.ts";
+import { atlasOf, spotOf } from "./useMap.ts";
+import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+shopTests();
+const row = (id: string) => seen(`.areas .rr[data-line="${id}"]`), still = () => waitFor(() => expect(reads.isFetching()).toBe(0));
+const marks = (el: Element) => [...el.querySelectorAll<HTMLElement>(".tmk[data-ticket]")].map((x) => x.dataset.ticket!.split("-").at(-1));
+
+describe("карта", () => {
+  it("первым экраном: направление, выложенное, числа, области; порядок строк — «Весь проект», словарь мест, «Вне областей»", async () => {
+    open("/workshop/arena");
+    await row("all");
+    await still();
+    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "look", "pulse", "road", "nw"]);
+    expect(all(".areas [data-line]").map((x) => [x.dataset.line, x.querySelector("b")!.textContent])).toEqual([["all", "Весь проект"], ["fight", "Бой"], ["move", "Движение"], ["farm", "Ферма"], ["rest", "Вне областей"]]);
+    expect([text(".aim"), document.querySelector(".aim")!.getAttribute("href")]).toEqual([["Герой проходит игру сам, а человек только смотрит, где стало лучше."], "/docs/arena/page/direction"]);
+  });
+  it("тикет стоит в своей области: по файлам и записям в тексте; ничего не назвал — по месту доски; каждый ровно один раз", async () => {
+    open("/workshop/arena");
+    expect(marks(await row("fight"))).toEqual(expect.arrayContaining(["w57", "w58", "w49"]));
+    expect(marks(await row("farm"))).toEqual(expect.arrayContaining(["w66", "w61"]));
+    const once = ["fight", "move", "farm", "rest"].flatMap((id) => marks(document.querySelector(`[data-line="${id}"]`)!));
+    expect(new Set(once).size).toBe(once.length);
+  });
+  it("счёт пользования не ответил — столбиков нет, области и работа на месте", async () => {
+    served((def, r) => { if (def === "use.get") throw new CallError("unknown_request", "use.get здесь не обслуживается"); return r; });
+    open("/workshop/arena");
+    const fight = await row("fight");
+    await still();
+    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
+  });
+  it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
+    const { unmount } = open("/workshop/arena");
+    await row("fight");
+    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > a")]).toEqual([["что есть"], null]);
+    unmount();
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : def === "memory.book" ? { ...r, docs: [...r.docs, { id: "move", place: "move", kind: "view", title: "Как бот ходит" }] } : r));
+    reads.clear();
+    open("/workshop/arena");
+    await row("move/doors");
+    expect(document.querySelector(".rr-is > a")!.getAttribute("href")).toBe("/docs/arena/page/move");
+  });
+  it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
+    const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [] }, spot = spotOf(def, book);
+    expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
+    expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
+  });
+  it("строка ведёт на страницу области; справа — куда она идёт, а не сказано — пусто", async () => {
+    open("/workshop/arena");
+    const fight = await row("fight"), farm = await row("farm");
+    expect(fight.querySelector(".rr-name")!.getAttribute("href")).toBe("/docs/arena/at/fight");
+    expect([fight.querySelector(".rr-to")!.textContent, farm.querySelector(".rr-to")!.textContent]).toEqual(["бой без смертей на любой карте", ""]);
+  });
+  it("столбик — запись: чем чаще ею пользуются, тем выше и левее; спотыкаются — красный, и говорит это служба; учёта нет — бледный", async () => {
+    open("/workshop/arena");
+    await row("fight");
+    const of = (id: string) => all(`.areas [data-line="${id}"] .ft`).map((x) => [x.dataset.feat, x.className]);
+    await waitFor(() => expect(of("fight")).toEqual([["rewind", "ft l1 trip"], ["fork", "ft l0"], ["rules-fight", "ft un"]]));
+    fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
+    expect(await screen.findByText("спотыкаются: отказы и повторы")).toBeTruthy();
+  });
+  it("столбик безымянный: под мышью — что это за запись и чем пользуются; сколько дней есть счёт, говорит служба", async () => {
+    served((def, r) => (def === "use.get" ? { ...r, of: 3 } : r));
+    open("/workshop/arena");
+    const tile = await seen(".ft.trip");
+    fireEvent.pointerOver(tile, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Карточки боссовЧто умеет босс и как от этого уйти7 раз за 3 дня · споткнулись 3 раза");
+    fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
+    expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
+  });
+  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
+  it("рядом с фразой — «Сказать проекту»: уходит корневой сессии; корневой нет — нет и поля; на остальных разделах его нет", async () => {
+    const { unmount } = open("/workshop/arena");
+    await row("fight");
+    expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull();
+    unmount();
+    seat("arena");
+    const m = apiModule.mock!;
+    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
+    reads.clear();
+    open("/workshop/arena");
+    const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.change(field, { target: { value: "сначала боссы" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])).toEqual([{ to: "arena@server", text: "[Арена]\nсначала боссы" }]));
+    fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
+  });
+  // чьё: page/d-project-map — остальным служба отдаёт только их действия, и «никто» было бы неправдой
+  it("не админ — столбиков нет: службу он не спрашивает", async () => {
+    useFleet.setState((f) => ({ you: { ...f.you!, admin: false } }));
+    open("/workshop/arena");
+    await row("fight");
+    await still();
+    expect(all(".ft")).toEqual([]);
+    expect(screen.queryByRole("button", { name: "чем пользуются" })).toBeNull();
+  });
+  it("память не ответила — причина и «Повторить» на месте областей, числа и разделы целы", async () => {
+    let down = true;
+    served((def, r) => { if (def === "memory.book" && down) throw new CallError("timeout", "память молчит"); return r; });
+    open("/workshop/arena");
+    await screen.findByText(/память молчит/);
+    expect([all(".pulse").length, all(".sh-head nav a").length]).toEqual([1, 7]);
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: /Повторить/ }));
+    await row("fight");
+  });
+  it("«Направления» нет — нет ни фразы, ни слов справа", async () => {
+    served((def, r) => (def === "memory.book" ? { ...r, direction: undefined } : r));
+    open("/workshop/arena");
+    await row("fight");
+    expect([all(".aim").length, text(".rr-to").join("")]).toEqual([0, ""]);
+  });
+  it("под картой — новое за неделю: что стало иначе, ссылкой на запись; старше недели — уже не новое", async () => {
+    open("/workshop/arena");
+    const news = await screen.findByRole("region", { name: "Новое за неделю" });
+    expect([...news.querySelectorAll(".fc")].map((x) => [x.getAttribute("href"), x.querySelector(".fc-new")!.textContent])).toEqual([["/docs/arena/page/work-list", "дверь на Валах поместья бот больше не ждёт"], ["/docs/arena/page/rewind", "у Лахланна кувырок больше не ведёт в стену"]]);
+    served((def, r) => (def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: Date.now() - 8 * 86_400_000 } } : d)) } : r));
+    void reads.invalidateQueries();
+    await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
+  });
+  it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
+    let asked = false;
+    served((def, r) => { if (def === "memory.book") asked = true; return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+    open("/workshop/arena");
+    await seen('.road[aria-label="Роадмап"]');
+    await still();
+    expect([text(".sh-head nav a"), asked]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], false]);
+  });
+});

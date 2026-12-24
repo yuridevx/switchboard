@@ -3,15 +3,16 @@
 // Источник свойства — над каждым эталоном.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CallError, CHATGPT, CLAUDE, keysModels, obsReport, sessionStop } from "@sb/protocol";
+import { CallError, CHATGPT, CLAUDE, keysModels, obsReport, sessionStop, whoami } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act as settle, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { Failed, useCall } from "../common.tsx";
+import { askSays } from "../lib/asks.ts";
 import { useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FailedBar } from "./FailedBar.tsx";
@@ -28,6 +29,7 @@ let answers: Record<string, () => unknown>;
 beforeEach(() => {
   localStorage.clear();
   apiModule.connect();
+  useFleet.setState({ sessions: {} });
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   answers = {};
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }) => answers[def.name]()) as never);
@@ -49,10 +51,10 @@ function ModelsWithBlock({ name }: { name: string }) {
 
 describe("отказ чтения", () => {
   // чьё: слово пользователя 16 нояб. — «показ ошибок пользователю вместо скрытия»: чтение без своего блока больше не молчит
-  it("отказ чтения — в полосе: чтение отказало — строка с запросом и причиной; прошло — строки нет", async () => {
-    answers["keys.models"] = refuse("provider_error", "каталог моделей xai не ответил: 502");
+  it("отказ чтения — в полосе: чтение отказало — строка: чего нет и почему; прошло — строки нет", async () => {
+    answers["keys.models"] = refuse("catalog_failed", "сервер ответил 502");
     page(<Models name="xai-down" />);
-    await waitFor(() => expect(bar()).toEqual(["Не загрузилось: keys.models — provider_error: каталог моделей xai не ответил: 502"]));
+    await waitFor(() => expect(bar()).toEqual(["Не загрузилось: список моделей xai-down — Каталог моделей не получен: сервер ответил 502"]));
     answers["keys.models"] = () => ({ models: [{ id: "grok-4.5" }] });
     await settle(() => qc.refetchQueries({ queryKey: ["keys.models"] }));
     await waitFor(() => expect(screen.getByText("моделей 1")).toBeTruthy());
@@ -61,7 +63,7 @@ describe("отказ чтения", () => {
 
   // чьё: решение слепого архитектора — полоса смотрит в кэш чтений: строка не висит после ухода с экрана
   it("экран с отказавшим чтением закрыт — строка ушла: своего списка у полосы нет", async () => {
-    answers["keys.models"] = refuse("provider_error", "каталог не ответил");
+    answers["keys.models"] = refuse("catalog_failed", "сервер молчит");
     const shown = page(<Models name="xai-down" />);
     await waitFor(() => expect(bar()).toHaveLength(1));
     shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /></QueryClientProvider></MantineProvider>);
@@ -70,10 +72,10 @@ describe("отказ чтения", () => {
 
   // чьё: решение слепого архитектора — у отказа один показ: причину пишет блок на месте, полоса её не повторяет
   it("чтение со своим блоком «Повторить»: причина в блоке, в полосе строк 0; чтение без блока рядом — в полосе", async () => {
-    answers["keys.models"] = refuse("provider_error", "каталог не ответил");
+    answers["keys.models"] = refuse("catalog_failed", "сервер молчит");
     page(<><ModelsWithBlock name="xai-down" /></>);
     await waitFor(() => expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy());
-    expect(screen.getByText("provider_error: каталог не ответил")).toBeTruthy();
+    expect(screen.getByText("Каталог моделей не получен: сервер молчит")).toBeTruthy();
     expect(bar()).toEqual([]);
   });
 
@@ -101,14 +103,14 @@ describe("отказ чтения", () => {
   // чьё: приёмка хозяйки доски «Уборка», 22 дек., тикет pmx6r0757-w526 — на «Расход» приходят не за моделями
   it("каталог читают ради имени модели — отказ молчит, имя по правилу договора; рядом список моделей — отказ в полосе", async () => {
     answers["keys.list"] = () => ({ keys: [{ name: "xai-down", protocol: "openai" }], pools: [], routes: [] });
-    answers["keys.models"] = refuse("provider_error", "каталог не ответил");
+    answers["keys.models"] = refuse("catalog_failed", "сервер молчит");
     function Word() { return <div>{useModelWord()("claude-fable-5-2")}</div>; }
     function Offers() { return <div>моделей {useOffers().length}</div>; }
     const shown = page(<Word />);
     await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "xai-down" }] })?.state.status).toBe("error"));
     expect([screen.getByText("Fable 5.2") !== null, bar()]).toEqual([true, []]);
     shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /><Word /><Offers /></QueryClientProvider></MantineProvider>);
-    await waitFor(() => expect(bar()).toEqual([expect.stringContaining("каталог не ответил")]));
+    await waitFor(() => expect(bar()).toEqual([expect.stringContaining("сервер молчит")]));
   });
 
   // чьё: код — так было и до дизайна: когда связи нет, говорит одна полоса связи, а не каждый запрос
@@ -120,13 +122,34 @@ describe("отказ чтения", () => {
   });
 });
 
+// чьё: тикет pmx6r0757-w1187 — «Полоса называет вещь словами, имя запроса — только в журнале; у чтения без своего слова сборка не проходит»
+describe("слова вместо имён запросов", () => {
+  it("сессия названа именем из списка, машина и её служба — именем машины, просьба к сессии — по методу", () => {
+    useFleet.setState({ sessions: { "site@laptop": { callsign: "site@laptop", title: "Сайт", spec: { name: "site" } } as never } });
+    expect([
+      askSays("session.call", { to: "site@laptop", method: "compact" }), askSays("session.files", { to: "gone@laptop", q: "a" }),
+      askSays("keeper.state", { to: ".keeper@laptop" }), askSays("machine.dirs", { to: "@laptop" }), askSays("keys.models", { name: CLAUDE }), askSays("people.list", undefined),
+    ]).toEqual(["сжатие разговора · Сайт", "файлы папки сессии · gone@laptop", "состояние машины · laptop", "папки машины · laptop", "список моделей Claude", "список людей и проектов"]);
+  });
+
+  it("чтение и действие, у которых нет слова, не собираются", () => {
+    // @ts-expect-error — у whoami слова нет: сними ошибку, и сборка скажет, что гейта больше нет
+    const Read = () => (useCall(whoami, {}), null);
+    // @ts-expect-error — то же у ключа чтения мимо useCall
+    const Raw = () => (useQuery({ queryKey: ["whoami"], queryFn: () => 1 }), null);
+    // @ts-expect-error — и у действия
+    const act = () => apiModule.act(whoami, {});
+    expect([Read, Raw, act]).toHaveLength(3);
+  });
+});
+
 describe("отказ действия", () => {
-  // чьё: код — так действия показывались и до дизайна (красный тост); имя запроса и адресат в заголовке — дизайн «Ошибки на виду»
-  it("отказ действия — тостом: один красный тост с запросом, адресатом и причиной; ответа у действия нет", async () => {
+  // чьё: код — так действия показывались и до дизайна (красный тост); что не вышло и у кого, в заголовке — дизайн «Ошибки на виду»
+  it("отказ действия — тостом: один красный тост — что не вышло, у кого и почему; ответа у действия нет", async () => {
     const show = vi.spyOn(notifications, "show").mockImplementation(() => "id");
     answers["session.stop"] = refuse("stopped", "сессия уже остановлена");
     expect(await apiModule.act(sessionStop, { to: "site@laptop" })).toBeUndefined();
-    expect(show.mock.calls.map(([n]) => [n.title, n.message, n.color])).toEqual([["Не получилось: session.stop · site@laptop", "Остановлено: сессия уже остановлена", "red"]]);
+    expect(show.mock.calls.map(([n]) => [n.title, n.message, n.color])).toEqual([["Не получилось: остановка сессии · site@laptop", "Остановлено: сессия уже остановлена", "red"]]);
   });
 
   // чьё: код — полоса связи одна на всё

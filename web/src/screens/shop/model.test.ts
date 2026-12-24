@@ -14,9 +14,10 @@ const shop = (tickets: WsRow[], { asks = [], rows = [s("coder")], off, paused, e
 const says = (x: ReturnType<typeof shop>) => x.causes.map((c) => [c.hold, c.n]);
 
 describe("что держит работу: у каждого стоящего и ждущего одна причина — та, на которой кончается его цепочка", () => {
-  it("ваш ответ — когда у вопроса нет «сделаю так»; назвал срок — никого не держит", () => {
-    expect(says(shop([t("a", { waits: ["q"], root: "q" }), t("b", { waits: ["a"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 2 })] }))).toEqual([["you", 2]]);
-    expect(says(shop([t("a", { waits: ["q"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 1, term: { at: NOW + H, or: "выложу" } })] }))).toEqual([]);
+  // чьё: слово владельца 24 дек. — вопросы не встречают его ни полосой, ни причиной: их счёт в шапке
+  it("за вопросом человеку — обычные ждущие, причиной они не стоят", () => {
+    const x = shop([t("a", { waits: ["q"], root: "q" }), t("b", { waits: ["a"], root: "q" })], { asks: [t("q", { by: "coder@far", behind: 2 })] });
+    expect([says(x), ["a", "b", "q"].map((id) => x.items.get(id)!.fate)]).toEqual([[], ["wait", "wait", "you"]]);
   });
   it("проект на паузе — одна причина на всё, кроме вопросов и того, что в деле; час и автор — её", () => {
     const x = shop([t("free"), t("silent", { holder: "coder@far", stands: 1 }), t("waits", { waits: ["free"], root: "free" }), t("live", { holder: "busy@far" })], { rows: [s("coder"), s("busy", { state: "busy" })], asks: [t("q", { by: "coder@far" })], paused: { at: NOW - 4 * H, by: "lead@far" } });

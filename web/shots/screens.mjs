@@ -17,6 +17,9 @@ const archiveAfter = (frames) => async (p) => {
 /** Запись памяти в своей рамке показала секции. */
 const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-block]:visible").first().waitFor());
 
+/** У «Арены» есть корневая сессия: ей уходит слово о записи. */
+const led = (p) => p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "arena@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-33333333-3333-4333-8333-333333333333", title: "Арена", state: "idle", spec: { ...docs.spec, name: "arena", project: "arena" } }); void m.transport.call({ type: "project.set", id: "led", project: "arena", root: c }); });
+
 /** Процесс сессии умирает с вопросом человеку. */
 const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
 
@@ -206,8 +209,10 @@ export const SCREENS = [
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
-  // «Мастерская»: роадмап, доски, одна доска, поиск по закрытым, сессии, числа, устройство
-  ["workshop", "/workshop/arena"],
+  // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
+  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".aim-row .ab-say").waitFor(); }],
+  ["workshop-tile", "/workshop/arena", async (p) => { await p.locator(".ft.trip").hover(); await p.locator(".sh-peek").waitFor(); return "hover"; }, "wide"],
+  ["workshop-deeds", "/workshop/arena/deeds"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],
   ["workshop-board", "/workshop/arena/boards?b=problems"],
@@ -266,6 +271,12 @@ export const SCREENS = [
   ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
   ["docs-log", "/docs/sb/page/log", async (p) => void (await p.locator(".jrow").first().waitFor())],
   ["docs-place", "/docs/sb/at/services"],
+  // проект под мастерской: шапка с «идёт», «Задачей» и паузой — над документами
+  ["docs-shop", "/docs/arena"],
+  // запись карты: справа «О ней»; разговор — второй вкладкой
+  ["docs-area", "/docs/arena/at/fight", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); await p.locator(".gal .fc-use").first().waitFor(); }],
+  ["docs-about", "/docs/arena/page/rewind", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); }],
+  ["docs-about-talk", "/docs/arena/page/rewind", async (p) => { await led(p); await p.getByRole("tab", { name: "Разговор" }).click(); }, "wide"],
   // телефон: раздел открывается записями
   ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],

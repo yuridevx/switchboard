@@ -14,9 +14,10 @@ export function deliverTo(target: Target, to: string): string {
   return machine ? keeperAddr(machine) : to;
 }
 
-export interface RequestDef<I = unknown, O = unknown> {
+/** N — имя буквой в букву, оно в типе: словарь страницы (web/src/lib/asks.ts) сверяет с ним сборка. */
+export interface RequestDef<I = unknown, O = unknown, N extends string = string> {
   kind: "request";
-  name: string;
+  name: N;
   /** модуль-хозяин: у имени один хозяин */
   owner: string;
   target: Target;
@@ -84,10 +85,10 @@ function add<D extends AnyDef>(d: D): D {
   return d;
 }
 
-export function request<I, O>(
-  name: string,
+export function request<I, O, N extends string>(
+  name: N,
   d: Omit<RequestDef<I, O>, "kind" | "name">,
-): RequestDef<I, O> {
+): RequestDef<I, O, N> {
   return add({ kind: "request", name, ...d });
 }
 

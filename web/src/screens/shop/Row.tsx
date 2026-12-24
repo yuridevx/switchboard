@@ -17,7 +17,7 @@ export function Who({ holder }: { holder?: string }) {
   return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
 }
 export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop }) {
-  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = [
+  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || !!t.round, why = [
     // короткое — впереди причины: в конце строки оно уходило под многоточие. У вопроса человеку asker — кто спросил, а не поручение
     !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
     closed ? fate === "cut" && OUTCOME[t.outcome ?? "dropped"] : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
@@ -31,3 +31,7 @@ export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop })
     </Link>
   );
 });
+/** Сколько строк в узкой колонке: остальные — на доске. */
+const SHOWN = 6;
+/** Тикеты узкой колонкой: имя в две строки, под ним — кто и когда. */
+export const TicketsSlim = ({ list, s }: { list: Item[]; s: Shop }) => <div className="shop slim">{list.slice(0, SHOWN).map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}{list.length > SHOWN && <small>и ещё {list.length - SHOWN}</small>}</div>;

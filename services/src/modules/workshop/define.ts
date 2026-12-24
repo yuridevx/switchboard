@@ -49,6 +49,9 @@ export function check(text: string, project: string, open: Record<string, number
     for (const x of role.wake?.numbers ?? []) if (!def.numbers[x]) errors.push(`roles.${name}.wake.numbers: числа ${x} нет в numbers`);
   }
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
+  const place = (path: string, at?: string) => { if (at !== undefined && !def.places.some((x) => x.path === at)) errors.push(`${path}: места ${at} нет в словаре places`); };
+  place("map", def.map || undefined);
+  for (const [name, board] of Object.entries(def.boards)) place(`boards.${name}.place`, board.place);
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
   if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);

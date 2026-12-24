@@ -1,7 +1,6 @@
 // Структура проекта слева на экране «Документы»: места и документы на своих местах, а при поиске — найденное.
-import { Menu } from "@mantine/core";
 import type { MemoryDoc } from "@sb/protocol";
-import { IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconMap2, IconRobot, IconSearch, IconSelector, IconUsers, IconX } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconRobot, IconSearch, IconUsers, IconX } from "@tabler/icons-react";
 import { useEffect, useEffectEvent } from "react";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
@@ -10,7 +9,7 @@ import { asPattern, Glyph, type Overview, parentOf, pathUp, useDocs, useRank } f
 
 /** Структура проекта, как файлы: места раскрываются, документы лежат на своих местах.
  *  find — слова поиска: вместо дерева — найденные службой документы всего проекта: по именам, описаниям, тегам и частям. */
-function Tree({ at, sel, name, find, pick }: { at: string; /** выбранная строка: место или документ */ sel: string; name: string; find: string; /** смена проекта — у имени корня */ pick?: React.ReactNode }) {
+function Tree({ at, sel, find }: { at: string; /** выбранная строка: место или документ */ sel: string; find: string }) {
   const t = useDocs(), rank = useRank();
   const [opened, setOpened] = useLocal<string[]>(`docs.open.${t.project}`, []);
   const { found, error, refetch } = useFound(t, find ? asPattern(find) : "");
@@ -38,15 +37,13 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
     );
   }
   const placeRow = (place: string, title: string, level: number) => {
-    const fold = place !== "" && (t.places.some((g) => parentOf(g.path) === place) || docs.some((p) => p.place === place)), on = opened.includes(place);
+    const fold = t.places.some((g) => parentOf(g.path) === place) || docs.some((p) => p.place === place), on = opened.includes(place);
     return (
-      <div key={"g:" + place} className={`tnode${sel === "at:" + place ? " sel" : ""}${level ? "" : " top"}`} style={{ paddingLeft: 12 + level * 12 }} data-place={place || "~"}>
-        {fold ? <button type="button" className="tchev" aria-label={on ? "Свернуть" : "Раскрыть"} aria-expanded={on} onClick={() => setOpened(on ? opened.filter((p) => p !== place) : [...opened, place])}>{on ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</button> : place !== "" && <span className="tchev" />}
+      <div key={"g:" + place} className={`tnode${sel === "at:" + place ? " sel" : ""}`} style={{ paddingLeft: 12 + level * 12 }} data-place={place}>
+        {fold ? <button type="button" className="tchev" aria-label={on ? "Свернуть" : "Раскрыть"} aria-expanded={on} onClick={() => setOpened(on ? opened.filter((p) => p !== place) : [...opened, place])}>{on ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</button> : <span className="tchev" />}
         <button type="button" className="tname" onClick={() => t.toPlace(place)}>
           <span className="trunc">{title}</span>
         </button>
-        {/* корень структуры — сам проект: сменить его можно здесь же, у имени */}
-        {place === "" && pick}
       </div>
     );
   };
@@ -58,30 +55,17 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
       if (opened.includes(g.path)) walk(g.path, level + 1);
     }
   };
-  out.push(placeRow("", name, 0));
-  walk("", 1);
+  walk("", 0);
   return <nav className="ttree scroll" aria-label="Структура">{out}</nav>;
 }
 
-/** Другой проект — у имени корня структуры. */
-export function ProjectPick({ value, all, onPick }: { value: string; all: { id: string; name: string }[]; onPick: (project: string) => void }) {
-  return (
-    <Menu position="bottom-start" withinPortal>
-      <Menu.Target><button type="button" className="tswitch" aria-label="Проект" title="Другой проект"><IconSelector size={14} stroke={1.8} /></button></Menu.Target>
-      <Menu.Dropdown>
-        {all.map((x) => <Menu.Item key={x.id} data-project={x.id} fw={x.id === value ? 700 : undefined} onClick={() => onPick(x.id)}>{x.name}</Menu.Item>)}
-      </Menu.Dropdown>
-    </Menu>
-  );
-}
-
 /** Значки обзоров проекта в шапке структуры. */
-const VIEW_ICON: Record<Overview["id"], typeof IconHistory> = { log: IconHistory, map: IconMap2, session: IconRobot, use: IconUsers };
+const VIEW_ICON: Record<Overview["id"], typeof IconHistory> = { log: IconHistory, session: IconRobot, use: IconUsers };
 
-/** Левая колонка: поиск, обзоры проекта и структура. Шапка — сам поиск: раздел виден в панели слева, проект — корнем структуры. Слова поиска
+/** Левая колонка: поиск, обзоры проекта и структура. Шапка — сам поиск: проект и раздел названы в шапке над экраном. Слова поиска
  *  держит экран: колонку убирают и возвращают, а они остаются. failed — реестр не перечитался, а записи на экране есть. */
-export function Side({ at, sel, name, page, find, setFind, hide, failed, pick }: {
-  at: string; sel: string; name: string; /** открытый документ или обзор */ page: string | undefined; find: string; setFind: (words: string) => void; hide: () => void; failed: React.ReactNode; pick: React.ReactNode;
+export function Side({ at, sel, page, find, setFind, hide, failed }: {
+  at: string; sel: string; /** открытый документ или обзор */ page: string | undefined; find: string; setFind: (words: string) => void; hide: () => void; failed: React.ReactNode;
 }) {
   const t = useDocs();
   return (
@@ -106,7 +90,7 @@ export function Side({ at, sel, name, page, find, setFind, hide, failed, pick }:
         </nav>
       </div>
       {failed && <div className="tmemfail" data-memory-failed>{failed}</div>}
-      <Tree at={at} sel={sel} name={name} find={find.trim().toLowerCase()} pick={pick} />
+      <Tree at={at} sel={sel} find={find.trim().toLowerCase()} />
     </section>
   );
 }
