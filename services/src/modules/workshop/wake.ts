@@ -9,7 +9,7 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках, ждущее событие или слова соседа в тикете работника.
-import { bySerial, CALL_MS, effortPick, effortsOf, errFields, kindOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, termMs, within, WORKSHOP } from "@sb/protocol";
+import { bySerial, CALL_MS, effortPick, effortsOf, errFields, kindOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, termMs, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
@@ -274,18 +274,6 @@ export async function resumed(sh: Shop): Promise<void> {
   }
 }
 
-/** Не дошло — машина не ответила либо Worker умер — и повода больше нет: такта у сессии вне ролей не бывает, у роли он редок или не назван. Что
- *  лежит в ящиках, проход мастерской везёт снова, пока машина на связи. */
-export async function leftover(sh: Shop): Promise<void> {
-  const boxes = new Set((await sh.d.all<{ box: string }>(`SELECT DISTINCT ${HOME} AS box FROM pending WHERE key LIKE '${EVENT}%'`)).map((x) => x.box));
-  if (!boxes.size) return;
-  const up = new Set((await within(sh.w.platform.machines(sh.fleet), CALL_MS, "платформа не назвала машины")).filter((m) => m.online).map((m) => `@${m.name}`));
-  const alone = (await sh.sessions()).flatMap((row) => { const me = workerOf(sh, row); return me && !me.role && alive(me) && boxes.has(boxOf(me)) && up.has(`@${machineOf(row.callsign)}`) ? [me] : []; });
-  // сессии у роли нет вовсе — её откроет побудка, как открыло бы само событие
-  const none = async (role: string) => boxes.has(role) && (await byLoad(sh, role)).every((x) => !x.row && !x.taken);
-  await Promise.all([...Object.entries(sh.def.roles).filter(([, r]) => up.has(r.at)).map(async ([role]) => void ((await none(role)) ? await rouse(sh, role, "event") : await tick(sh, role, true))), ...alone.map((me) => poke(sh, me, "event"))]);
-}
-
 /** Одно слово сессии, мимо сводки и паузы мастерской. */
 async function word(sh: Shop, to: string, source: string, text: string): Promise<boolean> {
   const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name: sessionName(to), text });
@@ -318,8 +306,8 @@ export async function pauseDue(sh: Shop, o: PauseTerm): Promise<void> {
  *  отложенный стук находит её и после переезда. */
 export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; serial?: string };
 /** Стук дошёл: названному, держателю названного тикета из этой роли либо роли. Роли или сессии больше нет — отказ словом. Машина отказала —
- *  тоже отказ, и стук не ждёт: просивший знает, что его не услышали. Отложенному (late) сказать некому — он ждёт в ящике. */
-export async function knocked(sh: Shop, k: Knock, late = false): Promise<string> {
+ *  тоже отказ, и стук не ждёт: просивший знает, что его не услышали. */
+export async function knocked(sh: Shop, k: Knock): Promise<string> {
   const { roles } = sh.def, sessions = await sh.sessions();
   if (k.role && !roles[k.role]) throw new Refusal("no_role", `роли ${k.role} нет в определении мастерской проекта ${k.project}; есть: ${Object.keys(roles).join(", ") || "ролей нет"}`);
   const holder = !k.to && k.ticket ? (await sh.d.first<{ holder: string }>("SELECT holder FROM tickets WHERE n = ? AND state = 'taken'", parse(k.ticket).n))?.holder : undefined;
@@ -328,7 +316,7 @@ export async function knocked(sh: Shop, k: Knock, late = false): Promise<string>
   if (!me && !k.role) throw new Refusal("not_woken", `сессия ${k.to} не разбужена: сессии ${k.to} в проекте ${k.project} нет`);
   const key = await put(sh, me ? boxOf(me) : k.role!, k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— стук от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`);
   const r = me ? await poke(sh, me, "knock") : await rouse(sh, k.role!, "knock");
-  if (!r.failed || late) return r.to;
+  if (!r.failed) return r.to;
   await sh.d.run("DELETE FROM pending WHERE key = ?", key);
   throw new Refusal("not_woken", `${k.role ? `работник роли ${k.role} не разбужен` : `сессия ${k.to} не разбужена`}: ${r.failed}`);
 }

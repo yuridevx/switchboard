@@ -1,7 +1,7 @@
-// Мастерская не встаёт молча: сбой связи, встречное событие и чужое действие с тикетом слышит тот, кто его ждёт. Случаи — 24 дек. 2026, чьё: код.
+// Мастерская не встаёт молча: встречное событие и чужое действие с тикетом слышит тот, кто его ждёт. Случаи — 24 дек. 2026, чьё: код.
 import { describe, expect, it } from "vitest";
 import { fail, type SessionRow } from "@sb/protocol";
-import { act, apply, as, DEF, github, hook, MIN, NUMBERED, post, refused, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, DEF, github, MIN, NUMBERED, post, refused, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { outside } from "../../test/workshop.ts";
 import { settle } from "./workshop/contract.ts";
@@ -197,57 +197,6 @@ describe("вопрос человеку", () => {
 });
 
 describe("побудки", () => {
-  it("«разбуди меня» пришло, а машина в этот миг не ответила: слова не пропали", async () => {
-    const s = await world(), t0 = Date.now(), answer = s.state.answer;
-    expect(refused(await as(s, KID, "role.knock", { in: "20m", text: "проверь выкладку" }))).toBe("ok");
-    s.state.answer = (f) => (f.type === "role.wake" && f.id ? fail(f.id, "offline", "машина не на связи") : answer(f));
-    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 1000);
-    s.state.answer = answer;
-    wakes(s);
-    await fire(s.env, s.fleet, outside(s), t0 + 60 * MIN);
-    expect(heard(s, KID).join()).toContain("проверь выкладку");
-  });
-  it("то же у сессии вне ролей", async () => {
-    const s = await world(), t0 = Date.now(), answer = s.state.answer;
-    expect(refused(await as(s, DESIGN, "role.knock", { in: "20m", text: "проверь выкладку" }))).toBe("ok");
-    s.state.answer = (f) => (f.type === "role.wake" && f.id ? fail(f.id, "offline", "машина не на связи") : answer(f));
-    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 1000);
-    s.state.answer = answer;
-    wakes(s);
-    for (let i = 3; i < 13; i++) await fire(s.env, s.fleet, outside(s), t0 + i * 10 * MIN + 2000);
-    expect(heard(s, DESIGN).join()).toContain("проверь выкладку");
-  });
-  it("человек ответил на вопрос, а машина спросившей в этот миг не ответила: ответ дошёл без нового повода", async () => {
-    const s = await world(), t0 = Date.now(), answer = s.state.answer, id = idIn(await act(s, DESIGN, { do: "post", board: "human", title: "Дверь влево?", in: "1d", or: "делаю вправо" }));
-    s.state.answer = (f) => (f.type === "role.wake" && f.id ? fail(f.id, "offline", "машина не на связи") : answer(f));
-    await human(s, { do: "add", ticket: id, line: "влево" });
-    s.state.answer = answer;
-    wakes(s);
-    for (let i = 1; i < 10; i++) await fire(s.env, s.fleet, outside(s), t0 + i * 10 * MIN + 2000);
-    expect(heard(s, DESIGN).filter((l) => l.includes("влево"))).toHaveLength(1);
-  });
-  it("событие на адрес роли без такта, машина не ответила: роль слышит без нового повода", async () => {
-    const roles = { ...DEF.roles, "move-owner": { ...DEF.roles["move-owner"], wake: { hook: "door" } } };
-    const s = await world({ ...DEF, roles }), t0 = Date.now(), answer = s.state.answer, url = ((await s.ask("hook.url", { project: "site", name: "door" })).result as { url: string }).url;
-    s.state.answer = (f) => (f.type === "role.wake" && f.id ? fail(f.id, "offline", "машина не на связи") : answer(f));
-    await hook(s, url, { text: "упала ночная сборка" });
-    s.state.answer = answer;
-    wakes(s);
-    for (let i = 1; i < 10; i++) await fire(s.env, s.fleet, outside(s), t0 + i * 10 * MIN + 2000);
-    expect(heard(s, LEAD).filter((l) => l.includes("упала ночная сборка"))).toHaveLength(1);
-  });
-  // чьё: взгляд code-2, 24 дек. (w1402)
-  it("событие роли, у которой сессии нет, а машина не ответила: проход откроет работника, как открыло бы само событие", async () => {
-    const roles = { ...DEF.roles, "move-owner": { ...DEF.roles["move-owner"], wake: { hook: "door" } } };
-    const s = await world({ ...DEF, roles }), t0 = Date.now(), url = ((await s.ask("hook.url", { project: "site", name: "door" })).result as { url: string }).url;
-    s.state.sessions = s.state.sessions.filter((r: SessionRow) => r.callsign !== LEAD);
-    const back = offline(s, "role.wake");
-    await hook(s, url, { text: "упала ночная сборка" });
-    back();
-    wakes(s);
-    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 2000);
-    expect(heard(s, LEAD).join()).toContain("упала ночная сборка");
-  });
   it("тикеты себе — не дело: стук роли идёт той, у кого нет работы", async () => {
     const s = await world();
     await held(s, KID2, "Бот у двери");
