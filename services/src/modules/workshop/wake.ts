@@ -228,11 +228,11 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
  *  свободному работнику роли. Сессии нет — её откроет машина, и ждавшее роль придёт ей. */
 export const poke = (sh: Shop, me: Worker, source: string, aside = NONE): Promise<Woken> => wake(sh, me, source, free(me) || !me.row, aside);
 /** Событие роли: text — строка, которой нет в тикете, — ложится в её ящик, и будят одного работника: свободного, из свободных — держащего
- *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама». */
-export async function rouse(sh: Shop, role: string, source: string, text?: string): Promise<Woken> {
+ *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама»; said — это и сказал человек: ждать нечего. */
+export async function rouse(sh: Shop, role: string, source: string, text?: string, said = false): Promise<Woken> {
   if (text !== undefined) await put(sh, role, text);
   const me = pick(await byLoad(sh, role));
-  return withHuman(me) ? { to: me.callsign } : wake(sh, me, source, true);
+  return withHuman(me) && !said ? { to: me.callsign } : wake(sh, me, source, true);
 }
 /** Дольше этого слово соседа такта не ждёт: у ролей с редким тактом оно лежало бы до шести часов. */
 const WORD_MS = 3_600_000;

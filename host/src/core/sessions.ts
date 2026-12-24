@@ -1,11 +1,10 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
-import { unkeyed } from "./keyish.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
 type Move = NonNullable<After["move"]>;

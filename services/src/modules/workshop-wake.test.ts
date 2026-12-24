@@ -1049,6 +1049,30 @@ describe("мастерская: будильники роли", () => {
     expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь", key: "door", word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
+  // чьё: слово владельца 22 дек. — «что то не доделывается нужно система»; приёмка code-front 24 дек. — одно слово, один исполнитель
+  it("человек завёл тикет — хозяйку его доски зовут сразу, одну, и ту, с которой он говорит; доску он не назвал — это доска событий, а нет её — первая; тикет сессии сам никого не зовёт", async () => {
+    const { s } = await shop();
+    await apply(s);
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === "move-owner@laptop" ? { ...r, spec: { ...r.spec, human: HUMAN } } : r));
+    await post(s, "coder@laptop", "Дверь заперта");
+    expect(wakes(s)).toEqual([]);
+    const said = (await s.ask("board.do", { do: "post", project: "site", title: "Звонок громче", line: "звонок громче" })).result as { id: string; board: string };
+    expect(said.board).toBe("problems");
+    expect(wakes(s)).toEqual([{ to: "move-owner@laptop", lines: [expect.stringContaining("Дверь заперта"), expect.stringMatching(new RegExp(`новый на доске «Проблемы»: ${said.id} «Звонок громче» — от ~yuri`))] }]);
+    expect(refused(await act(s, "coder@laptop", { do: "post", title: "Звонок громче" }))).toBe("bad_input");
+  });
+
+  // чьё: приёмка code-front 24 дек. — слово, сказанное проекту, легло бы в тикет раньше, чем ключ уходит в сейф; правило — protocol/src/keyish.ts
+  it("ключ в словах человека о тикете: он в сейфе проекта, в тикете — имя; слова сессии не смотрят", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const key = `ghp_${[...crypto.getRandomValues(new Uint8Array(36))].map((b) => "abXY0189"[b % 8]).join("")}`, own = await post(s, "coder@laptop", "Прогон", { line: `номер ${key}` });
+    const { id } = (await s.ask("board.do", { do: "post", project: "site", title: `Войти с ${key}`, line: `войди, токен ${key}` })).result as { id: string }, got = await ticket(s, id);
+    expect([got.title, got.lines[0]!.text]).toEqual(["Войти с [ключ — в сейфе: gh-token]", "войди, токен [ключ — в сейфе: gh-token]"]);
+    expect(((await s.ask("secret.list", { project: "site" })).result as { secrets: { name: string; about: string }[] }).secrets.map((x) => [x.name, x.about])).toEqual([["gh-token", "Токен GitHub: из слов человека на доске"]]);
+    expect((await ticket(s, own)).lines[0]!.text).toBe(`номер ${key}`);
+  });
+
   // чьё: находка 11 дек. (ретро фермы) — слово владельца во взятом тикете пролежало 5,5 часа: держатель узнавал о строке только с чужим событием
   it("слово человека во взятый тикет будит держателя сразу; своя строка держателя его не будит", async () => {
     const { s } = await shop();
