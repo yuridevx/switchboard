@@ -91,7 +91,10 @@ export const readHandlers: Bound[] = [
     }
     const { def } = await applied(ctx.env, ctx.fleet, project);
     if (i.board !== undefined) boardIn({ def }, i.board);
-    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>(`SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' AND NOT ${AWAITS} GROUP BY board, outcome`);
+    const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>(
+      // тикеты себе вычитаются своим счётом: условие у каждого закрытого удорожило бы чтение доски в полтора раза
+      `SELECT board, outcome, sum(c) AS c FROM (SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome
+        UNION ALL SELECT board, outcome, -count(*) FROM tickets WHERE +state = 'closed' AND ${AWAITS} GROUP BY board, outcome) GROUP BY board, outcome HAVING sum(c) > 0`);
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
     const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, me = sessions.find((x) => x.callsign === ctx.who.addr)?.serial;
     // чужое ожидание — не дело спросившей: по номеру оно читается, а в списке его видит страница
