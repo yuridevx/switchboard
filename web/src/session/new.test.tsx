@@ -1,10 +1,11 @@
 // Новая сессия: форма одного уровня, папка.
-import { CallError, keysList, machineDirs, peopleList, sessionOpen } from "@sb/protocol";
+import { CallError, keysList, machineDirs, message, peopleList, sessionOpen } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { Route, Routes, useLocation, useNavigate } from "react-router";
+import { Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { Conversation } from "./Conversation.tsx";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
 import { FailedBar } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -194,6 +195,49 @@ describe("форма", () => {
       await waitFor(() => expect(go().disabled).toBe(false));
       expect(screen.queryByText("Аккаунты даны только проектам")).toBeNull();
     });
+  });
+});
+
+// чьё: совет о выкладке 25 дек. 2026 — ключ в первом сообщении сейф не принял: Host сессию открыл, сообщение отверг, а страница молчала и теряла слова
+describe("первое сообщение", () => {
+  beforeEach(() => fleetUp());
+  afterEach(() => (fleetDown(), localStorage.clear(), vi.restoreAllMocks()));
+  const Talk = () => <Conversation callsign={useParams().c!} />, KEY = "Проверь отчёт, ключ sk-ant-0123456789abcdef", WHY = "в сообщении ключ, а сейф его не принял — phoenix@laptop вне проекта";
+  const field = () => screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии"), lost = () => [...document.querySelectorAll('.me[data-state="lost"]')];
+  /** Форма заполнена и отправлена; failed — что ответил Host. sent — просьбы страницы. */
+  async function opened(failed?: string) {
+    const real = apiModule.api.call.bind(apiModule.api), sent: Array<[unknown, any]> = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: any) => {
+      sent.push([def, input]);
+      return def === sessionOpen && failed ? { ...((await real(sessionOpen, { ...input, prompt: undefined })) as object), failed: `задача не доставлена: ${failed}` } : real(def as never, input as never);
+    }) as never);
+    page(<Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<Talk />} /></Routes>, "/new?project=site&machine=laptop");
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i });
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "phoenix" } });
+    fireEvent.change(screen.getByLabelText("Первое сообщение"), { target: { value: KEY } });
+    fireEvent.click(go);
+    const typed = await field();
+    return { typed, of: (def: unknown) => sent.filter(([d]) => d === def).map(([, input]) => input) };
+  }
+
+  it("не принято — разговор открыт, в ленте «не ушло» с причиной, текст ждёт в поле ввода; сама страница ничего не шлёт и второй сессии не открывает", async () => {
+    const { typed, of } = await opened(WHY);
+    expect(typed.value).toBe(KEY);
+    await waitFor(() => expect(lost().map((x) => x.querySelector(".me-note")!.textContent)).toEqual([expect.stringContaining(`не ушло: ${WHY}`)]));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect([of(sessionOpen).length, of(message)]).toEqual([1, []]);
+    // черновик — тот же, что у набранного руками: исправили и отправили — на устройстве его нет
+    fireEvent.change(typed, { target: { value: "Проверь отчёт" } });
+    fireEvent.keyDown(typed, { key: "Enter" });
+    await waitFor(() => expect(of(message)).toMatchObject([{ to: "phoenix@laptop", text: "Проверь отчёт" }]));
+    expect(Object.values({ ...localStorage }).filter((x) => /sk-ant|Проверь/.test(String(x)))).toEqual([]);
+  });
+
+  it("принято — поле ввода пустое, «не ушло» в ленте нет", async () => {
+    const { typed, of } = await opened();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect([typed.value, lost().length, of(sessionOpen).map((x) => x.prompt)]).toEqual(["", 0, [KEY]]);
   });
 });
 
