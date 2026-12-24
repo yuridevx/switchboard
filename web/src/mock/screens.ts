@@ -63,7 +63,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   return {
     /* пропуска и люди */
     invite: (f) => {
-      const person = f.owner ?? (String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME);
+      const person = String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME;
       if (f.fresh && people.some((p) => p.person === person)) throw new Refusal("exists", `${person.slice(1)} уже во флоте`);
       if (!people.some((p) => p.person === person)) people.push({ person, admin: false, projects: [], machines: [], at: now() });
       const kid = "k" + newId().slice(0, 6);

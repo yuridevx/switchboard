@@ -1,4 +1,4 @@
-// «Выпуски»: ход раскатки, закрепление пачкой, вид.
+// «Выпуски»: ход раскатки, что где стоит, вид.
 import type { MachineRow } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import * as apiModule from "../../api.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Machine } from "../Machine.tsx";
 import { hostWord, Machines } from "./Machines.tsx";
-import { bulkPlan, Releases } from "./Releases.tsx";
+import { Releases } from "./Releases.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -67,30 +67,21 @@ it("слова Host на экранах «Флота»: каждое состо�
   expect([hostWord(m), hostWord(m, { build: 409, os: "linux", parts: [] } as unknown as Keeper)]).toEqual(["сборка 411", "сборка 411"]);
 });
 
-describe("закрепление пачкой", () => {
-  const machines = [{ name: "laptop", build: 411, online: true }, { name: "server", build: 412, online: true }, { name: "base2", build: 410, online: false }];
-  it("закрепление пачкой касается только выбранных и только тех, где оно что-то меняет", () => {
-    expect(bulkPlan(["laptop", "base2"], machines, { base2: 410 }, 412, 410)).toEqual([{ machine: "laptop", online: true, from: 411, to: 410, pinned: true }]);
-    // снять закрепление: только там, где оно есть; машина вернётся к сборке флота
-    expect(bulkPlan(["laptop", "base2"], machines, { base2: 410 }, 412, null)).toEqual([{ machine: "base2", online: false, from: 410, to: 412, pinned: false }]);
-    expect(bulkPlan([], machines, {}, 412, 411)).toEqual([]);
-  });
-});
-
 describe("«Выпуски» — экран", () => {
   beforeEach(() => fleetUp());
   afterEach(fleetDown);
-  it("«Выпуски»: вид «По машинам» — строка на машину; выбор галочкой открывает закрепление пачкой; вид «Сборки» помнится на устройстве", async () => {
+  // чьё: слово владельца 24 дек. — «Убрать все семь»: сборку назначают выкладка и сессия, страница показывает, что где стоит
+  it("«Выпуски» показывают, что где стоит, и ничего не назначают: закреплённая названа, сборка флота отмечена, вид помнится на устройстве", async () => {
+    const { machines } = useFleet.getState(), row = (word: string | RegExp) => screen.getByText(word).closest("tr")!;
     page(<Releases />);
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Выбрать laptop" })).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Закрепить выбранные…" })).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Выбрать laptop" }));
-    expect(screen.getByRole("button", { name: "Закрепить выбранные…" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "К сборке флота" })).toBeTruthy();
-    // у машины с Host на связи есть перезапуск Host; у машины без связи и у машины для скриптов — нет
-    expect(screen.getAllByRole("button", { name: "Перезапустить Host" }).length).toBe(Object.values(useFleet.getState().machines).filter((m) => m.online && m.kind !== "scripts").length);
+    await waitFor(() => expect(row("base2").textContent).toContain("закреплена на 410"));
+    // у машины с Host на связи есть перезапуск Host; у машины без связи и у машины для скриптов — нет; других действий в строках нет
+    const up = Object.values(machines).filter((m) => m.online && m.kind !== "scripts").length;
+    expect(within(screen.getByRole("table")).getAllByRole("button").map((x) => x.textContent).filter((w) => !(w in machines))).toEqual(Array(up).fill("Перезапустить Host"));
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Закрепить машину" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(row("412").textContent).toContain("на флоте"));
+    await waitFor(() => expect(row("410").textContent).toContain("base2"));
+    expect(within(screen.getByRole("table")).queryAllByRole("button")).toEqual([]);
     expect(localStorage.getItem("sb2.ui.releases.view")).toBe('"builds"');
   });
 });
@@ -121,7 +112,7 @@ describe("Host упал, служба машины на связи", () => {
   }
 
   it("«Выпуски»: причина сбоя и кнопка; ушла и служба машины — ни того, ни другого", async () => {
-    const asked = await drop(true), row = () => screen.getByRole("checkbox", { name: "Выбрать hub" }).closest("tr")!;
+    const asked = await drop(true), row = () => screen.getByRole("button", { name: "hub" }).closest("tr")!;
     page(<Releases />);
     await waitFor(() => expect(row().textContent).toContain(`сбой: Host — ${WHY}`));
     await restart(within(row()).getByRole("button", { name: "Перезапустить Host" }), asked);
