@@ -15,11 +15,13 @@ const BLANK: Record<string, unknown> = { "prefs.get": { values: {} }, "site.db":
 /** Ответ на запрос страницы: чтение — с правами просящего; остальное не уходит. */
 async function replyTo(f: Frame, ctx: Ctx) {
   if (f.type in BLANK) return ok(f.id!, BLANK[f.type]);
-  return contract.request(f.type)?.reads ? ctx.ask({ ...f, trace: ctx.trace }) : fail(f.id!, "forbidden", "снимок только читает");
+  const def = contract.request(f.type);
+  // служба машины помнит, кто дождался запуска; снимок в снимке не нужен
+  return def?.reads && def.target !== "keeper" && def.name !== pageLook.name ? ctx.ask({ ...f, trace: ctx.trace }) : fail(f.id!, "forbidden", "снимок только читает");
 }
 
-/** До первого скрипта страницы: пропуск-пустышка — по нему она знает флот — и соединение, которое отдаёт картину. Рамке в ней картины не дают. Строкой, а не функцией: в неё сборка вписывает своё. */
-const before = (fleet: string, roster: Frame) => `if (window === top) {
+/** До первого скрипта страницы: пропуск-пустышка — по нему она знает флот — и соединение, которое отдаёт картину. Рамке в ней и чужой странице картины не дают. Строкой, а не функцией: в неё сборка вписывает своё. */
+const before = (origin: string, fleet: string, roster: Frame) => `if (window === top && location.origin === ${JSON.stringify(origin)}) {
 localStorage.setItem("sb2.key", ${JSON.stringify(`${fleet}:look0000:${"0".repeat(32)}`)});
 localStorage.setItem("sb2.ui.pushBarHidden", "true");
 window.WebSocket = class extends EventTarget {
@@ -47,14 +49,16 @@ async function press(page: Page, word: string, finger?: boolean): Promise<void> 
   throw new Refusal("not_found", `на этой странице нажать «${word}» негде: называй слова, как они написаны`);
 }
 
-type Shot = { url: string; /** страницы этого проекта — и только они */ own: RegExp; api: string; before: string; phone?: boolean; dark?: boolean; press?: string; screen: number; reply: (f: Frame) => Promise<unknown> };
+type Shot = { /** адрес пульта: дальше него браузер не уходит */ origin: string; url: string; /** страницы этого проекта — и только они */ own: RegExp; before: string; phone?: boolean; dark?: boolean; press?: string; screen: number; reply: (f: Frame) => Promise<unknown> };
 export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; screens: number }> {
   let pressed = false;
   const answer = async (r: HTTPRequest) => {
+    const top = r.frame() === page.mainFrame(), home = (url?: string) => !!url && new URL(url).origin === s.origin;
+    if (top && r.isNavigationRequest() && !home(r.url())) return r.abort();
     // после нажатия страница и её рамки ничего не отправляют мимо служб
-    if (r.url() !== s.api) return pressed && r.method() !== "GET" ? r.abort() : r.continue();
+    if (r.url() !== `${s.origin}/call`) return pressed && r.method() !== "GET" ? r.abort() : r.continue();
     // у рамки свой код: от имени просящего спрашивает только сама страница
-    const f = r.frame() === page.mainFrame() ? parseFrame((await r.fetchPostData()) ?? "") : null;
+    const f = top && home(r.frame()?.url()) ? parseFrame((await r.fetchPostData()) ?? "") : null;
     await r.respond({ status: 200, contentType: "application/json", body: JSON.stringify(f?.id ? await s.reply(f) : fail("", "forbidden", "спрашивает только сама страница")) });
   };
   await page.setRequestInterception(true);
@@ -69,7 +73,8 @@ export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; scr
   if (s.press) { pressed = true; await press(page, s.press, s.phone); await quiet(); }
   await new Promise((go) => setTimeout(go, SETTLE_MS));
   // нажатие увело к другому проекту, в чужой разговор или на весь флот
-  if (!s.own.test(new URL(page.url()).hash)) throw new Refusal("forbidden", "нажатие увело со страниц твоего проекта");
+  const { origin, hash } = new URL(page.url());
+  if (origin !== s.origin || !s.own.test(hash)) throw new Refusal("forbidden", "нажатие увело со страниц твоего проекта");
   return { png: await page.screenshot({ type: "png" }), screens };
 }
 
@@ -88,7 +93,7 @@ export const look: Module = {
       const { machines, sessions } = seen.result as OutputOf<typeof fleetList>, roster = { type: "roster", you: { addr: ctx.who.addr, person: ctx.who.person, admin: ctx.who.admin }, machines, sessions };
       const { launch } = await import("@cloudflare/puppeteer"), browser = launch(ctx.env.BROWSER);
       // не закрытый браузер стоит и считается ещё минуту
-      const shot = browser.then(async (b) => shoot(await b.newPage(), { ...view, screen, url: `${ctx.origin}/#${pathOf(id, path)}`, own: new RegExp(`^#/(workshop|docs)/${id}([/?]|$)`), api: `${ctx.origin}/call`, before: before(ctx.fleet, roster), reply: (f) => replyTo(f, ctx) }));
+      const shot = browser.then(async (b) => shoot(await b.newPage(), { ...view, screen, origin: ctx.origin, url: `${ctx.origin}/#${pathOf(id, path)}`, own: new RegExp(`^#/(workshop|docs)/${id}([/?]|$)`), before: before(ctx.origin, ctx.fleet, roster), reply: (f) => replyTo(f, ctx) }));
       try {
         const { png, screens } = await within(shot, LOOK_MS, "страница не открылась за минуту");
         return { files: [{ name: "page.png", base64: Buffer.from(png).toString("base64") }], screens };
