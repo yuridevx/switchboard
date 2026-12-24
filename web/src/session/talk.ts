@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, type Live, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
@@ -62,15 +62,19 @@ export function append(list: readonly Event[], add: readonly FeedEvent[], last: 
   return { list: fresh.reduce(grow, unsaid(list, fresh)), last, hole };
 }
 
-/** Отрезок истории встаёт в ленту за местом after, 0 — первым. Что из него лента уже показала — записи до его конца, беды, свои сообщения, — уступает ему. */
+/** Отрезок разговора — ответ истории или машины на подписку — встаёт в ленту за местом after, 0 — первым. Что лента уже показала, стоит, где стояло; недостающая запись — перед
+ *  следующей своей, под напечатанным: оно о ней; недостающая беда — сразу за своей записью. */
 export function insert(list: readonly Event[], seg: readonly FeedEvent[], after: number): Event[] {
-  const end = seg.findLast(isRecord)?.seq ?? after;
-  const bad = new Set(seg.map((e) => (isRecord(e) || e.t !== "trouble" ? "" : `${e.at} ${e.why}`)));
-  // печать и слова о ходе раньше записи, которую отрезок заменил, — о ней же: после него они читались бы новым ответом
-  const shown = list.findLastIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after && e.seq <= end);
-  const next = after ? list.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0, at = next < 0 ? list.length : next;
-  const rest = (part: readonly Event[], from: number) => unsaid(part.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : from + i > shown || !FLEETING.has(e.t))), seg);
-  return [...rest(list.slice(0, at), 0), ...seg, ...rest(list.slice(at), at)];
+  const out = unsaid(list, seg), key = (e: Event) => (isLocal(e) ? undefined : isRecord(e) ? e.seq : e.t === "trouble" ? `${e.at} ${e.why}` : undefined);
+  let i = out.findLastIndex((x) => !isLocal(x) && isRecord(x) && x.seq <= after) + 1, front = !after;
+  for (const e of seg) {
+    const was = out.findIndex((x) => key(x) === key(e));
+    if (was >= 0) front = false;
+    else if (isRecord(e) && !front) while (i < out.length && typeof key(out[i]) !== "number") i++;
+    if (was < 0) out.splice(i++, 0, e);
+    else i = was + 1;
+  }
+  return out;
 }
 
 export type FileOut = FileRef;
@@ -109,6 +113,8 @@ const upOf = (first: TalkRecord | undefined, cut: boolean, from: Up): Up | undef
  *  открывается, и прошлое её источников ещё читается. talk — номер самого разговора: назвала его история по позывному или машина. */
 type Known = { talk?: string; events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; source: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
 const NEW: Known = { events: [], past: [], older: "idle", reading: true, source: false, unheard: true, lack: null, deaf: null };
+/** Живое, которое машина называет заново на каждую просьбу о подписке; состояние хода — ближайшим куском. */
+const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status"]);
 /** Сколько последних открытых разговоров страница держит; больше — только те, где лежит неушедшее. */
 const KEEP = 10;
 /** Разговоры, которые страница читала, — по номеру сессии: позывной может достаться другой, номер — нет. Последний открытый — последним. */
@@ -207,11 +213,11 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       try {
         for (let rest = true; rest; ) {
           // с последней прочитанной записи, а не после неё: беды отрезка история считает от первой его записи
-          const { at, talk } = k(), after = at && at - 1, r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after, limit: CATCH_UP }) });
+          const { at: after, talk } = k(), r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after: Math.max(0, after - 1), limit: CATCH_UP }) });
           if (!alive) return false;
           // пока история отвечала по позывному, машина назвала разговор, и он другой: прочитан чужой
           if (k().talk !== talk && r.talk !== k().talk) continue;
-          const to = Math.max(at ?? 0, r.records.at(-1)?.seq ?? 0), events = insert(k().events, placed(r.records, r.troubles), after ?? 0);
+          const to = Math.max(after ?? 0, r.records.at(-1)?.seq ?? 0), events = insert(k().events, placed(r.records, r.troubles), after ?? 0);
           put({ talk: k().talk ?? (r.talk || undefined), events, at: reach(events, to), last: Math.max(to, k().last ?? 0), ...(after === undefined && r.cut ? { up: upOf(r.records[0], true, { talk: r.talk, own: true }) } : {}) });
           rest = after !== undefined && r.cut && r.records.length > 0;
         }
@@ -250,13 +256,11 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
         if (r.gap && !hole && !holed(k())) set({ last: r.seq, deaf: null, unheard: false });
         else {
           on = mine;
-          // снимок заменяет прежнее живое, ответ машины — записи после from, а назвать их ей нечем — прежние остаются: история могла уйти
-          // дальше этого ответа; беды остаются: у них есть место в истории
-          // Напечатанное снимок не несёт: ответ ещё идёт — оно остаётся вместе со словами о повторе запроса, пропущенное принесёт запись
-          const goes = !r.events?.some((e) => isRecord(e) && (e.kind === "out" || e.kind === "end"));
-          const whole = r.gap || from === undefined, kept = k().events.filter((e) => isLocal(e) || (isRecord(e) ? whole || e.seq <= from : e.t === "trouble" || (goes && (e.t === "delta" || e.t === "note"))));
-          const a = append(kept, [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq), last = Math.max(a.last, r.seq, whole ? (k().last ?? 0) : 0);
-          put({ events: a.list, last, at: !r.gap && from !== undefined && from === k().at ? last : reach(a.list, k().at), deaf: null, unheard: false });
+          // записи после from — такой же отрезок, как у истории. Живое снимок называет заново; напечатанного он не несёт — оно остаётся, а
+          // пропущенное принесёт запись
+          const kept = k().events.filter((e) => isLocal(e) || isRecord(e) || !SNAPSHOT.has(e.t)), last = Math.max(r.seq, k().last ?? 0);
+          const events = append(insert(kept, r.events ?? [], from ?? 0), r.live ?? [], last).list;
+          put({ events, last, at: reach(events, k().at), deaf: null, unheard: false });
           if (hole && holed(k())) set({ lack: new Error(`История разговора отстала от машины: записи с ${(k().at ?? 0) + 1} по ${last} не прочитаны`) });
         }
         if (dark()) void fill();
