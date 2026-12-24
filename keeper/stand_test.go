@@ -208,7 +208,7 @@ func holderProbes() {
 }
 
 // floodLine — длина строки потока вывода fakeApp вместе с переводом строки.
-const floodLine = 64
+const floodLine = 1024
 
 // spawnKid — потомок fakeApp: без ввода и вывода родителя — трубы держателя он не держит; own — в своей сессии ОС.
 func spawnKid(depth int, own bool) {
