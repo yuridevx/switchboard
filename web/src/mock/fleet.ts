@@ -237,13 +237,17 @@ export function createMock(o: MockOptions = {}) {
   const troubles = new Map<string, TroubleAt[]>();
   /** идущие работы сессий — субагенты и фоновые команды: новому зрителю их отдаёт подписка */
   const running = new Map<string, Map<string, Task>>();
+  /** напечатанное, чего в записях ещё нет: подписка отдаёт его, как машина */
+  const typed = new Map<string, Array<Extract<FeedEvent, { t: "delta" }>>>();
   const watchers = new Set<{ machine: string; on: (f: Frame) => void }>();
   const watched = new Set<string>();
   /** Событие сессии: запись встаёт в разговор на следующее место, беда — в журнал, работа — в идущие; зрителям — кадр ленты с местом последней записи. */
   const emit = (c: string, given: readonly Ev[]): FeedEvent[] => {
     const events = seated(given, c, talk(c).length, talkOf(c));
     for (const e of events) {
-      if (isRecord(e)) talk(c).push(e);
+      const print = typed.get(c) ?? [];
+      if (isRecord(e)) (talk(c).push(e), (e.kind === "out" || e.kind === "end") && typed.set(c, print.filter((x) => x.under !== e.under)));
+      else if (e.t === "delta") typed.set(c, [...print, e]);
       else if (e.t === "trouble") (troubles.get(c) ?? (troubles.set(c, []), troubles.get(c)!)).push({ after: talk(c).length, level: e.level, msg: e.msg, at: e.at, ...(e.why ? { why: e.why } : {}) });
       else if (e.t === "task") {
         const set = running.get(c) ?? (running.set(c, new Map()), running.get(c)!);
@@ -1069,7 +1073,7 @@ export function createMock(o: MockOptions = {}) {
       const c = String(f.to);
       watched.add(c);
       const all = talk(c), seq = all.length;
-      const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
+      const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? []), ...(typed.get(c) ?? [])];
       const base = { seq, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };

@@ -113,8 +113,8 @@ const upOf = (first: TalkRecord | undefined, cut: boolean, from: Up): Up | undef
  *  открывается, и прошлое её источников ещё читается. talk — номер самого разговора: назвала его история по позывному или машина. */
 type Known = { talk?: string; events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; source: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
 const NEW: Known = { events: [], past: [], older: "idle", reading: true, source: false, unheard: true, lack: null, deaf: null };
-/** Живое, которое машина называет заново на каждую просьбу о подписке; состояние хода — ближайшим куском. */
-const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status"]);
+/** Живое, которое машина называет заново на каждую просьбу о подписке: и напечатанное — с начала ответа; состояние хода — ближайшим куском. */
+const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status", "delta"]);
 /** Сколько последних открытых разговоров страница держит; больше — только те, где лежит неушедшее. */
 const KEEP = 10;
 /** Разговоры, которые страница читала, — по номеру сессии: позывной может достаться другой, номер — нет. Последний открытый — последним. */
@@ -256,8 +256,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
         if (r.gap && !hole && !holed(k())) set({ last: r.seq, deaf: null, unheard: false });
         else {
           on = mine;
-          // записи после from — такой же отрезок, как у истории. Живое снимок называет заново; напечатанного он не несёт — оно остаётся, а
-          // пропущенное принесёт запись
+          // записи после from — такой же отрезок, как у истории; живое снимок называет заново
           const kept = k().events.filter((e) => isLocal(e) || isRecord(e) || !SNAPSHOT.has(e.t)), last = Math.max(r.seq, k().last ?? 0);
           const events = append(insert(kept, r.events ?? [], from ?? 0), r.live ?? [], last).list;
           put({ events, last, at: reach(events, k().at), deaf: null, unheard: false });
