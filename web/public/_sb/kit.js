@@ -120,7 +120,7 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   const pathOf = (b, e) => { if (e === b) return ""; if (e.id) return "#" + e.id; const p = []; for (let x = e; x && x !== b; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return p.join("/"); };
   /** Стоит ли элемент на экране: блок листа страница записи может прятать, а широкий и узкий лист сменяют друг друга. */
   const shown = (e) => e.checkVisibility?.() ?? true;
-  const find = (b, path) => { if (!path) return b; if (path[0] === "#") { const all = [...document.querySelectorAll(`[id="${path.slice(1)}"]`)]; return all.find(shown) ?? all[0] ?? b; } let x = b; for (const i of path.split("/")) x = x?.children[+i]; return x ?? b; };
+  const find = (b, path) => { if (!path) return b; if (path[0] === "#") { const all = [...document.querySelectorAll("[id]")].filter((x) => x.id === path.slice(1)); return all.find(shown) ?? all[0] ?? b; } let x = b; for (const i of path.split("/")) x = x?.children[+i]; return x ?? b; };
   // имя элемента — его текст: у группы рисунка подписи идут через пробел; у блока с заголовком это заголовок, у блока-рисунка — подпись рисунка
   const nameOf = (e) => {
     const svg = (e.namespaceURI ?? "").endsWith("/svg");
@@ -192,6 +192,13 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   const pin = (e) => { pinned = !!e; if (MAP) { onPin(e); tell({ sb: "on", text: e ? nameOf(e) : "" }); } };
   /** Ссылка вглубь у узла: он сам или то, внутри чего он стоит. led — по какой ушли последней: из неё вырастает лист карты. */
   const linkOf = (e) => (framed ? e.closest("[data-to]") : null);
+  /** Адрес обычной ссылки, внутри которой нажали, если она уводит с этой страницы. У ссылки рисунка href — не строка, поэтому берётся атрибут; относительный адрес листа — от его страницы. */
+  const awayOf = (t) => {
+    const a = t.closest("a"), raw = a?.getAttribute("href") ?? a?.getAttribute("xlink:href"), here = MAP ? new URL("/" + PAGE, location.href) : location, base = MAP ? here.href : document.baseURI;
+    if (raw == null || !URL.canParse(raw, base)) return null;
+    const to = new URL(raw, base);
+    return /^https?:$/.test(to.protocol) && (to.origin !== here.origin || to.pathname !== here.pathname || to.search !== here.search) ? to : null;
+  };
   let led = null, more = () => [];
   const lead = (e) => { closePop(); led = e; tell({ sb: "to", to: e.dataset.to }); };
   const openTip = (e, stay) => {
@@ -339,6 +346,13 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
     const t = e.target;
     if (!(t instanceof Element) || inKit(t)) return;
     if (!mode) {
+      // в рамке пульта ссылка рамку не меняет и пульт не уводит: чужой сайт — новой вкладкой, страницу этого сайта открывает пульт
+      const inward = linkOf(t), away = hosted && !inward ? awayOf(t) : null;
+      if (inward) e.preventDefault();
+      if (away) {
+        e.preventDefault(); e.stopPropagation(); closePop();
+        return away.origin === location.origin ? tell({ sb: "to", href: away.href }) : void window.open(away.href, "_blank", "noopener");
+      }
       // пояснение узла — панели: своему скрипту страницы нажатие не достаётся, двух плашек не будет
       const tip = tipAt(t);
       if (tip) {
@@ -348,10 +362,7 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
         return to ? lead(to) : closePop();
       }
       // ссылка вглубь: место или страница, которые стоят за элементом
-      const to = t.closest("[data-to]");
-      if (to && framed) { e.preventDefault(); e.stopPropagation(); return lead(to); }
-      const link = t.closest("a[href]");
-      if (link && hosted && link.origin === location.origin && (link.pathname !== location.pathname || link.search !== location.search)) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", href: link.href }); }
+      if (inward) { e.stopPropagation(); return lead(inward); }
       return closePop();
     }
     const b = homeOf(t);

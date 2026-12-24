@@ -11,7 +11,7 @@ import { Chat, docsPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useNotes } from "../docs/chat.tsx";
 import { usePage } from "../docs/doc.tsx";
-import { pathUp, useStill } from "../docs/shared.tsx";
+import { heard, openOut, pathUp, sayTo, useStill } from "../docs/shared.tsx";
 import type { Item } from "./model.ts";
 import type { Atlas } from "./useMap.ts";
 
@@ -28,8 +28,9 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
   const { wrote, unsent, take } = useNotes(docs.length ? docsSite(project) : null, root, docs, pathOf, tell);
   const said = useEffectEvent((m: NonNullable<Said>) => {
     if (m.sb === "ready") setReady((n) => n + 1);
-    else if (m.sb === "to" && m.to) go(mapPath(project, stepTo(chain, m.to, top)));
-    else if (m.sb === "to" && m.href) window.open(m.href, "_blank", "noopener");
+    // выше корня идти некуда: тот же адрес лёг бы в историю второй раз, и «Назад» стояла бы на месте
+    else if (m.sb === "to" && m.to) { const to = stepTo(chain, m.to, top); if (to !== chain) go(mapPath(project, to)); }
+    else if (m.sb === "to" && m.href) openOut(m.href);
     else if (m.sb === "on") pick(m.text ?? "");
     else if (m.sb === "note" && m.id) wrote(m.id);
     // ответ о прежнем листе опоздал
@@ -38,9 +39,9 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
     else show({ chain, title: m.title ?? undefined, error: m.error });
   });
   useEffect(() => {
-    const on = (e: MessageEvent) => { if (frame.current && e.data && e.source === frame.current.contentWindow) said(e.data as NonNullable<Said>); };
+    const on = (e: MessageEvent) => { const m: Said = heard(frame.current, e); if (m) said(m); };
     addEventListener("message", on);
-    bind((m) => frame.current?.contentWindow?.postMessage(m, "*"));
+    bind((m) => sayTo(frame.current, m));
     return () => { removeEventListener("message", on); bind(null); };
   }, [bind]);
   // записи не нарисовано ничего — она сама в «Документах»
@@ -78,7 +79,8 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
           {!wide && live && <button type="button" className="mv-doc" aria-label="Сказать" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /></button>}
         </header>
         <div className="mv-leaf">
-          {src && <iframe ref={frame} name="sb-map" title={title} src={src} hidden={none} />}
+          {/* спрятана, но на своём месте: у рамки без размеров лист мерить нечем, и показанная потом осталась бы пустой */}
+          {src && <iframe ref={frame} name="sb-map" title={title} src={src} style={none ? { visibility: "hidden" } : undefined} />}
           {now?.error && <div className="mv-bad"><Failed error={now.error} say={now.error} retry={() => setReady((n) => n + 1)} /></div>}
           {none && <p className="mv-none">Здесь ещё ничего не нарисовано</p>}
         </div>
