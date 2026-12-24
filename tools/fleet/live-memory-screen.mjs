@@ -83,7 +83,8 @@ await check(async (t) => {
     // соседняя страница узнаёт о комментарии первой: страница автора читает базу после неё — иначе обычно успевала она, и ошибка пряталась
     const base = (r) => String(r.postData()).includes('"site.db"');
     let read = false;
-    beside.on("response", async (r) => { if (base(r.request()) && (await r.text()).includes(words)) read = true; });
+    // ответ, который читали, когда проверка закрыла страницу, уже не нужен: без catch он ронял процесс после зелёных шагов, и пропуска оставались
+    beside.on("response", async (r) => { if (!read && base(r.request()) && (await r.text().catch(() => "")).includes(words)) read = true; });
     await page.route("**/call", async (r) => { if (base(r.request())) await t.wait("соседняя страница прочла комментарий", () => read); await r.continue(); });
     await frame.locator(".sb-pop textarea").fill(words);
     await frame.locator(".sb-pop textarea").press("Enter");
