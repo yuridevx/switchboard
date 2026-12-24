@@ -24,11 +24,13 @@ type Rows = { project: string; name: string; rows: SessionRow[] };
 /** В чьей группе стоит сессия: проект — тот, что в её документе. Во флоте его уже нет — «Без проекта»: документ удаление не правит. names — имена
  *  проектов флота; список ещё не прочитан — как в документе. */
 export const homeOf = (s: SessionRow, names?: Record<string, string>): string => { const id = s.spec.project ?? NO_PROJECT; return names && !(id in names) ? NO_PROJECT : id; };
-/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
+/** Порядок проектов человека: расставленные рукой, остальные — после, по имени; «Без проекта» — последней. */
+export const byHand = (order: string[]) => { const rank = (id: string) => (id === NO_PROJECT ? 1e9 : order.indexOf(id) + 1 || 1e6); return (a: { id: string; name: string }, b: { id: string; name: string }) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, "ru"); };
+/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт. */
 export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] {
-  const by = new Map<string, SessionRow[]>(), rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
+  const by = new Map<string, SessionRow[]>();
   for (const s of rows) { const id = homeOf(s, names); by.set(id, [...(by.get(id) ?? []), s]); }
-  return [...by].map(([project, list]) => ({ project, name: names?.[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
+  return [...by].map(([id, rows]) => ({ id, name: names?.[id] ?? (id || "Без проекта"), rows })).sort(byHand(projectOrder)).map(({ id, ...x }) => ({ project: id, ...x }));
 }
 
 /** Имя сессии для людей: заголовок, а нет его — имя из позывного. */

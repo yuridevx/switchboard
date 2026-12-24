@@ -57,16 +57,16 @@ describe("эталоны левого меню", () => {
     expect(lit()).toEqual(["Работа"]);
   });
 
-  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Документы, Флот, Ещё; «Флот» ведёт в /fleet, в «Ещё» строки «Флот» нет", async () => {
-    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»)
+  it("эталон нижнего меню · на телефоне шесть кнопок: Работа, Новая, Документы, Мастерская, Флот, Ещё; в «Ещё» их строк нет", async () => {
+    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»); «Мастерская» — page/d-shop, 23 дек.
     shell("/more");
-    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
-    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
-    expect([3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/fleet", "/more"]);
+    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(6); return el; });
+    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Мастерская", "Флот", "Ещё"]);
+    expect([3, 4, 5].map((i) => bar[i].getAttribute("href"))).toEqual(["/workshop", "/fleet", "/more"]);
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
-    expect(more).toContain("Мастерская");
-    expect(more).not.toContain("Флот");
-    fireEvent.click(bar[3]);
+    expect(more).toContain("Настройки");
+    expect(more.filter((x) => x === "Флот" || x === "Мастерская")).toEqual([]);
+    fireEvent.click(bar[4]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
     expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
   });
