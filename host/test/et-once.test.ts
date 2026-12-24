@@ -42,6 +42,7 @@ describe("эталон: кусок вывода — ровно один раз",
     const before = st.talk().length;
     // обрыв — сразу после первой записи куска: операция базы с нею и курсором не закрыта
     const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === before + 1 });
+    proc.told(ids);
     proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: ids });
     const next = keep(await crash);
     expect(next.talk().slice(before)).toEqual([]);
