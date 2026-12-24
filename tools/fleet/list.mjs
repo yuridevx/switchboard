@@ -191,9 +191,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["отдельное место: контейнер", "live-container.mjs", [fleet, device, machine], {}, "коробка", HEAVY, ["podman", "r2", "clickhouse"]],
   // переход в другую папку: правила и скилы рядом с кодом читает сама программа модели — у каждой свои файлы, поэтому на трёх. Строки — последние:
   // долей прежних не сдвигают
-  ["папка", "live-folder.mjs", [fleet, device, machine], {}, "коробка руками", HEAVY],
-  ["папка: agy", "live-folder.mjs", [fleet, device, machine], AGY, "коробка руками", HEAVY, ["agy"]],
-  ["папка: codex", "live-folder.mjs", [fleet, device, machine], CODEX, "коробка руками", HEAVY, ["codex"]],
+  ["папка", "live-folder.mjs", [fleet, device, machine, second], {}, "коробка руками", HEAVY],
+  ["папка: agy", "live-folder.mjs", [fleet, device, machine, second], AGY, "коробка руками", HEAVY, ["agy"]],
+  ["папка: codex", "live-folder.mjs", [fleet, device, machine, second], CODEX, "коробка руками", HEAVY, ["codex"]],
   // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
   // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят
   ...(foreign ? [["смена модели: чужой провайдер", "live-switch.mjs", [fleet, device, machine, "claude/claude-haiku-5-5", foreign], { SB2_OUTER: "1" }, "руками", HEAVY, ["claude"]]] : []),

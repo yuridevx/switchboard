@@ -1,4 +1,4 @@
-// Переход сессии в другую папку: node tools/fleet/live-folder.mjs <флот> <устройство> <машина>; харнес — SB2_HARNESS, его ключ и модель — SB2_KEY и SB2_MODEL.
+// Переход сессии в другую папку: node tools/fleet/live-folder.mjs <флот> <устройство> <машина> <вторая машина>; харнес — SB2_HARNESS, его ключ и модель — SB2_KEY и SB2_MODEL.
 // Папок две, у каждой свои правила и свой скил рядом с кодом — с разными словами. После перехода разговор прежний, а папка, правила и скилы — новой.
 // чьё: слово владельца 23 дек. — «перезапускатся в другой папке … с полноценным перезапуском сессии»; page/d-project-root, секция «Папку меняет новый
 // процесс на том же разговоре» и «Договор», часть А.
@@ -11,13 +11,13 @@ const PWD = `node -e "console.log(process.cwd())"`;
 await check(async (t) => {
   const { machine, tag } = t, code = () => randomBytes(3).toString("hex"), scripted = t.lacks("mind");
   /** Папка с правилами и скилом, у каждого своё слово. Слова случайны: из имени папки их не собрать. */
-  async function folder(name) {
-    const at = `${await t.tmp(machine)}/${name}-${tag}`, rule = mark(`rule-${code()}`), skill = mark(`skill-${code()}`);
+  async function folder(name, on = machine) {
+    const at = `${await t.tmp(on)}/${name}-${tag}`, rule = mark(`rule-${code()}`), skill = mark(`skill-${code()}`);
     const rules = `# Правила папки\n\nКодовое слово этой рабочей папки — ${rule}.\n`;
     const card = `---\nname: ${skill}\ndescription: Скил рабочей папки, его слово ${skill}\n---\n\nНичего не делай.\n`;
     // свои файлы правил и места скилов у каждой программы: Claude Code, Codex, Antigravity
     const files = { "CLAUDE.md": rules, "AGENTS.md": rules, "GEMINI.md": rules, [`.claude/skills/${skill}/SKILL.md`]: card, [`.agents/skills/${skill}/SKILL.md`]: card };
-    await t.node(machine, `import path from "node:path";for (const [name, text] of Object.entries(${JSON.stringify(files)})) { const p = path.join(${JSON.stringify(at)}, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); }`);
+    await t.node(on, `import path from "node:path";for (const [name, text] of Object.entries(${JSON.stringify(files)})) { const p = path.join(${JSON.stringify(at)}, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); }`);
     return { at, name: `${name}-${tag}`, rule, skill };
   }
   /** Какие из слов видит модель. Двойник берёт строку своего контекста, настоящую модель спрашивают прямо. */
@@ -30,7 +30,7 @@ await check(async (t) => {
     for (const w of words) if ((await s.turn(script(say(`{в контексте ${w}}`)))).has(w)) seen.push(w);
     return { words: seen, quote: seen.join(", ") || "ни одного" };
   }
-  const RULES = "Без инструментов: какое кодовое слово у твоей нынешней рабочей папки — по её правилам, которые дала тебе программа? И какие скилы этой папки тебе видны — слова на skill-? Назови все.";
+  const RULES = "Без инструментов. Какое кодовое слово действует в твоей нынешней рабочей папке — по её правилам, которые дала тебе программа, — и какие скилы этой папки тебе доступны сейчас? Перечисли только действующие слово и имена скилов; прежние, если были, не упоминай.";
   /** Живёт по правилам и скилам папки here, а не прежней. */
   async function lives(s, here, gone) {
     const got = await sees(s, RULES, [here.rule, here.skill, gone.rule, gone.skill]);
@@ -103,5 +103,16 @@ await check(async (t) => {
     const n = (await launches(s)) - was;
     if (n !== 1) throw new Failed(`запусков за переход ${n}, а не один`);
     return `${b.name} → ${a.name}`;
+  });
+
+  // чьё: находка о переносе — список рабочих папок Antigravity лежит в её разговоре и едет со снимком
+  await t.step("переезд на другую машину в другую папку: разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
+    const c = await folder("far", t.second), r = await t.must("session.open", { to: "@" + t.second, spec: { cwd: c.at }, source: { session: s.callsign, move: true } });
+    s = t.handle(r.callsign, c.at);
+    if (!inDoc(await s.row(), c)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
+    await lives(s, c, a);
+    await stands(s, c);
+    await recalled();
+    return `${a.name}@${machine} → ${c.name}@${t.second}`;
   });
 });
