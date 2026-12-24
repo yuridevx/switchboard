@@ -1,12 +1,13 @@
 // Карта — первый экран проекта: области, что в них есть, что делается и куда идут. Дизайн — page/d-project-map, «делай» архитектора 24 дек. 2026.
 import { CallError } from "@sb/protocol";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { shopOf } from "./model.ts";
-import { atlasOf, spotOf } from "./useMap.ts";
+import { Cards } from "./News.tsx";
+import { atlasOf, type Feat, spotOf } from "./useMap.ts";
 import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
@@ -173,6 +174,16 @@ describe("карта", () => {
     served((def, r) => (def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: Date.now() - 8 * 86_400_000 } } : d)) } : r));
     void reads.invalidateQueries();
     await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
+  });
+  // чьё: свежий взгляд 24 дек. — на телефоне лента нового в 13 загрузках из 20 начиналась с девятнадцатой карточки
+  it("пришёл счёт пользования, порядок карточек сменился — лента снова с начала; тот же порядок ленту не трогает", () => {
+    const feat = (id: string) => ({ id, area: "fight", doc: { id, title: id } }) as unknown as Feat, card = (f: Feat) => <i key={f.id}>{f.id}</i>, strip = () => document.querySelector(".fcs")!;
+    const { rerender } = render(<Cards list={[feat("a"), feat("b")]}>{card}</Cards>);
+    strip().scrollLeft = 240;
+    rerender(<Cards list={[feat("a"), feat("b")]}>{card}</Cards>);
+    expect(strip().scrollLeft).toBe(240);
+    rerender(<Cards list={[feat("b"), feat("a")]}>{card}</Cards>);
+    expect(strip().scrollLeft).toBe(0);
   });
   it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
     let asked = false;
