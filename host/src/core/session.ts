@@ -988,17 +988,17 @@ export class Session {
     const { after } = this.rec;
     // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
     if (!after || this.holds.has("rewind") || this.changing) return;
-    // сама сессия уходит, прочитав всё принятое: пришедшее после её последней сверки начнёт ход, и просьба сработает с его концом
-    if (after.remove?.by === this.callsign && this.state === "idle" && this.messages().length) return;
-    const move = !after.remove && !!after.move;
-    this.changing = move;
-    // с этого места ввод — новой модели: и сообщения, и приказы
-    if (move && (this.moves(after.move!.patch) || after.move!.patch.cwd)) this.pause("move", true);
-    this.wishes(move ? { ...after, move: undefined } : undefined);
+    const { remove } = after, move = !remove && !!after.move;
+    if (remove && !this.leaves) return;
+    this.changing = move || !!remove;
+    // с этого места ввод — новой модели: и сообщения, и приказы; уходящей — ждёт, уйдёт ли она
+    if (remove || (move && (this.moves(after.move!.patch) || after.move!.patch.cwd))) this.pause("move", true);
+    // просьба убрать стоит, пока сессия не ушла: Host, сменившийся в этот миг, исполнит её сам
+    if (!remove) this.wishes(move ? { ...after, move: undefined } : undefined);
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
-    if (move || after.remove) return this.k.after(this, after);
+    if (move || remove) return this.k.after(this, after);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (this.live) this.events.post({ t: "renew", kind: "resume", cause: { why: "asked", ...after.restart } });
   }
@@ -1496,7 +1496,7 @@ export class Session {
     return this.events.when(() => isBusy(this.state), STEP_MS);
   }
 
-  /** Отложенная смена кончилась, чем бы ни кончилась. */
+  /** Отложенная просьба — смена или уход — кончилась, чем бы ни кончилась. */
   changed(): void {
     this.changing = false;
     this.pause("move", false);
@@ -1524,10 +1524,17 @@ export class Session {
     });
   }
 
+  /** Просьба убрать стоит, и ждать ей нечего: сама сессия уходит, прочитав всё принятое, — пришедшее после её последней сверки начнёт ход, и
+   *  просьба сработает с его концом. */
+  get leaves(): boolean {
+    const by = this.rec.after?.remove;
+    return !!by && !(by.by === this.callsign && this.state === "idle" && this.messages().length);
+  }
+
   /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
-   *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся. */
-  stay(): void {
-    this.edit(() => this.rec.after?.remove?.by === this.callsign && this.wishes({ ...this.rec.after, remove: undefined }));
+   *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся; отказано — снята просьба любого (any). */
+  stay(any = false): void {
+    this.edit(() => (any || this.rec.after?.remove?.by === this.callsign) && this.wishes({ ...this.rec.after, remove: undefined }));
   }
 
   /** Правка записи сессии — через её очередь: запись и строка в картину одним шагом. */
