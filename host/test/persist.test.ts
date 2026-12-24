@@ -168,8 +168,8 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
     st!.clock.advance(1000);
     await taken(h, 3);
     await h.silent();
-    expect(row().rest!.until).toBe(now() + HOUR);
-    await quiet(h, 59 * MIN);
+    expect(row().rest!.until).toBe(now() + REST_MS);
+    await quiet(h, REST_MS - MIN);
   });
 
   it("6 · сообщение человека посреди отдыха — ход сразу; прежний будильник молчит, отдых считается от конца этого хода", async () => {
@@ -220,14 +220,16 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
 });
 
 describe("непрерывный режим", () => {
-  it("2 · ход кончился без отдыха — через час ввод: отдых поставила машина", async () => {
+  it("2 · ход кончился без отдыха — ввод через 55 минут, раньше часа: отдых поставила машина", async () => {
     await going();
     await claude.answer("сделано");
     expect(journal("rest")).toMatchObject([{ named: false }]);
+    expect(REST_MS).toBe(55 * MIN);
     await quiet(claude, REST_MS - 1000);
     st!.clock.advance(1000);
     await taken(claude, 2);
-    expect(claude.inputs()[1]).toContain("Отдых назван не был");
+    expect(claude.inputs()[1]).toContain("— прошло 55 минут с конца хода. До срока режима — ");
+    expect(claude.inputs()[1]).not.toContain("тдых");
   });
 
   // эталоны 3, 4, 5 — чьё: слово владельца 22 дек., «отдыхает до часа или до условия с обязательным тайм лимитом или метрики»
@@ -255,7 +257,7 @@ describe("непрерывный режим", () => {
     expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» выполнено, вывод: MERGED");
     expect(claude.inputs()[1]).toContain("Проверить: следующий кусок");
     await claude.answer("взяла");
-    await quiet(claude, 59 * MIN);
+    await quiet(claude, REST_MS - MIN);
     expect(asked()).toHaveLength(3);
   });
 
@@ -414,7 +416,7 @@ describe("непрерывный режим", () => {
       await taken(claude, 3);
       expect(claude.inputs()[2]).toContain("Проверить: сборка");
       await claude.answer("собралась");
-      await quiet(claude, 59 * MIN);
+      await quiet(claude, REST_MS - MIN);
     });
 
     it.each(["срочное письмо соседа", "смерть процесса"])("ход о письме прервали: %s — отдых прежний", async (what) => {
@@ -449,7 +451,7 @@ describe("непрерывный режим", () => {
     await quiet(claude, 24 * HOUR);
     await say(claude, "дальше");
     await claude.answer("иду");
-    expect(row().rest).toEqual({ until: now() + HOUR, text: "" });
+    expect(row().rest).toEqual({ until: now() + REST_MS, text: "" });
   });
 
   it("8 · до срока человека не зовут и непрочитанного нет; срок вышел — один ввод, ключ снят, конец этого хода зовёт человека", async () => {
@@ -562,7 +564,7 @@ describe("непрерывный режим", () => {
     st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     await over(n);
     expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "error" });
-    expect(row().rest!.until).toBe(now() + HOUR);
+    expect(row().rest!.until).toBe(now() + REST_MS);
     st!.clock.advance(30 * MIN);
     s().input("Продолжай", { uuid: "nudge", from: "@laptop", words: "Продолжай" });
     await taken(claude, 2);
