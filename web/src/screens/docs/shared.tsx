@@ -40,7 +40,7 @@ export type DocsCtx = {
   titleOf: (place: string) => string;
   /** путь места словами: «Бой / Уклонение» */
   pathOf: (place: string) => string;
-  urlOf: (page: string) => string | undefined;
+  urlOf: (page?: string | null) => string | undefined;
   /** слово вида документа: «дизайн», «срез» */
   kindOf: (e: MemoryDoc) => string;
 };
@@ -56,7 +56,7 @@ export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
   if (m.to?.startsWith("talk/")) t.toTalk(m.to.slice(5));
   else if (m.to) t.toAddr(m.to);
   else if (m.href) {
-    const to = new URL(m.href), hit = t.rows.find((r) => { const u = r.page ? t.urlOf(r.page) : undefined; return !!u && samePage(new URL(u), to); });
+    const to = new URL(m.href), hit = t.rows.find((r) => { const u = t.urlOf(r.page); return !!u && samePage(new URL(u), to); });
     if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
   }
 }

@@ -60,7 +60,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
   const now = useRef(t);
   now.current = t;
   const text = useText(t, row);
-  const url = row.page ? t.urlOf(row.page) : undefined;
+  const url = t.urlOf(row.page);
   const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, `${row.hash} ${row.drawn ?? ""}`);
   const [view, setView] = useState<View>("page"), [h, setH] = useState(0), [aiming, setAiming] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {

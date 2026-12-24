@@ -91,25 +91,14 @@ it("записи вне карты: справа разговор, как был
   await waitFor(() => expect(one(".thub .fc")).toBeTruthy());
   expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
 });
-// чьё: page/d-project-map — «Область — её фичи картинками, рядом работа над ней: в руках, стоит, дальше, сделано за сутки»; адрес места прежний
-it("область карты: записи картинками, под именем — что делают сейчас или что нового, что это и чем пользуются", async () => {
-  docs("/docs/arena/at/fight");
-  await waitFor(() => expect(all(".fc-use").map((x) => [x.textContent, x.className])).toEqual(expect.arrayContaining([["7 раз за 30 дней · споткнулись 3 раза", "fc-use trip"], ["никто за 30 дней", "fc-use"]])));
-  // видов почти столько же, сколько записей: заголовков нет, вид — словом на карточке
-  expect([all(".gal h3"), all("small.fc-use").map((x) => x.textContent.split(" · ")[0])]).toEqual([[], ["умение", "умение", "правила"]]);
-  expect(all(".fc").map((x) => x.getAttribute("href"))).toEqual(["rewind", "fork", "rules-fight"].map((id) => `/docs/arena/page/${id}`));
-  await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["новое у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
-});
 // чьё: слова владельца 24 дек. — «увидел схему и мне понравилось … сказал ок теперь это наш вижн», «вижн … лежит где то в этой иерархичной карте»; вид принял code-front
 /** Схема на экране: чья она, куда ведёт нажатие, что под ней сказано. */
 const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say b")!.textContent, x.querySelector(".scheme-say small")!.textContent.split(" · ")[0]]);
-it("куда идём: у области — её схема сверху, у записи — своя первой справа, нет своей — фраза области, чья она; в «О ней» вид записи зовётся «Как сейчас»", async () => {
-  docs("/docs/arena/at/fight");
-  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", "бой без смертей на любой карте", "владелец: «ок»"]]));
+it("куда идём: у записи — своя схема первой справа, нет своей — фраза области, чья она; в «О ней» вид записи зовётся «Как сейчас»", async () => {
+  docs("/docs/arena/page/fork");
+  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "сперва тот, кто бьёт издалека", "владелец: «да, делай»"]]));
   // показан только рисунок дизайна: миниатюра страницы, от которой остался он один
   expect(new URL(one<HTMLIFrameElement>(".scheme iframe")!.src).searchParams.get("thumb")).toBe("scheme");
-  await go("/docs/arena/page/fork");
-  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "сперва тот, кто бьёт издалека", "владелец: «да, делай»"]]));
   expect([parts()[0], all('.tforms [role="tab"]').map((x) => x.textContent)]).toEqual(["Куда идём", ["Как сейчас", "Текст", "Сведения"]]);
   await go("/docs/arena/page/rewind");
   await waitFor(() => expect([scheme(), one(".aim-up")?.textContent, one(".aim-up")?.getAttribute("href")]).toEqual([[], "бой без смертей на любой картевся область «Бой»", "/docs/arena/at/fight"]));
@@ -118,46 +107,24 @@ it("куда идём: у области — её схема сверху, у з
   await waitFor(() => expect(one(".tforms")).toBeTruthy());
   expect(one('[aria-label="Куда идём"]')).toBeNull();
 });
-it("схему одобрили раньше, чем построили, — она в «Будет» своей области; корень карты: фраза проекта и схемы под каждым местом", async () => {
-  docs("/docs/arena/at/farm");
-  await waitFor(() => expect(scheme('[aria-label="Будет"]').map((x) => x[0])).toEqual(["d-loot"]));
-  await go("/docs/arena/at/");
+it("корень карты: фраза проекта и схемы под каждым местом; одобренное раньше, чем построили, — «Будет»", async () => {
+  docs("/docs/arena/at/");
   await waitFor(() => expect(one(".aim-say")?.textContent).toMatch(/^Герой проходит игру сам/));
   // место без схем стоит строкой, как и было
   expect(all(".tkids > *").map((x) => x.dataset.group ?? [...x.querySelectorAll<HTMLElement>(".scheme")].map((y) => [y.dataset.aim, y.querySelector(".scheme-of")?.textContent]))).toEqual(["fight", [["d-fight", "Вся область"], ["d-target", "Выбор цели"]], "move", "farm", [["d-loot", "Будет"]]]);
 });
 it("рисунок стоит в свой рост: размер называет его страница, чужое сообщение его не меняет", async () => {
-  docs("/docs/arena/at/fight");
+  docs("/docs/arena/page/fork");
   const frame = await waitFor(() => { const x = one<HTMLIFrameElement>(".scheme iframe"); expect(x).toBeTruthy(); return x!; }), told = (source: unknown) => fireEvent(window, Object.defineProperty(new MessageEvent("message", { data: { sb: "size", h: 181 } }), "source", { value: source }));
   told(window);
   expect(frame.style.height).toBe("220px");
   told(frame.contentWindow);
   await waitFor(() => expect(frame.style.height).toBe("181px"));
 });
-it("рядом с областью — её работа: каждый тикет один раз, под своим словом; слово о ней — тикет с адресом места", async () => {
-  docs("/docs/arena/at/fight");
-  await waitFor(() => expect(parts()).toEqual(["Куда идём", "В руках", "Стоит", "Дальше", "Сделано за сутки"]));
-  const ids = all(".ab .tr").map((x) => x.dataset.ticket);
-  expect([ids.length, new Set(ids).size]).toEqual([6, 6]);
-  expect(all(".ab .ab-part").map((x) => [...new Set([...x.querySelectorAll(".tr")].map((r) => r.classList[1]))])).toEqual([["work"], ["stuck"], ["wait", "free"], ["done"]]);
-  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Бой»" });
-  fireEvent.change(field, { target: { value: "сначала боссы" } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(called(spy, boardDo)).toEqual([{ do: "post", project: "arena", title: "сначала боссы", line: "сначала боссы", machine: "at/fight" }]));
-});
-it("область на телефоне: работа — под картинками, поле — внизу на виду, выбирать адресата не нужно", async () => {
-  phone();
-  docs("/docs/arena/at/fight");
-  await waitFor(() => expect(one(".thub > .ab .ab-part")).toBeTruthy());
-  expect([one(".tchat"), one(".tsess")]).toEqual([null, null]);
-  // над верхним местом — сами «Документы»: одна стрелка вела только на карту
-  expect(all(".sh-up a").map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Арена", "/workshop/arena"], ["Документы", "/docs/arena/at/"]]);
-  expect(one(".tmain > .ab-say textarea")).toBeTruthy();
-});
 it("записей много, а видов мало — виды стоят заголовками со счётом; о ненарисованной — что это и когда правили", async () => {
-  const real = apiModule.api.call.bind(apiModule.api), doc = (id: string, kind: string) => ({ id, place: "fight", kind, title: `Запись ${id}`, about: `О ${id}`, tags: [], page: `fight/${id}.html`, at: Date.now() - 3 * 3_600_000, rev: 1 });
+  const real = apiModule.api.call.bind(apiModule.api), doc = (id: string, kind: string) => ({ id, place: "move/doors", kind, title: `Запись ${id}`, about: `О ${id}`, tags: [], page: `doors/${id}.html`, at: Date.now() - 3 * 3_600_000, rev: 1 });
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryBook ? { docs: [..."abc"].map((x) => doc(x, "rules")).concat([..."defg"].map((x) => doc(x, "feature"))), refs: [] } : (real as any)(def, input))) as never);
-  docs("/docs/arena/at/fight");
+  docs("/docs/arena/at/move/doors");
   await waitFor(() => expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 4", "Правила 3"]));
   expect([...new Set(all("small.fc-use").map((x) => x.textContent))]).toEqual(["3 ч"]);
   expect(one('.fc[data-page="a"] .fc-none')!.textContent).toBe("О a");
@@ -166,17 +133,17 @@ it("записей много, а видов мало — виды стоят з
 it("листали место, открыли запись и вернулись — список стоит там же; место без записей в структуре не стоит", async () => {
   const real = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "work.dictionary" ? { ...r, places: [...r.places, { path: "empty", title: "Пусто", about: "" }] } : r; }) as never);
-  docs("/docs/arena/at/fight");
+  docs("/docs/arena/at/move/doors");
   const box = () => one(".thub")!;
   await waitFor(() => expect(one(".gal .fc")).toBeTruthy());
-  expect(all('nav[aria-label="Структура"] [data-place]').map((x) => x.dataset.place)).toEqual(["fight", "move", "farm"]);
+  expect(all('nav[aria-label="Структура"] [data-place]').map((x) => x.dataset.place)).toEqual(["fight", "move", "move/doors", "farm"]);
   fireEvent.scroll(Object.assign(box(), { scrollTop: 420 }));
-  await go("/docs/arena/page/rewind");
+  await go("/docs/arena/page/work-list");
   await waitFor(() => expect(one(".tmain iframe")).toBeTruthy());
-  await go("/docs/arena/at/fight");
+  await go("/docs/arena/at/move/doors");
   await waitFor(() => expect(box().scrollTop).toBe(420));
-  await go("/docs/arena/at/move");
-  await waitFor(() => expect(box().dataset.at).toBe("move"));
+  await go("/docs/arena/at/");
+  await waitFor(() => expect(box().dataset.at).toBe("~"));
   expect(box().scrollTop).toBe(0);
 });
 // чьё: свежий взгляд 24 дек. — страница сейфа под словами «Как сейчас» обещала то, чего на рабочем флоте ещё нет
@@ -213,11 +180,23 @@ it("телефон: «О ней» под страницей в той же пр�
 });
 // чьё: приёмка code-front 24 дек. — рабочая по умолчанию корневая, пишет память весь день: её новая запись уводила бы человека с той, что он читает
 it("рабочая сессия нарисовала запись посреди разговора — она встала в структуру, а страница и разговор остались на месте", async () => {
-  docs("/docs/arena/at/fight");
+  docs("/docs/arena/page/rewind");
   await waitFor(() => expect(one(".tchat")).toBeTruthy());
   fireEvent.click(await screen.findByRole("tab", { name: "Разговор" }));
   await waitFor(() => apiModule.api.call(message, { to: LEAD, text: "[Арена / Бой · at/fight]\nпокажи, как бот выбирает цель" }));
   await waitFor(() => { mock.tick(); expect(mock.state.sessions[LEAD].state).toBe("idle"); });
   await waitFor(() => expect(one('nav.ttree [data-page="view-1"]')).toBeTruthy());
-  expect([at().textContent, tabs()]).toEqual(["/docs/arena/at/fight", [["О ней", "false"], ["Разговор", "true"]]]);
+  expect([at().textContent, tabs()]).toEqual(["/docs/arena/page/rewind", [["О ней", "false"], ["Разговор", "true"]]]);
+});
+// чьё: тикет карты рисунками, 24 дек. — «адрес docs/…/at/<область> не ломать: открывает область на карте»; у проекта без карты и у мест глубже страница прежняя
+it("адрес области открывает её на карте — и по ссылке, и именем в структуре; раскрывается она в структуре на месте", async () => {
+  const { unmount } = docs("/docs/arena/at/fight");
+  await waitFor(() => expect(at().textContent).toBe("/workshop/arena?at=fight"));
+  unmount();
+  docs("/docs/arena/page/chest");
+  const fold = await waitFor(() => { const x = one('nav.ttree [data-place="farm"] button.tchev'); expect(x).toBeTruthy(); return x!; });
+  fireEvent.click(fold);
+  await waitFor(() => expect([!!one('nav.ttree [data-page="frames"]'), at().textContent]).toEqual([true, "/docs/arena/page/chest"]));
+  fireEvent.click(one('nav.ttree [data-place="farm"] .tname')!);
+  await waitFor(() => expect(at().textContent).toBe("/workshop/arena?at=farm"));
 });

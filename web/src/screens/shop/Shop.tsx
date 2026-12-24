@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { docsPath } from "../../session/index.ts";
-import { Areas } from "./Areas.tsx";
+import { Areas, AreaSide } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
 import { Asked, Deeds, looksOf } from "./Deeds.tsx";
 import { useHands } from "./hands.ts";
@@ -44,7 +44,8 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def);
   // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
-  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""}`, !wait && (!!tab || !map.wait));
+  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.get("at") ?? ""}`, !wait && (!!tab || !map.wait));
+  const area = map.atlas?.areas.find((a) => a.path === q.get("at"));
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
     if (!s || !def || !boards || wait) return <div className="sh-wait" />;
@@ -59,14 +60,14 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
         {!tab && !has && <Look list={sites} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} short={!tab && has} />{(tab || !has || numbers.some((x) => x.main)) && <Main list={numbers} points={points} home={home} now={s.now} />}<Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} root={def.map!} /><Over s={s} home={home} /></div><div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div></div><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
+        {!tab && has ? map.atlas ? <><div className="mp"><div><Areas s={s} map={map.atlas} home={home} project={project} kinds={def.kinds} vision={map.vision} open={area} />{!area && <Over s={s} home={home} />}</div>{area ? <AreaSide key={area.path} a={area} s={s} project={project} to={root} /> : <div><Deeds s={s} home={home} /><Asked s={s} home={home} /><Look list={sites?.filter((x) => !s.deeds.some((d) => looksOf(d).includes(new URL(x.url).origin)))} now={s.now} /></div>}</div><News map={map.atlas} project={project} area={area?.path} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <><Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} /></>}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
   };
   return (
     <div className="scroll" {...place}>
-      <Peek s={s} map={map.atlas}>
+      <Peek s={s}>
         <div className="page shop">
           <ProjectHead project={project} tab={tab} shop={shop} />
           {body()}

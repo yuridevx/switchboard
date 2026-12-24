@@ -1277,7 +1277,8 @@ export function createMock(o: MockOptions = {}) {
     /** байты по ссылке загрузки: содержимое встаёт в хранилище мока */
     put: (url: string, body: Blob) => void BLOBS.set(url.replace(/^mock:/, ""), body),
     /** текст файла по адресу сайта: файл записи памяти проекта */
-    text: memory.text,
+    /** краски сцен — свой файл страницы: в браузере он рядом, тестам краски ни к чему */
+    text: (url: string) => (!url.endsWith("/_sb/art.css") ? memory.text(url) : import.meta.env.MODE === "test" ? "" : fetch(url).then((r) => r.text())),
     /** рычаги для снимков и тестов */
     tick,
     stop: () => { for (const t of [timer, life]) if (t) clearInterval(t); },
