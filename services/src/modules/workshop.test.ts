@@ -250,7 +250,7 @@ describe("мастерская: доски и тикет", () => {
     const deaf = [place("system", "move-owner"), place("system/page", "coder"), place("system/host", "coder"), place("system/keys", "judge")];
     expect(await said({ places: deaf, map: "system", roles: { ...DEF.roles, judge: { ...ROLE, boards: [], wake: { every: "1h" } } } }, "c5")).toEqual([expect.stringContaining("слово о них не услышат: coder, judge.")]);
     expect(await said({ places: [place("system", "move-owner"), place("system/page")], map: "system" }, "c6")).toEqual([]);
-    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { places: [{ path: "system", owner: "move-owner" }, { path: "system/page" }] } });
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toMatchObject({ def: { places: [{ path: "system", owner: "move-owner" }, { path: "system/page" }] } });
   });
 
   // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
