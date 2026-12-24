@@ -22,7 +22,7 @@ export function Say({ to, at, ask, head, pick, draw }: { to?: string; at: string
       <Textarea autosize minRows={1} maxRows={6} style={{ flex: 1 }} aria-label={ask} placeholder={ask} enterKeyHint="send" value={text} onChange={(e) => set(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
       <button type="submit" className="ab-send" aria-label="Отправить" disabled={!text.trim() || busy}><IconArrowUp size={18} stroke={2.2} /></button>
-      {draw && <Link to={draw} className="ab-draw"><IconPencil size={16} stroke={2} />Показать рисунком</Link>}
+      {draw && <Link to={draw} className="ab-draw"><IconPencil size={16} stroke={2} />Перерисовать</Link>}
       {/* сказанное остаётся на виду: ответ придёт в разговор этой сессии */}
       {sent && <Link to={`/work/${to}`} className="ab-sent">Ушло: «{sent}». Ответ — в разговоре {sessionName(to)}</Link>}
     </form>

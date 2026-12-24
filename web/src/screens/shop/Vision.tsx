@@ -80,7 +80,7 @@ function Understood({ sent, done }: { sent: Sent; done: () => void }) {
   const tell = async (every?: boolean) => {
     if (every) setYes(Object.fromEntries(asks!.map((_, i) => [i, true])));
     const all = asks!.flatMap((a, i) => (no[i]?.trim() ? [`${NOT}${a} — нужно: ${no[i].trim()}`] : every || yes[i] ? [`да: ${a}`] : [])), bad = all.filter((l) => l.startsWith(NOT));
-    if (await act(boardDo, { do: "add", ticket: sent.ticket, line: bad.join("; ") || "Согласен с тем, как поняли", machine: `Решения человека — условия готовности:\n${all.map((l) => `- ${l}`).join("\n")}` })) setOver(true);
+    if (await act(boardDo, { do: "add", ticket: sent.ticket, line: [bad.length < all.length && `Согласен с ${bad.length ? `${all.length - bad.length} из ${asks!.length}` : "тем, как поняли"}`, ...bad].filter(Boolean).join("; "), machine: `Решения человека — условия готовности:\n${all.map((l) => `- ${l}`).join("\n")}` })) setOver(true);
   };
   if (!asks) return <p className="see-wait" role="status"><i />{who ? <>Ушло. {sessionName(who)} говорит, как поняла, — до минуты</> : "Ушло"} <button type="button" onClick={done}>Не ждать</button></p>;
   if (!asks.length) return <p className="see-wait">Ушло. Как поняли — придёт в <Link to={ticketPath(sent.ticket)}>тикет</Link></p>;
