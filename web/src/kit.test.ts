@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { describe, expect, it, vi } from "vitest";
 
 // тесты страницы идут из папки web
-const CODE = readFileSync(join(process.cwd(), "public", "_sb", "kit.js"), "utf8");
+const [CODE, SHEET] = ["kit.js", "sheet.js"].map((f) => readFileSync(join(process.cwd(), "public", "_sb", f), "utf8"));
 const PAGE = `
 <section id="queue" data-block><h2>Очередь поста</h2><p>срочный встаёт <b data-chg="c1">впереди старших</b></p><input id="field"></section>
 <section id="order" data-block><h2>Порядок</h2><p id="step3">Шаг 3</p></section>`;
@@ -20,7 +20,7 @@ const DOC = `
 type Row = Record<string, unknown>;
 
 /** Как открыта страница: frame — имя окна рамки; thumb — миниатюрой. */
-type Open = { frame?: string; thumb?: boolean; /** от страницы — только её схема */ scheme?: boolean; /** который по счёту рисунок */ n?: number };
+type Open = { frame?: string; thumb?: boolean; /** от страницы — только её схема */ scheme?: boolean; /** который по счёту рисунок */ n?: number; /** страницы сайта: рамка карты берёт с них листы */ pages?: Record<string, string> };
 
 /** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
  *  В рамке родитель — поддельный пульт: он копит сообщения страницы (msgs) и шлёт свои (host). */
@@ -33,6 +33,7 @@ async function site(about: Record<string, unknown>, html = PAGE, was: { comments
   if (open.frame) win.name = open.frame;
   const base = { comments: [...(was.comments ?? [])], marks: [...(was.marks ?? [])], sent: 0, calls: [] as string[] };
   const fetch = async (path: string, init: { body: string }) => {
+    if (!init?.body) return { ok: path in open.pages!, status: path in open.pages! ? 200 : path === "/bad.html" ? 500 : 404, text: async () => open.pages![path] };
     const q = JSON.parse(init.body) as { sql?: string; params?: unknown[] };
     base.calls.push(path === "/_sb/db" ? q.sql! : path);
     const p = q.params ?? [];
@@ -56,6 +57,7 @@ async function site(about: Record<string, unknown>, html = PAGE, was: { comments
   // без рамки родитель страницы — она сама
   const parent = open.frame ? pult : win;
   new Function("window", "document", "fetch", "getSelection", "addEventListener", "scrollX", "scrollY", "Element", "location", "parent", CODE)(win, doc, fetch, () => win.getSelection(), win.addEventListener.bind(win), 0, 0, win.Element, win.location, parent);
+  if (open.pages) new Function("window", "document", "fetch", "addEventListener", "location", "parent", "innerWidth", "matchMedia", "DOMParser", "MouseEvent", SHEET)(win, doc, fetch, win.addEventListener.bind(win), win.location, parent, 1200, () => ({ matches: true }), win.DOMParser, win.MouseEvent);
   /** Дождаться, пока панель дочитает базу после действия. */
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   await settle();
@@ -419,5 +421,106 @@ describe("панель сайта: пояснение узла", () => {
     s.click(s.$("#arrow"));
     expect(s.$(".sb-pop.sb-tip")?.textContent).toBe("Подача: что из памяти попадает в окно.");
     expect(s.base.calls).toEqual([]);
+  });
+
+  const LEADS = `<section id="queue" data-block><h2>Очередь</h2><svg viewBox="0 0 360 100"><g id="node" data-to="at/system/work" data-tip="Доски и тикеты."><rect id="box"/></g><g><path id="arrow" data-tip="Поручение"/></g></svg></section>`;
+  // чьё: владелец (w1482) — подробности карты и записи показывает мышь, без нажатия
+  it("мышь навела — слова без кнопки, увела — закрыты; нажатие оставляет их стоять, и наведение их не трогает; палец наведением ничего не открывает", async () => {
+    const s = await site({ comments: true, marks: false }, LEADS, {}, { frame: "sb-doc" }), over = (sel: string, pointerType = "mouse") => s.$(sel).dispatchEvent(new s.win.PointerEvent("pointerover", { bubbles: true, pointerType }));
+    over("#box", "touch");
+    expect(s.$(".sb-pop")).toBeNull();
+    over("#box");
+    expect([s.$(".sb-tip.sb-hint").textContent, s.$(".sb-tip button"), s.told("see")]).toEqual(["Доски и тикеты.", null, []]);
+    over("h2");
+    expect(s.$(".sb-pop")).toBeNull();
+    over("#box");
+    s.click(s.$("#box"));
+    over("#arrow");
+    over("h2");
+    expect(s.$(".sb-tip:not(.sb-hint) p").textContent).toBe("Доски и тикеты.");
+  });
+
+  // чьё: договор листа (w1482) — раньше слова закрывали дорогу: по элементу с data-tip и data-to было не попасть
+  it("элемент и поясняет, и ведёт: первое нажатие — слова с «Открыть», второе по нему открывает; кнопка — то же; слов нет — ведёт первое", async () => {
+    const s = await site({ comments: true, marks: false }, LEADS, {}, { frame: "sb-doc" });
+    s.click(s.$("#box"));
+    expect([s.$(".sb-tip button").textContent, s.told("to")]).toEqual(["Открыть", []]);
+    s.click(s.$("#box"));
+    expect([s.$(".sb-pop"), s.told("to")]).toEqual([null, [{ sb: "to", to: "at/system/work" }]]);
+    s.click(s.$("#box"));
+    s.click(s.$(".sb-tip button"));
+    expect(s.told("to")).toHaveLength(2);
+    s.click(s.$("#arrow"));
+    expect(s.$(".sb-tip button")).toBeNull();
+  });
+
+  it("комментарий внутри рисунка — к ближайшему, что рисовавший назвал сам; имя без подписи — слова data-tip; у скрытого элемента метки нет", async () => {
+    const s = await site({ comments: true, marks: false }, LEADS, {}, { frame: "sb-doc" }), say = async (sel: string) => { s.host({ sb: "c" }); s.click(s.$(sel)); s.$(".sb-pop textarea").value = "Так"; s.key("Enter", "Enter", s.$(".sb-pop textarea")); await s.settle(); };
+    s.$("#box").removeAttribute("id");
+    await say("#node rect");
+    await say("#arrow");
+    expect(s.base.comments.map((c) => [c.el, c.label])).toEqual([["#node", "Очередь · Доски и тикеты."], ["#arrow", "Очередь · Поручение"]]);
+    expect(s.all(".sb-pin")).toHaveLength(2);
+    s.$("#arrow").checkVisibility = () => false;
+    s.host({ sb: "fresh" });
+    await s.settle();
+    expect(s.all(".sb-pin").map((p) => p.textContent)).toEqual(["1"]);
+  });
+});
+
+// чьё: договор page/d-sheet (w1482). Вид, перелёт и жесты проверены в Chrome и в движке Safari: здесь размеров нет
+describe("рамка карты", () => {
+  const REC = (inner: string) => `<html><head><title>Запись</title></head><body><header><h1>Сессии</h1></header>${inner}</body></html>`;
+  const PAGES: Record<string, string> = {
+    "/system.html": REC(`<section id="map" data-block hidden><h2>Общий вид</h2><p>сверху</p><div><svg data-sheet="" data-name="Проект" viewBox="0 0 10 10"><g data-to="at/work" data-tip="Доски"><text>Работа <tspan data-live="work">▶ <tspan data-value></tspan></tspan></text></g><text data-live="wait" id="own"><tspan data-value></tspan></text><text data-live="zebra" id="odd">?</text></svg><svg data-sheet="" data-narrow viewBox="0 0 5 10"><g id="slim"/></svg></div></section>`),
+    "/work.html": REC(`<p>текст</p><svg data-sheet="" viewBox="0 0 10 10"><g data-to="up"><text>Назад</text></g></svg>`),
+  };
+  const map = () => site({ comments: true, marks: false }, "<h1>Любая страница сайта</h1>", {}, { frame: "sb-map", pages: PAGES });
+  const sheet = async (s: Awaited<ReturnType<typeof map>>, m: Row) => { s.host(m); await s.settle(); await s.settle(); };
+
+  it("от страницы остаётся адрес; лист встаёт по просьбе, из скрытого блока тоже; числа видны, только когда они есть; чужое слово не видно; листа нет или страница не прочлась — сказано, и прежний на месте", async () => {
+    const s = await map();
+    expect([s.$("h1"), s.told("ready").length, s.told("size")]).toEqual([null, 1, []]);
+    await sheet(s, { sb: "sheet", page: "system.html", name: "" });
+    s.host({ sb: "live", self: "at/system", of: { "at/work": { work: 3 }, "at/system": { wait: 0 } } });
+    expect(s.told("shown")).toEqual([{ sb: "shown", page: "system.html", name: "", title: "Проект" }]);
+    expect(s.all("[data-live]").map((e) => [e.dataset.live, e.hasAttribute("data-set"), e.textContent])).toEqual([["work", true, "▶ 3"], ["wait", false, ""], ["zebra", false, "?"]]);
+    await sheet(s, { sb: "sheet", page: "system.html", name: "keep" });
+    await sheet(s, { sb: "sheet", page: "bad.html", name: "" });
+    expect([s.told("shown").slice(1), s.$("svg[data-sheet]").dataset.name]).toEqual([[{ sb: "shown", page: "system.html", name: "keep", title: null }, { sb: "shown", page: "bad.html", name: "", title: null, error: "сайт ответил 500" }], "Проект"]);
+  });
+
+  it("выбран — имя без числа, снят — пусто; цель и ответственный — словами в подробностях; второе нажатие просит открыть, data-to=up — лист выше", async () => {
+    const s = await map();
+    await sheet(s, { sb: "sheet", page: "system.html", name: "" });
+    s.host({ sb: "live", self: "at/system", of: { "at/work": { work: 3, goal: "дойти до ста", owner: "ведущая" } } });
+    s.click(s.$("[data-to] text"));
+    expect(s.all(".sb-tip p").map((p) => p.textContent)).toEqual(["Доски", "Цель: дойти до ста", "Отвечает: ведущая"]);
+    s.key("Escape", "Escape");
+    s.click(s.$("[data-to] text"));
+    s.click(s.$("[data-to] text"));
+    expect([s.told("on").map((m) => m.text), s.told("to")]).toEqual([["Работа", "", "Работа", ""], [{ sb: "to", to: "at/work" }]]);
+    await sheet(s, { sb: "sheet", page: "work.html", name: "" });
+    expect(s.told("shown").at(-1)!.title).toBe("Сессии");
+    s.click(s.$("[data-to] text"));
+    expect(s.told("to").at(-1)).toEqual({ sb: "to", to: "up" });
+  });
+
+  it("комментарий с карты ложится на страницу записи тем же путём: блок, номера детей; на другом листе его метки нет", async () => {
+    const s = await map();
+    await sheet(s, { sb: "sheet", page: "system.html", name: "" });
+    s.host({ sb: "c" });
+    s.click(s.$("[data-to] text"));
+    s.$(".sb-pop textarea").value = "Крупнее";
+    s.key("Enter", "Enter", s.$(".sb-pop textarea"));
+    await s.settle();
+    expect(s.base.comments).toMatchObject([{ block: "map", el: "2/0/0", label: "Проект · Работа" }]);
+    expect(s.all(".sb-pin")).toHaveLength(1);
+    // та же страница открыта документом: путь находит тот же элемент
+    const doc = await site({ comments: true, marks: false }, PAGES["/system.html"].replace(/^.*<body>|<\/body>.*$/g, ""), s.base, { frame: "sb-doc" });
+    doc.click(doc.$(".sb-pin"));
+    expect(doc.$('[data-to="at/work"]').classList.contains("sb-hot")).toBe(true);
+    await sheet(s, { sb: "sheet", page: "work.html", name: "" });
+    expect(s.all(".sb-pin")).toHaveLength(0);
   });
 });

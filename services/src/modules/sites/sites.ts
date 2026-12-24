@@ -140,9 +140,9 @@ const HEADERS = { "x-content-type-options": "nosniff", "cache-control": "no-cach
 /** Скрипт панели в странице: строка одна и всегда та же, её добавляет только сервер. Настройки сайта приходят вместе со скриптом. */
 export const KIT_LINE = `\n<script src="/_sb/kit.js"></script>\n`;
 const KIT_PATH = "/_sb/kit.js";
-/** Общий вид страниц записей: стиль и его шрифт — файлы страницы флота, один на все сайты. Правка вида — один файл, страницы о ней не знают. */
+/** Общий вид страниц записей и показ листа карты: стиль, его шрифт и скрипт — файлы страницы флота, одни на все сайты. Правка вида — один файл, страницы о ней не знают. */
 const PAGE_CSS = "/_sb/page.css";
-const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/art.css": "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
+const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/sheet.js": "text/javascript; charset=utf-8", "/_sb/art.css": "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
 
 const text = (body: string, status: number) => new Response(body + "\n", { status, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });

@@ -10,8 +10,9 @@
 // просит пульт открыть это место или документ ({sb: "to"}); ссылку на другую страницу того же сайта в рамке тоже открывает пульт
 // ({sb: "to", href}). Высоту страницы ({sb: "size"}) и место открытого пузыря ({sb: "see"}) пульт узнаёт от неё: страница стоит в полный
 // рост, а листается его колонка.
-// Пояснение узла или стрелки — атрибут data-tip: нажатие открывает его пузырём над узлом; так на документе и на сайте, и своего
-// скрипта пояснений страница не несёт.
+// Пояснение узла или стрелки — атрибут data-tip: мышь открывает его наведением, нажатие оставляет стоять; так на документе и на сайте, и
+// своего скрипта пояснений страница не несёт. Элемент и поясняет, и ведёт — в пузыре «Открыть», второе нажатие по нему открывает.
+// Рамка карты (sb-map) показывает один лист — рисунок svg[data-sheet] страницы записи: его ставит sheet.js, а слова, переход и комментарии здесь.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель расставляет метки заново.
 // У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
 // Миниатюра — та же страница с ?thumb=1 в адресе (?thumb=scheme — от неё остаётся один главный рисунок, первый; с n=2 — второй): кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
@@ -27,18 +28,26 @@
   /** Запрос SQL к базе сайта; ответ — строки. */
   const db = async (sql, ...params) => (await post("/_sb/db", { sql, params })).rows;
   window.sb = { db, site: SB };
+  const framed = parent !== window, MAP = framed && window.name === "sb-map";
   /** Страница — документ проекта: сайт его записей либо рамка пульта. */
-  const DOC = window.name === "sb-doc" || SB.name.startsWith("docs-");
-  /** Эта страница на сайте: путь файла. */
-  const PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
+  const DOC = MAP || window.name === "sb-doc" || SB.name.startsWith("docs-");
+  /** Эта страница на сайте: путь файла. У карты — страница, с которой взят лист. */
+  let PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
   const asked = new URLSearchParams(location.search), thumb = asked.get("thumb"), SCHEME = thumb === "scheme";
   if (thumb) SB.thumb = true;
   if (SB.thumb) document.documentElement.classList.add("sb-thumb");
   // один главный рисунок страницы — её общая схема: остальное со страницы уходит, высоту узнаёт тот, кто её показал
   if (SCHEME) {
-    const PIC = "svg, [data-pic]", main = [...document.querySelectorAll(PIC)].filter((x) => !x.parentElement.closest(PIC))[(asked.get("n") ?? 1) - 1], wide = main?.viewBox?.baseVal.width;
+    const PIC = "svg:not([data-narrow]), [data-pic]", main = [...document.querySelectorAll(PIC)].filter((x) => !x.parentElement.closest(PIC))[(asked.get("n") ?? 1) - 1], wide = main?.viewBox?.baseVal.width;
     document.body.replaceChildren(...(main ? [main] : []));
     if (wide) Object.assign(main.style, { maxWidth: `${Math.round(wide * 1.12)}px`, margin: "0 auto" }); // в широкой колонке растягивать его незачем: стоит посередине
+  }
+
+  // от страницы, с которой карта открылась, остаётся один адрес: лист придёт со своей
+  if (MAP) {
+    document.body.replaceChildren();
+    for (const x of document.head.querySelectorAll("style, link[rel=stylesheet]")) x.remove();
+    document.documentElement.className = "sb-map";
   }
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -68,9 +77,11 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-tip.sb-up::after { top: 100%; border-top-color: var(--sb-fg); }
 .sb-tip.sb-down::after { bottom: 100%; border-bottom-color: var(--sb-fg); }
 [data-tip] { cursor: pointer; }
+.sb-pop.sb-hint { pointer-events: none; }
 .sb-pop .sb-dim { color: var(--sb-muted); font-size: 12.5px; }
 .sb-pop textarea { width: 100%; box-sizing: border-box; min-height: 64px; font: inherit; color: var(--sb-fg); background: var(--sb-bg); border: 1.5px solid var(--sb-go); border-radius: 9px; padding: 8px 10px; resize: vertical; }
 .sb-pop button { align-self: flex-start; color: var(--sb-fg); background: var(--sb-soft); border: none; border-radius: 8px; padding: 5px 10px; }
+.sb-pop.sb-tip button { color: inherit; background: color-mix(in srgb, var(--sb-bg) 18%, transparent); font-weight: 600; }
 .sb-pop button.sb-yes { background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; padding: 5px 16px; }
 .sb-bar { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 6px; align-items: center; background: var(--sb-bg); border: 1px solid var(--sb-line); border-radius: 12px; padding: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); max-width: calc(100vw - 24px); flex-wrap: wrap; }
 .sb-bar button { color: var(--sb-fg); background: var(--sb-soft); border: 1.5px solid transparent; border-radius: 9px; padding: 6px 10px; }
@@ -80,35 +91,47 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-bar .sb-err { color: #cf3a34; font-size: 12.5px; max-width: 260px; }
 [data-to] { cursor: pointer; }
 [data-to]:hover:not(svg *) { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
-svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) !important; stroke-width: 2.4; }
+:root:not(.sb-map) svg [data-to]:hover > :is(rect, circle) { stroke: var(--sb-fg) !important; stroke-width: 2.4; }
+[data-live]:not([data-set]) { display: none !important; }
+@media (max-width: 699px) { svg[data-sheet]:has(+ svg[data-narrow]) { display: none !important; } }
+@media (min-width: 700px) { svg[data-narrow] { display: none !important; } }
 `;
   document.head.append(style);
 
   // блок — элемент с data-block и своим id; на странице без таких блок один — вся страница
   const marked = [...document.querySelectorAll("[data-block][id]")];
-  const blocks = marked.length ? marked : [document.body];
+  let blocks = marked.length ? marked : [document.body];
+  /** Лист карты: рисунок, блок, в котором он лежит на странице записи, и заголовок для комментария. */
+  let sheet = null;
   const idOf = (b) => (b === document.body ? "" : b.id);
   /** Блок, к которому ляжет комментарий: у документа место вне блоков — тоже место, у сайта — нет. */
-  const homeOf = (t) => t.closest("[data-block][id]") ?? (marked.length && !DOC ? null : document.body);
+  const homeOf = (t) => MAP ? sheet?.block : t.closest("[data-block][id]") ?? (marked.length && !DOC ? null : document.body);
   const blockOf = (id) => blocks.find((b) => idOf(b) === id);
   const kit = el("div"); kit.id = "sb-kit";
   const inKit = (t) => !!t.closest("#sb-kit");
   /** Правки блока: элементы с data-chg. Блок просмотрен, пока в нём нет правки, которой человек ещё не видел. */
   const chgOf = (b) => [...(b.matches("[data-chg]") ? [b] : []), ...b.querySelectorAll("[data-chg]")].filter((e) => !inKit(e)).map((e) => e.dataset.chg);
-  // якорь комментария — элемент: его id либо путь от блока по номерам детей
-  const pick = (t) => (t.closest("svg") && !t.matches("svg") ? t.closest("g") ?? t.closest("svg") : t);
+  // якорь комментария — элемент: его id либо путь от блока по номерам детей. Внутри рисунка это ближайшее, что рисовавший назвал сам
+  const pick = (t) => {
+    const svg = t.closest("svg"), own = svg && t.closest("[data-to], [data-tip], [id]");
+    if (!svg) return sheet?.svg ?? t;
+    return own && own !== svg && svg.contains(own) ? own : t.closest("g") ?? svg;
+  };
   const pathOf = (b, e) => { if (e === b) return ""; if (e.id) return "#" + e.id; const p = []; for (let x = e; x && x !== b; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return p.join("/"); };
-  const find = (b, path) => { if (!path) return b; if (path[0] === "#") return document.getElementById(path.slice(1)) ?? b; let x = b; for (const i of path.split("/")) x = x?.children[+i]; return x ?? b; };
+  /** Стоит ли элемент на экране: блок листа страница записи может прятать, а широкий и узкий лист сменяют друг друга. */
+  const shown = (e) => e.checkVisibility?.() ?? true;
+  const find = (b, path) => { if (!path) return b; if (path[0] === "#") { const all = [...document.querySelectorAll(`[id="${path.slice(1)}"]`)]; return all.find(shown) ?? all[0] ?? b; } let x = b; for (const i of path.split("/")) x = x?.children[+i]; return x ?? b; };
   // имя элемента — его текст: у группы рисунка подписи идут через пробел; у блока с заголовком это заголовок, у блока-рисунка — подпись рисунка
   const nameOf = (e) => {
     const svg = (e.namespaceURI ?? "").endsWith("/svg");
-    const own = svg ? [...e.querySelectorAll("text")].map((x) => x.textContent.trim()).filter(Boolean).join(" ") || e.textContent
+    // живое число — не имя: через час оно другое
+    const words = (x) => { if (x.closest("[data-live]")) return ""; const c = x.cloneNode(true); for (const v of c.querySelectorAll("[data-live]")) v.remove(); return c.textContent.trim(); };
+    const own = svg ? e.dataset?.name || (!e.matches("svg") && e.getAttribute("aria-label")) || [...(e.matches("text") ? [e] : e.querySelectorAll("text"))].map(words).filter(Boolean).join(" ") || e.dataset?.tip || words(e)
       : e.querySelector(":scope > h1, :scope > h2, :scope > h3")?.textContent ?? (e.matches("[data-block]") ? e.querySelector("svg[aria-label]")?.getAttribute("aria-label") : null) ?? e.innerText ?? e.textContent;
     return (own ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || e.tagName.toLowerCase();
   };
 
   let seen = new Map(), notes = [], over = null, mode = null, hot = null, error = "";
-  const framed = parent !== window;
   const tell = (m) => { if (framed) parent.postMessage(m, "*"); };
   const viewed = (b) => seen.has(idOf(b)) && chgOf(b).every((c) => seen.get(idOf(b)).includes(c));
   const pop = el("div", "sb-pop"), bar = el("div", "sb-bar"), pins = el("div");
@@ -120,7 +143,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // в рамке пульта своей панели у страницы нет: комментарий включает клавиша C, накопленное отправляет пульт;
   // полосы прокрутки страницы в рамке — как у пульта: тонкие, в цвет темы
   // рамка пульта «Документы» называет себя сама: в чужой рамке страница остаётся при своей панели
-  const hosted = framed && window.name === "sb-doc";
+  const hosted = MAP || (framed && window.name === "sb-doc");
   if (hosted) document.documentElement.classList.add("sb-hosted");
   if (framed) document.documentElement.classList.add("sb-framed");
   // миниатюра показывает саму страницу: ни панели, ни меток комментариев
@@ -132,16 +155,20 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   /** Человек пишет комментарий: пузырь с полем открыт. Пульт узнаёт об этом ({sb: "write", on}) и держит эту версию страницы: новая стёрла бы набранное. */
   const writing = () => pop.isConnected && !!pop.querySelector("textarea");
   /** saving — слова ещё пишутся в базу: рамка нужна живой, и что писать кончили, скажет тот, кто их пишет. */
-  const closePop = (saving = false) => { const was = writing(); pop.remove(); tipOf = null; light(null); if (was && !saving) tell({ sb: "write", on: false }); };
+  const closePop = (saving = false) => { const was = writing(); pop.remove(); tipOf = null; light(null); if (pinned) pin(null); if (was && !saving) tell({ sb: "write", on: false }); };
   /** Место элемента на странице: метка — у его правого верхнего угла. */
   const spot = (e) => { const r = e.getBoundingClientRect(); return { x: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
   /** Пузырь встаёт у элемента и целиком остаётся в окне: под элементом; не помещается — над ним; не помещается и там — у нижнего
    *  края окна. По ширине — под правым краем элемента, но не за краями окна. Элемент, ушедший за край окна или своей области
    *  прокрутки, сначала подтягивается на вид; у элемента больше окна пузырь стоит у его видимой части. */
   const place = (e, tip = false) => {
-    pop.classList.toggle("sb-tip", tip);
-    kit.append(pop); light(tip ? null : e);
-    e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const hint = tip && !pinned;
+    stands = () => place(e, tip);
+    pop.classList.toggle("sb-tip", tip); pop.classList.toggle("sb-hint", hint);
+    if (!pop.isConnected) kit.append(pop);
+    light(tip ? null : e);
+    // наведение страницу не двигает; лист карты не прокручивается
+    if (!hint && !MAP) e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
     const r = e.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight, w = pop.offsetWidth, h = pop.offsetHeight;
     const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh), left = Math.min(Math.max(r.left, 0), vw), right = Math.min(Math.max(r.right, 0), vw);
     const under = bottom + 8 + h <= vh - 8, above = top - 8 - h >= 8;
@@ -149,20 +176,30 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const up = tip ? above || !under : !under && above;
     const y = up && above ? top - 8 - h : !up && under ? bottom + 8 : Math.max(8, vh - h - 8);
     // пояснение стоит по середине узла, хвостик показывает на него; остальное — под правым краем элемента
-    const mid = tip ? (left + right) / 2 : right, x = Math.max(8, Math.min(mid - w / 2, vw - w - 8));
+    // узел во всю высоту окна — пояснение сбоку от него, пока там есть место: слов узла оно не закрывает
+    const side = !tip || above || under ? null : right + 8 + w <= vw - 8 ? right + 8 : left - 8 - w >= 8 ? left - 8 - w : null;
+    const mid = tip ? (left + right) / 2 : right, x = side ?? Math.max(8, Math.min(mid - w / 2, vw - w - 8));
     pop.style.left = x + scrollX + "px";
-    pop.classList.toggle("sb-up", tip && up); pop.classList.toggle("sb-down", tip && !up);
+    pop.classList.toggle("sb-up", tip && side === null && up); pop.classList.toggle("sb-down", tip && side === null && !up);
     if (tip) pop.style.setProperty("--sb-ax", Math.max(12, Math.min(mid - x, w - 12)) + "px");
     pop.style.top = y + scrollY + "px";
-    if (hosted) tell({ sb: "see", top: y + scrollY, bottom: y + scrollY + h });
+    if (hosted && !hint) tell({ sb: "see", top: y + scrollY, bottom: y + scrollY + h });
   };
-  /** Пояснение узла или стрелки (data-tip) — тем же пузырём, над узлом. Повторное нажатие на тот же узел закрывает. */
-  let tipOf = null;
-  const openTip = (e) => {
-    if (tipOf === e) return closePop();
+  /** Пояснение узла или стрелки (data-tip) — тем же пузырём, над узлом: tipOf — чьё, pinned — его оставили стоять нажатием; stands — поставить
+   *  открытый пузырь заново. */
+  let tipOf = null, pinned = false, stands = null, onPin = () => {};
+  /** Выбран элемент листа — или снят: экран пишет его имя, sheet.js обводит рисунок. */
+  const pin = (e) => { pinned = !!e; if (MAP) { onPin(e); tell({ sb: "on", text: e ? nameOf(e) : "" }); } };
+  /** Ссылка вглубь у узла: он сам или то, внутри чего он стоит. led — по какой ушли последней: из неё вырастает лист карты. */
+  const linkOf = (e) => (framed ? e.closest("[data-to]") : null);
+  let led = null, more = () => [];
+  const lead = (e) => { closePop(); led = e; tell({ sb: "to", to: e.dataset.to }); };
+  const openTip = (e, stay) => {
     closePop();
-    pop.replaceChildren(el("p", "", e.dataset.tip));
+    const to = stay && linkOf(e), go = el("button", "", "Открыть"); go.type = "button"; go.onclick = () => lead(to);
+    pop.replaceChildren(...[e.dataset.tip, ...more(e)].map((x) => el("p", "", x)), ...(to ? [go] : []));
     tipOf = e;
+    if (stay) pin(e);
     place(e, true);
   };
   /** Узел с пояснением под нажатием; ссылка вглубь внутри узла — нажатие ведёт по ней. */
@@ -177,7 +214,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const note = async (b, e, quote, t) => {
     // у документа комментарий называет и секцию — ближайший заголовок над местом: сессия узнаёт, о какой сказано, и когда человек говорил у
     // строки внутри неё
-    const name = nameOf(e), near = DOC && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = near && nameOf(near);
+    const name = nameOf(e), near = DOC && !MAP && !e.matches("h1, h2") && !e.querySelector("h1, h2") ? [...document.querySelectorAll("h1, h2")].filter((h) => h.compareDocumentPosition(e) & 4 /* место — после заголовка */).at(-1) : null, head = sheet?.head ?? (near && nameOf(near));
     const rows = await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", idOf(b), pathOf(b, e), head && head !== name ? `${head} · ${name}`.slice(0, 120) : name, quote || null, t, Date.now(), PAGE).catch(fail);
     if (rows?.[0]) tell({ sb: "note", id: rows[0].id });
     await load();
@@ -207,14 +244,20 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     }
     return true;
   };
-  const open = (n) => {
+  const open = (n, at) => {
     closePop();
     const kids = [...(n.quote ? [el("div", "sb-dim", "«" + n.quote + "»")] : []), el("p", "", n.text)];
     if (n.reply) kids.push(el("p", "sb-dim", "↳ " + n.reply));
     if (n.ticket) kids.push(el("div", "sb-dim", n.ticket.includes("@") ? "Ушло: " + n.ticket.split("@")[0] : n.ticket));
     else { const b = el("button", "", "Удалить"); b.type = "button"; b.onclick = async () => { closePop(); await db("DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", n.id).catch(fail); await load(); }; kids.push(b); }
     pop.replaceChildren(...kids);
-    place(find(blockOf(n.block) ?? document.body, n.el));
+    place(at);
+  };
+  /** Где стоит метка комментария: элемента на экране нет — нигде. У карты — только на её листе; комментарий ко всему блоку — на листе целиком. */
+  const seatOf = (n) => {
+    const b = blockOf(n.block), e = b || !MAP ? find(b ?? document.body, n.el) : null;
+    if (MAP) return !e ? null : e === b ? sheet.svg : sheet.svg.contains(e) ? e : null;
+    return shown(e) ? e : null;
   };
 
   const draw = () => {
@@ -225,13 +268,15 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     // одного элемента стоят рядом, а не друг на друге; метка элемента, прокрученного за край своей области, не рисуется
     const stack = new Map(), vw = document.documentElement.clientWidth || 600;
     pins.replaceChildren(...notes.flatMap((n, i) => {
-      const e = find(blockOf(n.block) ?? document.body, n.el), at = spot(e), key = n.block + "|" + n.el, nth = stack.get(key) ?? 0;
+      const e = seatOf(n);
+      if (!e) return [];
+      const at = spot(e), key = n.block + "|" + n.el, nth = stack.get(key) ?? 0;
       stack.set(key, nth + 1);
       const x = Math.max(10, Math.min(at.x, vw + scrollX - 22) - nth * 24), y = Math.max(at.top, 22);
       if (!stSeen(e, { x: x - 4, y: Math.max(at.top, 0) + 2 })) return [];
       const p = el("button", "sb-pin" + (n.ticket ? " sb-sent" : ""), String(i + 1)); p.type = "button";
       p.style.left = x + "px"; p.style.top = y + "px";
-      p.onclick = () => open(n);
+      p.onclick = () => open(n, e);
       return [p];
     }));
     const drafts = notes.filter((n) => !n.ticket).length;
@@ -241,14 +286,17 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     err.textContent = error;
   };
   const load = async () => {
+    if (MAP && !sheet) return;
+    const page = PAGE;
     try {
       if (SB.marks) seen = new Map((await db("SELECT block, seen FROM sb_marks WHERE page = ?", PAGE)).map((r) => [r.block, JSON.parse(r.seen)]));
-      if (SB.comments) notes = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments WHERE page = ? ORDER BY id", PAGE);
+      if (SB.comments) { const rows = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments WHERE page = ? ORDER BY id", page); if (page === PAGE) notes = rows; }
     } catch (e) { error = e.message; }
+    if (page !== PAGE) return; // пока база отвечала, карта ушла на другой лист: его метки читает он сам
     draw();
   };
   // в рамке пульта страница стоит в полный рост: прокрутка одна, у пульта. Высоту он узнаёт отсюда, и о перемене — тоже
-  if ((hosted || SCHEME) && typeof ResizeObserver !== "undefined") {
+  if (((hosted && !MAP) || SCHEME) && typeof ResizeObserver !== "undefined") {
     // высота «во всё окно» в такой рамке растёт за самой рамкой без конца: здесь окна нет
     document.body.style.minHeight = "0";
     const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)) }); };
@@ -276,6 +324,16 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (!(t instanceof Element) || inKit(t)) return;
     if (mode === "c") light(pick(t));
   });
+  // мышь наводит пояснение и уводит его; оставленное нажатием и другой пузырь наведение не трогает. Палец наведения не знает
+  const hint = (e, t) => {
+    if (e.pointerType !== "mouse" || e.buttons || mode || pinned || (pop.isConnected && !tipOf)) return;
+    const tip = t instanceof Element && !inKit(t) ? tipAt(t) : null;
+    if (tip === tipOf) return;
+    closePop();
+    if (tip) openTip(tip, false);
+  };
+  document.addEventListener("pointerover", (e) => hint(e, e.target));
+  document.documentElement.addEventListener("pointerleave", (e) => hint(e, null));
   // нажатие в режиме выбирает элемент и до страницы не доходит; режим «просмотрено» с панели — для телефона
   document.addEventListener("click", (e) => {
     const t = e.target;
@@ -283,10 +341,15 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (!mode) {
       // пояснение узла — панели: своему скрипту страницы нажатие не достаётся, двух плашек не будет
       const tip = tipAt(t);
-      if (tip) { e.stopPropagation(); return openTip(tip); }
+      if (tip) {
+        e.stopPropagation();
+        if (tip !== tipOf || !pinned) return openTip(tip, true);
+        const to = linkOf(tip);
+        return to ? lead(to) : closePop();
+      }
       // ссылка вглубь: место или страница, которые стоят за элементом
       const to = t.closest("[data-to]");
-      if (to && framed) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", to: to.dataset.to }); }
+      if (to && framed) { e.preventDefault(); e.stopPropagation(); return lead(to); }
       const link = t.closest("a[href]");
       if (link && hosted && link.origin === location.origin && (link.pathname !== location.pathname || link.search !== location.search)) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", href: link.href }); }
       return closePop();
@@ -370,4 +433,18 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   addEventListener("load", draw);
   window.sb.fresh = () => load();
   if (!SB.thumb) void load(); // миниатюра меток не показывает: спрашивать о них незачем
+  if (MAP) {
+    window.sb.map = {
+      el, tell, lead, nameOf, writing, closePop, led: () => led,
+      /** Что дописать к словам элемента. */
+      onTip: (f) => (more = f),
+      /** Кого обвести, когда элемент выбран; null — снят. */
+      onPin: (f) => (onPin = f),
+      /** Лист встал: комментарии теперь — его страницы. */
+      put: (page, next) => { PAGE = page; sheet = next; blocks = [next.block]; notes = []; draw(); void load(); },
+      /** Поле остановилось: метки и открытый пузырь встают у своих элементов заново. */
+      again: () => { if (pop.isConnected) stands(); draw(); },
+    };
+    const s = el("script"); s.src = "/_sb/sheet.js"; document.head.append(s);
+  }
 })();
