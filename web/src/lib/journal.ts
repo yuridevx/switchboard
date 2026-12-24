@@ -1,5 +1,5 @@
 // Строка журнала машины словами — одна подпись на ленту сессии, вкладку «Журнал» и экраны машины.
-import { sayWord } from "./words.ts";
+import { sayWord } from "@sb/protocol";
 
 /** У запроса — имя, от кого, время и исход; у остального — событие, сессия и причина. */
 export function journalWord(l: { msg: string; [field: string]: unknown }): string {

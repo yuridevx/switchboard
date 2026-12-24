@@ -177,12 +177,12 @@ describe("запись сессии уходит в ветку и приходи
     const st = await machine();
     const a = await open(st, "a");
     await a.turn("положи файл");
-    a.edit("site/notes.txt", "файл вне раскладки");
+    a.edit("site/notes.md", "файл вне раскладки");
     await written(a, "sent");
     await until(() => a.letters().length === 1, "замечание у автора");
     expect(a.letters()[0]).toContain("Запись памяти принята");
-    expect(a.letters()[0]).toContain("- раскладка · site/notes.txt: файл вне раскладки");
-    expect(inBranch("site/notes.txt")).toBe("файл вне раскладки");
+    expect(a.letters()[0]).toContain("- раскладка · site/notes.md: файл вне раскладки");
+    expect(inBranch("site/notes.md")).toBe("файл вне раскладки");
   });
 
   it("правка общей папки флота сессией проекта принята с замечанием «общая»: её получат все проекты (чьё: находка теста памяти 12 дек.)", async () => {
@@ -493,11 +493,11 @@ describe("гонка правок и остановка", () => {
     // переименование со свежей чужой правкой внутри — не удаление: текст цел
     await a.turn("переименуй");
     renameSync(join(a.dir, MORE), join(a.dir, "site/memory/other.md"));
-    a.edit("site/notes.txt", "файл вне раскладки");
+    a.edit("site/notes.md", "файл вне раскладки");
     await until(() => a.letters().length === 1, "замечание о раскладке");
     expect(a.letters()[0]).not.toContain("отмена");
     renameSync(join(a.dir, "site/memory/other.md"), join(a.dir, MORE));
-    a.edit("site/notes.txt", "ещё раз");
+    a.edit("site/notes.md", "ещё раз");
     await until(() => a.letters().length === 2, "запись вернулась под своё имя");
     await a.turn("прибери");
     rmSync(join(a.dir, MORE));

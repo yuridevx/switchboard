@@ -68,8 +68,10 @@ describe("отказы проверки записи", () => {
 
   test("файл вне раскладки у того, кто пишет: запись проходит с замечанием «раскладка» у его пути; убранному файлу и картинке сайта замечания нет (слово code-design-3 10 дек.)", () => {
     const was = [at(PLAN, file("Бой."))];
-    const v = ok(put(was, was, { paths: ["notes.txt", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
-    expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.txt", text: expect.stringContaining("memory/место/имя.md") }]);
+    const v = ok(put(was, was, { paths: ["notes.md", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
+    expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.md", text: expect.stringContaining("memory/место/имя.md") }]);
+    // чьё: счёт 12–23 дек. — 220 писем об одной раскладке, 213 из них о данных и скриптах, которым место велели скилы (pmx6r0757-w1229)
+    expect(ok(put(was, was, { paths: ["measures/w1.json", "marks.json", "checks/after.mjs", "raw/run.txt"] })).notes).toEqual([]);
   });
 
   // чьё: задание code-design-shop 23 дек. — запись в двух формах: рядом с имя.md лежит имя.html
@@ -135,11 +137,20 @@ describe("замечания к записи", () => {
 
   test.each<[sign: string, body: string]>([
     ["имя", "## Раз {#step}\n\nраз\n\n## Два {#step}\n\nдва"],
-    ["подпорка", "Сначала думай по шагам, потом пиши."],
     ["запреты", "- Не трогай карту\n- Не меняй шаг\n- Не пиши в журнал"],
     ["повтор", "Удар идёт первым кадром и не прерывается уворотом.\n\nУдар идёт первым кадром и не прерывается уворотом."],
   ])("признак «%s»: замечание есть, запись принята (docs «признак „%s“: замечание есть, запись проходит»)", (sign, body) => {
     expect(signs(put([], [at(PLAN, file(body))]))).toEqual([sign]);
+  });
+
+  // чьё: счёт 17–24 дек. — не исправлено 15 замечаний из 25, все о строках, которых автор правки не писал, и об образцах в коде (pmx6r0757-w1229)
+  test("замечание — тому, кто его принёс: стояло до правки — молчит, новое — названо; адрес и строки в коде замечаний не дают", () => {
+    const old = "Удар идёт первым кадром и не прерывается уворотом.\n\nУдар идёт первым кадром и не прерывается уворотом.\n\n[туда](page/нет-такого)";
+    expect(signs(put([], [at(PLAN, file(old))]))).toEqual(["повтор", "ссылка"]);
+    expect(signs(put([at(PLAN, file(old))], [at(PLAN, file(`${old}\n\nНовая строка.`))]))).toEqual([]);
+    expect(signs(put([at(PLAN, file(old))], [at(PLAN, file(`${old}\n\nНИКОГДА не прерывай удар.`))]))).toEqual(["нажим"]);
+    const row = '{ "name": "do", "title": "причина и правка", "post": "code-dev" },';
+    expect(signs(put([], [at(PLAN, file(`Ссылка на запись — \`[слово](page/имя)\`.\n\n\`\`\`json\n${row}\n${row}\n[слово](page/имя)\n\`\`\``))]))).toEqual([]);
   });
 
   test("механика страницы записи: рисунок шире колонки и ссылка на запись, которой нет, — принято, два замечания; рисунок в колонку и ссылки на запись и место, которые есть, — без замечаний (docs «эталон 26 · механика страницы»)", () => {
@@ -177,7 +188,7 @@ describe("замечания к записи", () => {
     expect(odd[0]!.text).toContain("«zzz»");
     expect(signs(put([], [at(PLAN, file("Бой.")), at("memory/charter.md", file("Устав.", { name: "Устав" }))], { places }))).toEqual([]);
     expect(signs(put([], [at(PLAN, file("Бой.", { tags: "" }))]))).toEqual(["тег"]);
-    const shared = ok(put([], [], { paths: ["zz.txt"], shared: true })).notes;
+    const shared = ok(put([], [], { paths: ["zz.md"], shared: true })).notes;
     expect(shared.map((n) => n.sign)).toEqual(["раскладка", "общая"]);
     expect(signs(put([], [], { paths: ["workshop.json"] }))).toEqual([]);
   });
@@ -207,6 +218,9 @@ describe("запись отменяет чужую правку целиком",
     ["строка переписана иначе", edit, edit.text, "раз\nдва иначе\nтри\n", false],
     ["правка другого места", edit, edit.text, `${edit.text}четыре\n`, false],
     ["правка уже заменена раньше", edit, "раз\nдва иначе\nтри\n", A, false],
+    // чьё: правка a389e041, 24 дек. — новые числа книги названы отменой соседней: её строки уже стояли в файле, и убранная вернулась в другом месте
+    ["строки правки — двойники прежних, добавлено рядом", { was: "{\n}\n6h\n", text: "{\n}\n{\n}\n" }, "{\n}\n{\n}\n", "{\n}\n{\n}\n{\n}\n6h\n", false],
+    ["один из двойников стёрт — отмена", { was: "а\n}\n", text: "а\n}\n}\n" }, "а\n}\n}\n", "а\n}\n", true],
     ["правка только пустых строк", { was: A, text: `${A}\n` }, `${A}\n`, A, false],
   ] as const)("%s", (_, e, base, now, is) => expect(undoes(e, base, now)).toBe(is));
 });

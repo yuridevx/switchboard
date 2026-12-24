@@ -10,7 +10,7 @@ await check(async (t) => {
   await t.step("своя сессия ответила своим словом", async () => {
     // первая задача сессии — ответить словом проверки: обвязка ждёт итог этого хода
     source = await t.session({ name: "srv", prompt: turn(say(word)) });
-    if (!source.first.has()) throw new Failed(`в ответе нет метки проверки ${t.tag}`);
+    source.first.named();
     return source.callsign;
   });
   await t.step("точка сохранена", async () => {
@@ -89,13 +89,13 @@ await check(async (t) => {
       return hole < 0 && all.some((x) => x.kind === "mark" && x.what === "open");
     }, () => seen);
     const answer = await moved.ended(queued);
-    if (!answer.has(word)) throw new Failed(answer.quote);
     // очередь идёт по порядку: ответ на своё сообщение — всё приехавшее раньше него уже взято, и второй приём был бы в записях
     await moved.turn(turn(say("после переноса")));
     const all = await moved.records();
     // по метке, а не по номеру: повтор мог бы прийти и новым сообщением
     const taken = all.filter((x) => x.kind === "in" && x.text.includes(word));
     if (taken.length !== 1) throw new Failed(`сообщение из очереди в разговоре ${taken.length} раз`);
+    answer.named(word);
     return `${mover.callsign} → ${moved.callsign} · ход оборван, сообщение взяла ${taken[0].session.split("@")[1]}`;
   });
 });

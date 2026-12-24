@@ -207,6 +207,8 @@ export class FakeHolders implements HolderApi {
   /** каждый новый процесс agy отказывает открыть разговор этими словами */
   agyFailNew = "";
   agyHoldNew = false;
+  /** рычаг: ответы каждого нового agy на просьбу открыть разговор — тесту */
+  agyOpening?: (answer: () => void) => void;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
   /** метка нынешней загрузки: её несут записи новых держателей, с ней Host сверяет записи */
@@ -317,6 +319,7 @@ export class FakeHolders implements HolderApi {
       a.holdNew = this.agyHoldNew;
       this.agyHoldNew = false;
       a.failNew = this.agyFailNew;
+      a.opening = this.agyOpening;
       this.agys.set(id, a);
       signal();
       return a.file as HoldFile;

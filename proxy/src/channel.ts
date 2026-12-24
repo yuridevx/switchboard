@@ -3,7 +3,7 @@
 // Обрыв канала вызовов не трогает: они идут по последнему снимку.
 import { timingSafeEqual } from "node:crypto";
 import net from "node:net";
-import { contract, fail, MAX_FRAME, ok, parseFrame, ProxyHello, READ_MS, Refusal, type CheckedFrameDef, type Logger, type Timer } from "@sb/protocol";
+import { contract, fail, MAX_FRAME, ok, parseFrame, ProxyHello, READ_MS, Refusal, type RefusalWord, type CheckedFrameDef, type Logger, type Timer } from "@sb/protocol";
 
 /** Обработчики запросов Host: имя запроса договора → ответ. Ввод уже прошёл схему договора. */
 export type Handlers = Record<string, (input: any) => unknown>;
@@ -38,7 +38,7 @@ export function channel(o: { key: string; handlers: Handlers; clock: Timer; log:
   function accept(s: net.Socket): void {
     all.add(s);
     let greeted = false, rest = "";
-    const refuse = (word: string, why: string) => {
+    const refuse = (word: RefusalWord, why: string) => {
       o.log.warn("channel", { word, why });
       s.end(JSON.stringify({ type: "bye", word, why }) + "\n");
     };
