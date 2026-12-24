@@ -1,5 +1,5 @@
 // «Документы» — обзоры: страницы, которые пульт собирает сам. Журнал — кто и когда положил и убрал документы; здесь же — память сессии текстом.
-import { type LogEntry, sessionName } from "@sb/protocol";
+import type { LogEntry } from "@sb/protocol";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { byDay, hhmm, num, plural } from "../../lib/time.ts";
@@ -19,7 +19,7 @@ export function Journal({ log, more, own }: { log: LogEntry[]; /** скольк�
         <section key={day} className="tlink-g">
           <b>{day}</b>
           {list.map((l) => {
-            const { id, at, who, text } = l[0], name = sessionName(who);
+            const { id, at, who, text } = l[0], name = who.split("@")[0];
             return (
               <div key={id} className="jrow" data-log={id}>
                 <time>{hhmm(at)}</time>

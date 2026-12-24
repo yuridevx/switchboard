@@ -86,13 +86,14 @@ describe("память проекта на экране", () => {
   // чьё: настоящие данные 24 дек. — один проход хранительницы дал 58 строк подряд с одним и тем же текстом коммита
   it("журнал проекта — строка на коммит: какие записи положены, какая убрана, сколько ещё; имя живой сессии ведёт в разговор", async () => {
     const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (at: number, doc: string, what = "drew", text = "docs@laptop: d-memory, charter и ещё 8", who = "docs@laptop") => ({ id: `c${at}:${doc}`, at, doc, who, what, text });
-    const log = [...["d-memory", "charter", "gone-page", "a", "b", "c", "d", "e", "f", "g"].map((doc) => line(2, doc, doc === "gone-page" ? "gone" : "drew")), line(1, "d-memory", "drew", "Рубеж: вышла сборка", "Юрий")];
+    const log = [...["d-memory", "charter", "gone-page", "a", "b", "c", "d", "e", "f", "g"].map((doc) => line(2, doc, doc === "gone-page" ? "gone" : "drew")), line(1, "d-memory", "drew", "Рубеж: вышла сборка", "Юрий Д.")];
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log, more: 3 } : real(def, input))) as never);
     docs("/docs/sb/page/log");
     await waitFor(() => expect(document.querySelectorAll(".jrow")).toHaveLength(2));
     const [first, second] = [...document.querySelectorAll(".jrow")], parts = (r: Element) => [...r.lastElementChild!.children].map((x) => `${x.tagName.toLowerCase()} ${x.textContent}`);
     await waitFor(() => expect(parts(first)).toEqual(["button d-memory", "button Устав репозитория", "s gone-page", "button a", "button b", "button c", "button d", "button e", "span и ещё 2"]));
-    // слова — только у коммита, который писала не машина
+    // имя сессии — без машины, человека — целиком; слова — только у коммита, который писала не машина
+    expect([first, second].map((r) => r.children[1].textContent)).toEqual(["docs", "Юрий Д."]);
     expect(parts(second)).toEqual(["button d-memory", "em Рубеж: вышла сборка"]);
     expect([first.querySelector<HTMLElement>("[data-talk]")?.dataset.talk, second.querySelector("[data-talk]")]).toEqual(["docs@laptop", null]);
     expect(one(".jlog")!.textContent).toMatch(/ещё 3 раньше$/);
