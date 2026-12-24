@@ -249,7 +249,7 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
   addEventListener("gesturechange", (e) => { e.preventDefault(); if (!points.size) zoom(e.scale / pinch, e.clientX, e.clientY); pinch = e.scale; }, { passive: false });
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || K.writing()) return;
-    if (e.key === "Enter" && stage.contains(e.target)) return void e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    if (e.key === "Enter" && stage.contains(e.target)) return e.preventDefault(), void e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     const f = e.key === "+" || e.key === "=" ? 1.5 : e.key === "-" ? 1 / 1.5 : 0;
     if (!f) return;
     const { W, H } = size(), r = lit?.e.getBoundingClientRect();

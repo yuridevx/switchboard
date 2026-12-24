@@ -30,12 +30,14 @@ const links = (root: Element | null) => [...(root?.querySelectorAll("a") ?? [])]
 const toChat = (spy: { mock: { calls: unknown[][] } }) => called(spy, message).filter((m) => m.to === "show@server").map((m) => m.text as string);
 
 const LEFT = { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" };
+/** Кто говорит экрану: страница записи в рамке. */
+const fromFrame = () => { const f = one<HTMLIFrameElement>("iframe.siteframe")!; return { source: f.contentWindow, origin: new URL(f.src).origin }; };
 /** Человек пишет комментарий на странице записи: здесь — в рамке этого экрана, тем же путём, что панель сайта: строка базы, за ней номер
  *  написанного экрану; нет — на другом устройстве, и экран узнаёт о строке кадром «изменилось». */
 async function write(file: string, text: string, here = true): Promise<void> {
   dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: file, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
   const { rows } = await waitFor(() => apiModule.api.call(siteDb, LEFT));
-  if (here) dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: rows.at(-1)!.id }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow }));
+  if (here) dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: rows.at(-1)!.id }, ...fromFrame() }));
 }
 
 beforeEach(async () => (void (mock = await fleetUp("sample")), crown(mock, "bot", "show@server")));
@@ -242,7 +244,7 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(one(".tsent")).toBeTruthy());
     // номер, который в другом проекте достанется чужому комментарию
     const next = Number(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params!.at(-1)) + 1;
-    await act(async () => void dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: next }, source: one<HTMLIFrameElement>("iframe.siteframe")!.contentWindow })));
+    await act(async () => void dispatchEvent(new MessageEvent("message", { data: { sb: "note", id: next }, ...fromFrame() })));
     const n = to().length;
     await go(`/docs/sb/page/${both.id}`);
     await waitFor(() => expect(at().textContent).toBe(`/docs/sb/page/${both.id}`));

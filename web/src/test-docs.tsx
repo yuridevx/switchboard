@@ -34,11 +34,11 @@ export async function redrawn(mock: Mock, id: string) {
   await waitFor(() => apiModule.api.call(message, { to: "show@server", text: `[Бот / ${id} · page/${id}]\n«Начало»: короче` }));
   await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"].state).toBe("idle"); });
 }
-/** Рамка страницы sel: её окно — подставное; post — сообщение экрану от страницы, sent — что экран сказал странице. */
+/** Рамка страницы sel: её окно — подставное; post — сообщение экрану от страницы (origin — рамка ушла на чужой сайт), sent — что экран сказал странице. */
 export async function frameOf(sel: string) {
   const frame = await waitFor(() => { const el = one<HTMLIFrameElement>(sel); expect(el).toBeTruthy(); return el!; });
   const win = { postMessage: vi.fn() };
   Object.defineProperty(frame, "contentWindow", { configurable: true, value: win });
-  const post = (data: object) => act(() => void dispatchEvent(new MessageEvent("message", { data, source: win as unknown as Window })));
+  const post = (data: object, origin = new URL(frame.src).origin) => act(() => void dispatchEvent(new MessageEvent("message", { data, origin, source: win as unknown as Window })));
   return { frame, win, post, sent: () => win.postMessage.mock.calls.map((c) => c[0] as { sb: string }) };
 }

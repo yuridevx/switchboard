@@ -50,6 +50,13 @@ const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
 export type FromPage = { sb?: string; to?: string; href?: string; /** высота страницы целиком */ h?: number; /** что должно быть на виду: пузырь у места */ top?: number; bottom?: number; /** комментарий пишут — или кончили; место для него выбирают — или нет */ on?: boolean; /** номер написанного */ id?: number } | null;
+const originOf = (f: HTMLIFrameElement) => new URL(f.src, location.href).origin;
+/** Что сказала страница в рамке; говорит не она — ничего. Рамка могла уйти на чужой сайт, а окно у неё то же: свою узнают ещё и по origin адреса, который дал экран. */
+export const heard = (f: HTMLIFrameElement | null, e: MessageEvent): FromPage => (f && e.source === f.contentWindow && e.origin === originOf(f) ? e.data : null);
+/** Сказать странице в рамке: чужой, если рамка ушла, браузер этого не отдаст. */
+export const sayTo = (f: HTMLIFrameElement | null, m: object) => f?.contentWindow?.postMessage(m, originOf(f));
+/** Адрес со страницы — новой вкладкой. Только http(s): javascript: выполнился бы от имени экрана. */
+export const openOut = (href: string) => { if (/^https?:/i.test(href)) window.open(href, "_blank", "noopener"); };
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
@@ -60,7 +67,7 @@ export function follow(t: DocsCtx, m: NonNullable<FromPage>, row: MemoryDoc) {
   else if (m.to) t.toAddr(m.to);
   else if (m.href) {
     const to = new URL(m.href), hit = t.rows.find((r) => { const u = t.urlOf(r.page); return !!u && samePage(new URL(u), to); });
-    if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
+    if (hit) t.toPage(hit.id); else openOut(m.href);
   }
 }
 /** Что стоит в рамке. Пока человек пишет на странице комментарий, рамка держит прежнюю версию: новая перезагрузила бы её и стёрла набранное.
@@ -71,8 +78,8 @@ export function useStill<T>(frame: React.RefObject<HTMLIFrameElement | null>, of
   now.current = { of, src: shown };
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      const m = e.data as FromPage;
-      if (m?.sb === "write" && frame.current && e.source === frame.current.contentWindow) hold(m.on ? now.current : null);
+      const m = heard(frame.current, e);
+      if (m?.sb === "write") hold(m.on ? now.current : null);
     };
     addEventListener("message", on);
     return () => { removeEventListener("message", on); hold(null); };
