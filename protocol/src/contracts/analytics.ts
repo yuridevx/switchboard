@@ -1,5 +1,6 @@
 // Аналитика (analytics): цены моделей, запросы к ClickHouse, история журналов.
 import { Done, Empty, Person, request, z } from "../define.ts";
+import { JournalLine } from "./machine.ts";
 
 /* ===== Цены моделей (analytics) ===== */
 
@@ -45,18 +46,18 @@ export const logWrite = request("log.write", {
   owner: "analytics", target: "service", machineOnly: true,
   input: z.object({ files: z.array(z.object({ file: z.string(), pos: z.number(), lines: z.array(z.string()) })) }), output: Done,
 });
-/** Строка истории: at — мс; session — позывной; account — аккаунт Claude; status — статус ответа провайдера; kind — вид отказа или события; text — причина словами; data — остальные поля строки журнала. */
-export const LogRow = z.object({
-  at: z.number(), machine: z.string(), part: z.string(), level: z.string(), msg: z.string(),
-  session: z.string().optional(), account: z.string().optional(), status: z.number().optional(), kind: z.string().optional(), text: z.string().optional(), data: z.unknown().optional(),
+/** Строка журнала машины, как её отдаёт история флота: та же форма, что у machine.journal, и машина; пусто — строка службы. account — аккаунт;
+ *  status — статус ответа провайдера; kind — вид отказа или события. */
+export const FleetLine = JournalLine.extend({
+  machine: z.string(), callsign: z.string().optional(), account: z.string().optional(), status: z.number().optional(), kind: z.string().optional(), why: z.string().optional(),
 });
-export type LogRow = z.infer<typeof LogRow>;
+export type FleetLine = z.infer<typeof FleetLine>;
 /** Чтение истории из ClickHouse, новые первыми. msg — имя строки или его начало: call — вызов модели, route — решение о выборе аккаунта, account. — события аккаунтов. */
 export const logQuery = request("log.query", {
   owner: "analytics", target: "service",
-  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true, long: { list: "lines" },
+  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. Строка — как в machine_journal: t (мс), part, level, msg, callsign, why и остальные поля строки рядом; сверх них machine. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true, long: { list: "lines" },
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
+  output: z.object({ lines: z.array(FleetLine), cut: z.boolean() }),
 });
 
 /* ===== Чем пользуются люди (analytics) — действия человека на странице, сложенные по фичам ===== */
