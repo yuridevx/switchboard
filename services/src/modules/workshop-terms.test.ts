@@ -334,7 +334,7 @@ function commanded(s: Stand, code: number, out = "") {
   const answer = s.state.answer, is = { code, out, runs: [] as Record<string, unknown>[] };
   s.state.answer = (f) => {
     if (!f.id || f.type !== "shell.run") return answer(f);
-    is.runs.push(f as unknown as Record<string, unknown>);
+    is.runs.push(f);
     return { type: "reply", id: f.id, ok: true, result: { state: is.code ? "failed" : "done", code: is.code, out: is.out } };
   };
   return is;
@@ -407,7 +407,8 @@ describe("ждёт тикет, а не сессия", () => {
     expect([await listed("coder@laptop"), await listed("coder-2@laptop"), (await rows(s)).has(id)]).toEqual([true, false, false]);
     expect((await act(s, "coder-2@laptop", { do: "post", board: "problems", title: WAIT.title })).result).not.toHaveProperty("similar");
     await tick(s, (await ticket(s, id)).term!.at);
-    for (const _ of [1, 2]) expect((await s.ask("board.turn", { project: "site", serial: serial(1) }, "klaptop", "@laptop")).result).toEqual({});
+    const ended = async () => (await s.ask("board.turn", { project: "site", serial: serial(1) }, "klaptop", "@laptop")).result;
+    expect([await ended(), await ended()]).toEqual([{}, {}]);
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop" });
     expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done", line: "слито, второй кусок взят" }))).toBe("ok");
     const own = trail(s).filter((l) => l.ticket === id);
