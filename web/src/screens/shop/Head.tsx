@@ -17,6 +17,7 @@ import { useHands } from "./hands.ts";
 import { seatsIn, shopOf } from "./model.ts";
 import { type Verdict, verdict } from "./Pulse.tsx";
 import { useShop } from "./useShop.ts";
+import { inView } from "./words.ts";
 import "./shop.css";
 
 /** Проект экрана: открытый по адресу — он и помнится, у «Документов» и мастерской один; адрес без проекта — прошлый, иначе первый с памятью. */
@@ -63,7 +64,7 @@ function Other({ boards = NONE, ...at }: At) {
 export function ProjectHead({ project, tab, shop, working }: { project: string; tab: string; shop: ReturnType<typeof useShop>; /** работает ли сейчас хоть одна его сессия */ working: boolean }) {
   const { s, def, applied } = shop, paused = applied?.paused, word = s && verdict(s, working, paused), pause = () => void act(workshopPause, { project, on: !paused }), nav = useRef<HTMLElement>(null);
   // на телефоне разделы не помещаются в строку: открытый — на виду
-  useEffect(() => { nav.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [tab, def]);
+  useEffect(() => { inView(nav.current, '[aria-selected="true"]'); }, [tab, def]);
   return (
     <header className={`sh-head${paused ? " paused" : ""}`}>
       <Projects project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>

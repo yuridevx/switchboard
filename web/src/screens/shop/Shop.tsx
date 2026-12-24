@@ -33,22 +33,24 @@ export function Workshop() {
 
 /** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
 const places = new Map<string, number>();
-function usePlace(at: string) {
+function usePlace(at: string, /** содержимое на экране: раньше места, куда вернуться, ещё нет */ ready: boolean) {
   const ref = useRef<HTMLDivElement>(null), { key } = useLocation(), back = useNavigationType() === "POP";
   // только на смене раздела: набор поиска и отбор меняют адрес, а место — нет
-  useLayoutEffect(() => { ref.current!.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { ref, onScroll: () => void places.set(key, ref.current!.scrollTop) };
+  useLayoutEffect(() => { if (ready) ref.current!.scrollTop = back ? places.get(key) ?? 0 : 0; }, [at, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ref, onScroll: () => void (ready && places.set(key, ref.current!.scrollTop)) };
 }
 
 function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => rootOf(Object.values(f.sessions), own)?.callsign);
-  const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`);
+  const [q] = useSearchParams(), wait = !s || !def || !boards || ((!tab || q.has("a")) && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait);
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
-    if (!s || !def || !boards || (!tab && map.wait)) return <div className="sh-wait" />;
-    if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />;
+    if (!s || !def || !boards || wait) return <div className="sh-wait" />;
+    // в адресе — область карты, а память не ответила: чьи тикеты показывать, неизвестно, и «ноль» было бы неправдой
+    if (tab === "boards" && q.has("a") && !map.atlas && map.error) return <Failed error={map.error} retry={map.retry} />;
+    if (tab === "boards") return <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} map={map.atlas} />;
     if (tab === "people") return <People s={s} hands={hands} def={def} project={project} />;
     if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
