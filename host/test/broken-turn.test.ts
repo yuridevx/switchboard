@@ -687,18 +687,19 @@ describe("принятое не пропадает без следа", () => {
 
   // чьё: факт — рабочий флот, 22 дек. 2026: ход завис на пять часов, сессию остановили и запустили, и с ней пропали 17 писем и слова владельца,
   // которым было отвечено «принято»
-  it.each([["остановили", "session.stop"], ["убрали", "session.remove"]])("сессию %s, а сообщения ждали: отданное процессу и не взятое, и ждавшее конца хода", async (_how, type) => {
+  it.each([["остановили", ["session.stop"]], ["убрали", ["session.remove"]], ["остановили и убрали", ["session.stop", "session.remove"]]])("сессию %s, а сообщения ждали: отданное процессу и не взятое, и ждавшее конца хода", async (_how, [type, then]) => {
     const st = await working(), was = st.proc(CS);
     await tell(st, "посреди хода");
     await until(() => was.inputs.length === 2, "второе у процесса");
     st.kernel.sessions.get(CS)!.input("после хода", { priority: "later", uuid: "22222222-2222-4222-8222-222222222222", from: PULT });
     // просьба сжать — о прежнем процессе: новому она не достанется
     expect((await st.request("session.call", { to: CS, method: "compact", args: ["later"] }, PULT)).ok).toBe(true);
-    const asked = st.request(type, { to: CS }, PULT);
+    const asked = st.request(type!, { to: CS }, PULT);
     await until(() => was.interrupts > 0, "остановка у процесса");
     was.exit(0);
     await asked;
-    if (type === "session.remove") return void expect(dropped(st)).toEqual([[PULT, "посреди хода"], [PULT, "после хода"]]);
+    if (then) expect((await st.request(then, { to: CS }, PULT)).ok).toBe(true);
+    if ((then ?? type) === "session.remove") return void expect(dropped(st)).toEqual([[PULT, "посреди хода"], [PULT, "после хода"]]);
     // отданное заранее отозвано до прерывания: иначе процесс начал бы с него новый ход, и тот оборвался бы вместе с ним
     const order = st.sdk.last(CS)!.calls.map((x) => x.name);
     expect(order.indexOf("cancelAsyncMessage")).toBeGreaterThanOrEqual(0);
