@@ -426,4 +426,59 @@ describe("ждёт тикет, а не сессия", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("срок пришёл: начну второй кусок")] }]);
     expect((await ticket(s, id)).state).toBe("taken");
   });
+
+  // чьё: приёмка code-triage, 24 дек. — «пауза поручения не держит: поручает сессия, а не мастерская»
+  it("мастерская на паузе: тикет себе будит и в час, и по команде — одной строкой, без накопленного; чужой срок молчит до снятия, сказанное не повторяется", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const cmd = commanded(s, 0, "MERGED"), t0 = Date.now(), held = await taken(s, "Замер", { in: "2h", or: "снять замер", when: WHEN });
+    const [early, late] = [idOf(await act(s, "coder@laptop", { ...WAIT, when: WHEN })), idOf(await act(s, "coder@laptop", { ...WAIT, title: "Жду выкладку" }))];
+    await s.ask("workshop.pause", { project: "site", on: true });
+    await act(s, "coder-2@laptop", { do: "add", ticket: held, line: "замер готов" });
+    await tick(s, t0 + 11 * MIN);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${early} «Жду слияния»: .workshop — условие выполнено: начну второй кусок — MERGED`] }]);
+    expect(cmd.runs).toHaveLength(1);
+    await tick(s, (await ticket(s, late)).term!.at);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${late} «Жду выкладку»: .workshop — срок пришёл: начну второй кусок`] }]);
+    expect((await ticket(s, held)).term?.or).toBe("снять замер");
+    await s.ask("workshop.pause", { project: "site", on: false });
+    const after = wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines);
+    expect([after.some((l) => l.includes("замер готов")), after.filter((l) => l.includes(early) || l.includes(late))]).toEqual([true, []]);
+  });
+
+  it("машина держателя без связи — слова тикета себе ждут в его ящике и приходят со следующей сводкой", async () => {
+    const { s } = await shop();
+    await apply(s);
+    busy(s, "coder-2@laptop");
+    const id = idOf(await act(s, "coder@laptop", WAIT)), answer = s.state.answer, { at } = (await ticket(s, id)).term!;
+    s.state.answer = (f) => (f.type === "role.wake" ? { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина без связи" } : answer(f));
+    await tick(s, at);
+    s.state.answer = answer;
+    wakes(s);
+    await tick(s, at + 31 * MIN);
+    expect(wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines)).toEqual([`— твой ${id} «Жду слияния»: .workshop — срок пришёл: начну второй кусок`]);
+  });
+
+  it("тикет себе ждёт чужие тикеты, а не делится на них: делом не становится, настоящее дело среди них остаётся делом; закрытый — ни в счёте, ни у страницы, ни в поиске", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const parts = [await post(s, "coder-2@laptop", "Стойки"), await post(s, "coder-2@laptop", "Петли")], deal = await post(s, "coder-2@laptop", "Дверь", { links: parts }), other = await post(s, "coder-2@laptop", "Окно");
+    const id = idOf(await act(s, "coder@laptop", { ...WAIT, links: [deal, other] }));
+    const page = async (more = {}) => ((await s.ask("board.get", { project: "site", full: true, ...more })).result as { boards: WsBoard[] }).boards.find((b) => b.name === "problems")!;
+    const row = async (x: string) => (await page()).tickets.find((t) => t.id === x)!;
+    expect([(await row(id)).pieces, (await row(deal)).pieces?.all]).toEqual([undefined, parts]);
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done", line: "дождалась" }))).toBe("ok");
+    const now = await page();
+    expect([now.closed, now.ended, (await page({ find: WAIT.title })).tickets]).toEqual([{}, [], []]);
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "дождалась" });
+  });
+
+  it("сессию убрали — её тикет себе снят словами «сессия ушла», а не лежит на доске; обычный её тикет свободен", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const held = await taken(s, "Замер"), id = idOf(await act(s, "coder@laptop", WAIT));
+    s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
+    expect((await ticket(s, held)).state).toBe("free");
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "dropped", lines: [{}, { text: "закрыл: снято — сессия ушла" }] });
+  });
 });

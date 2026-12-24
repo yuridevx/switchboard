@@ -5,14 +5,15 @@
 import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
 import { ask } from "../../machine.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, sessionsOf, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
+import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";
 
 type Row = { n: number; asker: string; passes: number; told: number };
 const errandIn = (x: Omit<Row, "n">): Errand => ({ asker: x.asker, passes: x.passes, told: !!x.told });
 /** Поручения открытых тикетов: номер → запись. */
-export const errandsOf = async (d: Db): Promise<Map<number, Errand>> => new Map((await d.all<Row>("SELECT n, asker, passes, told FROM errands")).map((x) => [x.n, errandIn(x)]));
+export const errandsOf = async (d: Db): Promise<Map<number, Errand>> => new Map((await d.all<Row>(`SELECT n, asker, passes, told FROM errands WHERE n IN (SELECT n FROM tickets WHERE ${OPEN})`)).map((x) => [x.n, errandIn(x)]));
 export const handOf = (project: string, t: Pick<Stored, "n" | "holder">, errand?: Errand): Hand => ({ id: idOf(project, t.n), holder: t.holder, ...(errand ? { errand } : {}) });
 /** Может ли поручившая принять тикет назад: с ней вправе работать и человек. */
 export const accepts = (project: string, sessions: SessionRow[], e: Errand): boolean => !unfit(bySerial(sessions, e.asker), project, true);
@@ -81,7 +82,7 @@ async function sendBack(sh: Shop, t: Stored, errand: Errand, o: { kind: "gone" |
 export type Gone = { serial: string; text: string };
 const TAKEN = "SELECT t.*, e.asker, e.passes, e.told FROM tickets t LEFT JOIN errands e ON e.n = t.n WHERE t.state = 'taken'";
 type Taken = Stored & { asker: string | null; passes: number; told: number };
-/** Сессии ушли: их тикеты свободны, поручения — у поручивших; данные ими поручения остаются у держателей обычными тикетами, держателю — строка. */
+/** Сессии ушли: их ожидания сняты, прочие тикеты свободны, поручения — у поручивших; данные ими поручения остаются у держателей обычными тикетами, держателю — строка. */
 async function depart(sh: Shop, taken: Taken[], gone: Map<string, string>): Promise<void> {
   const sessions = await sh.sessions();
   for (const { asker, passes, told, ...t } of taken) {
@@ -91,6 +92,8 @@ async function depart(sh: Shop, taken: Taken[], gone: Map<string, string>): Prom
       continue;
     }
     const errand = errandIn({ asker, passes, told });
+    // ждала сама ушедшая: другому это ожидание не нужно
+    if (own(errand)) { if (text !== undefined) await change(sh, t, { ...closing("dropped", "сессия ушла"), by: WORKSHOP, source: "ticket" }); continue; }
     if (text !== undefined) { await sendBack(sh, t, errand, { kind: "gone", line: text }); continue; }
     if (!gone.has(asker)) continue;
     const plain = left({ ...handOf(sh.project, t, errand), errand }, asker, false);
