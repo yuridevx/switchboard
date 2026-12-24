@@ -1,7 +1,7 @@
 // Эталоны картины флота деревом: порядок строк, верхняя позывным, свёртка до верхнего уровня, ветка. Дерево считает одна функция протокола.
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRow } from "@sb/protocol";
-import { ask, hangUp, host, page, row, trio } from "./kit.ts";
+import { ANYA, ask, hangUp, host, page, row, trio } from "./kit.ts";
 
 afterEach(hangUp);
 
@@ -114,18 +114,13 @@ describe("картина флота деревом", () => {
   });
 
   it("верхняя на машине, до которой человек не достаёт: сессия стоит в корне, чужой позывной не выдан", async () => {
-    const { t, list } = await fleet([]);
-    const his = await host(t.fleet, "oleg-mac", t.omac), hers = await host(t.fleet, "anya-pc", t.apc);
-    const all = await page(t.fleet, t.yuri);
-    his.send({ type: "machine.hello", build: 1, sessions: [placed("lead@oleg-mac", 1)] });
+    const { t, list } = await fleet([placed("lead@laptop", 1)]);
+    // общих проектов с Юрой у Ани больше нет: до его машины она не достаёт, а его сессия, как админа, в проекте остаётся
+    await ask(t.fleet, t.yuri, { type: "project.set", project: "site", members: [ANYA] });
+    const hers = await host(t.fleet, "anya-pc", t.apc), all = await page(t.fleet, t.yuri);
     hers.send({ type: "machine.hello", build: 1, sessions: [placed("kid@anya-pc", 2, { under: 1 })] });
-    // машины здороваются разом: чей кадр придёт первым, неизвестно
-    const wait = new Set(["lead@oleg-mac", "kid@anya-pc"]);
-    await all.next((x) => {
-      if (x.type === "roster" || x.type === "roster.delta") for (const c of wait) if (JSON.stringify(x).includes(c)) wait.delete(c);
-      return !wait.size;
-    });
-    expect((await list()).map((r) => [r.callsign, r.under])).toEqual([["lead@oleg-mac", undefined], ["kid@anya-pc", "lead@oleg-mac"]]);
+    await all.next((x) => (x.type === "roster" || x.type === "roster.delta") && JSON.stringify(x).includes("kid@anya-pc"));
+    expect((await list()).map((r) => [r.callsign, r.under])).toEqual([["lead@laptop", undefined], ["kid@anya-pc", "lead@laptop"]]);
     const mine = await list({}, t.anya);
     expect(mine.map((r) => r.callsign)).toEqual(["kid@anya-pc"]);
     expect(mine[0]).not.toHaveProperty("under");
