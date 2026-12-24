@@ -21,7 +21,7 @@ function Field({ label, value, onSave, disabled, mono, placeholder, note }: { la
 
 function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
-  const people = useCall(peopleList, {});
+  const people = useCall(peopleList, {}), own = s.spec.project;
   const off = !!useLink(s.callsign);
   const os = useFleet((f) => f.machines[machine]?.os);
   const later = s.later ?? [], opener = useFleet((f) => openerOf(f, s)?.callsign) ?? s.by;
@@ -33,7 +33,7 @@ function Overview({ s }: { s: SessionRow }) {
       {/* предел держит группа ОС: на Windows машина его не ставит. Не число — ноль: его откажет договор, а пустое снимает предел */}
       {os === "linux" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
         onSave={(gb) => patchDoc(s, { ram: gb.trim() ? Number(gb.replace(",", ".")) || 0 : null })} />}
-      <Select label={<>Проект <AfterTurn on={later.includes("project")} /></>} clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
+      <Select label={<>Проект <AfterTurn on={later.includes("project")} /></>} clearable disabled={off} /* проекта сессии среди своих нет — виден его номер, а не пусто */ data={[...(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name })), ...(own && people.data && !people.data.projects.some((p) => p.id === own) ? [{ value: own, label: own }] : [])]} value={own ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       {/* настройки самого Claude Code: у Codex и Antigravity их нет, машина на них отказывает */}
       {harnessOf(s.spec.key) === CLAUDE && <>
         <Switch label={<>Быстрый режим <AfterTurn on={later.includes("fast")} /></>} disabled={off} checked={!!s.spec.fast} onChange={(e) => patchDoc(s, { fast: e.currentTarget.checked })} />

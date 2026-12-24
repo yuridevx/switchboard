@@ -219,6 +219,8 @@ export type Who = {
   /** человек, от чьего имени он действует: владелец машины или хозяин устройства */
   person: string;
   admin: boolean;
+  /** пришла сессия — её проект из картины флота; вне проекта или строки ещё нет — нет и поля */
+  project?: string;
   /** машины, до которых достаёт */
   machines: string[];
   /** те из них, что для скриптов (один Keeper, сессий не держат); поля нет — таких нет */
@@ -232,6 +234,9 @@ export const canReach = (who: Pick<Who, "machines">, machine: string): boolean =
 
 /** Таймер предела: поставить и снять. Без него предел считает таймер среды; у кого свои часы — даёт их. */
 export type Timer = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
+
+/** Дольше этого таймер среды не держит: срок длиннее он кончает сразу. Кто ждёт дальнего часа, ставит таймер на столько и встаёт заново. */
+export const TIMER_MAX = 2 ** 31 - 1;
 
 const envTimer: Timer = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 

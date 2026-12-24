@@ -1,6 +1,7 @@
 // Дела рядом с картой. чьё: свежий взгляд 24 дек. — из 273 вопросов владельца 48 % об одном деле, а на первом экране дел не было; условия — приёмка code-front.
 import { fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ME } from "../../mock/convo.ts";
 import { reads } from "../../reads.ts";
 import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
@@ -15,11 +16,12 @@ const HOUR = 3_600_000, PAGE = "https://shield-a1b2c3d4e5f6g7h8-s.example.app";
 const boards = (tickets: object[], ended: object[], sites: object[] = []) => served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets, ended } : { ...b, tickets: [], ended: [] })) } : def === "sites.fresh" ? { sites } : r));
 const t = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "problems", title: `Кусок ${n}`, state: "taken", holder: "coder-2@server", since: Date.now() - HOUR, moved: Date.now() - HOUR, ...more }), id = (n: number) => `arena-w${n}`;
 const done = (n: number) => t(n, { state: "closed", outcome: "done", holder: undefined }), deed = (n: number, title: string, pieces: number[], more: object = {}) => t(n, { title, pieces: { all: pieces.map(id) }, ...more });
-/** Строка дела: имя, сколько прибавилось за сутки и счёт, когда. */
-const rows = () => all(".deed").map((x) => [x.querySelector("b")!.textContent, ...[...x.querySelectorAll(":scope > span")].map((y) => [y.querySelector("em")?.textContent, [...y.childNodes].flatMap((n) => (n.nodeName === "EM" ? [] : [n.textContent])).join("")].filter(Boolean).join(" "))]);
+/** Строка дела: имя, что осталось и чего ждёт, сколько прибавилось за сутки и счёт. */
+const rows = () => all(".deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, [x.querySelector("em")!.textContent, x.querySelector(":scope > span")!.textContent].filter(Boolean).join(" ")]);
 
 describe("дела рядом с картой", () => {
-  it("строка — что с делом: в работе, стоит, раньше какого дня не кончится, готово; сколько частей и сколько из них за сутки; своя мера дела — его остаток; порядок — как у раздела «Дела»", async () => {
+  // чьё: свежий взгляд 24 дек. — «сегодня» у дела читали как «сегодня готово», а это час проверки: из 13 дел ни одно в свой день не кончалось; зелёное «готово» стояло у открытого дела
+  it("под именем — что осталось и чего ждут, дня нет; открытое дело готовым не бывает; сколько частей и сколько из них за сутки; порядок — как у раздела «Дела»", async () => {
     seat("coder", { state: "busy" });
     seat("coder-2");
     const T = Date.now();
@@ -30,8 +32,8 @@ describe("дела рядом с картой", () => {
     ], [...[1, 2, 3, 4, 7].map(done), { ...done(5), moved: T - 30 * HOUR }]);
     open("/workshop/arena");
     await seen(".deed");
-    expect(rows()).toEqual([["Щит", "+1 1/3", "сейчас"], ["Стоячее дело", "1/2", "стоит"], ["Дело с мерой", "+2 2/3", "завтра"], ["Готовое дело", "+2 2/2", "готово"]]);
-    expect(all(".deed > a:first-child > .tmk").map((x) => x.className)).toEqual(["tmk work", "tmk stuck", "tmk wait", "tmk done"]);
+    expect(rows()).toEqual([["Щит", "в работе: Кусок 8", "+1 1/3"], ["Стоячее дело", "стоит: никто не берёт 1 ч", "1/2"], ["Дело с мерой", "осталось: проверить итог", "+2 2/3"], ["Готовое дело", "ждёт итога", "+2 2/2"]]);
+    expect(all(".deed > a:first-child > .tmk").map((x) => x.className)).toEqual(["tmk work", "tmk stuck", "tmk wait", "tmk wait"]);
     expect(all(".deeds h2 b").map((x) => x.textContent)).toEqual(["4 дела"]);
     fireEvent.click(all(".deed > a:first-child")[0]);
     await waitFor(() => expect(path()).toBe("/workshop/arena/t/arena-w903"));
@@ -49,10 +51,17 @@ describe("дела рядом с картой", () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [deed(905, "Архив", [11, 12])] : b.name === "human" ? [t(12, { board: "human", holder: undefined, state: "free", asker: "coder@server", due: Date.now() + 72 * HOUR, term: { at: Date.now() + 72 * HOUR, or: "оставляю как есть" } })] : [], ended: b.name === "problems" ? [done(11)] : [] })) } : r));
     const first = open("/workshop/arena");
     await seen(".deed");
-    expect(rows()).toEqual([["Архив", "+1 1/2", "ждёт вас"]]);
+    expect(rows()).toEqual([["Архив", "ждёт вас: Кусок 12", "+1 1/2"]]);
     first.unmount();
     open("/workshop/arena/deeds");
-    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).textContent).toBe("ждёт вас");
+    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).querySelector("span")!.textContent).toBe("ждёт вас: Кусок 12");
+  });
+  it("все части ждут чужого тикета — назван он, а не части: у пяти дел это бывает одна выкладка; ждёт только часть — названо, что осталось", async () => {
+    const T = Date.now(), held = (n: number) => t(n, { waits: [id(50)], root: id(50), due: T + 24 * HOUR });
+    boards([deed(906, "Сейф", [21, 22]), held(21), held(22), deed(907, "Карта", [23, 24]), held(23), t(24, { due: T + 2 * HOUR, term: { at: T + 2 * HOUR, or: "спрошу" } }), t(50, { title: "Выкладка: карта и сейф", due: T + 24 * HOUR, term: { at: T + 24 * HOUR, or: "выложить" } })], []);
+    open("/workshop/arena");
+    await seen(".deed");
+    expect(Object.fromEntries(rows().map(([name, left]) => [name, left]))).toEqual({ Сейф: "ждёт «Выкладка»", Карта: "осталось: Кусок 23 и ещё 1" });
   });
   it("дел у проекта нет — нет и пустой плашки рядом с картой", async () => {
     boards([t(9)], []);
@@ -60,23 +69,45 @@ describe("дела рядом с картой", () => {
     await seen(".areas [data-line]");
     expect(document.querySelector(".deeds")).toBeNull();
   });
-  it("дел много — шестнадцать и «ещё N» в раздел «Дела», на телефоне пять; «ещё 1» не бывает: лишнее дело стоит само", async () => {
-    const many = (n: number) => Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), said = () => [all(".deed").length, text(".deed-more"), document.querySelector(".deed-more")?.getAttribute("href")];
-    boards([...many(60), t(9)], [done(7)]);
+  // чьё: проба 24 дек. на вопросах владельца — о деле под «ещё N» не ответил никто из шести читателей: на виду все, пока их не больше двадцати, и на телефоне
+  it.each([[21, 21, []], [60, 20, ["ещё 40"]]])("дел %i — на виду %i, остальные — «ещё N» в раздел «Дела»; «ещё 1» не бывает", async (n, seenOf, more) => {
+    boards([...Array.from({ length: n }, (_, i) => deed(1000 + i, `Дело номер ${i}`, [7, 9])), t(9)], [done(7)]);
+    open("/workshop/arena");
+    await seen(".deed");
+    expect([all(".deed").length, text(".deed-more")]).toEqual([seenOf, more]);
+  });
+});
+
+// чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране не было вовсе
+describe("вы просили", () => {
+  const ask = (n: number, title: string, text: string, more: object = {}) => t(n, { title, asked: { at: Date.now() - n * 60_000, by: ME, text }, ...more });
+  const asks = () => all(".asks .deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, x.querySelector(":scope > span")!.textContent]);
+  it("просьба — именем тикета, и что из неё вышло; его слов на экране нет; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
+    boards([
+      ask(20, "Дизайн «Щит»: держит удар", "сделай щит", { pieces: { all: [id(7), id(9)] } }), t(9), ask(21, "Чужое", "и мне", { asked: { at: Date.now(), by: "~other@example.com", text: "и мне" } }),
+    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", "наточи меч", { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
+    open("/workshop/arena");
+    await seen(".asks .deed");
+    expect(text(".asks h2")).toEqual(["Вы просили · 1 из 2 ещё не готово"]);
+    expect(asks()).toEqual([["Дизайн «Щит»: держит удар", "в работе: Кусок 9", "в работе"], ["Дизайн «Меч»: точится сам", "Меч точится сам", "в проде"]]);
+    expect(document.querySelector(".asks")!.outerHTML).not.toMatch(/сделай щит|наточи меч/);
+  });
+  it("просьб много — пять, на своём списке все; ничего не просил — раздела нет", async () => {
+    boards([...Array.from({ length: 9 }, (_, i) => ask(30 + i, `Просьба ${i}`, `слова ${i}`))], []);
     const first = open("/workshop/arena");
-    await seen(".deed");
-    expect(said()).toEqual([16, ["ещё 44"], "/workshop/arena/deeds"]);
+    await seen(".asks .deed");
+    expect([asks().length, text(".asks .deed-more")]).toEqual([5, ["ещё 4"]]);
+    expect([".asks h2 a", ".asks .deed-more"].map((x) => document.querySelector(x)!.getAttribute("href"))).toEqual(["/workshop/arena/boards?p=asked", "/workshop/arena/boards?p=asked"]);
+    fireEvent.click(document.querySelector(".asks .deed-more")!);
+    await waitFor(() => expect(asks().length).toBe(9));
+    expect(all('[role="radio"]').map((x) => x.textContent)).toContain("вы просили9");
     first.unmount();
-    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
-    const phone = open("/workshop/arena");
-    await seen(".deed");
-    expect(said()).toEqual([5, ["ещё 55"], "/workshop/arena/deeds"]);
-    phone.unmount();
     vi.restoreAllMocks();
     reads.clear();
-    boards([...many(17), t(9)], [done(7)]);
+    boards([t(9)], []);
     open("/workshop/arena");
-    await waitFor(() => expect([all(".deed").length, all(".deed-more").length]).toEqual([17, 0]));
+    await seen(".areas [data-line]");
+    expect(document.querySelector(".asks")).toBeNull();
   });
 });
 

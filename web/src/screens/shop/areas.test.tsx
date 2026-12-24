@@ -7,7 +7,7 @@ import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { shopOf } from "./model.ts";
 import { atlasOf, spotOf } from "./useMap.ts";
-import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
+import { all, open, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -73,6 +73,11 @@ describe("карта", () => {
     await row("move/doors");
     expect(links()).toEqual([["что есть", "/docs/arena/page/move"]]);
   });
+  // чьё: page/d-atlas, «Договор» — у области появится своя запись, и лишней фичей в ней она быть не должна
+  it("запись о самом месте — не часть карты: её имя — путь места через дефис", () => {
+    const doc = (id: string, place: string) => ({ id, place, kind: "view", title: id }), def = { map: "sys", places: [{ path: "sys/work", title: "Работа" }], boards: {} } as never, s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now());
+    expect([...atlasOf(s, def, { docs: [doc("sys-work", "sys/work"), doc("boards", "sys/work")], refs: [], aims: [] }).feats.keys()]).toEqual(["boards"]);
+  });
   it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
     const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [], aims: [] }, spot = spotOf(def, book);
     expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
@@ -86,12 +91,21 @@ describe("карта", () => {
     const said = (r: Element) => [".rr-aim", ".rr-what"].map((c) => r.querySelector(c)?.textContent);
     expect([said(fight), said(farm)]).toEqual([["бой без смертей на любой карте", undefined], [undefined, "Окна, сборка и числа"]]);
   });
+  // чьё: проба 24 дек. — «завтра 8» двое из двух читали «завтра готово 8», а это час проверки; двух пустых клеток за «2» не прочёл никто из пяти
+  it("дней на карте нет: что в руках, что ждёт и чего никто не взял — числом, и одно тоже; единственный тикет открывается сразу", async () => {
+    const T = Date.now(), one = (n: number, more: object) => ({ id: `arena-w${n}`, board: "problems", title: `Ход ${n}`, refs: ["page/rewind"], since: T - 3_600_000, moved: T - 60_000, ...more });
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, ended: [], tickets: b.name === "problems" ? [one(810, { state: "free" }), ...[811, 812].map((n) => one(n, { state: "taken", holder: "coder-2@server", due: T + 86_400_000, term: { at: T + 86_400_000, or: "проверить" } }))] : [] })) } : r));
+    open("/workshop/arena");
+    await seen('.areas [data-line="fight"] .rr-free a');
+    expect(text(".areas .rr-head > span").slice(-3)).toEqual(["сейчас", "ждут", "не взяты"]);
+    expect(all('.areas [data-line="fight"] :is(.rr-now, .rr-wait, .rr-free)').map((x) => [x.textContent, x.querySelector("a")?.getAttribute("href")])).toEqual([["", undefined], ["2", "/workshop/arena/boards?a=fight&p=wait"], ["1", "/workshop/arena/t/arena-w810"]]);
+  });
   // чьё: свежий взгляд 24 дек. — «завтра 40» вело к 84 ждущим, «Вне областей» — ко всем 135
-  it("пачка ведёт ровно к своим тикетам: область, день и состояние — в адресе досок; снимаются нажатием", async () => {
+  it("пачка ведёт ровно к своим тикетам: область и состояние — в адресе досок; снимаются нажатием", async () => {
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets: [...b.tickets, ...Array.from({ length: 5 }, (_, i) => ({ id: `arena-w${800 + i}`, board: "problems", title: `Ход ${i}`, refs: ["page/rewind"], state: "free", since: Date.now() - 3_600_000, moved: 1 }))] } : b)) } : r));
     open("/workshop/arena");
-    const pack = await waitFor(() => { const el = document.querySelector<HTMLAnchorElement>('.areas [data-line="fight"] .rr-none a.pack.free'); expect(el).not.toBeNull(); return el!; }), n = Number(pack.textContent);
-    expect(pack.getAttribute("href")).toBe("/workshop/arena/boards?a=fight&p=free&d=-");
+    const pack = await waitFor(() => { const el = document.querySelector<HTMLAnchorElement>('.areas [data-line="fight"] .rr-free a.pack.free'); expect(el).not.toBeNull(); return el!; }), n = Number(pack.textContent);
+    expect(pack.getAttribute("href")).toBe("/workshop/arena/boards?a=fight&p=free");
     fireEvent.click(pack);
     await seen(".bd .tr");
     expect(all(".bd .tr[data-ticket]").length).toBe(n);
@@ -116,16 +130,16 @@ describe("карта", () => {
     await waitFor(() => expect(all(".bd .tr[data-ticket]").length).toBe(top));
   });
   // чьё: свежий взгляд и дела владельца руками, 24 дек. — «завтра 40» вело к 84, «в проде 253» к 312: число проверяли по одному, а не все
-  it("каждое число карты и «Дел» открывает ровно столько тикетов, сколько обещает: любое состояние, любой день, сделанное — в проде и ещё нет", async () => {
+  it("каждое число карты и «Дел» открывает ровно столько тикетов, сколько обещает: любое состояние, сделанное — в проде и ещё нет", async () => {
     const T = Date.now(), D = 86_400_000;
     let n = 830;
     const many = (more: object) => Array.from({ length: 4 }, () => ({ id: `arena-w${n++}`, board: "problems", title: `Ход ${n}`, refs: ["page/rewind"], state: "free", since: T - 3_600_000, moved: T - 3_600_000, ...more })), due = (days: number) => ({ due: T + days * D, term: { at: T + days * D, or: "снять" } });
     const open4 = [...many({}), ...many({ stands: T - 7_200_000 }), ...many({ state: "taken", holder: "coder@server" }), ...[0.1, 1, 2, 3, 4, 9].flatMap((d) => many(due(d))), ...many({ waits: ["team/arena#1"] })];
     const over = [...many({ state: "closed", outcome: "done", merged: T - 60_000 }), ...many({ state: "closed", outcome: "done", merged: T - 9 * 3_600_000 }), ...many({ state: "closed", outcome: "done", moved: T - 30 * 3_600_000 })];
     served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => (b.name === "problems" ? { ...b, tickets: [...b.tickets, ...open4], ended: [...(b.ended ?? []), ...over] } : b)) } : r));
-    const links = async (at: string, css: string) => { const p = open(at); await seen(css); await still(); const l = all(`${css} :is(a.tmk.pack, a.rr-bar)`).map((a) => [a.closest<HTMLElement>(".rr")!.dataset.line, a.getAttribute("href")!, Number(a.textContent)] as const); p.unmount(); return l; };
+    const links = async (at: string, css: string) => { const p = open(at); await seen(css); await still(); const l = all(`${css} :is(a.tmk.pack:not([data-ticket]), a.rr-bar)`).map((a) => [a.closest<HTMLElement>(".rr")!.dataset.line, a.getAttribute("href")!, Number(a.textContent)] as const); p.unmount(); return l; };
     const every = [...await links("/workshop/arena", ".areas [data-line]"), ...await links("/workshop/arena/deeds", ".road [data-line]")];
-    expect(every.length).toBeGreaterThan(30);
+    expect(every.length).toBeGreaterThan(20);
     for (const [line, href, said] of every) {
       const p = open(href);
       await seen(".bd-picks");
@@ -178,21 +192,15 @@ describe("карта", () => {
     fireEvent.click(screen.getByRole("button", { name: "Что значат знаки карты" }));
     expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
   });
-  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
-  it("рядом с фразой — «Сказать проекту»: уходит корневой сессии; корневой нет — нет и поля; на остальных разделах его нет", async () => {
-    const { unmount } = open("/workshop/arena");
-    await row("fight");
-    expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull();
-    unmount();
-    seat("arena");
-    const m = apiModule.mock!;
-    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
-    reads.clear();
+  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; приёмка code-front 24 дек. — слово записано, есть у проекта корневая или нет
+  it("рядом с фразой — «Сказать проекту»: слово ложится тикетом и сразу стоит в «Вы просили», одним разом; на остальных разделах поля нет", async () => {
     open("/workshop/arena");
     const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.change(field, { target: { value: "сначала боссы" } });
+    const said = "сначала боссы: двери подождут";
+    fireEvent.change(field, { target: { value: said } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])).toEqual([{ to: "arena@server", text: "[Арена]\nсначала боссы" }]));
+    await waitFor(() => expect([text(".asks .deed b")[0], text(".asks .deed small")[0], text(".asks .deed > span")[0]]).toEqual([said, "сказано сейчас", "никто не взял"]));
+    expect(spy.mock.calls.filter(([d]) => ["board.do", "message"].includes((d as { name: string }).name)).map((c) => c[1])).toEqual([{ do: "post", project: "arena", title: said, line: said }]);
     fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
   });
@@ -231,14 +239,15 @@ describe("карта", () => {
     await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
   });
   // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «это уже в проде?»
-  it("новое, до которого прод ещё не дошёл, так и названо; прода проект не назвал — ни слова", async () => {
-    const T = Date.now(), at = (h: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod: T - h * 3_600_000 } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: T - (d.id === "rewind" ? 30 : 6) * 3_600_000 } } : d)) } : r);
-    const when = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return Object.fromEntries(all(".nw a[data-page]").map((x) => [x.dataset.page, x.querySelector("small")!.textContent])); }, soon = "ещё не в проде";
-    for (const [change, want] of [[at(12), { "work-list": soon, rewind: "Вчера" }], [at(48), { "work-list": soon, rewind: soon }], [at(1), { "work-list": "Сегодня", rewind: "Вчера" }], [(def: string, r: any) => ({ ...at(48)(def, r), ...(def === "book.get" && { prod: undefined }) }), { "work-list": "Сегодня", rewind: "Вчера" }]] as const) {
+  // и свежий взгляд 24 дек.: новость называет день, а не час — в день самой выкладки ещё неизвестно, вошла ли она
+  it("новое — «ещё не в проде», пока его день не кончился раньше выкладки; прода проект не назвал — ни слова", async () => {
+    const DAY = 86_400_000, today = Math.floor(Date.now() / DAY) * DAY, at = (prod?: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: today - (d.id === "rewind" ? 2 : 0) * DAY } } : d)) } : r);
+    const soon = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return Object.fromEntries(all(".nw a[data-page]").map((x) => [x.dataset.page, x.querySelector("small")!.textContent === "ещё не в проде"])); };
+    for (const [prod, want] of [[today - DAY / 2, { "work-list": true, rewind: false }], [today - 1.5 * DAY, { "work-list": true, rewind: true }], [Date.now(), { "work-list": true, rewind: false }], [undefined, { "work-list": false, rewind: false }]] as const) {
       reads.clear();
-      served(change);
+      served(at(prod));
       const p = open("/workshop/arena");
-      expect(await when()).toEqual(want);
+      expect(await soon()).toEqual(want);
       p.unmount();
       vi.restoreAllMocks();
     }
@@ -254,12 +263,19 @@ describe("карта", () => {
     vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width: 860px|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
     expect((await names(docs))[0]).toEqual(["born", "often", "used", "a", "d"]);
   });
-  it("определение карты не назвало — первым стоят «Дела»: прежний роадмап, памяти страница не читает", async () => {
-    let asked = false;
-    served((def, r) => { if (def === "memory.book") asked = true; return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+  // чьё: слово владельца 24 дек. — «трудно понять … куда идем»; проба: чего хочет проект без карты, не назвал ни один из четырёх читателей
+  it("определение карты не назвало — первым стоят «Дела», над ними — куда идёт проект; память не ответила — нет ни фразы, ни отказа", async () => {
+    let down = false;
+    served((def, r) => { if (def === "memory.book" && down) throw new CallError("no_repo", "папки нет"); return def === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; });
+    const first = open("/workshop/arena");
+    expect((await seen(".aim")).getAttribute("href")).toBe("/docs/arena/page/direction");
+    expect([text(".sh-head nav a"), all(".areas").length]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], 0]);
+    first.unmount();
+    reads.clear();
+    down = true;
     open("/workshop/arena");
     await seen('.road[aria-label="Роадмап"]');
     await still();
-    expect([text(".sh-head nav a"), asked]).toEqual([["Документы", "Дела", "Доски", "Сессии", "Числа", "Устройство"], false]);
+    expect(all(".aim, .bad").length).toBe(0);
   });
 });

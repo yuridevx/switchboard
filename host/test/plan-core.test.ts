@@ -2,9 +2,10 @@
 // Источник свойств — закрытый список веток восстановления и «система ловит» из устава; «чьё: код» помечено у теста.
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Ready, Refusal, machineDirs } from "@sb/protocol";
+import { Ready, Refusal, machineDirs, UNDELIVERED } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
+import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeHolders, serialOf, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -135,6 +136,22 @@ describe("план v2: процесс сессии", () => {
     const s = st.kernel.sessions.get(CS)!;
     await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "resume");
   });
+
+  // чьё: совет о выкладке 25 дек. 2026 — страница звала отправить ещё раз задачу, которую повторный запуск уже получил
+  it.each([["дошла", "Проверь отчёт", "процесс не поднялся", 1], ["не дошла: сейф не принял её ключ", `Проверь отчёт, ключ aZ0918${"a".repeat(38)}`, UNDELIVERED, 0]] as const)(
+    "запуск сорвался, первая задача %s — failed говорит о доставке раньше, чем о запуске", async (_what, prompt, why, inputs) => {
+      st = await stand({ modules: [chat()] });
+      st.services.handlers["secret.put"] = () => { throw new Refusal("no_project", "вне проекта"); };
+      st.holders.failInitNext = 1;
+      const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir }, prompt }, PULT);
+      await until(() => st!.holders.procs.get(CS)?.failInit && st!.holders.procs.get(CS)!.initializes === 1, "молчащий процесс");
+      st.clock.advance(60_000);
+      const { result } = await opening as { result: { failed: string } };
+      expect(result.failed.startsWith(why)).toBe(true);
+      await until(() => st!.holders.spawns.length === 2, "второй запуск");
+      await st.settle(CS);
+      expect(st.proc(CS).inputs).toHaveLength(inputs);
+    });
 
   /** Процесс промолчал на initialize весь предел и на «убей» пока не вышел: его снимает Host. */
   async function dropping() {

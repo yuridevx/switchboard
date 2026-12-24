@@ -215,7 +215,7 @@ export const SCREENS = [
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],
   ["workshop-board", "/workshop/arena/boards?b=problems"],
-  ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти или завести").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],
+  ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],
   ["workshop-people", "/workshop/arena/people"],
   ["workshop-numbers", "/workshop/arena/numbers"],
   ["workshop-setup", "/workshop/arena/setup"],
@@ -225,6 +225,12 @@ export const SCREENS = [
   ["safe-asks", "path:/?still&safe#/workshop/arena/boards?b=human", async (p) => void (await p.locator(".sec-ask").first().waitFor())],
   ["safe-feed", "path:/?still&safe#/work/coder@server", async (p) => void (await p.locator(".sec-ask").waitFor())],
   ["workshop-projects", "/workshop/arena", async (p) => { await p.locator(".sh-proj").click(); await p.locator(".sh-pick").first().waitFor(); }],
+  // ключ в первом сообщении сейф не принял: сессия открыта, слова ждут в поле ввода
+  ["new-first-refused", "/new?project=site&machine=laptop", async (p, quiet) => {
+    await p.evaluate(() => { const t = window.__mock.transport, call = t.call.bind(t); t.call = async (f, ...a) => { if (f.type !== "session.open") return call(f, ...a); const r = await call({ ...f, prompt: undefined }, ...a); return { ...r, result: { ...r.result, failed: "задача не доставлена: в сообщении ключ, а сейф его не принял — phoenix@laptop вне проекта: сейф есть только у проекта. Сообщение не отправлено: поставьте сессию в проект или уберите ключ" } }; }; });
+    await p.getByLabel("Имя").first().fill("phoenix"); await p.getByLabel("Первое сообщение").fill("Проверь отчёт, ключ sk-ant-0123456789abcdef"); await quiet();
+    await p.getByRole("button", { name: /^Открыть/ }).click(); await p.locator('.me[data-state="lost"]').waitFor();
+  }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
   ["workshop-ticket-nowhere", "/workshop/utf8/t/utf8-w3"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано

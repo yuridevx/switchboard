@@ -134,6 +134,17 @@ describe("рассадка", () => {
     expect([s.clock.pending().includes(HOUR), s.clock.pending().includes(HOUR / 2)]).toEqual([true, false]);
   });
 
+  // чьё: факт среды — таймер дольше 24,8 суток Node кончает сразу; месяц Kimi бывает закрыт дольше: посредник перечитывал лестницу по кругу
+  it("до часа «закрыт до» дальше предела таймера среды: таймер — на предел, лестница перечитана, и сессия ждёт того же часа", async () => {
+    const MAX = 2 ** 31 - 1, opens = T0 + 27 * 24 * HOUR, { s, host, secret } = await model([rung(A, { until: opens })]);
+    expect((await ask(s, secret)).status).toBe(429);
+    expect(s.clock.pending().filter((ms) => ms >= MAX)).toEqual([MAX]);
+    s.clock.advance(MAX);
+    await until(() => s.clock.pending().includes(opens - T0 - MAX), "таймер на остаток");
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop")] });
+    expect(frames(host, "proxy.seat")).toMatchObject([{ wait: opens }]);
+  });
+
   it("аккаунт закрыт обычным моделям только запасом Fable: сессия ждёт с причиной «остаток сохранён для Fable» и в названный час получает его — без новых ответов провайдера", async () => {
     const opens = T0 + HOUR, plain = session(S1, "site@laptop", { pair: { ...pair, model: "claude-opus-5-5" } });
     const { s, host, secret } = await model([rung(A, { until: opens, kept: true })], [plain]);
@@ -145,6 +156,22 @@ describe("рассадка", () => {
     await until(() => frames(host, "proxy.seat").length === 2, "место после ожидания");
     expect(frames(host, "proxy.seat")[1]).toEqual({ serial: S1, account: A, why: "аккаунт открылся" });
     expect(s.provider.seen).toHaveLength(0);
+  });
+
+  // чьё: находка code-think 24 дек. (pmx6r0757-w1339) — у единственного аккаунта Kimi две паузы подряд оставляли сессию «ждать сброса», которого нет
+  it("провайдер дважды просит подождать, а аккаунт один и открыт: отказ временный, сессия не ждёт — следующий вызов идёт сразу", async () => {
+    const { s, host, secret } = await model([rung(A)]), no = '{"type":"error","error":{"type":"rate_limit_error","message":"too many requests"}}';
+    const res = ask(s, secret);
+    await reply(s, 0, 429, { "retry-after": "5" }, no);
+    await until(() => s.clock.pending().includes(5000), "пауза");
+    s.clock.advance(5000);
+    await reply(s, 1, 429, { "retry-after": "5" }, no);
+    expect((await res).status).toBe(529);
+    const next = ask(s, secret);
+    expect(by(await reply(s, 2))).toBe(A);
+    expect((await next).status).toBe(200);
+    await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: A, why: "новая сессия" }]);
   });
 
   it("«все сюда»: идущий вызов оборван, место — с пометкой broken; повтор идёт на названный аккаунт", async () => {

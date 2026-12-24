@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TALK_BLOBS, TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
+import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
@@ -255,6 +256,21 @@ describe("журнал машины → история флота", () => {
     expect(sent.filter((p) => !TALK_FILE.test(p.file)).length).toBeGreaterThan(3);
     expect(ended).toBe(0);
     expect(journal).toBeGreaterThan(ended);
+  });
+
+  // чьё: тикет pmx6r0757-w1428, замер 24 дек. 2026 — каждый четвёртый первый вызов сессии идёт раньше шести секунд после слова человека, а такт отправки — пять
+  it("слово человека — в истории сразу, посреди хода и без такта отправки", async () => {
+    const st = await start({ modules: [machine(), chat()] }), ch = history();
+    st.services.handlers["log.write"] = ch.take;
+    await st.open("site", { model: "claude-fable-5-2" });
+    await tickShip(st, SHIP_MS);
+    await until(() => st.clock.pending().includes(SHIP_MS), "проход отправки закончен");
+    const said = (text: string) => [...ch.rows.values()].some((l) => l.includes(text));
+    expect((await st.request("message", { to: "site@laptop", text: "слово человека" }, "pult~yuri@example.com")).ok).toBe(true);
+    await st.settle("site@laptop");
+    st.proc("site@laptop").play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    st.proc("site@laptop").send({ ...st.proc("site@laptop").take(), type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", content: [{ type: "text", text: "берусь" }] } });
+    await until(() => said("слово человека"), "слово человека в истории без такта");
   });
 
   // чьё: тикет hosta-machine-9 — свой сбой назван своей строкой журнала. Файл, которого нет к чтению, — ссылка в никуда: в списке папки она есть

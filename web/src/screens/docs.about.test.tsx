@@ -1,6 +1,6 @@
 // Колонка «О ней» у записи карты: сказать слово, что нового, кто пользуется, что делается, как решали.
 // чьё: page/d-project-map, 24 дек. 2026 — «у фичи на её странице видно всё сразу и можно сказать слово прямо здесь; страница записи одна»
-import { memoryBook, message } from "@sb/protocol";
+import { boardDo, CallError, memoryBook, message } from "@sb/protocol";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -11,7 +11,6 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { setLocal } from "../lib/local.ts";
 import { all, at, called, crown, docs, go, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
@@ -40,26 +39,17 @@ it("запись карты: справа первой «О ней» — нов�
   await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("Арена"));
   expect(one(".ab")).toBeNull();
 });
-it("«Сказать» — сообщение корневой сессии проекта с адресом записи первой строкой; ушло — поле пустое, перевод строки его не отправляет", async () => {
+it("«Сказать» — тикет с этими же словами и адресом записи; ушло — поле пустое и ссылка на него; перевод строки не отправляет, сообщений никому нет", async () => {
   docs("/docs/arena/page/rewind");
   const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Карточки боссов»" });
   fireEvent.keyDown(field, { key: "Enter" });
-  fireEvent.change(field, { target: { value: "короче и без таблиц" } });
+  const said = "Короче и без таблиц. На телефоне таблица уезжает вбок";
+  fireEvent.change(field, { target: { value: said } });
   fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
-  expect(called(spy, message)).toEqual([]);
+  expect(called(spy, boardDo)).toEqual([]);
   fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой / Карточки боссов · page/rewind]\nкороче и без таблиц" }]));
-  await waitFor(() => expect(field.value).toBe(""));
-});
-// чьё: дела владельца руками 24 дек. — «Разговор» ушёл одной сессии, а «Сказать о…» с той же страницы — другой
-// чьё: приёмка code-front 24 дек. — выбор помнится у устройства долго: кому уйдёт слово, видно до отправки
-it("рабочей выбрали другую сессию — поле называет её, и слово о записи идёт ей, а не корневой", async () => {
-  setLocal("docs.chat.arena", "docs@laptop");
-  docs("/docs/arena/page/rewind");
-  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать docs о «Карточки боссов»" });
-  fireEvent.change(field, { target: { value: "короче" } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(called(spy, message).map((x) => x.to)).toEqual(["docs@laptop"]));
+  await waitFor(() => expect([field.value, one(".ab-sent")?.textContent, one(".ab-sent")?.getAttribute("href")]).toEqual(["", `Записано: «${said}»`, "/workshop/arena/t/arena-w68"]));
+  expect([called(spy, boardDo), called(spy, message)]).toEqual([[{ do: "post", project: "arena", title: "Короче и без таблиц", line: said, machine: "page/rewind" }], []]);
 });
 it("ушли на другую запись, не дописав, — слова ждут у своей; у другой поле своё", async () => {
   docs("/docs/arena/page/rewind");
@@ -71,16 +61,15 @@ it("ушли на другую запись, не дописав, — слова
   go("Карточки боссов");
   expect((await field("Карточки боссов")).value).toBe("короче");
 });
-it("отказали — слова остаются в поле", async () => {
+it("отказали — слова остаются в поле, и «Записано» нет", async () => {
   docs("/docs/arena/page/rewind");
-  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^Сказать о/ });
-  mock.setRow(LEAD, { state: "stopped" });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^Сказать о/ }), call = apiModule.api.call.bind(apiModule.api);
+  const spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { if (def === boardDo) throw new CallError("records_failed", "записи не ответили"); return call(def, input, o); }) as never);
   fireEvent.change(field, { target: { value: "короче" } });
-  const spy = vi.spyOn(apiModule.api, "call");
   fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
-  await waitFor(() => expect(called(spy, message)).toHaveLength(1));
+  await waitFor(() => expect(called(spy, boardDo)).toHaveLength(1));
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Отправить" }).disabled).toBe(false));
-  expect(field.value).toBe("короче");
+  expect([field.value, one(".ab-sent")]).toEqual(["короче", null]);
 });
 it("«Как решали» — дизайны, на которые запись ссылается, и только они", async () => {
   const real = apiModule.api.call.bind(apiModule.api);
@@ -111,16 +100,16 @@ it("область карты: записи картинками, под име�
   expect(all(".fc").map((x) => x.getAttribute("href"))).toEqual(["rewind", "fork", "rules-fight"].map((id) => `/docs/arena/page/${id}`));
   await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["новое у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
 });
-// чьё: слова владельца 24 дек. — «увидел схему и мне понравилось … сказал ок теперь это наш вижн», «вижн … лежит где то в этой иерархичной карте»; вид принял code-front
+// чьё: владелец, 24 дек. — одобренная схема дизайна ведёт сессии и лежит у своего места карты; его слов под ней нет: без разговора вокруг они ничего не говорят
 /** Схема на экране: чья она, куда ведёт нажатие, что под ней сказано. */
-const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say b")!.textContent, x.querySelector(".scheme-say small")!.textContent.split(" · ")[0]]);
+const scheme = (box = '[aria-label="Куда идём"]') => all(`${box} .scheme`).map((x) => [x.dataset.aim, x.getAttribute("href"), x.querySelector(".scheme-say")!.textContent]);
 it("куда идём: у области — её схема сверху, у записи — своя первой справа, нет своей — фраза области, чья она; в «О ней» вид записи зовётся «Как сейчас»", async () => {
   docs("/docs/arena/at/fight");
-  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", "бой без смертей на любой карте", "владелец: «ок»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-fight", "/docs/arena/page/d-fight", expect.stringMatching(/^бой без смертей на любой карте\d+ [а-я]+\.?$/)]]));
   // показан только рисунок дизайна: миниатюра страницы, от которой остался он один
   expect(new URL(one<HTMLIFrameElement>(".scheme iframe")!.src).searchParams.get("thumb")).toBe("scheme");
   await go("/docs/arena/page/fork");
-  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", "сперва тот, кто бьёт издалека", "владелец: «да, делай»"]]));
+  await waitFor(() => expect(scheme()).toEqual([["d-target", "/docs/arena/page/d-target", expect.stringMatching(/^сперва тот, кто бьёт издалека\d+ [а-я]+\.?$/)]]));
   expect([parts()[0], all('.tforms [role="tab"]').map((x) => x.textContent)]).toEqual(["Куда идём", ["Как сейчас", "Текст", "Сведения"]]);
   await go("/docs/arena/page/rewind");
   await waitFor(() => expect([scheme(), one(".aim-up")?.textContent, one(".aim-up")?.getAttribute("href")]).toEqual([[], "бой без смертей на любой картевся область «Бой»", "/docs/arena/at/fight"]));
@@ -145,7 +134,7 @@ it("рисунок стоит в свой рост: размер называе�
   told(frame.contentWindow);
   await waitFor(() => expect(frame.style.height).toBe("181px"));
 });
-it("рядом с областью — её работа: каждый тикет один раз, под своим словом; слово о ней уходит корневой с адресом места", async () => {
+it("рядом с областью — её работа: каждый тикет один раз, под своим словом; слово о ней — тикет с адресом места", async () => {
   docs("/docs/arena/at/fight");
   await waitFor(() => expect(parts()).toEqual(["Куда идём", "В руках", "Стоит", "Дальше", "Сделано за сутки"]));
   const ids = all(".ab .tr").map((x) => x.dataset.ticket);
@@ -154,7 +143,7 @@ it("рядом с областью — её работа: каждый тике�
   const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Бой»" });
   fireEvent.change(field, { target: { value: "сначала боссы" } });
   fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой · at/fight]\nсначала боссы" }]));
+  await waitFor(() => expect(called(spy, boardDo)).toEqual([{ do: "post", project: "arena", title: "сначала боссы", line: "сначала боссы", machine: "at/fight" }]));
 });
 it("область на телефоне: работа — под картинками, поле — внизу на виду, выбирать адресата не нужно", async () => {
   phone();
@@ -189,6 +178,14 @@ it("листали место, открыли запись и вернулись
   await go("/docs/arena/at/move");
   await waitFor(() => expect(box().dataset.at).toBe("move"));
   expect(box().scrollTop).toBe(0);
+});
+// чьё: свежий взгляд 24 дек. — страница сейфа под словами «Как сейчас» обещала то, чего на рабочем флоте ещё нет
+it("запись о том, чего в проде ещё нет: сказано над самой страницей, и в «О ней» второй раз не стоит", async () => {
+  const real = apiModule.api.call.bind(apiModule.api), DAY = 86_400_000, day = (n: number) => Math.floor(Date.now() / DAY - n) * DAY;
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "book.get" ? { ...r, prod: day(1) } : def.name === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.id === "rewind" ? { ...d, drawn: Date.now(), news: { at: day(1), text: "ключ уходит сам" } } : d)) } : r; }) as never);
+  docs("/docs/arena/page/rewind");
+  await waitFor(() => expect(one(".tuse")?.textContent).toBe("Ещё не в проде: ключ уходит сам"));
+  expect(parts()).not.toContain("Новое за неделю");
 });
 it("карты у проекта нет — у места те же карточки, справа разговор", async () => {
   const real = apiModule.api.call.bind(apiModule.api);

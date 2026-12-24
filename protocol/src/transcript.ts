@@ -1,6 +1,6 @@
 // Вид разговора текстом — тому, кто его продолжит, не имея о нём своей памяти: вложение в первый ход. Разговор ведёт другая модель либо та же,
 // чья память пропала. Форма одна для любого харнеса: её читает модель, а не программа. Записи — видимые (отметки отката уже применены), по порядку.
-import type { FileNote, TalkRecord } from "./contracts/talk.ts";
+import { denialOf, type FileNote, type TalkRecord } from "./contracts/talk.ts";
 
 /** Вид входящего, которым машина просит прежнюю модель записать суть разговора перед её сменой. */
 export const GIST = "gist";
@@ -53,8 +53,10 @@ function lineOf(r: TalkRecord, has: (path: string) => boolean, who: string): str
   if (r.under || (r.kind === "in" && r.tag?.kind === GIST)) return "";
   if (r.kind === "in") return [`[${r.from ?? "человек"}] ${r.text}`, ...(r.files ?? []).map((f) => fileLine(f, has))].join("\n");
   if (r.kind === "out") return r.parts.flatMap((p) => (p.t === "text" && p.text.trim() ? [`[${who}] ${p.text}`] : p.t === "call" ? [`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`] : [])).join("\n");
+  const no = r.kind === "mark" && r.what === "answer" && denialOf(r);
+  if (no) return `[вызов ${r.id} отклонён человеком${no.why ? `: ${no.why}` : ""}]`;
   if (r.kind !== "tool") return "";
-  const how = r.denied ? ` · отклонено человеком${r.why ? `: ${r.why}` : ""}` : r.error ? " · ошибка" : "";
+  const how = r.error ? " · ошибка" : "";
   const text = r.text.length > RESULT_MAX ? `${r.text.slice(0, RESULT_MAX)}… [обрезано, всего ${r.text.length} знаков; целиком — запись ${r.seq}]` : r.text;
   return [`[итог ${r.id}${how}] ${text}`, ...(r.pics?.length ? ["[в итоге была картинка]"] : [])].join("\n");
 }

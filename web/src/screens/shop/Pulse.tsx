@@ -2,15 +2,15 @@
 import { type BookNumber, HUMAN, type WorkshopDef, type WsPause } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { useWide } from "../../common.tsx";
 import { ST_WORD, STATES, type St, StateMark } from "../../lib/state.tsx";
 import { count, day, daysTo, lasts, plural, resetWord } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { useNear } from "./Grid.tsx";
 import { type Hand, restOf } from "./hands.ts";
 import { type Cause, downWord, type Item, type Shop, type Verdict, workOf } from "./model.ts";
 import { goalWord, type Points, quiet, Sign, Spark, valueWord } from "./Spark.tsx";
-import { DAY, dueWord, HOUR, nameOf, nameParts, WIDE } from "./words.ts";
+import { checkWord, DAY, HOUR, nameOf, nameParts } from "./words.ts";
 
 /** Кто над чем: у занятой сессии — одно дело: тикет в её руках, а он часть — то дело, чья он часть. Сперва те, где сессий больше, дальше — по одному с доски;
  *  поручения сессий друг другу — после. */
@@ -23,7 +23,7 @@ function doing(s: Shop, hands: Hand[]): Array<{ x: Item; crew: Hand[] }> {
 /** Сколько в деле и над чем: круг — сессия, их сумма и есть число сверху. На странице доски (owner) — поимённо, хозяйка первой. Никто не в деле — все одной
  *  россыпью: видно, свободны они или без связи. */
 export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: string; owner?: string }) {
-  const busy = hands.filter((h) => h.live).length, now = doing(s, hands).slice(0, useNear() < WIDE ? 3 : 4), more = busy - now.reduce((n, x) => n + x.crew.length, 0), rest = restOf(hands), names = owner === undefined ? [] : [...hands].sort((a, b) => Number(b.role === owner) - Number(a.role === owner));
+  const busy = hands.filter((h) => h.live).length, now = doing(s, hands).slice(0, useWide() ? 4 : 3), more = busy - now.reduce((n, x) => n + x.crew.length, 0), rest = restOf(hands), names = owner === undefined ? [] : [...hands].sort((a, b) => Number(b.role === owner) - Number(a.role === owner));
   return (
     <section className={names.length || now.length ? "ps ps-wide" : "ps"} aria-label="Сессии">
       <h2><Link to={`${home}/people`}><b>{busy}</b> {plural(busy, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
@@ -88,14 +88,14 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
     // кто мог бы взять: работники этих досок, свободные — первыми
     case "free": { const at = new Set(c.list.map((y) => y.t.board)), may = hands.filter((h) => h.role && def.roles[h.role]?.boards.some((b) => at.has(b)) && !["off", "stopped", "failed"].includes(h.st)).sort((a, b) => Number(a.live) - Number(b.live)).slice(0, 3).map((h) => nameOf(h.s.callsign)); return [at.size > 1 && `доски: ${top2(c.list.map((y) => `«${def.boards[y.t.board]?.title ?? y.t.board}»`), (n) => `ещё ${n}`)}`, may.length > 0 && `взять могут ${may.join(", ")}`].filter(Boolean).join(" · "); }
     case "silent": return `у кого: ${top2(c.list.flatMap((y) => nameOf(y.t.holder) || []), (n) => `ещё у ${n}`)}`;
-    case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `ждёт до ${dueWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
+    case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `${checkWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
   }
 }
 /** Где видно, чем причина держит: сам тикет, машина, список стоящих. */
 const causeTo = (c: Cause, home: string) => (c.x ? ticketPath(c.x.t.id) : c.hold === "off" ? `/machine/${c.machine}` : `${home}/boards?p=${c.hold === "free" || c.hold === "silent" ? "stuck" : "wait"}`);
 /** Слово о проекте ведёт к ответу на «почему»: идёт — кто и над чем, стоит — что держит, сделано — что именно. */
 export const wordTo = (s: Shop, { tone }: Verdict, home: string) => (tone === "go" ? `${home}/people` : tone === "ok" ? `${home}/boards?p=done` : s.causes[0] ? causeTo(s.causes[0], home) : `${home}/boards${s.you.length ? `?b=${HUMAN}` : ""}`);
-const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, now) : c.since !== undefined ? lasts(c.since, now) : "");
+const whenOf = (c: Cause, now: number) => (c.at !== undefined ? checkWord(c.at, now) : c.since !== undefined ? lasts(c.since, now) : "");
 /** Что держит работу: главное — предложением, с тем, кто сдвинет; следующие — строкой. */
 export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; hands: Hand[]; def: WorkshopDef; paused?: WsPause }) {
   const [c, ...more] = s.causes.slice(0, 3), whose = useFleet((f) => { const by = c?.machine ? f.machines[c.machine]?.owner : undefined; return !by || by === f.you?.person ? "ваша" : nameOf(by); });
@@ -105,7 +105,7 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
   const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : HOLD_LINE[y.hold] ?? downWord(y));
   return (
     <section className="ps hold" aria-label="Стоит">
-      {!c ? asks ? <h2><Link to={`${home}/boards?b=${HUMAN}`}><b>{asks}</b> {plural(asks, "вопрос вам держит", "вопроса вам держат", "вопросов вам держат")} {count(asked.length, "тикет", "тикета", "тикетов")}</Link></h2> : <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{(!c.x || c.at !== undefined) && <small className={c.x && "only-short"}>{c.x && "до "}{whenOf(c, s.now)}</small>}</h2>}
+      {!c ? asks ? <h2><Link to={`${home}/boards?b=${HUMAN}`}><b>{asks}</b> {plural(asks, "вопрос вам держит", "вопроса вам держат", "вопросов вам держат")} {count(asked.length, "тикет", "тикета", "тикетов")}</Link></h2> : <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{(!c.x || c.at !== undefined) && <small className={c.x && "only-short"}>{whenOf(c, s.now)}</small>}</h2>}
       {c && <div className="ps-why">
         <Link to={to(c)} className="ps-hold top" data-ticket={c.x?.t.id}>{c.x && c.hold === "hour" && <><span className="clamp2">{nameParts(c.x.t.title)[0]}</span><span className="ps-hold-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
         {more.map((y) => <Link key={y.key} to={to(y)} className={`ps-hold${y.hot ? " hot" : ""}`} data-ticket={y.x?.t.id}><b><i>ещё</i> {y.n}</b><span className="trunc">{line(y)}</span><span className="ps-hold-when">{whenOf(y, s.now)}</span></Link>)}

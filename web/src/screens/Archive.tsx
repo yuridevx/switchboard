@@ -257,8 +257,8 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
                 // всё, что после выбранной точки, приглушено: так выглядит разговор «на точке»
                 <div key={i} className={selAt >= 0 && i > selAt ? "after-point" : undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   {runsOfRecord(part.rows, found?.hit ? [found.hit.seq] : undefined).map((run, j) => (run.hit
-                    ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} view={view} /></div>
-                    : <Rows key={j} rows={run.rows as never} view={view} />))}
+                    ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} /></div>
+                    : <Rows key={j} rows={run.rows as never} />))}
                   {part.point && <div className="pointmark"><button type="button" aria-pressed={i === selAt} onClick={() => setPoint(part.point === last ? undefined : part.point)}>{pointOf(part.point)?.label ?? "точка"} · {hhmm(pointOf(part.point)?.at ?? 0)}</button></div>}
                 </div>
               ))}

@@ -4,7 +4,7 @@ import { act as flush, fireEvent, screen, waitFor, within } from "@testing-libra
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
-import { reads } from "../../reads.ts";
+import { reads, staleBy } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
@@ -96,6 +96,18 @@ describe("каркас", () => {
     menu();
     await waitFor(() => expect(names()).toEqual(["Арена", "Switchboard", "Бот", "Сайт", "Инфра", "Исследования"]));
     expect(all(".sh-pick[data-bare]").length).toBe(5);
+  });
+  // чьё: счёт code-think-api 24 дек. — половина чтений базы флота: на каждое событие открытая страница читала свои доски дважды, а чужие — ради закрытого меню
+  it("событие своей доски — одно чтение, чужой при закрытом меню — ни одного; открыли — перечитана только она", async () => {
+    seat("coder-2");
+    open("/workshop/arena");
+    await waitFor(() => expect(text(".sh-word")).toHaveLength(1));
+    await waitFor(() => expect(reads.isFetching()).toBe(0));
+    const spy = vi.spyOn(apiModule.api, "call"), asked = async (after: () => void) => { spy.mockClear(); await flush(async () => { after(); for (let i = 0; i < 20; i++) await null; }); await waitFor(() => expect(reads.isFetching()).toBe(0)); return spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, x]) => (x as { project: string }).project); }, changed = (project: string) => () => staleBy({ type: "changed", from: ".workshop", what: `workshop/${project}` }, false);
+    expect(await asked(changed("arena"))).toEqual(["arena"]);
+    expect(await asked(changed("sb"))).toEqual([]);
+    expect(await asked(menu)).toEqual(["sb"]);
+    expect(await asked(changed("bot"))).toEqual(["bot"]);
   });
   // чьё: слово code-front 23 дек. — строка, переставленная под пальцем, уводит не в тот проект
   it("доски ответили при открытом меню — строки стоят, где стояли; пустым проект до ответа не назван", async () => {
