@@ -9,8 +9,8 @@ import { closed, credits, FABLE, FIVE, read, refusalHeaders, shutWord, told, WEE
 import type { Quoted } from "./probe.ts";
 import { AUTH_DOWN } from "./upstream.ts";
 
-/** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать ms и повторить на том же — его нынешним значением. */
-export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
+/** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт (paused — этот не закрыт, а просит подождать); подождать ms и повторить на том же — его нынешним значением. */
+export type Verdict = { act: "pass" } | { act: "next"; paused?: true } | { act: "wait"; ms: number };
 /** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
 export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
 /** refusal — слова отказа провайдера из тела ответа; mends — с этим отказом харнес справляется сам. */
@@ -80,7 +80,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, na
       // окно не выбрано, а провайдер назвал короткий срок — пауза и тот же вызов на том же аккаунте (факт дев-флота 17 дек.: ChatGPT,
       // «Codex is at capacity», retry-after 5–6 с при неделе 18 %). Повторный такой отказ идёт дальше
       line(short ? "throttle" : "concurrents");
-      return short ? { act: "wait", ms: after * 1000 } : { act: "next" };
+      return short ? { act: "wait", ms: after * 1000 } : { act: "next", paused: true };
     }
     line(r.status === 529 ? "overloaded" : undefined);
     // Google разово отвечает 404 «Requested entity was not found», а следующий вызов тем же аккаунтом проходит (факт: прод, 14 за две недели,
