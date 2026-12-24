@@ -85,7 +85,6 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpd
     },
     // хвост файла разговора машины после места: записей после него нет — ответ без events
     "session.watch": (f) => ({ seq: history[f.to].length, ...(history[f.to].length > f.after ? { events: history[f.to].slice(f.after) } : {}) }),
-    "session.unwatch": () => ({}),
     "session.remove": (f) => (push(f.to, null), {}),
     // остановка посреди хода кончает его записью «прерван»
     "session.stop"(f) {

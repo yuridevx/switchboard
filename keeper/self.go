@@ -6,11 +6,14 @@ package main
 // Сбой — строка в журнале машины и в журнале флота; тот же план в следующий раз пробует снова.
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
@@ -38,10 +41,9 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if err == errNoLink { // это не сбой: файл принесёт план флота
-		why := "файла Keeper плана нет, ссылку взять неоткуда — жду план флота"
-		k.locked(func() { k.selfWhy, k.selfWaits = why, true })
-		k.note("plan_waits", "build", build, "why", why)
+	if errors.Is(err, errNoFile) { // это не сбой: файл принесёт план флота, взятый снова
+		k.locked(func() { k.selfWhy, k.selfWaits = err.Error(), true })
+		k.note("plan_waits", "build", build, "why", err.Error())
 		return false
 	}
 	if err != nil {
@@ -105,9 +107,10 @@ func (k *Keeper) secondName(me string) error {
 
 func (k *Keeper) binDir() string { return filepath.Join(k.home, "bin") }
 
-// environ — окружение всего, что Keeper запускает: команда sb — на пути.
+// environ — окружение всего, что Keeper запускает: команда sb — на пути. Строка пути одна: Windows зовёт её Path, и из двух взял бы прежнюю.
 func (k *Keeper) environ() []string {
-	return append(os.Environ(), "PATH="+k.binDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path := func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "PATH=") }
+	return append(slices.DeleteFunc(os.Environ(), path), "PATH="+k.binDir()+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // clearOld — убрать прежние файлы, отставленные подменой dst: занятый остаётся до следующего старта.

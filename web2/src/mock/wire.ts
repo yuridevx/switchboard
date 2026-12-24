@@ -142,7 +142,7 @@ export function mockWire(): Transport {
       return { talk: "t-" + c, records, cut: records.length < all.length };
     },
     "session.watch": (f) => ({ seq: talk(f.to).records.length, events: talk(f.to).records.filter((r) => r.seq > (f.after ?? 0)) }),
-    "session.unwatch": () => ({}), "session.read": (f) => (patch(f.to, { unread: undefined }), {}),
+    "session.read": (f) => (patch(f.to, { unread: undefined }), {}),
     message: (f) => {
       const uuid = newId("m"), s = sessions.get(f.to) ?? refuse("unknown_session");
       if (s.state === "stopped") refuse("stopped");
@@ -235,7 +235,7 @@ export function mockWire(): Transport {
     open(role, o) {
       const start = setTimeout(() => {
         if (role === "page") (pages.add(o.onFrame), o.onFrame({ type: "roster", rev, you: { addr: MY, person: ME, admin: true }, machines, sessions: [...sessions.values()] } as unknown as Frame));
-        else for (const c of sessions.keys()) if (c.endsWith("@" + o.machine)) talk(c).watchers.add(o.onFrame);
+        else talk(o.to!).watchers.add(o.onFrame);
         o.onState?.("open");
       }, 30);
       return { send: () => true, close: () => (clearTimeout(start), pages.delete(o.onFrame), talks.forEach((t) => t.watchers.delete(o.onFrame))) };

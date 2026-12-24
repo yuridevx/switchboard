@@ -4,7 +4,7 @@
 // экраны разделов, кроме «Настроек», — пустые: эталоны о самой оболочке.
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NAV, REST } from "./nav.ts";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,8 @@ vi.hoisted(() => {
 import { Settings } from "../screens/Settings.tsx";
 import { Conversation } from "../session/Conversation.tsx";
 import { Find, Keys, More } from "./Find.tsx";
+import { linkWord } from "./link.ts";
+import { useFleet } from "../store/fleet.ts";
 import { NewSession } from "./NewSession.tsx";
 import { Shell } from "./Shell.tsx";
 const Talk = () => <Conversation callsign={useParams().callsign!} />;
@@ -71,6 +73,20 @@ describe("эталоны левого меню", () => {
     expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Документы");
   });
 
+  // чьё: code-front 24 дек. — зелёную точку читают как новость (взгляд человека с нуля): лампа горит, только когда связи нет
+  it("лампа связи: на связи её нет ни в панели, ни у «Ещё»; подключается или оборвалась — есть в обоих местах, своим цветом и словом", async () => {
+    shell("/work");
+    await waitFor(() => expect(rail()).toHaveLength(5));
+    const lamps = () => [".rail .lamp", ".tabbar .lamp"].map((x) => { const el = document.querySelector(x); return el && [el.className.split(" ").at(-1), el.closest("[role=img]")!.getAttribute("aria-label")]; });
+    expect(lamps()).toEqual([null, null]);
+    for (const [link, tone] of [["connecting", "waiting"], ["closed", "failed"]] as const) {
+      act(() => useFleet.setState({ link }));
+      expect(lamps()).toEqual([[tone, linkWord(link)], [tone, linkWord(link)]]);
+    }
+    act(() => useFleet.setState({ link: "open" }));
+    expect(lamps()).toEqual([null, null]);
+  });
+
   it("эталон 55 · «Настройки» ведут в Архив, Расход и Наблюдение: ссылки в шапке страницы, ссылка открывает свой раздел", async () => {
     // чьё: слово пользователя 1 дек.
     shell("/settings");
@@ -110,7 +126,7 @@ describe("клавиши оболочки", () => {
     expect(at()).toBe("/work/docs@laptop");
   });
 
-  it("поиск открывается на русской раскладке и из поля сообщения: набранное — в черновике; с вложением — нет", async () => {
+  it("поиск открывается на русской раскладке и из поля сообщения: набранное и приложенное ждут на месте", async () => {
     shell("/work/docs@laptop");
     const field = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     fireEvent.change(field, { target: { value: "не отправлено" } });
@@ -123,7 +139,10 @@ describe("клавиши оболочки", () => {
     fireEvent.paste(back, { clipboardData: { files: [new File(["x"], "план.txt")] } });
     await screen.findByText("план.txt");
     ctrlK(back);
-    expect(at()).toBe("/work/docs@laptop");
+    expect(at()).toBe("/find");
+    cleanup();
+    shell("/work/docs@laptop");
+    expect(await screen.findByText("план.txt")).toBeTruthy();
   });
 
   // чьё: приёмка code-front 23 дек. 2026 — поиск — отдельный экран: набранное в поле без черновика пропало бы

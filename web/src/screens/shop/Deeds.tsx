@@ -1,36 +1,55 @@
-// Дела рядом с картой: что с каждым — знаком, где посмотреть, сколько частей сделано и раньше какого дня не кончится. Состав, порядок и счёт — те же, что у раздела «Дела».
+// Дела и просьбы рядом с картой: что с каждым — знаком и строкой под именем, где посмотреть, сколько частей сделано. Состав, порядок и счёт — те же, что у раздела «Дела».
 import { IconEye } from "@tabler/icons-react";
 import { Link } from "react-router";
+import { back } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useCut } from "./Grid.tsx";
-import { type Fate, FATE_WORD, type Line, type Shop } from "./model.ts";
-import { ownWait, Sum } from "./Road.tsx";
-import { colKey, colOf, colWord, DAY, nameParts, WIDE } from "./words.ts";
+import { FATE_WORD, type Line, liveWord, type Shop } from "./model.ts";
+import { fateOf, leftOf, ownWait, Sum } from "./Road.tsx";
+import { DAY, nameParts } from "./words.ts";
 
-/** Что с делом: работают над частью, стоит, ждёт, всё сделано. */
-const fateOf = (d: Line): Fate => (d.open.some((x) => x.fate === "work") ? "work" : [d.deed!, ...d.open].some((x) => x.fate === "stuck") ? "stuck" : d.open.length || ownWait(d) ? "wait" : "done");
 /** Страницы, которые дело называет само: адресом в части для машин. */
 export const looksOf = (d: Line) => (d.deed!.t.refs ?? []).filter((r) => r.startsWith("https:"));
 
+/** Все дела, пока их не больше двадцати: о деле спрашивают по имени, и спрятанного под «ещё» он не найдёт. */
 export function Deeds({ s, home }: { s: Shop; home: string }) {
-  // рядом с картой — сколько помещается на её высоте; на телефоне карта ниже, и увести её за экран дела не должны
-  const [seen, rest] = useCut(s.deeds, 16, 5);
+  const [seen, rest] = useCut(s.deeds, 20, 20);
   if (!seen.length) return null;
   return (
     <section className="deeds" aria-label="Дела">
-      <h2><Link to={`${home}/deeds`}><Sum s={s} short /></Link>{s.deeds.some((d) => looksOf(d).length) && <small><IconEye size={15} stroke={1.8} />посмотреть</small>}<small>не раньше</small></h2>
+      <h2><Link to={`${home}/deeds`}><Sum s={s} /></Link><small>{s.deeds.some((d) => looksOf(d).length) && <><IconEye size={15} stroke={1.8} />посмотреть</>}</small><small>за сутки</small><small>части</small></h2>
       {seen.map((d) => {
-        const fate = fateOf(d), name = nameParts(d.title)[0], [look] = looksOf(d), done = d.done.length, fresh = d.done.filter((x) => x.at! > s.now - DAY).length, at = d.deed!.at;
+        const fate = fateOf(d), left = leftOf(d, s, fate), name = nameParts(d.title)[0], [look] = looksOf(d), done = d.done.length, fresh = d.done.filter((x) => x.at! > s.now - DAY).length;
         return (
           <div key={d.id} className={`deed ${fate}`}>
-            <Link to={ticketPath(d.id)} data-ticket={d.id} title={d.title}><i className={`tmk ${fate}`} /><b className="trunc">{name}</b></Link>
+            <Link to={ticketPath(d.id)} data-ticket={d.id} title={d.title}><i className={`tmk ${fate}`} /><b className="trunc">{name}</b><small className="trunc" title={left}>{left}</small></Link>
             {look && <a href={look} target="_blank" rel="noreferrer" aria-label={`Посмотреть: ${name}`}><IconEye size={17} stroke={1.8} /></a>}
-            <span title={fresh > 0 ? `${fresh} — за сутки` : undefined}>{fresh > 0 && <em>+{fresh}</em>}{done}/{done + (d.open.length || Number(ownWait(d)))}</span>
-            <span>{fate === "done" ? "готово" : fate === "stuck" ? "стоит" : fate === "work" && at === undefined ? "сейчас" : d.open.length > 0 && d.open.every((x) => x.fate === "you") ? FATE_WORD.you : colWord(colKey(colOf(at, s.now), WIDE), s.now)}</span>
+            <em>{fresh > 0 && `+${fresh}`}</em><span>{done}/{done + (d.open.length || Number(ownWait(d)))}</span>
           </div>
         );
       })}
       {rest.length > 0 && <Link to={`${home}/deeds`} className="deed-more">ещё {rest.length}</Link>}
+    </section>
+  );
+}
+
+/** Вы просили: что из этого вышло. Просьба стоит именем тикета: сами слова без разговора вокруг ничего не говорят. За двое суток; whole — своим списком, все. */
+export function Asked({ s, home, whole }: { s: Shop; home: string; whole?: boolean }) {
+  const [seen, rest] = useCut(s.asked, whole ? Infinity : 5, whole ? Infinity : 3);
+  if (!seen.length) return null;
+  return (
+    <section className="deeds asks" aria-label="Вы просили">
+      <h2><Link to={`${home}/boards?p=asked`}><b>Вы просили</b> · {s.asked.filter((x) => x.t.state !== "closed").length} из {s.asked.length} ещё не готово</Link></h2>
+      {seen.map((x) => {
+        const d = s.deeds.find((y) => y.deed === x), fate = d ? fateOf(d) : x.fate, end = x.t.state === "closed" ? x.t.said?.text : d ? leftOf(d, s, fate) : fate === "free" ? `сказано ${back(x.t.asked!.at, s.now)}` : s.why(x);
+        return (
+          <div key={x.t.id} className={`deed ${fate}`}>
+            <Link to={ticketPath(x.t.id)} data-ticket={x.t.id} title={x.t.title}><i className={`tmk ${fate}`} /><b className="trunc">{x.t.title}</b><small className="trunc" title={end}>{end}</small></Link>
+            <span>{(x.fate === "done" && liveWord(x, s)) || FATE_WORD[fate]}</span>
+          </div>
+        );
+      })}
+      {rest.length > 0 && <Link to={`${home}/boards?p=asked`} className="deed-more">ещё {rest.length}</Link>}
     </section>
   );
 }

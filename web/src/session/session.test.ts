@@ -137,14 +137,14 @@ describe("инструменты и фокус", () => {
   it("фокус: вопрос и план на виду по роду действия — как бы харнес ни звал инструмент", () => {
     const v = feed(say("Спроси", T), reply([use("q1", "ask_user", "ask", { questions: [{ question: "Ветка?" }] }), use("b1", "run_command", "command", { command: "ls" })], T), done(T, 1000));
     const open = focused(v).filter((r) => r.k === "reply");
-    expect(open).toMatchObject([{ parts: [{ k: "tool", id: "q1" }] }]);
+    expect(open).toMatchObject([{ parts: [{ k: "tool", tool: { id: "q1" } }] }]);
   });
   // чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка» (слово владельца 10 дек.)
   it("фокус: карточка открытой сессии на виду; вызов, который сессии не открыл, — в свёрнутых шагах", () => {
     const opens = (id: string, answer: object) => [reply([use(id, "mcp__fleet__session_open", "other", { to: "@server" })], T), got(id, JSON.stringify(answer), T)];
     const f = focused(feed(say("Открой судью", T), ...opens("s1", { callsign: "judge@server" }), ...opens("s2", { check: { state: "same" } }), reply([text("Открыла.")], T), done(T, 1000)));
     expect(f.map((r) => r.k)).toEqual(["me", "steps", "reply", "reply", "res"]);
-    expect(f[2]).toMatchObject({ parts: [{ k: "tool", id: "s1" }] });
+    expect(f[2]).toMatchObject({ parts: [{ k: "tool", tool: { id: "s1" } }] });
   });
   // чьё: закреплённая секция «„Форк отсюда“ — у сообщения и у ответа» (слово владельца 11 дек.)
   it("фокус: у итогового ответа то же место копии, что и во всей ленте", () => {

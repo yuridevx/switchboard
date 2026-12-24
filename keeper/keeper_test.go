@@ -258,6 +258,22 @@ func TestStopLeavesHostAndNextKeeperAdopts(t *testing.T) {
 }
 
 // Самоподмена: файл Keeper в плане другой — он скачан, сверен, ответил номером сборки своей части, свой файл подменён, Keeper вышел.
+// Windows зовёт переменную Path и в блоке окружения держит обе строки, если добавить PATH: скрипт берёт прежнюю и sb не находит (совет о выкладке 24 дек.).
+func TestEnvironHasOnePath(t *testing.T) {
+	was := os.Getenv("PATH")
+	t.Setenv("Path", was)
+	k := &Keeper{home: t.TempDir()}
+	var got []string
+	for _, kv := range k.environ() {
+		if name, path, _ := strings.Cut(kv, "="); strings.EqualFold(name, "PATH") {
+			got = append(got, path)
+		}
+	}
+	if want := k.binDir() + string(os.PathListSeparator) + was; len(got) != 1 || got[0] != want {
+		t.Fatalf("строк пути %d: %q, нужна одна: %q", len(got), got, want)
+	}
+}
+
 func TestSelfUpdate(t *testing.T) {
 	s := newStand(t)
 	target := filepath.Join(t.TempDir(), binName("keeper"))
@@ -422,8 +438,8 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	}
 }
 
-// чьё: прод 21 дек. (rog-wsl, сборки 126 и 128) и код — сбой скачивания плана не запоминается: тот же план, о котором флот сказал снова,
-// исполняется заново, и сборка встаёт. Повтор назначения делает выкладка — сама служба план не повторяет.
+// чьё: код — сбой скачивания плана (файл пришёл не тот) не запоминается: тот же план, о котором флот сказал снова, исполняется заново, и
+// сборка встаёт. Сама служба повторяет только то, чего не отдала сеть.
 func TestFailedDownloadSamePlanAgain(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))

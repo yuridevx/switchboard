@@ -52,8 +52,14 @@ func (k *Keeper) onDisk(name string, t target) bool {
 	return k.built(name, t) && !slices.ContainsFunc(t.needs, func(n need) bool { return !fileExists(k.programFile(n)) })
 }
 
-// errNoLink — файла нет на диске и взять его неоткуда: план — с диска, а связи с флотом, чтобы спросить ссылку, нет.
-var errNoLink = errors.New("файла нет на диске, и ссылку взять неоткуда")
+// errNoFile — файла нет на диске, а сеть его не отдала: это не сбой части и не отказ каталога.
+var errNoFile = errors.New("файл плана не пришёл")
+
+// lost — сеть не отдала файл what: пока связь жива, Keeper спросит план снова — и файл вместе с ним.
+func (k *Keeper) lost(what, why string) error {
+	k.locked(func() { k.missed = true })
+	return fmt.Errorf("%w: %s: %s", errNoFile, what, why)
+}
 
 // install — сборка части и её программы на диске: чего нет — доставляется. Возврат — папка сборки и путь файла каждой программы по имени.
 // План без sha256 архива не исполняется: метка на диске сверяется только с ним.
@@ -146,16 +152,11 @@ func (b beat) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания. План с диска (его не принёс вопрос флоту), а связи нет —
-// errNoLink: файл принесёт план флота. План флота, а ссылка не пришла — сбой с причиной.
+// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания. Каталог не ответил — errNoFile; отказал — сбой с причиной.
 func (k *Keeper) askLink(what, sha string) (string, error) {
-	var disk bool
-	k.locked(func() { disk = k.plan.trace == "" })
+	what = "ссылка на " + what
 	if k.c.Base == "" || k.key == "" || k.isBarred() {
-		if disk {
-			return "", errNoLink
-		}
-		return "", fmt.Errorf("download_failed: ссылка на %s: нет связи с флотом", what)
+		return "", k.lost(what, "нет связи с флотом")
 	}
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.PlanWait)
 	defer cancel()
@@ -163,27 +164,20 @@ func (k *Keeper) askLink(what, sha string) (string, error) {
 	var res struct {
 		URL string `json:"url"`
 	}
-	err := k.post(ctx, map[string]any{"type": "builds.link", "sha256": sha}, &r)
-	switch {
-	case ctx.Err() == context.DeadlineExceeded:
-		err = fmt.Errorf("не ответил за %v", k.o.PlanWait)
-	case errors.As(err, new(*url.Error)) && disk: // связи с флотом нет: файл принесёт план флота, когда она будет
-		return "", errNoLink
-	case err != nil:
-		err = fmt.Errorf("не ответил: %w", err)
-	case !r.OK:
-		err = fmt.Errorf("%s %s", r.Error, r.Why)
-	case json.Unmarshal(r.Result, &res) != nil || res.URL == "":
-		err = errors.New("в ответе нет ссылки")
+	if err := k.post(ctx, map[string]any{"type": "builds.link", "sha256": sha}, &r); err != nil {
+		return "", k.lost(what, "builds.link не ответил: "+err.Error())
 	}
-	if err != nil {
-		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link: %w", what, err)
+	if !r.OK && unanswered(r.Error) {
+		return "", k.lost(what, "builds.link: "+r.Error+" "+r.Why)
+	}
+	if !r.OK || json.Unmarshal(r.Result, &res) != nil || res.URL == "" {
+		return "", fmt.Errorf("download_failed: %s: builds.link: %s %s", what, r.Error, r.Why)
 	}
 	return res.URL, nil
 }
 
 // fetch — файл с отпечатком sha потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
-// не сошёлся — файла на диске нет. В ошибке нет ссылки: её подпись — секрет.
+// не сошёлся — файла на диске нет. Не отдала сеть — errNoFile. В ошибке нет ссылки: её подпись — секрет.
 func (k *Keeper) fetch(what, sha, dst string) error {
 	link, err := k.askLink(what, sha)
 	if err != nil {
@@ -218,10 +212,13 @@ func (k *Keeper) fetch(what, sha, dst string) error {
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		if ctx.Err() != nil && k.ctx.Err() == nil {
-			return fmt.Errorf("download_failed: GET %s: поток стоял %v", what, k.o.Download)
+		if errors.As(err, new(*os.PathError)) {
+			return fmt.Errorf("download_failed: GET %s: %v", what, err)
 		}
-		return fmt.Errorf("download_failed: GET %s: %v", what, err)
+		if ctx.Err() != nil && k.ctx.Err() == nil {
+			err = fmt.Errorf("поток стоял %v", k.o.Download)
+		}
+		return k.lost(what, "GET: "+err.Error())
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); got != sha {
 		os.Remove(dst)

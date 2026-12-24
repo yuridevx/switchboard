@@ -646,3 +646,20 @@ describe("план подписок: ресурсы трёх провайдер�
     expect(await plan(s, G)).toBeUndefined();
   });
 });
+
+// чьё: приёмка code-triage 24 дек. — тем же отбором, что список ключей
+describe("план подписок: чей", () => {
+  it("участнику — ресурсы, данные его проектам, вместе с их записью подписки; админу — все; не дано ничего — пусто", async () => {
+    const s = await fleet([A, B]);
+    await ok(s.ask("strategy.set", { account: A, since: D0, tier: "10x" }));
+    s.state.projects = [{ id: "app", name: "Приложение", members: ["~oleg@example.com"] }];
+    const seen = async (as: string) => ((await s.ask("strategy.get", span(), as)).result as { accounts: PlanAccount[] }).accounts;
+    expect(await seen("koleg1")).toEqual([]);
+    await ok(s.ask("keys.pool", { name: "app", accounts: [A] }));
+    await ok(s.ask("keys.route", { project: "app", pools: ["app"] }));
+    const all = await seen("kyura1");
+    expect(all.map((a) => a.account).sort()).toEqual([A, B].sort());
+    expect(await seen("koleg1")).toEqual(all.filter((a) => a.account === A));
+    expect(all.find((a) => a.account === A)!.paid).toBe(addMonth(D0));
+  });
+});

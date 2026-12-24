@@ -34,6 +34,11 @@ describe("хозяева служебных записей флота", () => {
     expect(s.seen.broadcasts).toHaveLength(0);
   });
 
+  it("настройку оповещений и список репозиториев читает админ, слово «лимиты сброшены» говорит тоже он; участнику — отказ", async () => {
+    const s = stand();
+    for (const type of ["alerts.get", "repos.get", "keys.fresh"]) expect([(await s.ask(type)).ok, (await s.ask(type, {}, "kanya1")).error], type).toEqual([true, "forbidden"]);
+  });
+
   // чьё: принцип пользователя 10 дек. — «настройка — через сессии и взаимодействие; всё управляется MCP»
   it("сессия админа инструментом меняет порог оповещений и цену — страница видит новое", async () => {
     const s = stand();

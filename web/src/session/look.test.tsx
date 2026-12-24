@@ -1,5 +1,5 @@
 // Лента глазами человека: не прыгает, не мелькает и не молчит. Случаи — из замера страницы в браузере (прыжки, лишнее, молчание).
-import { type Frame, type Live, message, sessionCall, sessionHistory, type TalkRecord } from "@sb/protocol";
+import { type Live, message, sessionCall, sessionHistory } from "@sb/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { Route, Routes, useNavigate, useParams } from "react-router";
@@ -69,7 +69,7 @@ describe("низ ленты", () => {
 });
 
 describe("размышление и печать", () => {
-  const draw = (v: View) => render(<MantineProvider env="test"><Rows rows={v.rows} view={v} /><Tail view={v} /></MantineProvider>);
+  const draw = (v: View) => render(<MantineProvider env="test"><Rows rows={v.rows} /><Tail view={v} /></MantineProvider>);
   const said = () => document.body.textContent.match(/Размышляет…/g)?.length ?? 0;
   afterEach(cleanup);
 
@@ -107,7 +107,7 @@ describe("размышление и печать", () => {
 it("вопрос человеку стоит в ленте один раз — карточкой; строка вызова говорит, чем кончилось", () => {
   const q = { id: "q1", kind: "question", text: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] };
   const call: Ev[] = [say("Выложи", T), reply([{ t: "call", id: "q1", tool: "AskUserQuestion", kind: "ask", input: { questions: [{ question: "Какую ветку?", options: q.options }] } }], T)];
-  const draw = (v: View) => { render(<MantineProvider env="test"><Rows rows={v.rows} view={v} /></MantineProvider>); return [document.querySelectorAll(".tool-body").length, document.querySelector(".tool")!.textContent]; };
+  const draw = (v: View) => { render(<MantineProvider env="test"><Rows rows={v.rows} /></MantineProvider>); return [document.querySelectorAll(".tool-body").length, document.querySelector(".tool")!.textContent]; };
   expect(draw(folded(...call))).toEqual([0, expect.stringContaining("ждёт ответа")]);
   cleanup();
   expect(draw(folded(...call, { kind: "mark", what: "answer", id: "q1", by: "pult~yuri@example.com", asked: { q, answer: "release" }, at: T }))).toEqual([0, expect.stringContaining("отвечено: release")]);
@@ -162,7 +162,8 @@ describe("разговор живёт, пока открыта страница"
     to(C);
     expect(feed()).toContain("Оба варианта лежат рядом");
     await screen.findByText("Ответ без меня");
-    expect(calls.filter((x) => x.name === sessionHistory.name)).toEqual([]);
+    // спрошено только то, что было после последней прочитанной записи
+    expect(calls.filter((x) => x.name === sessionHistory.name && x.input.after === undefined)).toEqual([]);
   });
 
   // чьё: замер 23 дек. — «не ушло» пропадало вместе с экраном: человек вернулся, а сообщения нет нигде
@@ -213,14 +214,14 @@ describe("разговор живёт, пока открыта страница"
 
   // чьё: замер 23 дек. — связь вернулась посреди ответа: прочитанные слова исчезали, печать шла с середины
   it("связь оборвалась посреди ответа — напечатанное остаётся; пришла запись — стоит она", async () => {
-    let push!: (f: Frame) => void, state!: (s: "closed" | "open") => void;
+    let state!: (s: "closed" | "open") => void;
     const wire = mock.transport.open.bind(mock.transport);
-    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && ((push = o.onFrame), (state = (s) => o.onState?.(s))), wire(role, o)));
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && (state = (s) => o.onState?.(s)), wire(role, o)));
     open();
     await screen.findByText(/Оба варианта лежат рядом/);
     await watched(1);
-    const seq = Math.max(...((await act(async () => { const p = mock.transport.call({ id: "x", type: "session.history", to: C, limit: 200 }); await vi.advanceTimersByTimeAsync(1000); return p; })).result as { records: TalkRecord[] }).records.map((r) => r.seq));
-    await act(async () => { push({ type: "session.events", callsign: C, seq, events: [delta("text", "Начинаю долгую работу")] }); await vi.advanceTimersByTimeAsync(50); });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => { mock.feed(C, [delta("text", "Начинаю долгую работу")]); await vi.advanceTimersByTimeAsync(50); });
     expect(feed()).toContain("Начинаю долгую работу");
     await act(async () => { state("closed"); state("open"); await vi.advanceTimersByTimeAsync(1000); });
     await watched(2);

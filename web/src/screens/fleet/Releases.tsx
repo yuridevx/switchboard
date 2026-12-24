@@ -8,7 +8,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Failed, readOf, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
-import { filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
+import { type Catalog, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
 import { restartHost } from "./restart.ts";
@@ -25,20 +25,20 @@ export function Releases() {
   const machines = useFleet((f) => f.machines);
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
-  const b = useCall(buildsList, {});
+  const b = useCall(buildsList, { full: true }), catalog = b.data as Catalog | undefined;
   const [view, setView] = useLocal<"machines" | "builds">("releases.view", "machines");
   const [q, setQ] = useState("");
   const all = Object.values(machines).sort((x, y) => x.name.localeCompare(y.name));
   const keepers = useKeepers(all);
   if (b.error) return <Failed error={b.error} retry={b.refetch} />;
-  const stable = b.data?.stable ?? null;
-  const pins = b.data?.pins ?? {};
-  const builds = b.data?.builds ?? [];
+  const stable = catalog?.stable ?? null;
+  const pins = catalog?.pins ?? {};
+  const builds = catalog?.builds ?? [];
   /** Сборка, на которой машина стоит: назначенная, если она на неё встала, иначе — последняя, чьи части на ней; без связи — сборка её Host. */
   const standsOn = (m: MachineRow) => {
-    const due = dueOf(b.data, m.name), k = keepers[m.name];
+    const due = dueOf(catalog, m.name), k = keepers[m.name];
     if (!keeperOn(m) || !k) return m.build;
-    return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(b.data, n) && rollState(m, n, k, filesOf(b.data, n)).done);
+    return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(catalog, n) && rollState(m, n, k, filesOf(catalog, n)).done);
   };
   const shown = all.filter((m) => !q || m.name.includes(q.toLowerCase()));
   const mine = (m: MachineRow) => admin || m.owner === me;
@@ -54,8 +54,8 @@ export function Releases() {
           <StackTable verticalSpacing={8} head={["Машина", "Host", "Keeper", "Состояние", ""]}>
             {shown.map((m) => {
               const k = keepers[m.name];
-              const target = dueOf(b.data, m.name);
-              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : hostDown(m) ? "Host не на связи" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
+              const target = dueOf(catalog, m.name);
+              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : hostDown(m) ? "Host не на связи" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(catalog, target));
               return (
                 <Table.Tr key={m.name}>
                   <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text></Table.Td>

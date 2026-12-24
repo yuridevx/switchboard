@@ -101,7 +101,7 @@ export class MachineObject extends DurableObject<Env> {
 
   /** Ответов этой части уже не будет: ждущие узнают сразу. Кадры их ушли — исход неизвестен. */
   private refuse(role: Part, why: string): void {
-    for (const [id, w] of this.pending) if (w.role === role) this.settle({ ...fail(id, "offline", why), sent: true });
+    for (const [id, w] of this.pending) if (w.role === role) this.settle({ ...fail(id, "offline", `${why}: дошла ли просьба, неизвестно`), sent: true });
   }
 
   private settle(r: Reply): void {
@@ -150,6 +150,14 @@ export class MachineObject extends DurableObject<Env> {
     }
   }
 
+  /** Соединения устройства, которые слушают ленту сессии. Соединение страницы прежней сборки сессии не называет — слушает все. */
+  private watching(callsign: string, addr: string): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => {
+      const c = cardOf(ws);
+      return c.role === "watch" && c.addr === addr && (c.to ?? callsign) === callsign;
+    });
+  }
+
   /** Соединение ушло: Host — машина «нет связи» и отказ ждущим; Keeper — пометка; зритель — весть Host. */
   private left(ws: WebSocket, c: Live): void {
     ws.serializeAttachment({ role: "new" } satisfies Card);
@@ -159,12 +167,8 @@ export class MachineObject extends DurableObject<Env> {
       this.ctx.waitUntil(this.rows(c.fleet, machine, goneOf(c.role)));
       log.info(PART_NAME[c.role] + " ушёл со связи", { fleet: c.fleet, machine });
     } else if (c.role === "watch") {
-      const still = this.ctx.getWebSockets().some((o) => {
-        const oc = cardOf(o);
-        return o !== ws && oc.role === "watch" && oc.addr === c.addr;
-      });
-      const host = this.find("host");
-      if (!still && host) send(host, { type: "watcher.gone", from: c.addr });
+      const host = c.to && !this.watching(c.to, c.addr).length ? this.find("host") : null;
+      if (host) send(host, { type: "watcher.gone", from: c.addr, to: c.to });
     }
   }
 
@@ -184,10 +188,10 @@ export class MachineObject extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     // без подъёма до WebSocket объект называет отпечаток своего кода: так выкладка видит, что он уже отвечает новым
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(this.env);
-    const [, , fleet, machine] = new URL(request.url).pathname.split("/");
+    const { pathname, searchParams } = new URL(request.url), [, , fleet, machine] = pathname.split("/");
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ role: "new", fleet, machine } satisfies Card);
+    pair[1].serializeAttachment({ role: "new", fleet, machine, to: searchParams.get("to") ?? undefined } satisfies Card);
     helloLimit(pair[1], this.env);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -220,7 +224,7 @@ export class MachineObject extends DurableObject<Env> {
         shut(was, "replaced");
       }
     }
-    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, fleet: c.fleet, machine: c.machine, to: c.to, at: Date.now() } satisfies Card);
     // hello.ok — первым кадром принятого соединения: с карточкой роли сокет уже находят запросы и кадры, а Keeper до hello.ok их не ждёт
     send(ws, { type: "hello.ok", addr: who.addr });
     await this.arm();
@@ -267,11 +271,12 @@ export class MachineObject extends DurableObject<Env> {
       return;
     }
     if (Array.isArray(f.to)) {
-      // лента: зрителям по адресам
-      const to = new Set(f.to);
-      for (const o of this.ctx.getWebSockets()) {
-        const oc = cardOf(o);
-        if (oc.role === "watch" && to.has(oc.addr)) send(o, f);
+      // лента: зрителям по адресам. Слушать некому — зритель ушёл, пока Host был без связи: Host узнаёт это здесь
+      const to = String(f.callsign);
+      for (const from of f.to) {
+        const all = this.watching(to, from);
+        for (const o of all) send(o, f);
+        if (!all.length) send(ws, { type: "watcher.gone", from, to });
       }
       return;
     }

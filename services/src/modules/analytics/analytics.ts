@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -101,23 +101,26 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
   return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), cut: rows.length > limit };
 }
 
-/** Слово человека в разговоре сессии по номеру его сообщения или вопроса, на который он ответил: кто и что сказал — из самой записи истории, её
- *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному
- *  позывному читал бы историю всего флота; и слово, сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
-export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
-  const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
-  if (!row) return null;
-  const word = wordOf(JSON.parse(row.data) as TalkRecord);
-  return word ? { who: personOf(word.who)!, words: word.words } : null;
+/** Столько последних слов человека в разговорах сессии служба просматривает: у сотой доли сессий их больше 240. */
+const SAID = 300;
+/** Слово человека в разговорах сессии по его началу (saysIt), новое первым: кто, что сказал и номер записи — из самой записи истории, её пишет ядро
+ *  Host. Не нашлось — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному позывному читал бы историю всего флота; и слово,
+ *  сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
+export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; text: string }): Promise<{ who: string; words: string; id: string } | null> {
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND ((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) ORDER BY at DESC, seq DESC LIMIT ${SAID}`;
+  for (const { data } of await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, session: i.session })) {
+    const word = wordOf(JSON.parse(data) as TalkRecord);
+    if (word?.id && saysIt(word.words, i.text)) return { who: personOf(word.who)!, words: word.words, id: word.id };
+  }
+  return null;
 }
 
-/** Слово человека по ссылке на его сообщение — одна сверка на флот: сессия ссылки стоит в проекте project, и запись её разговора
- *  с этим номером есть в истории. Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word: что не сошлось и hint. */
-export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }, /** что делать спросившему при отказе — у каждого своё: документу — предложить замену, тикету — своя строка */ hint: string): Promise<{ who: string; words: string }> {
+/** Слово человека по его началу — одна сверка на флот: сессия, которой оно сказано, стоит в проекте project, и в истории её разговоров оно есть.
+ *  Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word: что не сошлось и hint. */
+export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; text: string }, /** что делать спросившему при отказе */ hint: string): Promise<{ who: string; words: string; id: string }> {
   if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. ${hint}`);
   const said = await spoken(c.env, c.fetch, c.fleet, at);
-  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} и его ответа на вопрос с этим номером в разговоре сессии ${at.session}. ${hint}`);
+  if (!said) throw new Refusal("no_word", `среди последних слов человека сессии ${at.session} нет «${at.text}»: приведи начало его сообщения дословно; сказал другой сессии — назови её в session; пришло только что — повтори через несколько секунд. ${hint}`);
   return said;
 }
 

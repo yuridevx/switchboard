@@ -130,9 +130,9 @@ describe("мастерская: доски и тикет", () => {
   });
 
   // чьё: закреплённая секция «Тикет: людям — коротко, машинам — всё»: «Сделано — только с фактом от машины… либо человек подтвердил»;
-  // решение сессии дизайна по находке совета (тикет pmx6r0757-830): слово сессии роли-хозяина доски — не факт
-  it("«сделано» от работника роли-хозяина доски без факта — no_fact: свободному тикету, чужому взятому и своему, отданному на доску; «снято» чужому взятому — принято", async () => {
-    const { s } = await shop();
+  // тикет w1429: за неделю 42 % закрытых «снято» были сделаны — роль-хозяин доски принимает чужую работу строкой, своя — только фактом
+  it("«сделано» роли-хозяина доски без машинного факта: чужому взятому — принято строкой, без неё отказ; никем не взятому и своему — no_fact; не хозяйке — not_yours", async () => {
+    const { s } = await shop({ ...DEF, checks: { seen: { title: "видно на странице", at: "@laptop", run: "true", for: "60s" } } });
     await apply(s);
     const OWNER = "move-owner@laptop";
     const close = (id: string) => act(s, OWNER, { do: "close", ticket: id, outcome: "done" });
@@ -140,15 +140,23 @@ describe("мастерская: доски и тикет", () => {
     expect(await close(free)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("ты не держишь") });
     const taken = await post(s, "Сведение правил в один документ");
     await act(s, "coder@laptop", { do: "take", ticket: taken });
-    expect(refused(await close(taken))).toBe("no_fact");
+    expect(refused(await close(taken))).toBe("bad_input");
+    expect(refused(await act(s, "coder-2@laptop", { do: "close", ticket: taken, outcome: "done", line: "проверила" }))).toBe("not_yours");
     // сам взял, отдал на доску и закрывает уже не держателем — самоприёмки нет
     const own = await post(s, "Доска проблем разобрана");
     await act(s, OWNER, { do: "take", ticket: own });
     expect(refused(await act(s, OWNER, { do: "give", ticket: own, line: "готово" }))).toBe("ok");
     expect(refused(await close(own))).toBe("no_fact");
     expect((await Promise.all([free, taken, own].map((id) => ticket(s, id)))).map((x) => x.state)).toEqual(["free", "taken", "free"]);
-    // права роли-хозяина на чужой взятый тикет прежние: «снято» со строкой
-    expect(await act(s, OWNER, { do: "close", ticket: taken, outcome: "dropped", line: "не будем: правила сведены раньше" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    // чужая работа: названное условие и открытое ожидание держат и её; машинный факт старше слова
+    const mine = async (links: string[], back = false) => { const id = await post(s, "Чужая работа " + links.join(), { links }); await act(s, "coder@laptop", { do: "take", ticket: id }); if (back) await act(s, "coder@laptop", { do: "give", ticket: id, line: "готово, проверьте" }); return id; };
+    const accept = (id: string) => act(s, OWNER, { do: "close", ticket: id, outcome: "done", line: "проверила в браузере" });
+    for (const link of [free, "check:seen", "number:idle-share"]) expect(refused(await accept(await mine([link])))).toBe("no_fact");
+    for (const id of [taken, await mine([], true)]) {
+      expect(refused(await accept(id))).toBe("ok");
+      expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: `принял хозяин доски ${OWNER}: проверила в браузере` });
+      expect(trail(s).findLast((l) => l.kind === "close" && l.ticket === id)).toMatchObject({ way: "owner", session: OWNER });
+    }
   });
 
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {
@@ -184,8 +192,10 @@ describe("мастерская: доски и тикет", () => {
     const few = await cost();
     await shopDb(s).run(`WITH RECURSIVE c (n) AS (SELECT 101 UNION ALL SELECT n + 1 FROM c WHERE n < 1100)
       INSERT INTO tickets (n, board, title, gist, ready, machine, links, state, outcome, urgent, by, since, moved, rev) SELECT n, 'problems', 'т', '', '', '', '[]', 'closed', 'done', 0, '~a@b.c', 0, 0, 'r' FROM c`);
+    // и ответы их проверок: они копятся с историей проекта
+    await shopDb(s).run("INSERT INTO answers (n, name, word, text, at, rounds) SELECT n, 'after', 'early', '', 0, 1 FROM tickets WHERE state = 'closed'");
     const { board, ...rest } = await cost();
-    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 2 });
+    expect({ ...rest, board: Math.round((board - few.board) / 1000) }).toEqual({ ...few, board: 1 });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
@@ -204,13 +214,18 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+    // чьё: page/d-one-api — чтение отвечает коротко, целиком — по просьбе: чужую мастерскую сессия читает ради ролей, досок и имён
+    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual({ project: "site", repo: expect.any(String), commit: "c1", at: expect.any(Number), def: {
+      roles: { coder: { title: "Кодер", boards: ["problems"], at: "@laptop", size: 2 }, "move-owner": { title: "Хозяин движения", boards: ["problems"], at: "@laptop" } },
+      boards: { problems: { title: "Проблемы", owner: "move-owner" }, human: { title: "Ждёт вас", owner: "human" } }, numbers: ["idle-share"], connections: ["journal"],
+    } });
     // карта проекта: корень областей и место доски — из словаря мест
     const places = [{ path: "system", title: "Система" }, { path: "system/page", title: "Страница" }];
     put({ ...DEF, places, map: "sistem", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/links" } } }, "c6");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "map: места sistem нет в словаре places; boards.problems.place: места system/links нет в словаре places" });
     put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
     expect((await apply(s)).ok).toBe(true);
-    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
     // пустая строка — области — верхние места: словаря для неё не нужно
     put({ ...DEF, map: "" }, "c8");
     expect((await apply(s)).ok).toBe(true);
@@ -257,12 +272,12 @@ describe("мастерская: доски и тикет", () => {
   it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {
     const { s, repo } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1" } });
-    const applied = (await s.ask("workshop.get", { project: "site" })).result;
+    const applied = (await s.ask("workshop.get", { project: "site", full: true })).result;
     // папка снята с записи проекта: новое определение не читается, прежнее действует
     s.state.projects = s.state.projects.map(({ repo: _, ...p }) => p);
     repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
-    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
+    expect((await s.ask("workshop.get", { project: "site", full: true })).result).toEqual(applied);
     // названа папка репозитория: файл читается из неё, в записи «откуда применено» — она и commit
     const net = s.state.net;
     s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);
@@ -643,6 +658,26 @@ describe("мастерская: доски и тикет", () => {
       expect(row(await read(s), q)).not.toHaveProperty("said");
     });
 
+    // чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране нет вовсе
+    it("full: просьба человека — слова, с которых тикет начался, без хвоста о сообщении; сказанное позже — ответ, а не просьба; у куска того же дела её нет; закрыта — рядом слова закрытия", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const wish = async (title: string, more: object = {}) => ((await s.ask("board.do", { do: "post", project: "site", board: "problems", title, gist: "Суть.", ready: "Готово.", line: `${title}, пожалуйста (сообщение m-1 в разговоре coder@laptop)`, ...more })).result as { id: string }).id;
+      const parts = [await wish("Дверь"), await wish("Замок")], deed = await wish("Вход на арену", { links: parts }), plain = await post(s, "Звонок"), asked = async (id: string) => row(await read(s, { full: true }), id)!.asked;
+      expect(await asked(deed)).toEqual({ at: expect.any(Number), by: expect.stringMatching(/^~/), text: "Вход на арену, пожалуйста" });
+      expect([await asked(parts[0]!), await asked(plain)]).toEqual([undefined, undefined]);
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 120_000 });
+      await s.ask("board.do", { do: "add", ticket: plain, line: "и звонок громче" });
+      expect(await asked(plain)).toBeUndefined();
+      await s.ask("board.do", { do: "close", ticket: deed, outcome: "done", line: "входит" });
+      expect((await asked(deed))?.text).toBe("Вход на арену, пожалуйста");
+      // чьё: приёмка code-front 24 дек. — на вопрос отвечают в тикете: ответ виден рядом с просьбой, тикет открывать не нужно
+      const question = await wish("Сколько дверей");
+      await s.ask("board.do", { do: "close", ticket: question, outcome: "dropped", line: "дверей четыре" });
+      expect(row(await read(s, { full: true }), question)).toMatchObject({ asked: { text: "Сколько дверей, пожалуйста" }, said: { by: expect.stringMatching(/^~/), text: "дверей четыре" } });
+      expect(row(await read(s), parts[0]!)).not.toHaveProperty("asked");
+    });
+
     // чьё: первые слова владельца в 9 возвращениях из 14 за 10–23 дек. — «какой успех за ночь»; приёмка code-triage 24 дек. — слово только вместе с закрытием, служебное не отдаётся
     it("full: чем кончилось — слова закрывшей у дела и у снятого с доски человека; с номером, хэшем или путём слова пусты, а кто закрыл — сказано; у закрытого молча и у обычного тикета их нет", async () => {
       const { s } = await shop();
@@ -651,7 +686,7 @@ describe("мастерская: доски и тикет", () => {
       const over = await deed("Герой входит с первого раза: 50 заходов из 50"), mute = await deed(), coded = [await deed("Ведёт w983"), await deed("В main до b7eace6e8"), await deed("Правка в web/src/a.ts")];
       const asked = ((await act(s, "coder@laptop", { do: "post", board: "human", title: "Брать второй сервер?", ...TERM })).result as { id: string }).id, plain = await post(s, "Звонок");
       await act(s, "coder@laptop", { do: "close", ticket: asked, outcome: "dropped", line: "хватило первого" });
-      await s.ask("board.do", { do: "close", ticket: plain, outcome: "done", line: "звенит" });
+      await act(s, "move-owner@laptop", { do: "close", ticket: plain, outcome: "dropped", line: "звенит" });
       const all = await read(s, { full: true }), said = (id: string) => row(all, id)!.said?.text;
       expect([said(over), row(all, asked)!.said]).toEqual(["Герой входит с первого раза: 50 заходов из 50", { at: expect.any(Number), by: "coder@laptop", text: "хватило первого" }]);
       expect([mute, plain, ...coded].map(said)).toEqual([undefined, undefined, "", "", ""]);

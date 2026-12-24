@@ -1,15 +1,14 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, type Live, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionWatch, type TalkRecord, type TroubleAt, visible, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
-import { act, api, quietly, sayError } from "../api.ts";
-import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
+import { act, api, sayError } from "../api.ts";
+import { behind, type Event, FLEETING, fold, isLocal, type Local, settledId, type View } from "../chat/fold.ts";
 import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
-import { holding } from "../lib/tabs.ts";
 import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
@@ -27,8 +26,8 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
   return out;
 }
 
-/** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
-const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
+/** Номер сообщения, о котором говорит событие машины: кусок очереди или запись. */
+const told = (e: FeedEvent): string | undefined => (isRecord(e) ? settledId(e) : e.t === "queue" ? e.id : undefined);
 
 const fell = (why: string) => `компьютер не встал: ${why}`;
 
@@ -38,31 +37,43 @@ const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
   return list.filter((e) => !(isLocal(e) && said.has(e.local)));
 };
 
+/** Кусок печати — к прежнему куску той же части: иначе лента копила бы их десятками тысяч, и каждый новый сворачивал бы её всю. */
+function grow(list: Event[], e: FeedEvent): Event[] {
+  const was = list.at(-1);
+  if (was && !isLocal(was) && !isRecord(was) && was.t === "delta" && !isRecord(e) && e.t === "delta" && was.part === e.part && was.under === e.under) list[list.length - 1] = { ...e, text: was.text + e.text };
+  else list.push(e);
+  return list;
+}
+
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
  *  запись дальше следующего места — дыра: с неё события не берутся. Сообщение, о котором сказала машина, — уже не своя строка страницы. */
 export function append(list: readonly Event[], add: readonly FeedEvent[], last: number): { list: Event[]; last: number; hole: boolean } {
-  const fresh: FeedEvent[] = [];
-  let hole = false;
+  let fresh: FeedEvent[] = [], hole = false;
   for (const e of add) {
     if (!isRecord(e)) fresh.push(e);
     else if (e.seq === last + 1) (fresh.push(e), (last = e.seq));
     else if (e.seq > last) {
       hole = true;
       break;
-    }
+    } // запись уже в ленте: печать и слова перед ней — о ней же
+    else fresh = fresh.filter((x) => isRecord(x) || !FLEETING.has(x.t) || (x.t === "delta" && x.under !== e.under));
   }
-  return { list: [...unsaid(list, fresh), ...fresh], last, hole };
+  return { list: fresh.reduce(grow, unsaid(list, fresh)), last, hole };
 }
 
-/** Отрезок истории встаёт в ленту за местом after, 0 — первым. Что из него лента уже показала — записи до его конца, беды, свои сообщения, — уступает ему. */
+/** Отрезок разговора — ответ истории или машины на подписку — встаёт в ленту за местом after, 0 — первым. Что лента уже показала, стоит, где стояло; недостающая запись — перед
+ *  следующей своей, под напечатанным: оно о ней; недостающая беда — сразу за своей записью. */
 export function insert(list: readonly Event[], seg: readonly FeedEvent[], after: number): Event[] {
-  const end = seg.findLast(isRecord)?.seq ?? after;
-  const bad = new Set(seg.map((e) => (isRecord(e) || e.t !== "trouble" ? "" : `${e.at} ${e.why}`)));
-  // печать и слова о ходе раньше записи, которую отрезок заменил, — о ней же: после него они читались бы новым ответом
-  const shown = list.findLastIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after && e.seq <= end);
-  const rest = unsaid(list.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : i > shown || !FLEETING.has(e.t))), seg);
-  const next = after ? rest.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0;
-  return next < 0 ? [...rest, ...seg] : [...rest.slice(0, next), ...seg, ...rest.slice(next)];
+  const out = unsaid(list, seg), key = (e: Event) => (isLocal(e) ? undefined : isRecord(e) ? e.seq : e.t === "trouble" ? `${e.at} ${e.why}` : undefined);
+  let i = out.findLastIndex((x) => !isLocal(x) && isRecord(x) && x.seq <= after) + 1, front = !after;
+  for (const e of seg) {
+    const was = out.findIndex((x) => key(x) === key(e));
+    if (was >= 0) front = false;
+    else if (isRecord(e) && !front) while (i < out.length && typeof key(out[i]) !== "number") i++;
+    if (was < 0) out.splice(i++, 0, e);
+    else i = was + 1;
+  }
+  return out;
 }
 
 export type FileOut = FileRef;
@@ -80,8 +91,8 @@ export type Talk = {
   send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
   cancel(id: string): Promise<string | null>;
-  /** отправить ещё раз то, что не ушло */
-  resend(id: string): void;
+  /** отправить ещё раз то, что не ушло; ушло — его текст */
+  resend(id: string): Promise<string | undefined>;
   /** убрать из ленты то, что не ушло */
   drop(id: string): void;
   asides: Aside[]; aside(q: string): void; dropAside(id: string): void;
@@ -101,6 +112,8 @@ const upOf = (first: TalkRecord | undefined, cut: boolean, from: Up): Up | undef
  *  открывается, и прошлое её источников ещё читается. talk — номер самого разговора: назвала его история по позывному или машина. */
 type Known = { talk?: string; events: Event[]; past: Past[]; up?: Up; older: Older; reading: boolean; source: boolean; unheard: boolean; at?: number; last?: number; lack: unknown; deaf: unknown };
 const NEW: Known = { events: [], past: [], older: "idle", reading: true, source: false, unheard: true, lack: null, deaf: null };
+/** Живое, которое машина называет заново на каждую просьбу о подписке: и напечатанное — с начала ответа; состояние хода — ближайшим куском. */
+const SNAPSHOT: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["queue", "task", "status", "delta"]);
 /** Сколько последних открытых разговоров страница держит; больше — только те, где лежит неушедшее. */
 const KEEP = 10;
 /** Разговоры, которые страница читала, — по номеру сессии: позывной может достаться другой, номер — нет. Последний открытый — последним. */
@@ -120,6 +133,11 @@ const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e):
 /** Докуда лента идёт подряд от места at. Начата с первой записи разговора живой — раньше неё ничего нет. */
 const reach = (list: readonly Event[], at = firstRecord(list)?.seq === 1 ? 0 : undefined): number | undefined =>
   at === undefined ? at : list.reduce((n, e) => (!isLocal(e) && isRecord(e) && e.seq === n + 1 ? e.seq : n), at);
+
+/** Сессия открылась, а её первое сообщение не приняли — до того, как у разговора появилась лента: причину он покажет, когда откроется. */
+const refused = new Map<string, Pick<Local, "text" | "why">>();
+/** Текст встаёт в поле ввода неотправленным, в ленте — «не ушло» с причиной, как у обычного сообщения. */
+export const firstRefused = (callsign: string, text: string, why: string): void => (draft.hold(callsign, text), void refused.set(callsign, { text, why }));
 
 let asideSeq = 0;
 const HISTORY = 80;
@@ -167,14 +185,17 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     let up = false, wire = 0, on = -1;
     /** просьба о подписке идёт; история читается; прочитана вся, а что после неё — просить у машины */
     let asking = false, filling = false, rest = false;
-    /** машины нет: новое о прочитанном разговоре знает только история */
-    let missed = !online;
-    /** кадры, которым вставать рано */
+    /** ленту не слушали: беды за это время подписка не несёт, а без машины и записей взять негде — их знает история */
+    let missed = true;
+    /** кадры, которым вставать рано; номер последней пачки, которая уже вошла в ответ на подписку */
     const waiting: Frame[] = [];
+    let pack = 0;
     let ready = () => {};
     const k = get, row = useFleet.getState().sessions[callsign];
     open();
     set({ unheard: online && !!row && isUp(row.state), lack: null, deaf: null });
+    const first = refused.get(callsign);
+    if (first) (refused.delete(callsign), change((l) => [...l, { local: crypto.randomUUID(), state: "lost", ...first }]));
 
     /** Лента стала такой. Её начало — отметка копии: выше встаёт разговор-источник, первая его страница — сразу. Ленты на экране ещё нет — она
      *  покажется вместе с ней: показанное раньше уехало бы вниз. */
@@ -182,14 +203,17 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       const blank = k().reading || !k().events.length;
       set(p);
       if (!holed(k())) set({ lack: null });
-      const from = !k().up && !k().past.length && firstRecord(k().events)?.seq === 1 ? copiedFrom(firstRecord(k().events)) : undefined;
-      if (from) (set({ up: from, source: blank }), loadMore());
+      const { up, past, events } = k(), first = visible(events.filter((e): e is TalkRecord => !isLocal(e) && isRecord(e)))[0], from = first?.seq === 1 ? copiedFrom(first) : undefined;
+      // разговор очистили: с его началом ушло и прошлое, из которого он взят
+      if (!from && (past.length || (up && !up.own))) set({ up: undefined, past: [], older: "idle", source: false });
+      else if (from && !up && !past.length) (set({ up: from, source: blank }), loadMore());
     };
     /** История от места at до конца разговора; не прочитана — первый отрезок, с конца. Ответ — прочитана ли. */
     const read = async (): Promise<boolean> => {
       try {
         for (let rest = true; rest; ) {
-          const { at: after, talk } = k(), r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after, limit: CATCH_UP }) });
+          // с последней прочитанной записи, а не после неё: беды отрезка история считает от первой его записи
+          const { at: after, talk } = k(), r = await api.call(sessionHistory, { ...(talk ? { talk } : { to: callsign }), ...(after === undefined ? { limit: HISTORY } : { after: Math.max(0, after - 1), limit: CATCH_UP }) });
           if (!alive) return false;
           // пока история отвечала по позывному, машина назвала разговор, и он другой: прочитан чужой
           if (k().talk !== talk && r.talk !== k().talk) continue;
@@ -199,7 +223,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
         }
         return true;
       } catch (e) {
-        if (alive) set({ lack: e });
+        // лента и без этого чтения целая — слов нет
+        if (alive && holed(k())) set({ lack: e });
         return false;
       }
     };
@@ -221,6 +246,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       asking = false;
       ready();
       if (!alive) return;
+      if (r) pack = r.pack;
       if (r?.talk && k().talk && r.talk !== k().talk) {
         // история по позывному отдала разговор прежней сессии, которая его носила: лента начинается заново, своим
         rest = false;
@@ -231,13 +257,10 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
         if (r.gap && !hole && !holed(k())) set({ last: r.seq, deaf: null, unheard: false });
         else {
           on = mine;
-          // снимок заменяет прежнее живое, ответ машины — записи после from, а назвать их ей нечем — прежние остаются: история могла уйти
-          // дальше этого ответа; беды остаются: у них есть место в истории
-          // Напечатанное снимок не несёт: ответ ещё идёт — оно остаётся вместе со словами о повторе запроса, пропущенное принесёт запись
-          const goes = !r.events?.some((e) => isRecord(e) && (e.kind === "out" || e.kind === "end"));
-          const whole = r.gap || from === undefined, kept = k().events.filter((e) => isLocal(e) || (isRecord(e) ? whole || e.seq <= from : e.t === "trouble" || (goes && (e.t === "delta" || e.t === "note"))));
-          const a = append(kept, [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq), last = Math.max(a.last, r.seq, whole ? (k().last ?? 0) : 0);
-          put({ events: a.list, last, at: !r.gap && from !== undefined && from === k().at ? last : reach(a.list, k().at), deaf: null, unheard: false });
+          // записи после from — такой же отрезок, как у истории; живое снимок называет заново
+          const kept = k().events.filter((e) => isLocal(e) || isRecord(e) || !SNAPSHOT.has(e.t)), last = Math.max(r.seq, k().last ?? 0);
+          const events = append(insert(kept, r.events ?? [], from ?? 0), r.live ?? [], last).list;
+          put({ events, last, at: reach(events, k().at), deaf: null, unheard: false });
           if (hole && holed(k())) set({ lack: new Error(`История разговора отстала от машины: записи с ${(k().at ?? 0) + 1} по ${last} не прочитаны`) });
         }
         if (dark()) void fill();
@@ -267,6 +290,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места. Пришла запись, а прошлое прочитано не
      *  всё — страница просит его снова. */
     const take = (f: Frame): void => {
+      if ((f.pack as number) <= pack) return;
       const was = k().last ?? 0, a = append(k().events, f.events as FeedEvent[], was), hole = a.hole || (f.seq as number) > a.last;
       put({ events: a.list, last: a.last, at: reach(a.list, k().at) });
       if (hole) on = -1;
@@ -277,16 +301,14 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
     watching.current = new Promise<void>((r) => (ready = r));
-    // зритель для машины — устройство, а вкладок с этим разговором у него может быть несколько: «не смотрю» говорит последняя
-    const leave = holding(`talk:${callsign}`);
     const link = api.transport.open("watch", {
-      machine: machineOfCall(callsign),
+      to: callsign,
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early() ? waiting.push(f) : take(f))),
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы
       onState: (s) => {
         up = s === "open";
         wire++;
-        if (s === "closed" || s === "stopped") set({ unheard: false });
+        if (s === "closed" || s === "stopped") (missed = true), set({ unheard: false });
         if (up) settle();
       },
     });
@@ -299,9 +321,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       offs.forEach((off) => off());
       ready();
       link.close();
-      void leave().then((last) => last && quietly(sessionUnwatch, { to: callsign }));
     };
-  }, [callsign, online, get, set, open, loadMore]);
+  }, [callsign, online, get, set, open, change, loadMore]);
 
   /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт */
   const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice, local: string = crypto.randomUUID()) => {
@@ -344,15 +365,15 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     }
   }, [callsign, drop, get]);
 
-  const resend = useCallback((id: string) => {
+  const resend = useCallback(async (id: string) => {
     const was = get().events.find((e): e is Local => isLocal(e) && e.local === id), put = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === id ? { ...e, ...p } : e)));
     // второе нажатие приходит раньше, чем строка перерисуется: просьба одна
     if (was?.state !== "lost") return;
-    const go = () => (drop(id), void send(was.text, was.files as FileOut[] | undefined, was.priority, was.voice, id));
+    const go = async () => (drop(id), (await send(was.text, was.files as FileOut[] | undefined, was.priority, was.voice, id)) ? was.text : undefined);
     if (!driver) return go();
     // компьютер не встал, и сама служба его больше не поднимает: сначала он заказан снова под своим именем — размер, срок и сессии прежние
     put({ state: "sending", why: undefined });
-    api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => put({ state: "lost", why: sayError(e) }));
+    return api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => void put({ state: "lost", why: sayError(e) }));
   }, [callsign, change, drop, get, send, driver]);
 
   const aside = useCallback((q: string) => {
@@ -384,9 +405,18 @@ export function useMarkRead(callsign: string) {
   }, [callsign, unread]);
 }
 
-/** Черновик на каждую сессию: хранится в браузере, переживает уход со страницы. */
+/** Поле ввода каждой сессии: набранное, приложенное и идущая загрузка. Живёт, пока открыта страница: само поле уходит с экрана и с разговором, и
+ *  вместе со связью машины. Набранное переживает и перезагрузку — оно ещё и в браузере. */
+type Field = { text?: string; files?: File[]; load?: AbortController };
+export const useFields = create<Record<string, Field>>(() => ({}));
+export const field = {
+  get: (callsign: string): Field => useFields.getState()[callsign] ?? {},
+  set: (callsign: string, p: Field): void => useFields.setState((all) => ({ [callsign]: { ...all[callsign], ...p } })),
+};
 const DRAFT = "sb2.draft.";
 export const draft = {
-  get: (callsign: string): string => kept.get(DRAFT + callsign) ?? "",
-  set: (callsign: string, text: string): void => kept.set(DRAFT + callsign, text || null),
+  get: (callsign: string, of: Field = field.get(callsign)): string => of.text ?? kept.get(DRAFT + callsign) ?? "",
+  set: (callsign: string, text: string): void => (field.set(callsign, { text }), kept.set(DRAFT + callsign, text || null)),
+  /** отвергнутое первое сообщение: в нём бывает ключ, и на устройство оно не ложится, пока человек его не правил */
+  hold: (callsign: string, text: string): void => field.set(callsign, { text }),
 };

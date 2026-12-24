@@ -1,7 +1,7 @@
-// Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы, «Задача» и «Пауза». «Документы» стоят под ней же.
-import { peopleList, type Project, shopPath, workshopGet, workshopPause } from "@sb/protocol";
+// Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы и «Пауза». «Документы» стоят под ней же.
+import { peopleList, type Project, shopPath, workshopGet, workshopPause, type WsBoard } from "@sb/protocol";
 import { Menu } from "@mantine/core";
-import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { act } from "../../api.ts";
@@ -32,12 +32,13 @@ const pathOf = (project: string, tab: string) => (tab === DOCS ? `/docs/${projec
 const tabsOf = (map: boolean): Array<readonly [id: string, word: string]> => [...(map ? [["", "Карта"] as const] : []), [DOCS, "Документы"], [map ? "deeds" : "", "Дела"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]];
 
 /** Меню проектов — они же одним взглядом: идёт, стоит и за чем. С тикетами на досках — первыми, внутри обеих половин порядок тот, что
- *  человек поставил на «Работе». Доски — та же общая копия, что у её списка; читаются до нажатия, и в открытом меню строки не переставляются. */
-function Projects({ project, tab, word, children }: { project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict; children?: ReactNode }) {
-  const projects = useCall(peopleList, {}).data?.projects ?? NONE, { boards, ready } = useProjectBoards(projects), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => !!boards.get(p.id)?.boards.some((b) => b.tickets.length);
+ *  человек поставил на «Работе». Доски соседей — та же общая копия, что у её списка; читаются до нажатия, а потом только при открытом меню, и в нём строки не
+ *  переставляются. Доски открытого проекта страница уже прочла. */
+function Projects({ project, tab, word, own, children }: { project: string; tab: string; /** слово открытого проекта и его доски — те же, что у страницы */ word?: Verdict; own: WsBoard[]; children?: ReactNode }) {
+  const [open, setOpen] = useState(false), projects = useCall(peopleList, {}).data?.projects ?? NONE, { boards, ready } = useProjectBoards(projects.filter((p) => p.id !== project), open), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => !!(p.id === project ? own : boards.get(p.id)?.boards)?.some((b) => b.tickets.length);
   const lay = () => { const all = [...projects].sort(byHand(hand ?? NONE)); setList(ready ? [...all.filter(full), ...all.filter((p) => !full(p))] : all); };
   return (
-    <Menu position="bottom-start" offset={4} width={300} onOpen={lay}>
+    <Menu position="bottom-start" offset={4} width={300} onOpen={lay} onChange={setOpen}>
       <Menu.Target><button type="button" className="sh-proj" aria-label="Проект"><span className="trunc">{projects.find((p) => p.id === project)?.name ?? project}</span><IconChevronDown size={16} stroke={2} style={{ flex: "none" }} /></button></Menu.Target>
       <Menu.Dropdown className="sh-menu">
         {list.map((p) => { const at = { p, tab, read: boards.get(p.id), bare: ready && !full(p) }; return p.id === project ? <Pick key={p.id} {...at} on word={word} /> : <Other key={p.id} {...at} />; })}
@@ -59,13 +60,11 @@ export function ProjectHead({ project, tab, shop }: { project: string; tab: stri
   useEffect(() => { inView(nav.current, '[aria-selected="true"]'); }, [tab, def]);
   return (
     <header className={`sh-head${paused ? " paused" : ""}`}>
-      <Projects project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
+      <Projects project={project} tab={tab} word={word} own={boards}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
       {word && <Link to={wordTo(s, word, shop.home)} className={`sh-word ${word.tone}`}>{word.word}</Link>}
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
       {waits > 0 && <Link to={s?.you.length ? `${shopPath(project, "boards")}?b=human` : shopPath(project, "setup")} className="sh-ask" aria-label={`${count(waits, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{waits}<span>{plural(waits, "вопрос", "вопроса", "вопросов")} вам</span></Link>}
-      {/* без досок ролей завести задачу некуда */}
-      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Задача"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>}
       {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
     </header>
   );
@@ -73,7 +72,7 @@ export function ProjectHead({ project, tab, shop }: { project: string; tab: stri
 
 /** Телефон, запись или место: вместо шапки проекта — путь вверх: проект и место над открытым. Проект с картой ведёт на неё, без карты — к его документам. */
 export function Up({ project, name, over }: { project: string; name: string; /** место над открытым: путь и имя */ over?: readonly [path: string, title: string] }) {
-  const map = useCall(workshopGet, { project }, { quiet: true }).data?.def.map;
+  const map = useCall(workshopGet, { project, full: true }, { quiet: true }).data?.def.map;
   return (
     <nav className="shop sh-up" aria-label="Вверх">
       <Link to={pathOf(project, map === undefined ? DOCS : "")}><IconChevronLeft size={18} stroke={1.8} style={{ flex: "none" }} /><span className="trunc">{name}</span></Link>

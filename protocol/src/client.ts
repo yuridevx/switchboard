@@ -1,6 +1,6 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
-import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
+import { fetched, type Frame, isReply, machineOf, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
 import { whyOf } from "./log.ts";
 import { sayWord } from "./refusals.ts";
 
@@ -8,9 +8,9 @@ import { sayWord } from "./refusals.ts";
 export interface Transport {
   /** запрос: кадр с id → ответ. as — от имени какой своей сессии просит машина: вход служб судит и доставляет от неё */
   call(f: Frame, as?: string): Promise<Reply>;
-  /** соединение: role page — картина флота; watch — лента сессий машины */
+  /** соединение: role page — картина флота; watch — лента сессии to: пока оно стоит, устройство — её зритель */
   /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); у closed — что решил сам клиент: open — сокет не открылся, ping — замолчал; onPause — сколько мс до следующей попытки подключиться */
-  open(role: "page" | "watch", opts: { machine?: string; onFrame: (f: Frame) => void; onState?: (s: LinkState, why?: string) => void; onPause?: (ms: number) => void }): Link;
+  open(role: "page" | "watch", opts: { to?: string; onFrame: (f: Frame) => void; onState?: (s: LinkState, why?: string) => void; onPause?: (ms: number) => void }): Link;
 }
 
 export type LinkState = "connecting" | "open" | "closed" | "stopped";
@@ -198,7 +198,7 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
     },
     open(role, opts) {
       const fleet = parsePass(o.key)?.fleet ?? "";
-      const url = role === "page" ? wsBase + "/f/" + fleet : wsBase + "/m/" + fleet + "/" + opts.machine;
+      const url = role === "page" ? wsBase + "/f/" + fleet : `${wsBase}/m/${fleet}/${machineOf(opts.to!)}?to=${opts.to}`;
       return socketLink({ url, hello: { type: "hello", proto: PROTO, key: o.key, role }, onFrame: opts.onFrame, onState: opts.onState, onPause: opts.onPause, WebSocket: o.WebSocket });
     },
   };

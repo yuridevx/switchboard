@@ -42,6 +42,13 @@ describe("память проекта: события из сигнала о к�
   });
 
   // чьё: слово code-chief 23 дек. — о правке убранной сессии «кто-то живой обязан узнать»
+  it("о памяти проекта говорит машина его участника: машине чужого — отказ, событий и побудок нет", async () => {
+    const s = await fleet();
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD] }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy", files: [RECORD.path] }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
+    expect([wakes(s), await board(s)]).toEqual([[], []]);
+  });
+
   it("правка убранной сессии в ветку не ушла: тикет на доске событий и побудка её хозяйке; машина, папка и файлы — в части для машин", async () => {
     const s = await fleet();
     expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy-unsent-1", files: ["site/memory/plan.md"] }, "klaptop")).toMatchObject({ ok: true });
@@ -108,6 +115,22 @@ describe("память проекта: запросы экрана — маши�
     await s.ask("memory.book", { project: "site" });
     expect(asked(s, "memory.book").at(-1)!.to).toBe("@server");
     for (const m of s.machines) m.online = false;
+    expect(await s.ask("memory.book", { project: "site" })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("нет машины на связи") });
+    expect(asked(s, "memory.book")).toHaveLength(2);
+  });
+
+  // чьё: слово code-chief 24 дек. — о проекте отвечает машина его участника или админа флота
+  it("запрос о проекте идёт машине участника или админа, где бы ни жили его сессии и кто бы ни был на связи дольше; их нет — отказ словом, никого не спросили", async () => {
+    const s = await fleet();
+    answers(s);
+    const [laptop, server, anya, oleg] = s.machines;
+    Object.assign(oleg!, { online: true, since: 0 }), Object.assign(server!, { online: false });
+    s.state.sessions = [session("old@oleg-mac", 5)];
+    const to = async () => (await s.ask("memory.book", { project: "site" }), asked(s, "memory.book").at(-1)?.to);
+    expect(await to()).toBe("@laptop");
+    laptop!.online = false;
+    expect(await to()).toBe("@anya-pc");
+    anya!.online = false;
     expect(await s.ask("memory.book", { project: "site" })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("нет машины на связи") });
     expect(asked(s, "memory.book")).toHaveLength(2);
   });

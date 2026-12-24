@@ -6,7 +6,7 @@
 import { FLEET, home } from "@memory/core";
 import { changedWhat, DOCS_SITE, docsSite, machineOf, memoryPushed, memoryUnsent, Refusal, SiteName } from "@sb/protocol";
 import { changed, type Env, handle, type Module, outside } from "../../env.ts";
-import { projects } from "../../project.ts";
+import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
@@ -34,7 +34,7 @@ export const memory: Module = {
   },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {
-      const { env, fleet, trace } = ctx, w = outside(ctx), now = Date.now(), project = i.project;
+      const { env, fleet, trace } = ctx, w = outside(ctx), now = Date.now(), project = (await member(ctx, i.project)).id;
       // коммит принимается один раз: вторая строка с тем же коммитом не встаёт — это повтор сигнала
       const [, put] = await db(env, fleet).batch([["DELETE FROM pushed WHERE at < ?", now - KEEP], ["INSERT OR IGNORE INTO pushed (repo, sha, at) VALUES (?, ?, ?) RETURNING sha", i.repo, i.commit, now]]);
       const first = put!.length > 0;
@@ -70,6 +70,7 @@ export const memory: Module = {
 
     /** Правка сессии осталась на машине, а сама сессия убрана или остановлена: отправить правку или выбросить решает хозяйка доски событий проекта. */
     handle(memoryUnsent, async (i, ctx) => {
+      await member(ctx, i.project);
       await serviceEvent(ctx.env, outside(ctx), ctx.fleet, {
         project: i.project, key: `${NAME}/unsent/${i.by}`, by: FROM, trace: ctx.trace,
         people: i.stands

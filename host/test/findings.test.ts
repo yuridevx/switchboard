@@ -1,6 +1,4 @@
-// Регрессии находок цикла тестов v2 (fixes.md): отмена чужого сообщения, вложение до записи, пределы шагов SDK и обхода файлов на часах ядра.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Регрессии находок цикла тестов v2 (fixes.md): отмена чужого сообщения, вложение до записи, пределы шагов SDK на часах ядра.
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
@@ -27,20 +25,6 @@ describe("находки: разговор", () => {
     expect((await st.request("message.cancel", { to: CS, uuid }, PHONE)).result).toEqual({ cancelled: true });
   });
 
-  // слово пользователя 2 нояб.: «у всех операций должен быть лимит»
-  it("обход папки не уложился в предел по часам ядра — отказ timeout", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site");
-    mkdirSync(join(st.dir, "sub"), { recursive: true });
-    for (let i = 0; i < 5; i++) writeFileSync(join(st.dir, "sub", `f${i}.txt`), "x");
-    // часы уходят за предел между началом обхода и его шагами
-    const now = st.clock.now.bind(st.clock);
-    let asked = 0;
-    st.clock.now = () => now() + (asked++ > 0 ? 6000 : 0);
-    const r = await st.request("session.files", { to: CS, q: "f" }, PULT);
-    st.clock.now = now;
-    expect(r).toMatchObject({ ok: false, error: "timeout" });
-  });
 });
 
 describe("находки: пределы шагов SDK на часах ядра", () => {

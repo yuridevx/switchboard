@@ -11,13 +11,13 @@ import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, I
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../api.ts";
-import { KEY, useCall, usePress, useSessionCall } from "../common.tsx";
+import { KEY, NONE, useCall, usePress, useSessionCall } from "../common.tsx";
 import { speech } from "../speech/index.ts";
-import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
+import { draft, field, type FileOut, type Priority, type Talk, useFields } from "./talk.ts";
 import { useVoice } from "./voice.ts";
 
 type Pick = { label: string; about?: string; insert: string };
-export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; addFiles(files: File[]): void; focus(): void };
+export type ComposerHandle = { /** поставить текст в поле, не затирая набранное */ put(text: string): void; /** этот текст ушёл мимо поля: нетронутым он в нём больше не нужен */ gone(text: string): void; addFiles(files: File[]): void; focus(): void };
 
 /** Команды самой страницы рядом с командами программы модели. */
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
@@ -56,12 +56,15 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
   );
 }
 
-/** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
-export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
+/** Текст, который ставит в поле страница, а не человек, — к набранному с новой строки: набранное не пропадает, а поставленное не двоится. */
+export function returned(typed: string, text: string): string {
+  const was = typed.trimEnd();
+  return !was ? text : `\n${was}`.endsWith(`\n${text}`) ? was : `${was}\n${text}`;
+}
 
 export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа; ask — «/model слова»: открыть список моделей с этим поиском */ values?: (ask?: { q: string }) => ReactNode; acts?: ReactNode; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, top }, handle) {
-  const [text, setTextRaw] = useState(() => draft.get(s.callsign));
-  const [files, setFiles] = useState<File[]>([]);
+  const own = useFields((all) => all[s.callsign]), text = draft.get(s.callsign, own ?? {}), files = own?.files ?? NONE, loading = !!own?.load;
+  const setText = (t: string) => draft.set(s.callsign, t), setFiles = (to: (list: File[]) => File[]) => field.set(s.callsign, { files: to(field.get(s.callsign).files ?? NONE) });
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
   const [ask, setAsk] = useState<{ q: string }>();
@@ -73,16 +76,13 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   // списка команд у программы может не быть вовсе (Codex): об этом говорит строка сессии, и страница его не спрашивает
   const commands = useSessionCall(slash && !dead && !s.unable?.commands ? s.callsign : null, "commands");
   const skills = useCall(memorySkills, slash && !dead ? { to: s.callsign } : null);
-  const setText = (t: string) => (setTextRaw(t), draft.set(s.callsign, t));
   /** что человек говорит сейчас: стоит в поле после набранного, пока он не договорил */
   const [heard, setHeard] = useState("");
-  const typed = useRef(text);
-  typed.current = text;
   const voice = useVoice({
     s, view: talk.view, speech: speech(), words: setHeard,
     failed: (why) => (setHeard(""), void notifications.show({ color: "orange", message: `Голос выключен: ${why}` })),
     send(said, priority, mark) {
-      const body = [typed.current.trim(), said].filter(Boolean).join(" ");
+      const body = [draft.get(s.callsign).trim(), said].filter(Boolean).join(" ");
       setText("");
       // сессия ждёт ответа на вопрос — сказанное и есть ответ; ждавший процесс умер — отвечают сообщением. Ответ не принят — слова снова в поле:
       // сказать их второй раз человеку незачем
@@ -92,13 +92,13 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   });
   const on = voice.state !== "off";
   const halt = usePress(() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" })));
-  // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь текст остаётся черновиком, и в поиск уйти можно, —
-  // но не с вложением и не посреди разговора голосом: их черновик не хранит
+  // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь остаются и текст, и вложения, и в поиск уйти можно, —
+  // но не посреди разговора голосом: он кончился бы
   const go = useNavigate(), toFind = getHotkeyHandler([["mod+K", () => go("/find"), KEY]]);
 
   useImperativeHandle(handle, () => ({
-    setText: (t) => (setText(t), ref.current?.focus()),
-    giveBack: (t) => (setText(returned(draft.get(s.callsign), t)), ref.current?.focus()),
+    put: (t) => (setText(returned(draft.get(s.callsign), t)), ref.current?.focus()),
+    gone: (t) => void (draft.get(s.callsign) === t && setText("")),
     addFiles: (list) => setFiles((x) => [...x, ...list]),
     focus: () => ref.current?.focus(),
   }));
@@ -110,10 +110,8 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   }, [slash, commands.data, skills.data]);
 
   /** файлы ещё грузятся: второй отправки нет, текст стоит в поле, крестик у файла прерывает */
-  const [loading, setLoading] = useState(false);
-  const load = useRef<AbortController | null>(null);
   const send = async (priority: Priority = "next") => {
-    if (load.current) return;
+    if (field.get(s.callsign).load) return;
     const body = text.trim();
     if (!body && !files.length) return;
     const q = sideQuestion(body);
@@ -123,19 +121,18 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     if (model !== null) return setAsk({ q: model });
     let attached: FileOut[] = [];
     if (files.length) {
-      const stop = (load.current = new AbortController());
-      setLoading(true);
+      const stop = new AbortController();
+      field.set(s.callsign, { load: stop });
       try {
         attached = await Promise.all(files.map((f) => upload(f, stop.signal)));
       } catch (e) {
         // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
         return void (stop.signal.aborted || notifications.show({ color: "red", message: `Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}` }));
       } finally {
-        load.current = null;
-        setLoading(false);
+        field.set(s.callsign, { load: undefined });
       }
       // пока файл грузился, человек мог дописать: из поля уходит только отправленное
-      if (typed.current === text) setText("");
+      if (draft.get(s.callsign) === text) setText("");
       setFiles((l) => l.filter((f) => !files.includes(f)));
     }
     void talk.send(body, attached.length ? attached : undefined, turn ? priority : undefined);
@@ -163,7 +160,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       {top}
       {files.length > 0 && (
         <div className="attach" style={hint && !text ? { marginTop: 6 } : undefined}>
-          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => (load.current?.abort(), setFiles((l) => l.filter((_, j) => j !== i)))} />)}
+          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => (own?.load?.abort(), setFiles((l) => l.filter((_, j) => j !== i)))} />)}
         </div>
       )}
       <Group gap={8} align="end" wrap="nowrap" mt={hint && !text && !files.length ? 6 : 0}>
@@ -186,7 +183,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
             if (pasted.length) (e.preventDefault(), setFiles((x) => [...x, ...pasted]));
           }}
           onKeyDown={(e) => {
-            if (!files.length && !on) toFind(e);
+            if (!on) toFind(e);
             if (picks.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) (e.preventDefault(), setAt((i) => (i + (e.key === "ArrowDown" ? 1 : picks.length - 1)) % picks.length));
             else if (picks.length && (e.key === "Enter" || e.key === "Tab")) (e.preventDefault(), choose(picks[at]));
             else if (e.key === "Tab" && !text && hint) (e.preventDefault(), setText(hint));

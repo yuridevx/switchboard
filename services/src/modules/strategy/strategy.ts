@@ -17,7 +17,7 @@ import { utcWord, barsOf, CLAUDE, errFields, type Every, Refusal, resourceLabel,
 import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { line } from "../analytics/contract.ts";
 import { drop, on, set } from "../clock/contract.ts";
-import { addPay, paysOn, resources, setPaid, setSub, setTier, subsOn, type Resource, type Sub } from "../keys/contract.ts";
+import { addPay, paysOn, resources, setPaid, setSub, setTier, subsOn, type Resource, type Sub, visible } from "../keys/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { parse } from "./bill.ts";
 
@@ -187,8 +187,9 @@ export const strategy: Module = {
       if (i.to <= i.from) throw new Refusal("bad_input", "отрезок плана: to позже from");
       const now = Date.now();
       // платежи отрезка — записи подписки, чей период начался в его дни, и платежи, записанные часом
-      const [bills, pays] = await Promise.all([subsOn(ctx.env, ctx.fleet, day(i.from), day(i.to - 1)), paysOn(ctx.env, ctx.fleet, i.from, i.to)]);
-      return { accounts: (await resources(ctx.env, ctx.fleet)).map((a) => planOf(a, i.from, i.to, now, bills.get(a.name), pays.get(a.name))) };
+      // план — ресурсов, которые спросивший видит в списке
+      const [seen, bills, pays] = await Promise.all([visible(ctx), subsOn(ctx.env, ctx.fleet, day(i.from), day(i.to - 1)), paysOn(ctx.env, ctx.fleet, i.from, i.to)]);
+      return { accounts: (await resources(ctx.env, ctx.fleet)).filter((a) => seen(a.name)).map((a) => planOf(a, i.from, i.to, now, bills.get(a.name), pays.get(a.name))) };
     }),
 
     /** Две формы, одним вызовом одна. Границы подписки — запись руками, ресурсу любого вида. Час платежа since с тарифом — только аккаунту Claude:
