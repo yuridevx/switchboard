@@ -4,6 +4,8 @@ import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
+import { curing } from "./ladder.ts";
+import { type Out } from "./out.ts";
 import { setTier } from "./plan.ts";
 import { channelsOf, db, egress, hasLogin, inPools, isOff, keyOf, kindOf, NAME, type Opts, optsOf, OWNED, putOpts, type Stored, tailOf, told } from "./store.ts";
 
@@ -19,7 +21,7 @@ function proxyOf(name: string, value: string): string {
 }
 /** Запись переезжает на новое имя одной пачкой: ключ, настройки (с записью подписки и сроком оплаты), окна, «вход умер» и пулы.
  *  Сессии, сидевшие на прежнем имени, выбирают аккаунт заново следующим вызовом: место сессии знает машина, и оно названо именем. */
-async function rename(d: Db, s: Stored, to: string): Promise<void> {
+async function rename(ctx: Out, d: Db, s: Stored, to: string): Promise<void> {
   const kind = kindOf(s.provider);
   if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
   if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
@@ -27,10 +29,14 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   // вход, который меняется, держит своё имя: по нему идут и обмен, и назначенная попытка. Отметка «вход отвергнут» встаёт раньше их обоих; у планового
   // обмена её нет — его видно по его строке. Вход сменился после чтения — отметка читана не о нём
   const cures = hasLogin(s.provider) && !isOff(s);
-  const r = await d.batchUnless([`SELECT marked FROM (SELECT ?4 AND EXISTS (SELECT 1 FROM refused WHERE name = ?1 AND tail = ?3) AS marked)
-    WHERE marked OR EXISTS (SELECT 1 FROM swaps WHERE name = ?1 AND at > 0 AND until > ?2) OR NOT EXISTS (SELECT 1 FROM keys WHERE name = ?1 AND value = ?5)`,
+  const r = await d.batchUnless([`SELECT marked AND NOT live AS idle FROM (SELECT ?4 AND EXISTS (SELECT 1 FROM refused WHERE name = ?1 AND tail = ?3) AS marked,
+    EXISTS (SELECT 1 FROM swaps WHERE name = ?1 AND at > 0 AND until > ?2) AS live) WHERE marked OR live OR NOT EXISTS (SELECT 1 FROM keys WHERE name = ?1 AND value = ?5)`,
   s.name, Date.now(), tailOf(s), cures ? 1 : 0, s.value], [...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]), inPools(s.name, to)]);
-  if ("stopped" in r) throw new Refusal("busy", `${s.name}: ${r.stopped[0]!.marked ? "вход аккаунта отвергнут, служба его меняет — переименуйте, когда аккаунт вернётся, либо сначала замените вход или выключите аккаунт" : "идёт обмен входа — повторите через минуту"}`);
+  if (!("stopped" in r)) return;
+  const why = !r.stopped[0]!.idle ? "идёт обмен входа — повторите через минуту"
+    : (await curing(ctx, s.name)) ? "вход аккаунта отвергнут, служба его меняет — переименуйте, когда аккаунт вернётся, либо сначала замените вход или выключите аккаунт"
+    : "вход аккаунта умер — сначала замените вход или выключите аккаунт";
+  throw new Refusal("busy", `${s.name}: ${why}`);
 }
 
 export const setHandlers: Bound[] = [
@@ -42,7 +48,7 @@ export const setHandlers: Bound[] = [
     if (i.rename !== undefined) {
       if (!was || was.provider !== i.protocol) throw new Refusal("not_found", `ключа ${i.name} вида ${i.protocol} нет`);
       if (i.value !== undefined || i.channels || i.keep !== undefined || i.tier !== undefined || i.proxy !== undefined) throw new Refusal("bad_input", `${i.name}: новое имя записывается отдельно от остальных правок`);
-      await rename(d, was, i.rename);
+      await rename(ctx, d, was, i.rename);
       await told(ctx);
       return {};
     }
