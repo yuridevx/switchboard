@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны экрана «Документы»: он читает память проекта — записи папки в git — у службы памяти; текст, журнал и поиск — оттуда же.
 // Мок флота: проект Switchboard; у проекта «Сайт» папки в git нет.
-import { CallError, peopleList, memoryBook, memoryGrep, memoryLog, memoryText, workDictionary, type OutputOf } from "@sb/protocol";
+import { CallError, peopleList, memoryBook, memoryGrep, memoryLog, memoryText, siteGet, workDictionary, type OutputOf } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,19 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
   });
 
+  // чьё: замер на дев-флоте 24 дек. — запись по ссылке открывалась тремя секундами чистого листа: экран ждал реестра, а его читают из git (w1286)
+  it("реестр ещё читается: шапка проекта, места и поиск уже стоят, адрес страниц спрошен; о записях экран молчит — ни «нет документов», ни «такого нет»", async () => {
+    const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<unknown>; let answer: () => void = () => {};
+    const gate = new Promise<void>((go) => (answer = go)), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === memoryBook) await gate; return real(def, input); }) as never);
+    docs("/docs/sb/page/d-memory");
+    await waitFor(() => expect(one(".sh-head .sh-proj")?.textContent).toBe("Switchboard"));
+    await waitFor(() => expect(document.querySelectorAll('nav[aria-label="Структура"] .tname').length).toBeGreaterThan(0));
+    expect([one(".tfind input"), one(".tmain .sh-wait"), one(".tmain .hole"), one(".tmain iframe"), one(".tnochat")].map(Boolean)).toEqual([true, true, false, false, false]);
+    expect(called(spy, siteGet)).toEqual([{ name: "docs-sb" }]);
+    answer();
+    await waitFor(() => expect(one("iframe[name=sb-doc]")).toBeTruthy());
+    expect([called(spy, siteGet).length, one(".sh-wait")]).toEqual([1, null]);
+  });
   // чьё: слово владельца 23 дек. — «надо снять фичу закрепа, она только мешает»
   it("на записи, на месте и в журнале нет ни замков, ни слов «да» и «снять», ни состояний; остались виды записи, журнал и рабочая сессия", async () => {
     docs("/docs/sb/page/d-memory");

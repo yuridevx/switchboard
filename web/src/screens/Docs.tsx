@@ -47,7 +47,8 @@ export function Docs() {
   const mem = pick && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
   const { rows, refs } = book, has = rows.length > 0;
-  const site = useCall(siteGet, has ? { name: siteName } : null);
+  // адрес страниц спрашивают вместе с реестром, а не после него: реестр читает git две секунды, и страница записи ждала бы дважды
+  const site = useCall(siteGet, mem ? { name: siteName } : null);
   // рабочая сессия: какую выбрал человек; не выбрал — та, что ведёт сайт документов, а не работает она — корневая проекта: она всегда живая.
   // Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
@@ -104,8 +105,10 @@ export function Docs() {
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
-  // есть ли у проекта папка памяти, говорит список проектов, что ждёт слова — реестр записей: без них экран молчит
-  if (!people.data || !pick || !words || (mem && !book.loaded)) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит. Словарь и реестр ещё идут — шапка проекта и его места уже стоят, молчит
+  // только то, что говорит о записях
+  if (!people.data || !pick) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  const wait = !words || (!!mem && !book.loaded);
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) : undefined;
@@ -129,11 +132,11 @@ export function Docs() {
     </>
   );
   // реестр не перечитался, а записи на экране есть: они остаются, отказ стоит вверху структуры; показывать нечего — отказ в середине
-  const main = book.error && !has ? <Failed error={book.error} retry={book.refetch} />
+  const main = wait ? <>{bar && <header className="tphead">{bar}</header>}<div className="thub"><div className="sh-wait" /></div></> : book.error && !has ? <Failed error={book.error} retry={book.refetch} />
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
-    : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
+    : !has ? <div className="hole">У проекта пока нет документов.</div>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} wrote={wrote} sent={went(row.id)} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={choose} />} /> : <div className="hole">Такого документа в реестре нет.</div>)
     : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={choose} /></span>} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
@@ -152,12 +155,12 @@ export function Docs() {
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
         {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
         {wide && <aside className="pane tchat" aria-label={known && side === "about" ? `О «${named}»` : "Рабочая сессия"}>
-          {known && (
+          {!wait && known && (
             <nav className="ab-tabs" role="tablist" aria-label={`Рядом с «${named}»`}>
               {([["about", "О ней"], ["talk", "Разговор"]] as const).map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}>{word}</button>)}
             </nav>
           )}
-          {known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
+          {wait ? null : known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={choose} />,

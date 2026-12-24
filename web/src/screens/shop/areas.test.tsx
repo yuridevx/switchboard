@@ -34,6 +34,18 @@ describe("карта", () => {
     const once = ["fight", "move", "farm", "rest"].flatMap((id) => marks(document.querySelector(`[data-line="${id}"]`)!));
     expect(new Set(once).size).toBe(once.length);
   });
+  // чьё: замер на рабочем флоте 24 дек. — реестр записей отвечает две секунды, доски — полсекунды (w1286)
+  it("реестр записей ещё читается — кто работает, скорость и что держит уже на экране; пришёл — под ними встала карта", async () => {
+    let answer = () => {};
+    const gate = new Promise<void>((go) => (answer = go));
+    served((def, r) => (def === "memory.book" ? gate.then(() => r) : r));
+    open("/workshop/arena");
+    await seen('.pulse [aria-label="Сессии"]');
+    expect([all(".areas").length, all('[role="alert"]').length, all(".sh-wait").length]).toEqual([0, 0, 1]);
+    answer();
+    await row("fight");
+    expect(all(".sh-wait").length).toBe(0);
+  });
   it("счёт пользования не ответил — столбиков нет, области и работа на месте", async () => {
     served((def, r) => { if (def === "use.get") throw new CallError("unknown_request", "use.get здесь не обслуживается"); return r; });
     open("/workshop/arena");

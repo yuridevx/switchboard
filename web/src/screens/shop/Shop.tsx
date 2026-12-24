@@ -43,7 +43,8 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
   const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => bySerial(Object.values(f.sessions), own?.root)?.callsign);
-  const [q] = useSearchParams(), wait = !s || !def || !boards || ((!tab || q.has("a")) && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait);
+  // карта ждёт реестра записей, а его читают из git секунды: всё, что известно без него, — на экране раньше
+  const [q] = useSearchParams(), wait = !s || !def || !boards || (q.has("a") && !!map.wait), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`, !wait && (!!tab || !map.wait));
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
     if (!s || !def || !boards || wait) return <div className="sh-wait" />;
@@ -58,7 +59,7 @@ function Screen({ project, own, tab }: { project: string; own?: Project; tab: st
         {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
-        {!tab && has ? map.atlas ? <><Areas s={s} map={map.atlas} home={home} project={project} /><News map={map.atlas} project={project} /></> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
+        {!tab && has ? map.atlas ? <><Areas s={s} map={map.atlas} home={home} project={project} /><News map={map.atlas} project={project} /></> : map.wait ? <div className="sh-wait" /> : <Failed error={map.error} retry={map.retry} /> : <Road s={s} home={home} />}
       </>
     );
     return onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : book && <Numbers numbers={numbers} points={points} now={book.now} s={s} def={def} />;
