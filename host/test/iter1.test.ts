@@ -211,7 +211,7 @@ describe("chat: строка и лента", () => {
   it("лента: зритель называет место последней записи и получает записи после него с машины; следующей записи у машины нет — gap", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
-    expect((await st.request("session.watch", { to: CS }, PULT)).result).toEqual({ seq: 0 });
+    expect((await st.request("session.watch", { to: CS }, PULT)).result).toEqual({ seq: 0, pack: 0 });
     /** Результат инструмента: запись разговора сразу. */
     const result = (n: number) => proc.send({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
     /** Записи ушли в историю и убраны с машины — так его убирает отправка журнала. */
@@ -229,16 +229,16 @@ describe("chat: строка и лента", () => {
     expect(again.seq).toBe(3);
     expect(again.events!.map((e) => e.seq)).toEqual([2, 3]);
     const { talk } = events(st)[0]!;
-    expect(await watch(3)).toEqual({ seq: 3, talk });
+    expect(await watch(3)).toEqual({ seq: 3, talk, pack: expect.any(Number) });
     shipped();
     for (const n of [4, 5]) result(n);
     await proc.settle();
     // у машины записи с 4-й: после места 1 следующей нет
-    expect(await watch(1)).toEqual({ seq: 5, talk, gap: true });
+    expect(await watch(1)).toEqual({ seq: 5, talk, gap: true, pack: expect.any(Number) });
     expect((await watch(3)).events!.map((e) => e.seq)).toEqual([4, 5]);
     // файла разговора у машины нет совсем: после места 3 следующей записи тоже нет
     shipped();
-    expect(await watch(3)).toEqual({ seq: 5, talk, gap: true });
+    expect(await watch(3)).toEqual({ seq: 5, talk, gap: true, pack: expect.any(Number) });
   });
 
   it("сообщение «сейчас» посреди хода: сначала прерывание, потом сообщение процессу; «следующим» хода не прерывает", async () => {

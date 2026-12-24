@@ -241,6 +241,7 @@ export function createMock(o: MockOptions = {}) {
   const typed = new Map<string, Array<Extract<FeedEvent, { t: "delta" }>>>();
   const watchers = new Set<{ to: string; on: (f: Frame) => void }>();
   const watched = new Set<string>();
+  let pack = 0;
   /** Событие сессии: запись встаёт в разговор на следующее место, беда — в журнал, работа — в идущие; зрителям — кадр ленты с местом последней записи. */
   const emit = (c: string, given: readonly Ev[]): FeedEvent[] => {
     const events = seated(given, c, talk(c).length, talkOf(c));
@@ -255,7 +256,8 @@ export function createMock(o: MockOptions = {}) {
         else set.set(e.id, { ...set.get(e.id), ...e });
       }
     }
-    if (watched.has(c)) for (const w of watchers) if (w.to === c) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
+    pack++;
+    if (watched.has(c)) for (const w of watchers) if (w.to === c) w.on({ type: "session.events", callsign: c, pack, seq: talk(c).length, events });
     return events;
   };
   // ход, который открыл сессии: карточки открытых сессий и позывные-ссылки в ответе
@@ -1070,7 +1072,7 @@ export function createMock(o: MockOptions = {}) {
       watched.add(c);
       const all = talk(c), seq = all.length;
       const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? []), ...(typed.get(c) ?? [])];
-      const base = { seq, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
+      const base = { seq, pack, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },

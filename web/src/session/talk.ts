@@ -187,8 +187,9 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     let asking = false, filling = false, rest = false;
     /** ленту не слушали: беды за это время подписка не несёт, а без машины и записей взять негде — их знает история */
     let missed = true;
-    /** кадры, которым вставать рано */
+    /** кадры, которым вставать рано; номер последней пачки, которая уже вошла в ответ на подписку */
     const waiting: Frame[] = [];
+    let pack = 0;
     let ready = () => {};
     const k = get, row = useFleet.getState().sessions[callsign];
     open();
@@ -245,6 +246,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       asking = false;
       ready();
       if (!alive) return;
+      if (r) pack = r.pack;
       if (r?.talk && k().talk && r.talk !== k().talk) {
         // история по позывному отдала разговор прежней сессии, которая его носила: лента начинается заново, своим
         rest = false;
@@ -288,6 +290,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места. Пришла запись, а прошлое прочитано не
      *  всё — страница просит его снова. */
     const take = (f: Frame): void => {
+      if ((f.pack as number) <= pack) return;
       const was = k().last ?? 0, a = append(k().events, f.events as FeedEvent[], was), hole = a.hole || (f.seq as number) > a.last;
       put({ events: a.list, last: a.last, at: reach(a.list, k().at) });
       if (hole) on = -1;
