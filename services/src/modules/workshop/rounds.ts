@@ -60,7 +60,7 @@ on(TICK, async (env, fleet, input, w) => {
 /** Срок тикета пришёл — в час или раньше, по команде: строка в тикет, срок снят, держатель разбужен. self — тикет себе: о нём говорят и на паузе. Ответ — прошла ли правка. */
 async function came(sh: Shop, t: Stored, text: string, self: boolean): Promise<boolean> {
   if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: self ? LINE.told : LINE.service }], term: null, mine: self }))) return false;
-  if (self) await awoke(sh, t.holder, `— твой ${idOf(sh.project, t.n)} «${t.title}»: ${WORKSHOP} — ${text}`);
+  if (self) await awoke(sh, t, WORKSHOP, text);
   return true;
 }
 // проход мастерской: сроки, чей час пришёл, потом — о стоящих. Мастерская на паузе — тишина: накопленное скажет первый проход после неё. Кроме

@@ -8,7 +8,7 @@ import { cited } from "../analytics/contract.ts";
 import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
-import { closable, proof, ring, ringless, vetted } from "./links.ts";
+import { closable, past, proof, ring, ringless, vetted } from "./links.ts";
 import { rowOf } from "./read.ts";
 import { asked, change, closing, COLS, type Fresh, fresh, keyed, spread } from "./ticket.ts";
 import { handsIn, toHolder } from "./wake.ts";
@@ -156,6 +156,7 @@ async function post(c: Call): Promise<Answer> {
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
   await vetted(ctx, sh, null, i.links ?? []);
+  if (self && !term && (await past(sh, i.links!))) throw bad(`ждать нечего: ${i.links!.join(", ")} — уже кончилось, делай сразу либо назови час: in и or`);
   const f: Fresh = { board, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr }, state = given ? "taken" as const : "free" as const;
   if (i.key !== undefined) {
     const p = await keyed(sh, i.key, f, now), { t } = p, asker = p.again ? undefined : askerOf(c, t.board);

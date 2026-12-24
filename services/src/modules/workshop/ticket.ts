@@ -6,7 +6,7 @@ import type { PrEnd } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, OUTCOME, peopleOf, said, type Shop, type Stored, watched } from "./base.ts";
 import { decide, lacks, ring } from "./links.ts";
-import { mention, toHolder } from "./wake.ts";
+import { awoke, mention, toHolder } from "./wake.ts";
 
 /** Новый тикет: что кладётся на доску. */
 export type Fresh = { board: string; title: string; gist?: string; ready?: string; machine?: string; links?: string[]; urgent?: boolean; line?: string; by: string };
@@ -101,7 +101,7 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   // исход — раньше чтения: он есть и у ссылки, которая ляжет позже, а из двух событий рядом позднее видит оба
   if (o.end !== undefined) await d.batch([...refs].map((l) => decide(l, o.end!)));
-  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { errand: number }>(`SELECT n, board, title, state, holder, links, rev, urgent, n IN (SELECT n FROM errands) AS errand FROM tickets WHERE ${OPEN} AND links <> '[]'`))
+  let hit = (await d.all<Pick<Stored, "n" | "board" | "title" | "state" | "holder" | "links" | "rev" | "urgent"> & { passes: number | null }>(`SELECT n, board, title, state, holder, links, rev, urgent, (SELECT passes FROM errands e WHERE e.n = tickets.n) AS passes FROM tickets WHERE ${OPEN} AND links <> '[]'`))
     .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
   const sessions = o.asker || o.gave ? await sh.sessions() : [], other = (serial?: string | null) => { const row = bySerial(sessions, serial); return row && row.callsign !== by ? row.serial : undefined; }, asked = other(o.asker);
   // держит ссылающийся тикет — исход придёт ей его строкой
@@ -111,9 +111,11 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   const left = o.end?.word === "merged" || o.done ? await lacks(sh, hit, () => false) : null;
   const closed = new Set<number>();
   // тикет сменился с чтения — строка ляжет в него, как в прочие; закрыт — ни строки, ни побудки
-  if (o.end?.word === "merged") for (const t of hit) if (!t.errand && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
+  if (o.end?.word === "merged") for (const t of hit) if (t.passes === null && !forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) && !left!.get(t.n)!.length && (await change(sh, t, { ...closing("done", o.text, `запрос ${t.link} слит`, "pr"), by, source: "pr", quiet: true }))) closed.add(t.n);
   const all = hit.map((t) => idOf(project, t.n));
   hit = hit.filter((t) => !closed.has(t.n));
+  // тикет себе ждёт сессия, а не мастерская: о нём говорят, как о его сроке, — мимо паузы и будильников роли
+  const calls = new Set(!o.source ? [] : o.done ? hit.filter((t) => (asked && t.holder === asked) || !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit), own = (t: (typeof hit)[number]) => t.passes === 0 && calls.has(t);
   const textOf = (t: (typeof hit)[number]) => {
     if (o.end?.word !== "merged") return o.text;
     const lack = left!.get(t.n)!, number = lack.find((x) => x.kind === "number");
@@ -123,15 +125,15 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; /** �
   };
   // метка тикета прежняя: строка его полей не меняет, и чужую правку рядом она не отменяет
   const laid = hit.length ? await d.batch(hit.flatMap((t): Op[] => [
-    lineOp({ text: textOf(t), sys: LINE.service }, by, now, [`n = ? AND ${OPEN}`, t.n]),
+    lineOp({ text: textOf(t), sys: own(t) ? LINE.told : LINE.service }, by, now, [`n = ? AND ${OPEN}`, t.n]),
     [`UPDATE tickets SET moved = ? WHERE n = ? AND ${OPEN} RETURNING n`, now, t.n],
   ])) : [];
   hit = hit.filter((_, i) => laid[2 * i + 1]!.length);
   for (const t of hit)
     await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.end ? { word: o.end.word } : {}), ...hot(t) } });
   // строка в тикете остаётся при любом ответе
-  const calls = o.done ? hit.filter((t) => (asked && t.holder === asked) || !left!.get(t.n)!.some((x) => x.kind === "wait")) : hit;
-  for (const holder of new Set(calls.map((t) => t.holder))) if (o.source) await toHolder(sh, holder, o.source, { pr: o.pr });
+  for (const t of hit.filter(own)) await awoke(sh, t, by, textOf(t));
+  for (const holder of new Set(hit.filter((t) => calls.has(t) && !own(t)).map((t) => t.holder))) await toHolder(sh, holder, o.source!, { pr: o.pr });
   await said(sh);
   return all;
 }

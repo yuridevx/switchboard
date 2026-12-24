@@ -61,6 +61,12 @@ export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platfor
   if (self !== null) await ringless(sh, self, links, gone);
 }
 
+/** Кончилось ли всё, на что ссылаются: у запросов есть исход, тикеты закрыты. Ждать такого нечего: события о нём больше не будет. */
+export async function past({ d, project }: Pick<Shop, "d" | "project">, links: string[]): Promise<boolean> {
+  const [facts, closed] = await d.batch([["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(links.map(prOf))], [`SELECT n FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(links.map((l) => ownOf(project, l)))]]) as unknown as [{ link: string }[], { n: number }[]];
+  return links.every((l) => facts.some((x) => x.link === prOf(l)) || closed.some((x) => x.n === ownOf(project, l)));
+}
+
 /** Чего тикету не хватает до «сделано»: число книги, ожидание (waiting) или проверка без «да». */
 export type Lack = { kind: "number" | "wait" | "check"; link: string; text: string };
 /** Условие «сделано» — одно держателю, книге, проверке и строке о ссылке: у каждого из тикетов названо, чего не хватает. met — что зовущий уже
