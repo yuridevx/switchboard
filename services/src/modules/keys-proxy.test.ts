@@ -38,7 +38,7 @@ const direct = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(PROVIDER)
 const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
 const GPT = "chatgpt/gpt@example.com", GEM = "gemini/g@example.com", CLA = "claude/c@example.com";
 /** Аккаунт в картине аккаунтов флота: версия входа и годность — «вход умер» снимает ok. */
-const row = async (s: Stand, name: string) => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ name: string; tail: string; ok: boolean }> }).keys.find((k) => k.name === name)!;
+const row = async (s: Stand, name: string) => ((await s.ask("keys.list", {})).result as { keys: Array<{ name: string; tail: string; ok: boolean }> }).keys.find((k) => k.name === name)!;
 
 describe("ключи флота: выход с токеном аккаунта — через его прокси", () => {
   it("обмен токена ChatGPT: проверка входа при записи и обмен по сроку — просьбой машине; напрямую — 0; новый вход записан; спросила машина — просит служба её же", async () => {
@@ -58,7 +58,7 @@ describe("ключи флота: выход с токеном аккаунта �
   it("обмен токена Gemini и каталог Gemini: просьбами машине; напрямую — 0", async () => {
     const s = fleet();
     expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
-    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toMatchObject({ models: [{ id: "gemini-3-pro" }] });
+    expect((await s.ask("keys.models", { name: "gemini" })).result).toMatchObject({ models: [{ id: "gemini-3-pro" }] });
     expect(asks(s).map(([, path, proxy]) => [path, proxy])).toEqual([["/token", PROXY], ["/v1internal:fetchAvailableModels", PROXY]]);
     expect(direct(s)).toEqual([]);
   });
@@ -67,7 +67,7 @@ describe("ключи флота: выход с токеном аккаунта �
   it("каталог Claude: просьбой машине — токеном того аккаунта, чей прокси назван; напрямую — 0", async () => {
     const s = fleet();
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
-    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-fable-5-2" }] });
+    expect((await s.ask("keys.models", { name: "claude" })).result).toMatchObject({ models: [{ id: "claude-fable-5-2" }] });
     expect(s.seen.delivered).toMatchObject([{ type: "proxy.fetch", url: `${PROVIDER}/v1/models?limit=1000`, method: "GET", headers: { authorization: "Bearer sk-ant-oat-test" }, proxy: PROXY }]);
     expect(direct(s)).toEqual([]);
   });
@@ -80,6 +80,9 @@ describe("ключи флота: выход с токеном аккаунта �
     Object.assign(laptop!, { since: 30 }), Object.assign(server!, { since: 10, kind: "scripts" }), Object.assign(anya!, { since: 20 });
     await s.ask("keys.models", { name: "claude" });
     expect(asks(s).map(([to]) => to)).toEqual(["@anya-pc"]);
+    // владелец спросившей машины — участник проекта, которому аккаунт дан
+    s.state.projects = [{ id: "app", name: "Приложение", members: ["~oleg@example.com"] }];
+    expect(await s.ask("keys.route", { project: "app", all: true })).toMatchObject({ ok: true });
     await s.ask("keys.models", { name: "claude" }, "kolegm");
     expect(asks(s).map(([to]) => to)).toEqual(["@anya-pc", "@anya-pc"]);
     for (const m of s.machines) m.online = false;
@@ -140,7 +143,7 @@ describe("ключи флота: выход с токеном аккаунта �
     vi.useFakeTimers({ now: Date.now() + 58 * 60_000, toFake: ["Date"] });
     try {
       was = told();
-      expect(await s.ask("keys.models", { name: "gemini" }, "kanya1")).toMatchObject({ ok: false });
+      expect(await s.ask("keys.models", { name: "gemini" })).toMatchObject({ ok: false });
       expect(told() - was).toBe(1);
       expect(await row(s, GEM)).toMatchObject({ ok: false, why: expect.stringContaining("Token has been revoked") });
     } finally {
@@ -200,7 +203,7 @@ describe("ключи флота: выход с токеном аккаунта �
     };
     const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status ?? r.data.why]);
     expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
-    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).ok).toBe(true);
+    expect((await s.ask("keys.models", { name: "gemini" })).ok).toBe(true);
     expect(outs()).toEqual([[GEM, "exchange", HOST, 200], [GEM, "catalog", HOST, 200]]);
     // прокси не пустил: строка с причиной, без имени и пароля
     s.state.answer = (f) => fail(f.id!, "upstream", `через прокси ${HOST}: прокси не принял имя и пароль`);
@@ -220,10 +223,10 @@ describe("ключи флота: выход с токеном аккаунта �
     };
     const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status]);
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER })).toMatchObject({ ok: true });
-    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
+    expect((await s.ask("keys.models", { name: "claude" })).result).toMatchObject({ models: [{ id: "claude-direct" }] });
     expect(outs()).toEqual([]);
     status = 500;
-    await s.ask("keys.models", { name: "claude" }, "kanya1");
+    await s.ask("keys.models", { name: "claude" });
     expect(outs()).toEqual([[CLA, "catalog", "direct", 500]]);
   });
 
@@ -239,7 +242,7 @@ describe("ключи флота: выход с токеном аккаунта �
     // запрос записи аккаунта не кончен, пока идёт работа после ответа, — а вход уже в записи: его видит соседний запрос
     const asked = s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER });
     let saved = false;
-    for (let i = 0; i < 50 && !saved; i++) saved = ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ name: string }> }).keys.some((k) => k.name === GEM);
+    for (let i = 0; i < 50 && !saved; i++) saved = ((await s.ask("keys.list", {})).result as { keys: Array<{ name: string }> }).keys.some((k) => k.name === GEM);
     expect([saved, lines]).toEqual([true, 1]);
     release();
     expect(await asked).toMatchObject({ ok: true });
@@ -255,7 +258,7 @@ describe("ключи флота: выход с токеном аккаунта �
     const T = Date.now();
     const asked = s.ask("keys.limits", { name: CLA, limits: [{ name: "seven_day", used: 0.4, resets: T + 3 * 86_400_000, at: T }] }, "klaptop");
     // ответ машине готов, пока запись строки истории ещё держится: соседние запросы идут, а вход уже ответил на отчёт
-    for (let i = 0; i < 50 && !s.seen.answered.includes("keys.limits"); i++) await s.ask("keys.list", {}, "kanya1");
+    for (let i = 0; i < 50 && !s.seen.answered.includes("keys.limits"); i++) await s.ask("keys.list", {});
     expect([s.seen.answered.includes("keys.limits"), lines]).toEqual([true, 1]);
     release();
     expect(await asked).toMatchObject({ ok: true });
@@ -265,7 +268,7 @@ describe("ключи флота: выход с токеном аккаунта �
     const s = stand();
     s.state.net = (url) => (url === `${PROVIDER}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER })).toMatchObject({ ok: true });
-    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
+    expect((await s.ask("keys.models", { name: "claude" })).result).toMatchObject({ models: [{ id: "claude-direct" }] });
     expect(direct(s)).toEqual([`${PROVIDER}/v1/models?limit=1000`]);
     expect(asks(s)).toEqual([]);
   });
