@@ -163,12 +163,21 @@ it("копия оборвана на полпути: её папки нет, п�
   sh(c.clone, "worktree", "add", "--no-checkout", "--detach", `${c.dir}.new`, "origin/main");
   sh(c.clone, "worktree", "lock", `${c.dir}.new`);
   await expect(addCopy({ ...c, ran: (op) => { if (op === "git sparse-checkout") throw new Error("обрыв"); } })).rejects.toThrow("обрыв");
-  expect(existsSync(c.dir)).toBe(false);
+  expect([existsSync(c.dir), existsSync(`${c.dir}.new`)]).toEqual([false, false]);
   // остановка, пришедшая посреди сборки, её не обрывает
   await addCopy({ ...c, ran: (op) => void (op === "git worktree" && stop.abort()) }, stop.signal);
   expect(existsSync(`${c.dir}.new`)).toBe(false);
   expect(await write(c, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
   expect(remoteTip()).toBe(had);
+});
+
+// чьё: взгляд code-trim-coder-2, 24 дек. (w1412): move в готовую папку кладёт копию внутрь неё с кодом 0
+it("папка копии уже стоит: второй отказано, первая цела, рядом ничего не осталось", async () => {
+  const c = { ...a, dir: join(root, "a", "twice"), roots: [""] };
+  await addCopy(c);
+  await expect(addCopy(c)).rejects.toThrow(GitError);
+  expect([existsSync(`${c.dir}.new`), existsSync(join(c.dir, "twice.new"))]).toEqual([false, false]);
+  expect(await write(c, { message: () => "пусто", judge: yes })).toEqual({ state: "clean" });
 });
 
 // видимое · чьё: слово code-chief 23 дек. о потерянной правке; компьютер уничтожают вместе с копией, сессия продолжает на новом

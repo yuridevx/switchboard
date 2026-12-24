@@ -175,16 +175,23 @@ export const alike = async (r: Repo, roots: string[], from: string, to: string, 
  *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
 export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Promise<string> {
   // собирается рядом и встаёт на место последней командой: папка копии есть — копия целая. В недособранной нет файлов, и запись приняла бы их
-  // отсутствие за удаление. Начатую остановка не обрывает; оборванная падением уступает место новой
+  // отсутствие за удаление. Начатую остановка не обрывает; упавшая убрана, оборванная падением уступает место новой
   const near = `${c.dir}.new`, g = git(c, near), at = left?.at ?? tip(c), part = !whole(c.roots);
   await rm(near, { recursive: true, force: true });
-  await git(c, c.clone, signal).ok(["worktree", "add", "--force", "--force", "--detach", ...(part ? ["--no-checkout"] : []), END, near, at]);
-  if (part) {
-    await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
-    await g.ok(["checkout", "--detach"]);
+  try {
+    await git(c, c.clone, signal).ok(["worktree", "add", "--force", "--force", "--detach", ...(part ? ["--no-checkout"] : []), END, near, at]);
+    if (part) {
+      await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
+      await g.ok(["checkout", "--detach"]);
+    }
+    if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
+    // в готовую папку git положил бы копию внутрь, и молча
+    if (existsSync(c.dir)) throw new GitError("git worktree move", `${c.dir} уже есть`);
+    await git(c, c.clone).ok(["worktree", "move", END, near, c.dir]);
+  } catch (e) {
+    await rm(near, { recursive: true, force: true });
+    throw e;
   }
-  if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
-  await git(c, c.clone).ok(["worktree", "move", END, near, c.dir]);
   return rev(git(c, c.dir), "HEAD");
 }
 
