@@ -435,7 +435,7 @@ export const siteCheck = request("site.check", {
  *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты, напечатанное начало ответа. pack — номер последней пачки ленты: она и всё до неё в ответ уже вошли. talk — номер разговора: тот же позывной
  *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
-  owner: "host-chat", target: "session",
+  owner: "host-chat", target: "session", reads: true,
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
   output: z.object({ seq: z.number(), pack: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });

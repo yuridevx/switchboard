@@ -107,7 +107,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       const h = handlers.get(def.name);
       if (!h) throw new Refusal("unknown_request", `${def.name}: обработчика нет`);
       const ctx: Ctx = {
-        env, fleet, who: who!, hand: use.hand, trace, platform, origin: caller.origin, fetch: deps.fetch ?? outbound,
+        env, fleet, who: who!, hand: use.hand, trace, platform, origin: caller.origin, fetch: deps.fetch ?? outbound, ask: (f) => call(env, exec, handlers, deps, f, caller),
         log: log.with({ module: h.module, trace, fleet }),
         after: (work) => void later.push(work.catch((e) => log.error("работа после ответа упала", { module: h.module, trace, fleet, ...errFields(e) }))),
       };

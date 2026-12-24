@@ -167,7 +167,7 @@ async function up() {
   // подписанную ссылку принимает сам, заведение флота отдаёт платформе, всё остальное — службам. Настройки из --var доходят только до
   // первого Worker'а, поэтому у служб и платформы — производная настройка: та же, что в репо, с адресами коробки.
   const settings = (part) => {
-    const { env: _prod, ...local } = JSON.parse(fs.readFileSync(path.join(root, part, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
+    const { env: _prod, /* браузер wrangler качает из сети, а коробка наружу не ходит */ browser: _browser, ...local } = JSON.parse(fs.readFileSync(path.join(root, part, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
     return { ...local, main: path.join(root, part, local.main) };
   };
   const product = settings("services"), platform = settings("platform");

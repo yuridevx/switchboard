@@ -6,13 +6,13 @@ import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
 import { log, logTo, outbound } from "./env.ts";
 import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, journal, archive, book, builds, clock, ticks, files, github, githubHook, hire, hook, hooks, keys, ledger, mcp, memory, obs, prefs, reach, rewrite, secrets, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
+import { analytics, journal, archive, book, builds, clock, ticks, files, github, githubHook, hire, hook, hooks, keys, ledger, look, mcp, memory, obs, prefs, reach, rewrite, secrets, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, secrets, github, analytics, obs, clock, hooks, sites, strategy, rewrite, workshop, book, memory, hire];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, secrets, github, analytics, obs, clock, hooks, sites, strategy, rewrite, workshop, book, memory, hire, look];
 const handlers = handlersOf(MODULES);
 
 // Строки warn и error журнала служб с именем флота, отказы запросам и строки о действиях человека (поле use) — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
