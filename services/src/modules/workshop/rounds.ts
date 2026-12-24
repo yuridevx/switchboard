@@ -81,8 +81,8 @@ async function pass(p: Place, def: WorkshopDef, now: number, rest: boolean): Pro
   for (const { due: or, till, asker, ...t } of due) {
     // час вопроса вышел: человек не возразил — так и сделано
     if (asking(def, t, { asker, term: till })) {
-      const end = closing("dropped", `возражений нет до ${utcWord(till)}`), so = `так и сделано: ${or}`;
-      await change(sh, t, { ...end, lines: [{ text: so, sys: LINE.words, by: holderName(asker!, sessions) }, ...end.lines], closed: `${end.closed} — ${so}`, by: WORKSHOP, source: "term" });
+      const end = closing("dropped", `возражений нет до ${utcWord(till)}`), who = bySerial(sessions, asker), so = who ? `так и сделано: ${or}` : `спросившей уже нет, делать некому: ${or}`;
+      await change(sh, t, { ...end, lines: [{ text: so, ...(who ? { sys: LINE.words, by: who.callsign } : { sys: LINE.service }) }, ...end.lines], closed: `${end.closed} — ${so}`, by: WORKSHOP, source: "term" });
       continue;
     }
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
