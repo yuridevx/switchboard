@@ -70,7 +70,7 @@
 .toolacts { display: flex; gap: 10px; font-size: 12.5px; flex: none; }
 .toolnote { margin-left: 31px; font-size: 12.5px; }
 .stat-pm { font-size: 12px; white-space: nowrap; font-family: var(--mantine-font-family-monospace); }
-.stat-pm .plus { color: var(--st-idle); font-weight: 600; }
+.stat-pm .plus { color: var(--st-idle-text); font-weight: 600; }
 .stat-pm .minus { color: var(--st-failed); font-weight: 600; }
 
 .codeblock { margin: 0.6em 0; border-radius: 8px; background: var(--surface-2); overflow: hidden; }
