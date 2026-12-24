@@ -8,9 +8,9 @@ import { fire, type Stand } from "../../test/stand.ts";
 import { FILE, movedAt, outside, serviceLine, storedDef } from "../../test/workshop.ts";
 
 describe("мастерская: слова держателю", () => {
-  // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; форма — тикет
+  // чьё: владелец, 24 дек. — в тикете смысл его просьбы с контекстом, а не цитата: фраза остаётся в разговоре (page/d-owner-words); форма — тикет
   // pmx6r0757-w1428: за неделю 161 из 290 слов стоили отдельного поиска номера, а две просьбы из трёх остались без слов человека
-  it("слово человека в тикете — началом его сообщения: своё без session, чужое — с ним; строка от его имени из истории флота, в ответе — что нашлось; нет такого — no_word, тикета и строки нет", async () => {
+  it("слово человека в тикете — началом его сообщения: своё без session, чужое — с ним; строка от его имени — смысл словами сессии и ссылка, фразы нет; в ответе — что нашлось; нет такого — no_word, тикета и строки нет", async () => {
     const { s } = await shop();
     await apply(s);
     const ROWS = [{ session: "coder-2@laptop", id: "m-yes", from: "pult~yuri@example.com", text: "Делай дверь первой!" }, { session: "coder-2@laptop", id: "m-peer", from: "coder@laptop", text: "владелец сказал да" }, { session: "coder@laptop", id: "m-own", from: "pult~yuri@example.com", text: `Дверь — ещё раз ${"очень ".repeat(40)}важно` }];
@@ -21,17 +21,23 @@ describe("мастерская: слова держателю", () => {
       return Response.json({ data: ROWS.filter((r) => r.session === p.get("param_session")).map((r) => ({ data: JSON.stringify({ kind: "in", id: r.id, from: r.from, text: r.text }) })) });
     };
     const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
-    expect(await act(s, "coder@laptop", { do: "add", ticket: id, word: { session: "coder-2@laptop", text: "делай дверь" } })).toMatchObject({ ok: true, result: { said: { by: "~yuri@example.com", text: "Делай дверь первой! (сообщение m-yes в разговоре coder-2@laptop)" } } });
+    expect(await act(s, "coder@laptop", { do: "add", ticket: id, word: { session: "coder-2@laptop", text: "делай дверь" } })).toMatchObject({ ok: true, result: { said: { by: "~yuri@example.com", text: "Делай дверь первой!" } } });
     for (const word of [{ session: "coder-2@laptop", text: "владелец сказал да" }, { text: "делай дверь" }, { session: "gone@laptop", text: "делай дверь" }]) {
       // отказ говорит о тикете: слов документа («закреплённое», «предложи замену») в нём нет
       const r = await act(s, "coder@laptop", { do: "add", ticket: id, line: "человек сказал: да", word });
       expect(r).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("Строку от имени человека в тикет пишет только его сообщение") });
       expect(r.ok ? "" : r.why).not.toMatch(/закреплённое|замену/i);
     }
-    expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "Делай дверь первой! (сообщение m-yes в разговоре coder-2@laptop)"]]);
-    const own = await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь арены закрыта", word: { text: "дверь, еще раз" } });
+    expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "слово человека (сообщение m-yes в разговоре coder-2@laptop)"]]);
+    // line со словом — его смысл, одной строкой от имени человека; у действия со своей строкой службы — пояснение к ней, как всегда
+    const word = { session: "coder-2@laptop", text: "делай дверь" }, MEANT = "Дверь важнее прочего: смотрел, как бот стоит у входа";
+    expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: MEANT, word })).toMatchObject({ ok: true });
+    expect(await act(s, "coder@laptop", { do: "take", ticket: id, line: "начинаю", word })).toMatchObject({ ok: true });
+    expect((await ticket(s, id)).lines.slice(1).map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", `${MEANT} (сообщение m-yes в разговоре coder-2@laptop)`], ["~yuri@example.com", "слово человека (сообщение m-yes в разговоре coder-2@laptop)"], ["coder@laptop", "взял — начинаю"]]);
+    expect(JSON.stringify(await ticket(s, id))).not.toContain("Делай дверь первой");
+    const own = await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь арены закрыта", line: "Дверь нужна первой", word: { text: "дверь, еще раз" } });
     expect(own).toMatchObject({ ok: true, result: { said: { by: "~yuri@example.com", text: expect.stringMatching(/^Дверь — ещё раз .{103,105}…$/) } } });
-    expect((await ticket(s, (own as { result: { id: string } }).result.id)).lines[0]).toMatchObject({ by: "~yuri@example.com", text: expect.stringContaining("важно (сообщение m-own в разговоре coder@laptop)") });
+    expect((await ticket(s, (own as { result: { id: string } }).result.id)).lines[0]).toMatchObject({ by: "~yuri@example.com", text: "Дверь нужна первой (сообщение m-own в разговоре coder@laptop)" });
     // пост по ключу — событие службы, слова человека у него не бывает; человек без session не сказал, чей разговор
     expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь", key: "door", word: { text: "дверь" } })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("board.do", { project: "site", do: "add", ticket: id, word: { text: "дверь" } })).toMatchObject({ ok: false, error: "bad_input" });

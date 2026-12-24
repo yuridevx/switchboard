@@ -19,7 +19,7 @@ type Answer = OutputOf<typeof boardDo>;
 /** Кто вызвал: адрес; holder — чем он записан держателем: человек — адресом, сессия — постоянным номером; role — его роль в мастерской. */
 type Caller = { addr: string; human: boolean; holder: string | null; role?: string };
 /** Вызов: что просят, кто, слово человека (spoke) и срок. */
-type Call = { i: Input; ctx: Ctx; sh: Shop; sessions: SessionRow[]; now: number; me: Caller; spoke?: { by: string; text: string }; term?: Term };
+type Call = { i: Input; ctx: Ctx; sh: Shop; sessions: SessionRow[]; now: number; me: Caller; spoke?: { by: string; text: string; words: string }; term?: Term };
 /** Вызов о прочитанном тикете: question — им спрошен человек: кем и до какого часа; mine — держит вызвавший; errand и hand — его поручение и чьи руки, acting — вызвавший глазами правил поручения. */
 type Case = Call & { id: string; was: Stored; mine: boolean; question: { asker?: string; term?: number }; errand?: Errand; hand: Hand; acting: Actor };
 /** Что меняет действие: поля тикета, строки хронологии, данные строки истории. closed — слова о закрытии; to — кому уходит поручение; also и guard —
@@ -53,16 +53,17 @@ function callerOf({ i, ctx, sh, sessions }: Pick<Call, "i" | "ctx" | "sh" | "ses
   return { addr: i.asker ?? addr, human: false, holder: row?.serial ?? null, ...(role ? { role } : {}) };
 }
 const actorOn = ({ sh, me }: Call, board: string): Actor => ({ serial: me.human ? null : me.holder, human: me.human, owner: me.role === ownerOf(sh, board) });
-/** Слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени. */
+/** Слово человека: кто сказал и где — из записи истории флота, а не из вызова; строка встаёт от его имени. Его фразы в тикете нет: смысл с контекстом
+ *  пишет сессия (line, у действий, где она — своя строка), фраза остаётся в разговоре, и на неё ведёт ссылка. */
 async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[], me: Caller): Promise<Call["spoke"]> {
   if (!i.word) return undefined;
   const session = i.word.session ?? (me.human ? undefined : me.addr);
   if (!session) throw bad("word: назовите session — кому человек это сказал");
   const said = await cited(ctx, sessions, sh.project, { session, text: i.word.text }, "Строку от имени человека в тикет пишет только его сообщение; пересказ — своей строкой (line)");
-  return { by: said.who, text: `${said.words} (сообщение ${said.id} в разговоре ${session})` };
+  return { by: said.who, text: `${(MEANS.has(i.do) && i.line) || "слово человека"} (сообщение ${said.id} в разговоре ${session})`, words: said.words };
 }
 /** Чьё слово легло и чем начинается — в ответ: спросившая видит, то ли сообщение нашлось. */
-const heard = (spoke: Call["spoke"]) => (spoke ? { said: { by: spoke.by, text: cut(spoke.text, 120) } } : {});
+const heard = (spoke: Call["spoke"]) => (spoke ? { said: { by: spoke.by, text: cut(spoke.words, 120) } } : {});
 function termIn(i: Input, now: number): Term | undefined {
   if ((i.in === undefined) !== (i.or === undefined)) throw bad("срок — час и что будет сделано, когда он придёт: in и or вместе");
   if (i.when && i.in === undefined) throw bad("when — к сроку: час, раньше которого команда может ответить, и что тогда сделаешь — in и or");
@@ -105,8 +106,10 @@ const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
 const reason = (i: Input, act: string): string => need(i.line, `${act} — со строкой line: кто решил и почему`);
 /** Строка службы о действии; пояснение вызвавшего — в ней же. */
 const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
+/** Действия, где line — своя строка, а не пояснение к строке службы: со словом человека она и есть его смысл. */
+const MEANS = new Set<WsDo>(["post", "add", "edit", "close"]);
 /** Слова того, кто действует, — своей строкой, отдельно от слов службы. */
-const own = (i: Input): Line[] => (i.line ? [{ text: i.line, sys: LINE.words }] : []);
+const own = (i: Input): Line[] => (i.line && !i.word ? [{ text: i.line, sys: LINE.words }] : []);
 const linksOf = (t: Pick<Stored, "links">): string[] => JSON.parse(t.links) as string[];
 /** Кого записать спросившей: сессию, которая кладёт тикет на доску человека. */
 const askerOf = ({ sh, me }: Call, board: string): string | undefined => (ownerOf(sh, board) === HUMAN && kindOf(me.addr) === "session" ? me.holder ?? me.addr : undefined);
@@ -173,7 +176,7 @@ async function post(c: Call): Promise<Answer> {
   const asker = given ? undefined : askerOf(c, board);
   const open = self ? [] : await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE ${OPEN} AND NOT ${AWAITS}`), row = fresh(f, now), it: Op = ["rev = ?", row.at(-1)!];
   const lines: Line[] = [
-    ...own(i), ...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
+    ...own(i), ...(spoke ? [{ by: spoke.by, text: spoke.text, sys: LINE.words }] : []), ...(term ? [termLine(term)] : []),
     ...(taking && !self ? [{ text: `поручил ${taking.callsign}`, sys: LINE.passed }] : []),
   ];
   const [made] = await d.batch([
@@ -339,7 +342,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const set = { ...turn.set, ...rest.set, ...free.set, ...reply?.set }, is = { ...was, ...set }, { to } = turn;
   // тикет ушёл не её действием: держательница доделывала бы снятое, поручившая ждала бы ответа, спросившая — часа, которого больше нет
   const lost = (who: string | null | undefined, word: string) => { if (who !== me.holder) ctx.after(toHolder(sh, who, "ticket", { text: `— ${id} «${was.title}» ${word}: ${turn.lines![0]!.text}` })); };
-  const lines = [...(spoke ? [{ ...spoke, sys: LINE.words }] : []), ...[turn, rest, free, reply].flatMap((x) => x?.lines ?? []), ...(term ? [termLine(term)] : [])];
+  const lines = [...(spoke ? [{ by: spoke.by, text: spoke.text, sys: LINE.words }] : []), ...[turn, rest, free, reply].flatMap((x) => x?.lines ?? []), ...(term ? [termLine(term)] : [])];
   // поручение вернули, а принять некому: на доску его положили правила, а не держатель — вопроса человеку он не задавал
   if (term || !errand || is.state !== "free" || me.human || me.holder === errand.asker) mayTerm(c, is, c.question.asker);
   const asker = what === "move" || (what === "give" && is.state === "free" && (term || spoke)) ? askerOf(c, is.board) : undefined;
