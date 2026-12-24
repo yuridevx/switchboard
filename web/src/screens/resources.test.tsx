@@ -80,7 +80,7 @@ beforeEach(async () => {
 });
 
 describe("экран «Ресурсы»: виды и пулы", () => {
-  it("1 · вкладка зовётся «Ресурсы»; первым открыт вид «По пулам»: карточка проектов, карточка на пул, внизу «Вне пулов»; ручного порядка и меню с троеточием нет", async () => {
+  it("1 · вкладка зовётся «Ресурсы»; первым открыт вид «По пулам»: карточка на пул, «Вне пулов», внизу карточка проектов; ручного порядка и меню с троеточием нет", async () => {
     page(<Fleet />, "/fleet/accounts", "/fleet/:tab");
     await drawn();
     expect(screen.getByRole("tab", { name: "Ресурсы" })).toBeTruthy();
@@ -88,8 +88,8 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(card().dataset.view).toBe("pools");
     const { pools } = await waitFor(() => apiModule.api.call(keysList, {}));
     expect([...document.querySelectorAll<HTMLElement>('[data-section="pool"]')].map((x) => x.dataset.pool)).toEqual(pools!.map((p) => p.name));
-    // секции сверху вниз: проекты, пулы, вне пулов
-    expect([...card().querySelectorAll<HTMLElement>(":scope > .card")].map((x) => x.dataset.section)).toEqual(["projects", ...pools!.map(() => "pool"), "free"]);
+    // чьё: слово владельца 24 дек. 2026 — «поменяй местами настройки проектов с лимитами»
+    expect([...card().querySelectorAll<HTMLElement>(":scope > .card")].map((x) => x.dataset.section)).toEqual([...pools!.map(() => "pool"), "free", "projects"]);
     for (const p of pools!) expect(new Set(names(pool(p.name)))).toEqual(new Set(p.accounts));
     // вне пулов — ресурсы, которых нет ни в одном пуле
     const pooled = new Set(pools!.flatMap((p) => p.accounts));

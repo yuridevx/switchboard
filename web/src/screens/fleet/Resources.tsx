@@ -1,8 +1,8 @@
 // «Флот → Ресурсы»: ресурс — подписка, которую флот делит между сессиями; вид (Claude, ChatGPT, Gemini, Kimi) задаёт только набор полос.
 // Строка ресурса — имя и его полосы. Полоса — одно окно, которое тратится: слово, индикатор окна, процент, сколько до сброса, пять часов этой полосы
 // и рычаг канала, чьи сессии её тратят. У Claude полос две — окно Fable и неделя; у Gemini — по неделе на канал; у ChatGPT — неделя; у Kimi — месяц.
-// Два вида экрана. «По пулам»: сверху проекты — каждому даны все ресурсы или пулы поимённо; ниже пулы с общим остатком и своими ресурсами
-// (ресурс стоит в любом числе пулов); внизу ресурсы вне пулов — их берут только проекты с отметкой «Все». «Все ресурсы» — списком по видам.
+// Два вида экрана. «По пулам»: сверху пулы с общим остатком и своими ресурсами (ресурс стоит в любом числе пулов); ниже ресурсы вне пулов — их
+// берут только проекты с отметкой «Все»; внизу проекты — каждому даны все ресурсы или пулы поимённо. «Все ресурсы» — списком по видам.
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
 import { isUp, CHANNEL_WORD, channelOf, CLAUDE, EVERY, KIND_WORD, KINDS, LOGIN, MODE_WORD, MODES, resourceLabel, type AccountKind, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
@@ -162,30 +162,6 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
           {cols.filter((c) => c.kind === kind).map((c) => row(c))}
         </div>
       ))}
-      {view === "pools" && projects.length > 0 && (
-        <div className="card" data-section="projects">
-          <div className="cp-head"><b>Проекты</b></div>
-          <div className="cp-routes" data-card="routes">
-            {projects.map((p) => {
-              const r = routeOf(p), mine = r?.all ? [] : (r?.pools ?? []), n = live.filter((x) => x.spec.project === p.id).length;
-              return (
-                <div key={p.id} className="cp-route" data-project={p.id}>
-                  <span className="cp-proj trunc" title={p.name}>{p.name}</span>
-                  <span className="cp-chips">
-                    <button type="button" role="switch" aria-checked={!!r?.all} aria-label={`${p.name} · все ресурсы`} className="pchip all" disabled={!admin} onClick={() => onRoute({ project: p.id, ...(r?.all ? {} : { all: true }) })}>Все</button>
-                    {pools.map((x) => {
-                      const on = mine.includes(x.name), next = on ? mine.filter((n) => n !== x.name) : [...mine, x.name];
-                      return <button key={x.name} type="button" role="switch" aria-checked={on} aria-label={`${p.name} · пул ${x.name}`} className="pchip" disabled={!admin}
-                        onClick={() => onRoute({ project: p.id, ...(next.length ? { pools: next } : {}) })}>{x.name}</button>;
-                    })}
-                  </span>
-                  <b className="cp-live">{n || ""}</b>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
       {view === "pools" && pools.map((x) => {
         const mine = cols.filter((c) => x.accounts.includes(c.name)), rest = cols.filter((c) => c.ok && !x.accounts.includes(c.name));
         const used = projects.filter((p) => !routeOf(p)?.all && routeOf(p)?.pools?.includes(x.name)).map((p) => p.name);
@@ -216,6 +192,30 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
         <div className="card" data-section="free">
           <div className="cp-head"><b>Вне пулов</b></div>
           {free.map((c) => row(c))}
+        </div>
+      )}
+      {view === "pools" && projects.length > 0 && (
+        <div className="card" data-section="projects">
+          <div className="cp-head"><b>Проекты</b></div>
+          <div className="cp-routes" data-card="routes">
+            {projects.map((p) => {
+              const r = routeOf(p), mine = r?.all ? [] : (r?.pools ?? []), n = live.filter((x) => x.spec.project === p.id).length;
+              return (
+                <div key={p.id} className="cp-route" data-project={p.id}>
+                  <span className="cp-proj trunc" title={p.name}>{p.name}</span>
+                  <span className="cp-chips">
+                    <button type="button" role="switch" aria-checked={!!r?.all} aria-label={`${p.name} · все ресурсы`} className="pchip all" disabled={!admin} onClick={() => onRoute({ project: p.id, ...(r?.all ? {} : { all: true }) })}>Все</button>
+                    {pools.map((x) => {
+                      const on = mine.includes(x.name), next = on ? mine.filter((n) => n !== x.name) : [...mine, x.name];
+                      return <button key={x.name} type="button" role="switch" aria-checked={on} aria-label={`${p.name} · пул ${x.name}`} className="pchip" disabled={!admin}
+                        onClick={() => onRoute({ project: p.id, ...(next.length ? { pools: next } : {}) })}>{x.name}</button>;
+                    })}
+                  </span>
+                  <b className="cp-live">{n || ""}</b>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
