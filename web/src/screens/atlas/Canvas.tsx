@@ -74,7 +74,7 @@ export function Region({ p, places, back, names }: { p: Place; places: Place[]; 
   last = p.path;
   usePinch(box, (into) => { if (!into) void go(back, { viewTransition: true }); });
   useLayoutEffect(() => { const el = roll.current; if (el && x !== undefined) el.scrollTo({ left: (x / W) * el.scrollWidth - el.clientWidth / 2, behavior: step === undefined ? "auto" : "smooth" }); }, [x, step]);
-  const Tie = ({ word, of }: { word: string; of: Place[] }) => of.length > 0 && <span>{word} {of.map((o) => <Link viewTransition key={o.path} to={o.href} title={(word === "даёт" ? p : o).gives.find((g) => g.to === (word === "даёт" ? o : p).path)?.text}>{o.title}</Link>)}</span>;
+  const Tie = ({ word, of }: { word: string; of: Place[] }) => of.length > 0 && <span>{word} {of.map((o) => { const text = (word === "даёт" ? p : o).gives.find((g) => g.to === (word === "даёт" ? o : p).path)?.text; return <Link viewTransition key={o.path} to={o.href}>{o.title}{text && <small>{text}</small>}</Link>; })}</span>;
   return (
     <section className="at-in" aria-label={p.title} ref={box}>
       <header><Link viewTransition to={back} className="at-back"><IconArrowLeft size={16} stroke={2} />Карта</Link><h2>{p.title}</h2><Owner of={p.owner} /></header>

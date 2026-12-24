@@ -10,6 +10,7 @@ import { Failed, useCall } from "../../common.tsx";
 import { lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { FATE_WORD, type Fate, isOut, type Item, type Shop, workOf } from "./model.ts";
+import { Asked } from "./Deeds.tsx";
 import { Over } from "./News.tsx";
 import { Goals } from "./Numbers.tsx";
 import { boardOf, type Hand } from "./hands.ts";
@@ -25,7 +26,7 @@ const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
 const PICKS: Array<[string, string, Fate, (x: Item, s: Shop) => boolean]> = [
   ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],
-  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["over", "дела готовы", "done", (x, s) => s.over.some((o) => o.id === x.t.id)], ["done", "сделано за сутки", "done", (x, s) => x.fate === "done" && x.at! > s.now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
+  ["wait", "ждёт", "wait", (x) => x.fate === "wait"], ["you", "вопросы вам", "you", (x) => x.fate === "you"], ["asked", "вы просили", "you", (x, s) => s.asked.includes(x)], ["over", "дела готовы", "done", (x, s) => s.over.some((o) => o.id === x.t.id)], ["done", "сделано за сутки", "done", (x, s) => x.fate === "done" && x.at! > s.now - DAY], ["cut", "снято", "cut", (x) => x.fate === "cut"],
 ];
 
 /** Клетка сделанного, с которой пришли: дошло ли до прода. */
@@ -91,7 +92,7 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project, 
       </div>
       {board === boards.find((b) => b.owner === HUMAN)?.name && !find && <SafeAsks project={project} />}
       {/* готовые дела читают, а не разбирают по доскам: строкой с тем, чем кончилось */}
-      {pick === "over" && !find ? <Over s={of || s} home={home} whole /> : groups.map(({ b, list: l }) => {
+      {pick === "asked" && !find ? <Asked s={s} home={home} whole /> : pick === "over" && !find ? <Over s={of || s} home={home} whole /> : groups.map(({ b, list: l }) => {
         const quiet = whole || l.length < 9 ? [] : (["free", "wait"] as const).map((f) => ({ f, list: l.filter((x) => x.fate === f && !x.t.urgent) })).filter((x) => x.list.length > 2), hidden = new Set(quiet.flatMap((x) => x.list));
         return (
           <section key={b.name} aria-label={b.title}>

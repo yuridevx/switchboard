@@ -9,12 +9,12 @@ import { useLocal } from "../../lib/local.ts";
 
 /** at — о чём слово: у каждого места и записи своё недописанное, оно ждёт возвращения; ask — слова поля; head — о чём сказано: имя и адрес места или записи, первой строкой, как у комментария. */
 export function Say({ to, at, ask, head, pick }: { to?: string; at: string; ask: string; head: string; /** говорить некому — выбрать сессию */ pick?: ReactNode }) {
-  const [text, set] = useLocal(`say.${at}`, ""), [busy, setBusy] = useState(false), [sent, setSent] = useState(false);
+  const [text, set] = useLocal(`say.${at}`, ""), [busy, setBusy] = useState(false), [sent, setSent] = useState("");
   if (!to) return pick ? <div className="ab-say">{pick}</div> : null;
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
-    if (await act(message, { to, text: `[${head}]\n${text.trim()}` })) (set(""), setSent(true));
+    if (await act(message, { to, text: `[${head}]\n${text.trim()}` })) (set(""), setSent(text.trim()));
     setBusy(false);
   };
   return (
@@ -22,8 +22,8 @@ export function Say({ to, at, ask, head, pick }: { to?: string; at: string; ask:
       <Textarea autosize minRows={1} maxRows={6} style={{ flex: 1 }} aria-label={ask} placeholder={ask} enterKeyHint="send" value={text} onChange={(e) => set(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
       <button type="submit" className="ab-send" aria-label="Отправить" disabled={!text.trim() || busy}><IconArrowUp size={18} stroke={2.2} /></button>
-      {/* слово не пропадает: ответ придёт в разговор этой сессии */}
-      {sent && <Link to={`/work/${to}`} className="ab-sent">Ушло, ответит {sessionName(to)}</Link>}
+      {/* сказанное остаётся на виду: ответ придёт в разговор этой сессии */}
+      {sent && <Link to={`/work/${to}`} className="ab-sent">Ушло: «{sent}». Ответ — в разговоре {sessionName(to)}</Link>}
     </form>
   );
 }
