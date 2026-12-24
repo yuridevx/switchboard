@@ -44,6 +44,16 @@ describe("дела рядом с картой", () => {
     expect(all(".deed").map((x) => x.querySelector<HTMLAnchorElement>("a + a")?.href)).toEqual([`${PAGE}/`, undefined]);
     expect(document.querySelector(".deed a + a")!.getAttribute("aria-label")).toBe("Посмотреть: Щит");
   });
+  // чьё: снимок рабочего флота 24 дек. — дело с открытым вопросом владельцу стояло «готово» при 2 частях из 3
+  it("осталась одна часть — вопрос человеку: дело ждёт его, а не готово, и на карте, и в «Делах»", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "problems" ? [deed(905, "Архив", [11, 12])] : b.name === "human" ? [t(12, { board: "human", holder: undefined, state: "free", asker: "coder@server", due: Date.now() + 72 * HOUR, term: { at: Date.now() + 72 * HOUR, or: "оставляю как есть" } })] : [], ended: b.name === "problems" ? [done(11)] : [] })) } : r));
+    const first = open("/workshop/arena");
+    await seen(".deed");
+    expect(rows()).toEqual([["Архив", "+1 1/2", "ждёт вас"]]);
+    first.unmount();
+    open("/workshop/arena/deeds");
+    expect((await seen('.rr[data-line="arena-w905"] .rr-when')).textContent).toBe("ждёт вас");
+  });
   it("дел у проекта нет — нет и пустой плашки рядом с картой", async () => {
     boards([t(9)], []);
     open("/workshop/arena");
