@@ -188,7 +188,7 @@ describe("пульс", () => {
     open("/workshop/arena/deeds");
     const deeds = await tile("Дела");
     await waitFor(() => expect(deeds.querySelector(".ps-off")?.textContent).toBe("5 чисел вне цели"));
-    expect([deeds.querySelector("h2")!.textContent, deeds.querySelector("p")!.textContent, screen.queryByRole("region", { name: "Главное число" })]).toEqual(["1 дело осталось 4 части", "осталось 4 из 6 частей", null]);
+    expect([deeds.querySelector("h2")!.textContent, deeds.querySelector("p")!.textContent, screen.queryByRole("region", { name: "Главное число" })]).toEqual(["1 дело", "осталось 4 из 6 частей", null]);
   });
   // чьё: слово владельца 12 дек. («Обзор отвечает на вопросы владельца») и дизайн ожиданий 22 дек. — корень назван, видно, кто ведёт и чего ждёт
   it("что держит работу: сколько ждёт, чего, кто сдвинет; дальше — следующая причина", async () => {
