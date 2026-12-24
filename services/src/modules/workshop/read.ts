@@ -122,10 +122,10 @@ export const readHandlers: Bound[] = [
     const { def } = await applied(ctx.env, ctx.fleet, project);
     const p = placeIn(ctx, project), { d } = p, sessions = await crew(p);
     const held = await d.all<Row & { links: string }>(`SELECT ${ROW}, links FROM tickets WHERE state = 'taken' ORDER BY urgent DESC, since, n`);
-    const waits = await waiting(d, project, def, held), errands = await errandsOf(d);
+    const waits = await waiting(d, project, def, held);
     const row = (s: SessionRow, role?: string): PanelRow => ({
       ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}), ...(s.spec?.human ? { human: s.spec.human } : {}),
-      tickets: held.filter((t) => t.holder === s.serial).map((t) => ({ ...rowOf(project, t, sessions, errands.get(t.n)), waits: waits.get(t.n)!.waits, ...(waits.get(t.n)!.term ? { term: waits.get(t.n)!.term! } : {}) })),
+      tickets: held.filter((t) => t.holder === s.serial).map((t) => ({ id: idOf(project, t.n), title: t.title, ...(t.urgent ? { urgent: true } : {}), waits: waits.get(t.n)!.waits, ...(waits.get(t.n)!.term ? { term: waits.get(t.n)!.term!.at } : {}) })),
     });
     // кто на панели — правило договора, то же у страницы; у роли без единой сессии — строка «сессии нет»: одна роль, без позывного
     return { project, workers: crewOf(project, def.roles, sessions, (s) => held.some((t) => t.holder === s.serial)).map(({ role, s }) => (s ? row(s, role) : { role, tickets: [] })) };

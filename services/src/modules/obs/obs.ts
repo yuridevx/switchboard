@@ -169,18 +169,16 @@ export const obs: Module = {
       return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), cut: got.length > limit };
     }),
 
-/** Отказы за период: по именам запросов и по времени; ошибок с места здесь нет — это не запросы. */
+    /** Отказы за период по времени; ошибок с места здесь нет — это не запросы. */
     handle(obsStats, async (i, ctx) => {
-      const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "type" | "dst" | "at">>("SELECT type, dst, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
+      const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "dst" | "at">>("SELECT dst, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
       const step = Math.max(1, Math.ceil((i.until - i.since) / 60));
-      const types = new Map<string, number>(), buckets = new Map<number, number>();
+      const buckets = new Map<number, number>();
       for (const r of all.filter(visible(ctx.who))) {
-        types.set(r.type, (types.get(r.type) ?? 0) + 1);
         const at = i.since + Math.floor((r.at - i.since) / step) * step;
         buckets.set(at, (buckets.get(at) ?? 0) + 1);
       }
       return {
-        types: [...types].map(([type, failed]) => ({ type, failed })).sort((a, b) => b.failed - a.failed),
         // ряд без пропусков: отрезок без отказов — ноль, а не дыра во времени
         buckets: Array.from({ length: Math.ceil((i.until - i.since) / step) }, (_, k) => i.since + k * step).map((at) => ({ at, failed: buckets.get(at) ?? 0 })),
       };
