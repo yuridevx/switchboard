@@ -44,8 +44,8 @@ export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand)
   const term = await termOf(d, t.n);
   return { t, ...(errand ? { errand } : {}), ...(term ? { term } : {}) };
 }
-/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
- *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
+/** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — не
+ *  трогается: ответ машины мог потеряться, а она уже за работой. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
 export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise<string | undefined> {
   const read = () => sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ?", was.t.n), now = (await read())!, sessions = await sh.sessions(), to = nameOf(sessions, p.holder);
   const why = await deliver(sh, now, p, o);
