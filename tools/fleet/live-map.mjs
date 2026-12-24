@@ -37,7 +37,7 @@ await check(async (t) => {
     await t.must("project.set", { project: P, name: `Проба карты ${t.tag}`, members: [], repo: `${repo}/${P}` });
     await t.must("keys.route", { project: P, all: true });
     await t.must("workshop.apply", { project: P });
-    const { def: got } = await t.must("workshop.get", { project: P });
+    const { def: got } = await t.must("workshop.get", { project: P, full: true });
     if (got.map !== "system" || !got.places.some((x) => x.path === "system/talks")) throw new Failed(`в применённом определении карты нет: ${JSON.stringify({ map: got.map, places: got.places })}`);
     let seen;
     const book = await t.wait("запись фичи в реестре памяти", async () => { const r = await t.call("memory.book", { project: P }); seen = r; return r.ok && r.result.docs.some((d) => d.id === "fork" && d.drawn) ? r.result : null; }, () => JSON.stringify(seen).slice(0, 400));

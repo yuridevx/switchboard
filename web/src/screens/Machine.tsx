@@ -9,7 +9,7 @@ import { useNavigate, useParams } from "react-router";
 import { alienOf, personWord, useCall, usePower } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
-import { filesOf, rollState } from "../lib/roll.ts";
+import { type Catalog, filesOf, rollState } from "../lib/roll.ts";
 import { byUrgency, stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
 import { awayWord, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
@@ -32,7 +32,7 @@ export function Machine() {
   // служба машины живёт и без Host: пока она на связи, причину сбоя и части спрашивают у неё
   const tended = !!m && keeperOn(m), down = !!m && !rests && hostDown(m), mine = m?.owner === me || admin;
   const keeper = useCall(keeperState, tended ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
-  const catalog = useCall(buildsList, tended ? {} : null).data, due = dueOf(catalog, name);
+  const catalog = useCall(buildsList, tended ? { full: true } : null).data as Catalog | undefined, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
   // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
   const scripts = m?.kind === "scripts";

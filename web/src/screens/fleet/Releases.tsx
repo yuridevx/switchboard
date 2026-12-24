@@ -10,7 +10,7 @@ import { confirmDanger } from "../../lib/Page.tsx";
 import { act } from "../../api.ts";
 import { Failed, readOf, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
-import { filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
+import { type Catalog, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
 import { restartHost } from "./restart.ts";
@@ -55,7 +55,7 @@ export function Releases() {
   const machines = useFleet((f) => f.machines);
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
-  const b = useCall(buildsList, {});
+  const b = useCall(buildsList, { full: true }), catalog = b.data as Catalog | undefined;
   const [view, setView] = useLocal<"machines" | "builds">("releases.view", "machines");
   const [picked, setPicked] = useState<string[]>([]);
   const [q, setQ] = useState("");
@@ -64,14 +64,14 @@ export function Releases() {
   const all = Object.values(machines).sort((x, y) => x.name.localeCompare(y.name));
   const keepers = useKeepers(all, false);
   if (b.error) return <Failed error={b.error} retry={b.refetch} />;
-  const stable = b.data?.stable ?? null;
-  const pins = b.data?.pins ?? {};
-  const builds = b.data?.builds ?? [];
+  const stable = catalog?.stable ?? null;
+  const pins = catalog?.pins ?? {};
+  const builds = catalog?.builds ?? [];
   /** Сборка, на которой машина стоит: назначенная, если она на неё встала, иначе — последняя, чьи части на ней; без связи — сборка её Host. */
   const standsOn = (m: MachineRow) => {
-    const due = dueOf(b.data, m.name), k = keepers[m.name];
+    const due = dueOf(catalog, m.name), k = keepers[m.name];
     if (!keeperOn(m) || !k) return m.build;
-    return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(b.data, n) && rollState(m, n, k, filesOf(b.data, n)).done);
+    return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(catalog, n) && rollState(m, n, k, filesOf(catalog, n)).done);
   };
   const send = async (build: number | null, names?: string[]) => {
     if (names) {
@@ -125,7 +125,7 @@ export function Releases() {
         <Text size="xl" fw={700}>Сборка {stable ?? "—"}</Text>
         <SegmentedControl size="xs" value={view} onChange={(v) => setView(v)} data={[{ value: "machines", label: "По машинам" }, { value: "builds", label: "Сборки" }]} aria-label="Вид выпусков" />
       </Group>
-      {roll && <Rollout build={roll.build} files={filesOf(b.data, roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
+      {roll && <Rollout build={roll.build} files={filesOf(catalog, roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
       {view === "machines" ? (
         <>
           <Group gap="xs" wrap="wrap">
@@ -144,8 +144,8 @@ export function Releases() {
           <StackTable verticalSpacing={8} head={[{ w: 36, children: admin && <Checkbox aria-label="Выбрать все машины" checked={shown.length > 0 && shown.every((m) => picked.includes(m.name))} indeterminate={picked.length > 0 && !shown.every((m) => picked.includes(m.name))} onChange={(e) => setPicked(e.currentTarget.checked ? shown.map((m) => m.name) : [])} /> }, "Машина", "Host", "Keeper", "Состояние", ""]}>
             {shown.map((m) => {
               const k = keepers[m.name];
-              const target = dueOf(b.data, m.name);
-              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : hostDown(m) ? "Host не на связи" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
+              const target = dueOf(catalog, m.name);
+              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : hostDown(m) ? "Host не на связи" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(catalog, target));
               return (
                 <Table.Tr key={m.name}>
                   <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>

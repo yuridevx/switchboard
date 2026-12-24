@@ -1,5 +1,5 @@
 // Чтения одного проекта — доски, определение, книга — и картина из них: ею пользуются экран и страница тикета.
-import { actingDef, boardGet, bookGet, bySerial, CallError, peopleList, shopPath, workshopGet } from "@sb/protocol";
+import { actingDef, boardGet, bookGet, bySerial, CallError, type OutputOf, peopleList, shopPath, type WorkshopDef, workshopGet } from "@sb/protocol";
 import { useMemo } from "react";
 import { useCall, useNow, useShown } from "../../common.tsx";
 import { useFleet } from "../../store/fleet.ts";
@@ -10,9 +10,9 @@ const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop"
 
 /** Чтения одного проекта и картина из них: доски, определение, книга. */
 export function useShop(project: string) {
-  const onBoards = useCall(boardGet, { project, full: true }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project }), people = useCall(peopleList, {}), none = bare(onDef.error), boards = onBoards.data?.boards, prod = onBook.data?.prod, paused = onDef.data?.paused;
+  const onBoards = useCall(boardGet, { project, full: true }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project, full: true }), applied = onDef.data as (OutputOf<typeof workshopGet> & { def: WorkshopDef }) | undefined, people = useCall(peopleList, {}), none = bare(onDef.error), boards = onBoards.data?.boards, prod = onBook.data?.prod, paused = applied?.paused;
   useShown(none);
-  const def = useMemo(() => (onDef.data || none ? actingDef(project, onDef.data?.def) : undefined), [onDef.data, none, project]);
+  const def = useMemo(() => (applied || none ? actingDef(project, applied?.def) : undefined), [applied, none, project]);
   // кадров о чужих сессиях на рабочем флоте несколько в секунду: картина считается, когда сменилось состояние её держателей и работников, и раз в
   // минуту — в ней стоят «сколько ждёт» и «до какого часа»
   const seats = useMemo(() => seatsIn(boards && def ? seatsOf(boards, def) : []), [boards, def]), f = useFleet(seats), now = Math.floor(useNow(true, MIN) / MIN) * MIN;
@@ -20,5 +20,5 @@ export function useShop(project: string) {
   const s = useMemo(() => (boards && def ? shopOf(boards, f, now, { def, prod, paused }) : undefined), [boards, f, now, def, prod, paused]);
   /** картины не будет: доски или определение не прочитаны */
   const refused = onBoards.error ?? (none ? null : onDef.error), retry = () => { void onBoards.refetch(); void onDef.refetch(); };
-  return { s, def, boards, refused, retry, onBook, applied: onDef.data, home: shopPath(project), name: own?.name, /** корневая сессия проекта: ей говорят, когда больше некому */ root };
+  return { s, def, boards, refused, retry, onBook, applied, home: shopPath(project), name: own?.name, /** корневая сессия проекта: ей говорят, когда больше некому */ root };
 }

@@ -1096,7 +1096,7 @@ export function createMock(o: MockOptions = {}) {
       const path = f.path ?? "~/projects";
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
-    "builds.list": () => ({ ...builds, programs: [] }),
+    "builds.list": (f) => (f.full ? { ...builds, programs: [] } : { ...builds, builds: builds.builds.map(({ build, at, commit }) => ({ build, at, commit })) }),
     "builds.deploy": (f) => {
       if (f.machine) {
         if (f.build === null) delete builds.pins[f.machine];
