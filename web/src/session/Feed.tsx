@@ -9,10 +9,10 @@ import {
 import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
-import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
+import { agentSteps, answer, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { fleetTool, nameOfRow, personOf } from "@sb/protocol";
+import { fleetTool, nameOfRow, personOf, type SecretRow } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -24,6 +24,7 @@ import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { AskedCard } from "./Ask.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
+import { SecretCard } from "../lib/Secret.tsx";
 
 import { useFleet } from "../store/fleet.ts";
 
@@ -295,7 +296,8 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
     if (p.k === "tool") {
       // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
       const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
-      const card = sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
+      const asked = call && sent === "secret_ask" ? answer<Partial<SecretRow>>(call) : undefined;
+      const card = asked?.project && asked.name && asked.about ? <SecretCard key={key} project={asked.project} name={asked.name} about={asked.about} asked={asked.ask?.at} /> : sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
       if (card) (flush(), out.push(card));
       else stack.push(p.id);
       continue;

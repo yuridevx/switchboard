@@ -16,6 +16,7 @@ import { useFleet } from "../../store/fleet.ts";
 import { useHands } from "./hands.ts";
 import { seatsIn, shopOf } from "./model.ts";
 import { type Verdict, verdict, wordTo } from "./Pulse.tsx";
+import { useSafe } from "./Safe.tsx";
 import { useShop } from "./useShop.ts";
 import { inView } from "./words.ts";
 import "./shop.css";
@@ -62,7 +63,7 @@ function Other({ boards = NONE, ...at }: At) {
 }
 
 export function ProjectHead({ project, tab, shop, working }: { project: string; tab: string; shop: ReturnType<typeof useShop>; /** работает ли сейчас хоть одна его сессия */ working: boolean }) {
-  const { s, def, applied } = shop, paused = applied?.paused, word = s && verdict(s, working, paused), pause = () => void act(workshopPause, { project, on: !paused }), nav = useRef<HTMLElement>(null);
+  const { asks } = useSafe(project), { s, def, applied } = shop, waits = (s?.you.length ?? 0) + asks.length, paused = applied?.paused, word = s && verdict(s, working, paused), pause = () => void act(workshopPause, { project, on: !paused }), nav = useRef<HTMLElement>(null);
   // на телефоне разделы не помещаются в строку: открытый — на виду
   useEffect(() => { inView(nav.current, '[aria-selected="true"]'); }, [tab, def]);
   return (
@@ -71,7 +72,7 @@ export function ProjectHead({ project, tab, shop, working }: { project: string; 
       {word && <Link to={wordTo(s, word, shop.home)} className={`sh-word ${word.tone}`}>{word.word}</Link>}
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
-      {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask" aria-label={`${count(s.you.length, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{s.you.length}<span>{plural(s.you.length, "вопрос", "вопроса", "вопросов")} вам</span></Link>}
+      {waits > 0 && <Link to={s?.you.length ? `${shopPath(project, "boards")}?b=human` : shopPath(project, "setup")} className="sh-ask" aria-label={`${count(waits, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{waits}<span>{plural(waits, "вопрос", "вопроса", "вопросов")} вам</span></Link>}
       {/* без досок ролей завести задачу некуда */}
       {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Задача"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>}
       {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
