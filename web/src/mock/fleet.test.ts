@@ -1,6 +1,7 @@
 // Мок флота: отвечает по договору. Что он говорит на экранах, держат тесты экранов.
 import { analyticsQuery, analyticsState, buildsKeeper, buildsList, CLAUDE, createApi, type InputOf, keeperState, keysList, keysModels, ledgerRead, logQuery, machineDirs, machineJournal, obsHealth, obsRecent, obsSeries, obsStats, passes, peopleList, peopleSet, pointsList, pointsStats, prefsGet, reachBot, reachDevices, type RequestDef, rewriteGet, rulesTest, sessionCall, sessionHistory, sessionWatch, strategyGet, talkFind, whoami } from "@sb/protocol";
-import { describe, expect, it } from "vitest";
+import { MACHINE_SAYS, walkMachine } from "@sb/protocol/testing";
+import { describe, expect, it, vi } from "vitest";
 import { createMock } from "./fleet.ts";
 
 const T = 1_800_000_000_000;
@@ -29,5 +30,26 @@ describe("мок флота", () => {
     const now = await api.call(peopleList, {});
     expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
     expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
+  });
+  // чьё: факт — тем же списком проверен настоящий Host (host/test/page-asks.test.ts)
+  it("на каждую просьбу страницы мок отвечает, как машина", async () => {
+    const m = quiet();
+    const got = await walkMachine((type, f) => m.transport.call({ type, id: "1", ...JSON.parse(JSON.stringify(f).replaceAll('"DIR2"', '"~/projects/docs"').replaceAll('"DIR"', '"~/projects/site"')) }),
+      (callsign, state) => vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(100); expect(m.state.sessions[callsign]?.state).toBe(state); }));
+    expect(got).toEqual(MACHINE_SAYS);
+  });
+  // чьё: факт — модель у спящего служба не сверяет (services/src/modules/hire.test.ts, «место на одну работу»)
+  it("спящий компьютер: просьба открыть сессию ждёт подъёма; машина отказала — пустое место убрано с причиной, компьютер с сессиями на связи", async () => {
+    const m = createMock({ now: () => T, live: false, latency: 0, hired: true }), ask = async (type: string, f: object) => (await m.transport.call({ type, id: "1", ...f })).result as any;
+    const { name } = await ask("hire.order", { driver: "aws" });
+    for (const to of [name, "night"]) {
+      expect(await ask("session.open", { to: "@" + to, spec: { name: "x", cwd: "~/x", key: "claude", model: "claude-nope-1" } })).toEqual({ callsign: `x@${to}`, queued: true });
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(m.state.sessions[`x@${to}`]).toBeUndefined();
+    }
+    const orders = (await ask("hire.get", {})).orders as { name: string }[], of = (n: string) => orders.find((o) => o.name === n);
+    expect(of(name)).toMatchObject({ state: "asleep", why: expect.stringContaining("машина отказала: no_model") });
+    expect(of("night")).toMatchObject({ state: "up" });
+    expect(of("night")).not.toHaveProperty("why");
   });
 });
