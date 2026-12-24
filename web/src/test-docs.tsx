@@ -14,7 +14,7 @@ let nav: NavigateFunction;
 /** Уйти по адресу, не собирая экран заново, — как по ссылке в шапке. */
 export const go = (to: string) => act(async () => void (await nav(to)));
 /** Где страница. */
-export const At = () => { nav = useNavigate(); return <output data-testid="at">{useLocation().pathname}</output>; };
+export const At = () => { nav = useNavigate(); const { pathname, search } = useLocation(); return <output data-testid="at">{pathname + search}</output>; };
 export const at = () => document.querySelector<HTMLElement>('[data-testid="at"]')!;
 /** Открыть «Документы» по адресу; more — маршруты соседей, куда экран уводит. */
 export const docs = (to: string, more: ReactNode = null) => page(

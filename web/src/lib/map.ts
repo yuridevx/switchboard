@@ -1,6 +1,6 @@
 // Карта проекта: на какую область и какие фичи ложится тикет. Сам он об этом не говорит: в тексте названы файлы кода и записи (refs), файл держит
 // фича (code в шапке её записи, правило — holds договора), фича стоит в области. Правило одно, и считает его только страница: службе карта не нужна.
-import { holds, type MemoryAim, type Ref } from "@sb/protocol";
+import { holds, type MemoryAim, type Ref, shopPath } from "@sb/protocol";
 
 /** Фича для карты: запись под корнем карты и пути кода, которые она держит: файл, папка или шаблон со звёздочкой. */
 export type Held = { id: string; place: string; code: string[] };
@@ -47,6 +47,8 @@ export function spotter(feats: Held[], links: Pick<Ref, "from" | "to">[], root: 
   };
 }
 
+/** Адрес области на карте проекта. */
+export const areaPath = (project: string, area: string) => `${shopPath(project)}?${new URLSearchParams({ at: area })}`;
 /** Запись о самом месте: её имя — путь места через дефис. Она о нём, а не часть в нём. */
 export const isPlace = ({ id, place }: { id: string; place: string }) => id === place.replaceAll("/", "-");
 const NONE: MemoryAim[] = [];

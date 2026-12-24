@@ -21,10 +21,10 @@ export function shopTests() {
   afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 }
 
-const At = () => { const back = useNavigate(); return <><output data-testid="at">{useLocation().pathname}</output><button type="button" onClick={() => void back(-1)}>назад</button></>; };
+const At = () => { const back = useNavigate(); const { pathname, search } = useLocation(); return <><output data-testid="at" data-search={search}>{pathname}</output><button type="button" onClick={() => void back(-1)}>назад</button></>; };
 export const path = () => screen.getByTestId("at").textContent;
 export const open = (at: string, shown = () => {}) => page(<><FailedBar /><At /><Routes><Route path="/workshop/:project?/:tab?" element={<Profiler id="shop" onRender={shown}><Workshop /></Profiler>} /><Route path="*" element={null} /></Routes></>, at);
-export const all = (css: string) => [...document.querySelectorAll<HTMLElement>(css)], text = (css: string) => all(css).map((x) => x.textContent);
+export const all = <T extends Element = HTMLElement>(css: string) => [...document.querySelectorAll<T & HTMLElement>(css)], text = (css: string) => all(css).map((x) => x.textContent);
 export const seen = (css: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(css); expect(el).toBeTruthy(); return el!; });
 /** Ответы служб с правкой: change меняет ответ чтения или бросает отказ. */
 export const served = (change: (def: string, r: any) => any) => {

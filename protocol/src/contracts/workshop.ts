@@ -298,7 +298,7 @@ export const boardGet = request("board.get", {
   example: { board: "problems" },
   /** full — ответ для страницы: ещё ended у досок, gist и by у ждущих человека. find — слова: на тех же досках только подошедшее, открытое и закрытое за всё время */
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), full: z.literal(true).optional(), find: z.string().min(1).optional() }),
-  output: z.object({ boards: z.array(WsBoard).optional(), /** проект на паузе: чем занят сосед, меню проектов знает по его доскам */ paused: WsPause.optional(), /** человеку на страницу, у чтения всех досок: дела, что кончились за сутки, крупные первыми, и когда на досках ролей сделан последний тикет — за двое суток */ over: z.array(WsOver).optional(), made: z.number().optional(), ticket: WsTicket.optional() }),
+  output: z.object({ boards: z.array(WsBoard).optional(), /** проект на паузе: чем занят сосед, меню проектов знает по его доскам */ paused: WsPause.optional(), /** человеку на страницу, у чтения всех досок: дела, что кончились за сутки, крупные первыми, и когда на досках ролей сделан последний тикет — за двое суток */ over: z.array(WsOver).optional(), made: z.number().optional(), /** ему же, у ответа для страницы: за сколько мс обычно кончается дело, когда осталось столько частей, — по их числу, с нуля; истории мало — короче */ usual: z.array(z.number()).optional(), ticket: WsTicket.optional() }),
 });
 
 export const boardDo = request("board.do", {
@@ -309,6 +309,7 @@ export const boardDo = request("board.do", {
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), /** человек новому тикету доску может не назвать: ляжет на доску событий, а нет её — на первую; хозяйку доски зовут сразу */ board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
     line: z.string().min(1).optional(), machine: z.string().optional(), links: z.array(z.string().min(1)).optional(), unlink: z.array(z.string().min(1)).optional(), into: z.string().optional(), outcome: WsOutcome.optional(), urgent: z.boolean().optional(),
     in: Term.optional(), or: z.string().min(1).optional(), when: WsWhen.optional(),
+    /** кому; человек на странице называет роль — тикет ложится свободным на первую её доску, а роли нет — на доску событий */
     to: z.string().min(1).optional(), asker: Callsign.optional(),
     key: z.string().min(1).optional(), word: WordAt.optional(),
   }),

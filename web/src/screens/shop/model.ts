@@ -22,7 +22,7 @@ export type Hold = Down["hold"] | "free" | "silent" | "ticket" | "hour";
 export type Cause = { key: string; hold: Hold; list: Item[]; n: number; machine?: string; x?: Item; at?: number; since?: number; hot: boolean };
 export type Shop = {
   now: number; items: Map<string, Item>; open: Item[]; deeds: Line[]; boards: Line[]; you: Item[]; causes: Cause[];
-  /** кончилось за сутки: дела — их называет служба — и вопросы человеку, снятые не им самим */ over: WsOver[]; gone: Item[]; /** когда сделан последний тикет */ made?: number;
+  /** кончилось за сутки: дела — их называет служба — и вопросы человеку, снятые не им самим */ over: WsOver[]; gone: Item[]; /** когда сделан последний тикет */ made?: number; /** за сколько обычно кончается дело, когда осталось столько частей; службы прежние — нет */ usual?: number[];
   /** о чём просил сам смотрящий: ещё не готовое первым, в нём и в готовом — последнее */ asked: Item[];
   /** слитое до этого часа уже в проде; проект прода не назвал — нет */ prod?: number;
   /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
@@ -47,7 +47,7 @@ export function seatsIn(who: string[]): (f: Fleet) => Fleet {
 }
 const seatsNow = (f: Fleet, who: string[]): string => who.map((c) => { const r = f.sessions[c]; if (!r) return ""; const st = stIn(f, r); return st === "off" ? `off${f.machines[machineOfCall(c)]?.since}` : `${st}${atWork(r)}${r.now?.at ?? ""}`; }).join();
 
-export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, paused, over = [], made }: { def?: WorkshopDef; prod?: number; paused?: WsPause; over?: WsOver[]; made?: number } = {}): Shop {
+export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, paused, over = [], made, usual }: { def?: WorkshopDef; prod?: number; paused?: WsPause; over?: WsOver[]; made?: number; usual?: number[] } = {}): Shop {
   const rows = new Map<string, WsRow>(), human = new Set<string>(), titles = titlesOf(boards);
   for (const b of boards) for (const t of [...(b.ended ?? []), ...b.tickets]) { rows.set(t.id, t); if (forHuman(b, t)) human.add(t.id); }
   /** Кому двигать: держатель, у ничьего — работники ролей этой доски. Все без связи или остановлены — тикет стоит за этим, служба скажет о нём позже. */
@@ -112,7 +112,7 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
     }
   };
   const all: Shop = {
-    now, prod, made, why, items, open, deeds, asked: [...items.values()].filter((x) => x.t.asked && x.t.asked.by === f.you?.person && !human.has(x.t.id)).sort((a, b) => Number(a.t.state === "closed") - Number(b.t.state === "closed") || b.t.asked!.at - a.t.asked!.at), over: over.filter((x) => x.at > now - DAY), gone: [...items.values()].filter((x) => x.fate === "cut" && x.at! > now - DAY && human.has(x.t.id) && x.t.said && !isHuman(x.t.said.by)), boards: boardLines, you: asks, causes: causesOf(open, true),
+    now, prod, made, usual, why, items, open, deeds, asked: [...items.values()].filter((x) => x.t.asked && x.t.asked.by === f.you?.person && !human.has(x.t.id)).sort((a, b) => Number(a.t.state === "closed") - Number(b.t.state === "closed") || b.t.asked!.at - a.t.asked!.at), over: over.filter((x) => x.at > now - DAY), gone: [...items.values()].filter((x) => x.fate === "cut" && x.at! > now - DAY && human.has(x.t.id) && x.t.said && !isHuman(x.t.said.by)), boards: boardLines, you: asks, causes: causesOf(open, true),
     of: (board) => { const l = open.filter((x) => x.t.board === board); return { ...all, items: new Map([...items].filter(([, x]) => x.t.board === board)), open: l, over: all.over.filter((x) => items.get(x.id)?.t.board === board), gone: [], deeds: deeds.filter((d) => d.deed!.t.board === board), boards: boardLines.filter((x) => x.id === board), you: l.filter((x) => x.fate === "you"), causes: causesOf(l) }; },
   };
   return all;

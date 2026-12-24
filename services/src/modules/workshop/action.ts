@@ -6,7 +6,7 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
 import { keep } from "../secrets/contract.ts";
-import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
+import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, deskOf, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vain, vetted } from "./links.ts";
@@ -155,12 +155,14 @@ const noted = (i: Parameters<typeof notesOf>[0]) => { const notes = notesOf(i); 
 async function post(c: Call): Promise<Answer> {
   const { i, ctx, sh, sessions, now, me, spoke, term } = c, { d, def, project } = sh;
   if (i.key !== undefined && (spoke || term)) throw bad("слово человека (word) и срок (in, or) — не посту службы по ключу");
+  // человек назвал роль — это не поручение: тикет ждёт её на доске, а письмо от человека сняло бы с неё побудки
+  const theirs = me.human && i.to !== undefined && kindOf(i.to) !== "session" ? deskOf(sh, i.to) ?? need(i.board, `ни роли ${i.to} с доской, ни доски событий в мастерской нет: назови доску — board`) : undefined;
   // себе — ожидание: письма не везут, условие готовности не нужно, а будит его срок или ссылка
-  const taking = i.to === undefined ? undefined : await taker(c, i.to, me.holder ?? undefined), given = taking && give(actorOn(c, ""), taking.serial), self = ownErrand(given?.errand);
+  const taking = i.to === undefined || theirs ? undefined : await taker(c, i.to, me.holder ?? undefined), given = taking && give(actorOn(c, ""), taking.serial), self = ownErrand(given?.errand);
   if (given && (i.key !== undefined || (term && !self))) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
   if (self && !term && !i.links?.length) throw bad("тикет себе — для ожидания: назови час (in, or) или то, чего ждёшь (links); дело берут с доски — take");
   if (given && !self) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
-  const board = boardIn(sh, need(i.board ?? (given || me.human ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
+  const board = boardIn(sh, need(i.board ?? theirs ?? (given || me.human ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
   const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
   closable(def, i.links ?? []);
   await vetted(ctx, sh, null, i.links ?? []);

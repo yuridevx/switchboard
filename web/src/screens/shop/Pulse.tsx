@@ -36,7 +36,7 @@ export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: 
 }
 
 /** Скорость: сколько закрыто (вверх) и сколько пришло (вниз) по часам двух суток. */
-export function Speed({ s, home, board, short }: { s: Shop; home: string; board?: string; /** над картой — делами, а не тикетами: о ночи спрашивают ими */ short?: boolean }) {
+export function Speed({ s, home, board }: { s: Shop; home: string; board?: string }) {
   const N = 48, W = 6, end = Math.ceil(s.now / HOUR) * HOUR, bins = Array.from({ length: N }, () => [0, 0] as [number, number]);
   const put = (t: number, k: 0 | 1) => { const i = N - 1 - Math.floor((end - t) / HOUR); if (i >= 0 && t <= s.now) bins[i][k]++; };
   let made = 0, was = 0, came = 0;
@@ -45,7 +45,7 @@ export function Speed({ s, home, board, short }: { s: Shop; home: string; board?
   const top = Math.max(1, ...bins.flat()), zero = new Date(s.now).setHours(0, 0, 0, 0);
   return (
     <section className="ps" aria-label="Скорость">
-      <h2>{short && s.over.length ? <Link to={`${home}/boards?p=over`}><b>{s.over.length}</b> {plural(s.over.length, "дело готово", "дела готовы", "дел готово")} за сутки</Link> : <Link to={`${home}/boards?${board ? `b=${board}&` : ""}p=done`}><b>{made}</b> {made ? "сделано за сутки" : "за сутки"}</Link>}</h2>
+      <h2><Link to={`${home}/boards?${board ? `b=${board}&` : ""}p=done`}><b>{made}</b> {made ? "сделано за сутки" : "за сутки"}</Link></h2>
       {bins.some(([d, n]) => d || n) && <svg className="ps-chart" viewBox={`0 0 ${N * W} 46`} preserveAspectRatio="none" role="img" aria-label={`За сутки сделано ${made}, пришло ${came}`}>
         {[zero, zero - DAY].map((t) => { const x = (N - (end - t) / HOUR) * W; return <line key={t} x1={x} x2={x} y1={0} y2={46} />; })}
         {bins.map(([d, n], i) => <g key={i}>{d > 0 && <rect x={i * W + 0.7} y={30 - (d / top) * 29} width={W - 1.4} height={(d / top) * 29} className="b-done" />}{n > 0 && <rect x={i * W + 0.7} y={31.5} width={W - 1.4} height={(n / top) * 14} className="b-came" />}</g>)}

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import { apply, post, shop } from "../../test/coders.ts";
-import { deeds, type Ended, type Open, standing, type World } from "./workshop/standing.ts";
+import { deeds, type Deed, type Ended, type Open, standing, usualOf, type World } from "./workshop/standing.ts";
 
 const HOUR = 3_600_000, NOW = 100 * HOUR, P = "site";
 const role = (at = "@box", size?: number) => ({ title: "Роль", duties: "дела", boards: [], at, cwd: "~", key: "claude", model: "opus", ...(size ? { size } : {}) });
@@ -194,5 +194,25 @@ describe("куски тикета", () => {
     ], { ended: done(619, 655, 682, 656) });
     expect(got.get(625)).toMatchObject({ pieces: { done: 1, work: 1, wait: 4 } });
     expect(got.get(685)).toMatchObject({ pieces: { done: 3, work: 1, wait: 7, ready: 1 } });
+  });
+});
+
+// чьё: page/d-project-map, «Правда о сроках»; числа правила — замер на истории sbdev 24 дек. (74 дела)
+describe("обычный срок конца дела", () => {
+  /** n-е дело: части 10n+1… закрыты в ends (часы), само — в end; нет end — ещё идёт. */
+  const past = (list: { ends: (number | undefined)[]; end?: number }[]) => {
+    const at = new Map<number, number>(), of = new Map<number, Deed>();
+    list.forEach(({ ends, end }, i) => { const n = 100 * (i + 1); of.set(n, { pieces: {}, all: ends.map((_, k) => n + k + 1) }); ends.forEach((h, k) => h !== undefined && at.set(n + k + 1, h * HOUR)); if (end !== undefined) at.set(n, end * HOUR); });
+    return usualOf(of, at, NOW).map((ms) => ms / HOUR);
+  };
+  const same = (n: number, one: (i: number) => { ends: (number | undefined)[]; end?: number }) => Array.from({ length: n }, (_, i) => one(i + 1));
+  it("к сроку кончились 80 % дел с тем же остатком; дальше трёх частей и меньше двадцати случаев — ничего", () => {
+    expect(past(same(20, (i) => ({ ends: [10, 11, 12, 13, 14], end: 14 + i })))).toEqual([16, 17, 18, 19]);
+    expect(past(same(19, (i) => ({ ends: [10, 11], end: 11 + i })))).toEqual([]);
+  });
+  it("дело, которое ещё идёт, срок удлиняет, а не выпадает; часть, закрытая после дела, — не его остаток", () => {
+    const over = same(20, (i) => ({ ends: [10, 11], end: 11 + i })), going = same(5, () => ({ ends: [10, NOW / HOUR - 8, undefined] }));
+    expect([past(over), past([...over, ...going])]).toEqual([[16, 17], [16, 18]]);
+    expect(past(same(20, () => ({ ends: [10, 30], end: 12 })))).toEqual([]);
   });
 });
