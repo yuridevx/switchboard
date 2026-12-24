@@ -5,9 +5,8 @@ import { useState } from "react";
 import { createHashRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { confirmDanger } from "../common.tsx";
-import { findIn } from "./Find.tsx";
-import { Page, Steps } from "./Page.tsx";
+import { findIn } from "../shell/Find.tsx";
+import { confirmDanger, Page, Steps } from "./Page.tsx";
 
 afterEach(cleanup);
 

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { Steps } from "../shell/Page.tsx";
+import { Steps } from "../lib/Page.tsx";
 import { AskCard } from "./Ask.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";

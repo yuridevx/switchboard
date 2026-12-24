@@ -1,12 +1,12 @@
 // «Настройки → Уведомления»: пуши на этом устройстве, бот Telegram флота, привязка своего чата, список устройств.
 import { parsePass, passes, reachBot, reachDevices, reachRemove, reachTelegram, revoke, type DeviceRow } from "@sb/protocol";
 import { ActionIcon, Badge, Button, CopyButton, Group, PasswordInput, Stack, Text } from "@mantine/core";
-import { Page } from "../../shell/Page.tsx";
+import { confirmDanger, Page } from "../../lib/Page.tsx";
 import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { notifications } from "@mantine/notifications";
 import { act, keyStore, sayError } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { disablePush, myPushDevices, pushState, type PushState } from "../../lib/push.ts";
 import { ago } from "../../lib/time.ts";
 import { PUSH_WORD, turnOnPush } from "../../shell/PushBar.tsx";

@@ -11,8 +11,7 @@ import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, I
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../api.ts";
-import { useCall, usePress, useSessionCall } from "../common.tsx";
-import { KEY } from "../shell/nav.ts";
+import { KEY, useCall, usePress, useSessionCall } from "../common.tsx";
 import { speech } from "../speech/index.ts";
 import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
 import { useVoice } from "./voice.ts";

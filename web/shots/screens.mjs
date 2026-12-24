@@ -25,6 +25,8 @@ const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor
 
 /** Строка сессии «Склада» в списке. */
 const row = (p, name) => p.locator(`[aria-label="Работа"] [data-call="stock-${name}@server"]`).first();
+/** Раскрыть ветку и дождаться, что она раскрыта: снимок сразу после нажатия ловил прежнюю строку. */
+const unfold = async (p, name) => { await row(p, name).locator(".chev").click(); await row(p, name).locator('.chev[aria-expanded="true"]').waitFor(); };
 /** «Склад» в обеих раскладках: на широком список стоит рядом с разговором, на телефоне он — весь экран. */
 const both = (name, act) => [[name, "path:/?still&stock#/work/stock-critic@server", act, "wide"], [name, "path:/?still&stock#/work", act, "narrow"]];
 /** Сменить состояние всем сессиям «Склада» сразу: каждой — своё, на каждом шаге — следующее. Идёт в странице, кадром картины, как от машины. */
@@ -46,7 +48,7 @@ const measure = () => [...document.querySelectorAll('[aria-label="Работа"]
 async function steady(p, quiet) {
   await p.evaluate(() => window.__mock.transport.call({ id: "root", type: "project.set", project: "stock", root: "stock-critic@server" }));
   await p.locator('.proj > .grp[data-call="stock-critic@server"]').waitFor();
-  await row(p, "lead").locator(".chev").click();
+  await unfold(p, "lead");
   const spots = (all) => JSON.stringify(all.map(({ marks: _, ...x }) => x)), was = await p.evaluate(measure);
   if (was.length < 10) throw new Error(`строк ${was.length}: мерить нечего`);
   for (let i = 1; i <= 60; i++) {
@@ -101,13 +103,13 @@ export const SCREENS = [
   ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
   // большой проект: дерево как есть; раскрытая ветка с выключенными клетками; карточка строки; меню; свёрнутый проект
   ...both("work-stock"),
-  ...both("work-stock-open", async (p) => void (await row(p, "lead").locator(".chev").click())),
-  ...both("work-stock-less", async (p) => { await row(p, "lead").locator(".chev").click(); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
+  ...both("work-stock-open", async (p) => void (await unfold(p, "lead"))),
+  ...both("work-stock-less", async (p) => { await unfold(p, "lead"); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
   ["work-stock-peek", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await p.locator(".peek").waitFor(); return "hover"; }, "wide"],
   ["work-stock-menu", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await row(p, "duty").locator(".handle").click(); await p.getByRole("menuitem").first().waitFor(); }, "wide"],
   ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp button.chev').first().click())),
   // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
-  ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
+  ...both("work-states", async (p) => { await unfold(p, "lead"); await p.evaluate(turn, 0); }),
   ...both("work-steady", steady),
   ["session-term-today", TERM, term("8 часов")],
   ["session-term-tomorrow", TERM, term("сутки")],

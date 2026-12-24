@@ -1,7 +1,7 @@
 // Перезапуск Host машины её службой (Keeper) — один на «Выпуски» и экран машины. Упавший Host он поднимает.
 import { keeperState, type MachineRow, partRestart } from "@sb/protocol";
+import { confirmDanger } from "../../lib/Page.tsx";
 import { act } from "../../api.ts";
-import { confirmDanger } from "../../common.tsx";
 import { reads } from "../../reads.ts";
 import { hostDown } from "../../store/fleet.ts";
 

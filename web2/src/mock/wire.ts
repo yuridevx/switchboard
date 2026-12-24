@@ -39,7 +39,7 @@ export function mockWire(): Transport {
   /* ===== Картина ===== */
   const seat = (h: House, name: string, title: string, i: number, p: Partial<SessionRow> = {}) => {
     const callsign = `${name}@${h.machine}`, last = T0 - (h.quiet ?? 1) * HOUR - ((i * 37) % 190) * MIN;
-    sessions.set(callsign, { callsign, state: "idle", by: MY, since: T0 - (3 + (i % 9)) * DAY, last, spec: { name, cwd: h.cwd, title, project: h.id, key: h.key ?? "claude", model: h.model ?? "claude-opus-5-6" }, cache: { size: 40_000 + ((i * 7919) % 420_000) }, ...p });
+    sessions.set(callsign, { callsign, state: "idle", by: MY, since: T0 - (3 + (i % 9)) * DAY, last, title, spec: { name, cwd: h.cwd, title, project: h.id, key: h.key ?? "claude", model: h.model ?? "claude-opus-5-6" }, cache: { size: 40_000 + ((i * 7919) % 420_000) }, ...p });
     return callsign;
   };
   for (const h of HOUSES) {
@@ -173,7 +173,7 @@ export function mockWire(): Transport {
       const later = setInterval(() => !inTurn(sessions.get(f.to)!.state) && (clearInterval(later), gone(f.to)), 400);
       return { after_turn: true };
     },
-    "session.update": (f) => (patch(f.to, { spec: Object.fromEntries(Object.entries({ ...sessions.get(f.to)!.spec, ...f.patch }).filter(([, v]) => v !== null)) as SessionRow["spec"] }), { now: Object.keys(f.patch), later: [] }),
+    "session.update": (f) => (patch(f.to, { ...("title" in f.patch ? { title: f.patch.title ?? undefined } : {}), spec: Object.fromEntries(Object.entries({ ...sessions.get(f.to)!.spec, ...f.patch }).filter(([, v]) => v !== null)) as SessionRow["spec"] }), { now: Object.keys(f.patch), later: [] }),
     "session.rewind": (f) => {
       const t = talk(f.to), i = t.records.findIndex((r) => r.kind === "in" && r.id === f.upto), was = t.records[i] as InRecord;
       const gone = t.records.slice(i).filter((r) => r.kind === "end").length, codex = sessions.get(f.to)!.spec.key === "chatgpt";
@@ -190,7 +190,7 @@ export function mockWire(): Transport {
       const callsign = name + f.to;
       // в разговоре копии — только отметка, откуда она: прошлое остаётся у источника
       if (from) (history(from.callsign), write(callsign, { kind: "mark", what: "open", harness: "claude", way: "own", from: "t-" + from.callsign, upto: f.source.upto ?? talk(from.callsign).records.length }));
-      show({ callsign, state: "idle", by: MY, since: Date.now(), last: Date.now(), spec: { cwd: "~", ...(from?.spec ?? {}), ...f.spec, name } as SessionRow["spec"] });
+      show({ callsign, state: "idle", by: MY, since: Date.now(), last: Date.now(), title: f.spec.title ?? from?.title, spec: { cwd: "~", ...(from?.spec ?? {}), ...f.spec, name } as SessionRow["spec"] });
       if (f.prompt) (say(callsign, { kind: "in", id: newId("m"), from: MY, text: f.prompt }), void turn(callsign, f.prompt));
       return { callsign };
     },

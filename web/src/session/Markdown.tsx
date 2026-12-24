@@ -4,7 +4,7 @@ import { CopyButton } from "@mantine/core";
 import { isValidElement, memo, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
 import { useFleet } from "../store/fleet.ts";
-import { Page } from "../shell/Page.tsx";
+import { Page } from "../lib/Page.tsx";
 import { Mermaid } from "./Md.tsx";
 import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
 import ReactMarkdown from "react-markdown";

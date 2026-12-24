@@ -12,7 +12,7 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { fleetTool, personOf } from "@sb/protocol";
+import { fleetTool, nameOfRow, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -238,7 +238,7 @@ function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const body = (
     <>
       {st ? <StateMark st={st} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s ? nameOfRow(s) : spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );

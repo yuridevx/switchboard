@@ -1,12 +1,12 @@
 // Карточка строки «Работы»: подробности сессии под мышью — рядом со списком, над разговором. Список она не закрывает.
-import type { SessionRow } from "@sb/protocol";
+import { nameOfRow, type SessionRow } from "@sb/protocol";
 import { IconFolder, IconTicket } from "@tabler/icons-react";
 import { memo } from "react";
 import { useModelWord } from "../lib/ModelPicker.tsx";
 import { usePeek } from "../lib/peek.ts";
 import type { ticketLines } from "../lib/tickets.ts";
 import { ago, resetWord } from "../lib/time.ts";
-import { isFolder, nameOfRow } from "../lib/work.ts";
+import { isFolder } from "../lib/work.ts";
 import { type St, ST_WORD, StateMark } from "../lib/state.tsx";
 import { saysOf } from "./WorkRow.tsx";
 
