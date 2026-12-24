@@ -100,7 +100,7 @@ it("узкий экран: «Работа» сама разговор не от�
   const row = () => document.querySelector<HTMLElement>(`[data-call="${FREE}"]`);
   await waitFor(() => expect(row()).toBeTruthy());
   // на широком экране «Работа» открывает последнюю сессию сама
-  await act(() => vi.runAllTimersAsync());
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(at()).toBe("/work");
   expect(screen.queryByText("Доска")).toBeNull();
   fireEvent.click(row()!);
