@@ -9,7 +9,7 @@ async function fleet() {
   const RECORDS = new Proxy(base.RECORDS, {
     get: (t, k) => (k === "get" ? (id: DurableObjectId) => {
       const stub = base.RECORDS.get(id) as never as { run(...a: unknown[]): Promise<unknown>; wipe(): Promise<void>; wake(...a: unknown[]): Promise<void> };
-      return { run: async (schema: unknown, ops: unknown, stop: unknown) => { if (/INTO keys /.test(JSON.stringify(ops))) { const b = hook.before; delete hook.before; await b?.(); } return stub.run(schema, ops, stop); }, wipe: () => stub.wipe(), wake: (...a: unknown[]) => stub.wake(...a) };
+      return { run: async (schema: unknown, ops: unknown, stop: unknown) => { if (/INTO keys |UPDATE keys SET provider/.test(JSON.stringify(ops))) { const b = hook.before; delete hook.before; await b?.(); } return stub.run(schema, ops, stop); }, wipe: () => stub.wipe(), wake: (...a: unknown[]) => stub.wake(...a) };
     } : ((v) => (typeof v === "function" ? v.bind(t) : v))((t as never as Record<PropertyKey, unknown>)[k])),
   });
   const s = stand(undefined, { env: { RECORDS } });

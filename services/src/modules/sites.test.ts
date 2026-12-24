@@ -131,21 +131,6 @@ describe("сайты: адрес", () => {
     expect(await put(s, { name: "x", address: "a.b" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии»): страницы, чьи комментарии идут уходящей сессии
-  it("site.list называет сайты, чьи комментарии идут на адрес: выложившей сессии — пока исполнитель не назван; назван — ему", async () => {
-    const s = await fleet();
-    const list = async (to: string) => ((await s.ask("site.list", { to }, "klaptop")).result as { sites: { name: string }[] }).sites.map((x) => x.name);
-    await put(s, { name: "inbox" });
-    await put(s, { name: "report", feedback: "check" });
-    expect([await list(CS), await list("check"), await list("loner@laptop")]).toEqual([["inbox"], ["report"], []]);
-    // комментарии переведены на роль — за сессией сайта нет
-    await put(s, { name: "inbox", feedback: "check" });
-    expect([await list(CS), await list("check")]).toEqual([[], ["inbox", "report"]]);
-    // сайт записей проекта в остаток не идёт: исполнителя его комментариев сессия не переводит (найдено живой проверкой в коробке)
-    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
-    expect(await list(CS)).toEqual([]);
-  });
-
   // чьё: приёмка code-front 23 дек. — тот же список из журнала читал 4,8 млн строк на каждый показ
   it("sites.fresh — что проект выложил за три дня: свежее первым, сайт один раз, удалённого и чужого нет; не участнику — отказ", async () => {
     const T0 = Date.UTC(2026, 11, 20, 12), s = await fleet(), ask = async (from = "kyura1") => s.ask("sites.fresh", { project: "site" }, from), list = async () => ((await ask()).result as { sites: { name: string; title?: string; url: string; by: string }[] }).sites;

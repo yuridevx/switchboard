@@ -3,12 +3,13 @@
 import type { FileRef } from "../lib/files.ts";
 import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
+import { holding } from "../lib/tabs.ts";
 import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
@@ -282,6 +283,8 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
     watching.current = new Promise<void>((r) => (ready = r));
+    // зритель для машины — устройство, а вкладок с этим разговором у него может быть несколько: «не смотрю» говорит последняя
+    const leave = holding(`talk:${callsign}`);
     const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early() ? waiting.push(f) : take(f))),
@@ -302,7 +305,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       offs.forEach((off) => off());
       ready();
       link.close();
-      quietly(sessionUnwatch, { to: callsign });
+      void leave().then((last) => last && quietly(sessionUnwatch, { to: callsign }));
     };
   }, [callsign, online, get, set, open, loadMore]);
 
@@ -379,11 +382,14 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
   return { view, events, loading: known.reading || known.source || (known.unheard && !events.length && !error), error, reread, more: !!known.up, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
-/** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */
+/** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. Держит её машина: без связи снять некому, вернётся — снимется. */
 export function useMarkRead(callsign: string) {
-  const unread = useFleet((f) => !!f.you && !!f.sessions[callsign]?.unread?.includes(f.you.person));
-  useEffect(() => {
-    if (unread) void act(sessionRead, { to: callsign });
+  const unread = useFleet((f) => !!f.you && !linkOf(f.machines, callsign) && !!f.sessions[callsign]?.unread?.includes(f.you.person));
+  // до показа кадра: «не прочитано» мелькало бы в списке, в шапке и на лампе раздела с концом каждого хода
+  useLayoutEffect(() => {
+    if (!unread) return;
+    useFleet.getState().read(callsign);
+    void act(sessionRead, { to: callsign });
   }, [callsign, unread]);
 }
 

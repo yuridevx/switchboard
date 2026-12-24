@@ -985,6 +985,22 @@ describe("мастерская: будильники роли", () => {
     expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, in: "2h", or: "сводим как есть" })).ok).toBe(true);
     expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
   });
+  // чьё: находка 24 дек. (совет о выкладке) — слово после 21 строки службы в отбор не попадало, и такт молчал
+  it.each([5, 21, 40])("слово соседа после %i строк службы будит на ближайшем такте и стоит в сводке первым", async (n) => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    for (let i = 0; i < n; i++) await serviceLine(s, id, `проверки запроса прошли ${i}`);
+    await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "посмотри и журнал" });
+    await movedAt(s, id, Date.now() + 40 * MIN);
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    const got = wakes(s).filter((x) => x.to === "coder@laptop");
+    expect(got).toHaveLength(1);
+    expect(got[0]!.lines[0]).toContain("посмотри и журнал");
+  });
   // чьё: просьба хозяина уборки 23 дек. — «правка не добавляет пустых побудок»
   it("такт тих, если в тикете держателя новы только строка службы, его собственная или слова, написанные до того, как он взял тикет", async () => {
     const { s } = await shop();
@@ -1003,10 +1019,10 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s).filter((x) => x.to === "coder@laptop")).toEqual([]);
   });
   // чьё: просьба хозяина уборки 23 дек. — «таким — сразу, как сейчас, и тест на это»
-  it("такта у роли нет или держатель вне ролей — слова соседа будят его сразу: ждать им нечего", async () => {
+  it.each([undefined, "6h"])("такта у роли нет, он реже часа или держатель вне ролей — слова соседа будят его сразу: ждать им нечего (такт %s)", async (every) => {
     const { s, repo } = await shop(DEF, [...WORKERS, session("helper@laptop", 4)]);
     const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, { wake?: { every?: string } }> };
-    delete def.roles.coder!.wake!.every;
+    def.roles.coder!.wake!.every = every;
     repo.files[FILE] = JSON.stringify(def);
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол");

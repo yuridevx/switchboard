@@ -43,12 +43,13 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	os.MkdirAll(filepath.Join(group, "p", "dead.1"), 0o755)
 	os.MkdirAll(filepath.Join(group, "p", "live.2", "inner"), 0o755)
 	os.MkdirAll(filepath.Join(group, "holders"), 0o755)
+	os.MkdirAll(filepath.Join(group, "parts", "host.1"), 0o755)
 	tn := fast
 	tn.group = group
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	k := s.startWith(tn)
 	s.until("Host сборки 1 работает", running(k, 1))
-	if isFile(filepath.Join(group, "p", "dead.1")) || !isFile(filepath.Join(group, "p", "live.2")) || !isFile(filepath.Join(group, "holders")) {
+	if isFile(filepath.Join(group, "p", "dead.1")) || isFile(filepath.Join(group, "parts", "host.1")) || !isFile(filepath.Join(group, "p", "live.2")) || !isFile(filepath.Join(group, "holders")) {
 		t.Fatal("после старта: пустая группа должна уйти, непустая и holders — остаться")
 	}
 	if s.n("group_kept", "group", "live.2") != 1 || s.n("group_kept") != 1 {
@@ -62,10 +63,11 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	}
 }
 
-// Места со счётом: у группы Host считается память и есть доля ядер, скрипт машины рождается в общей группе скриптов. Keeper сменился в той же
+// Места со счётом: Host рождается вне p, под потолком которого идут сессии; у его группы считается память и есть доля ядер, скрипт машины
+// рождается в общей группе скриптов. Потолок p — три четверти предела над местами. Keeper сменился в той же
 // подгруппе main — Host и его процесс те же, строк group_bare нет. У службы ОС места — в своём юните: это проверяет живой шаг «служба
 // сменилась при живой сессии» (tools/fleet/live-install.mjs).
-// чьё: договор «Машины и места», раздел 3, эталон 13.
+// чьё: договор «Машины и места», раздел 3, эталон 13; потолок — факт: обрыв связи 23 дек. 2026 и опыт w1209.
 func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	group := subGroup(t, "counted")
 	s := newStand(t)
@@ -96,8 +98,12 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	}
 	scripts := filepath.Join(group, "p", "scripts")
 	host := of(h.Pid)
-	if filepath.Dir(host) != filepath.Join(group, "p") {
+	if filepath.Dir(host) != filepath.Join(group, "parts") {
 		t.Fatalf("Host в группе %s", host)
+	}
+	over, err := memoryOver(group, groupRoot, "/proc/meminfo")
+	if b, _ := os.ReadFile(filepath.Join(group, "p", "memory.max")); err != nil || strings.TrimSpace(string(b)) != strconv.FormatInt(over/4*3/4096*4096, 10) {
+		t.Fatalf("потолок p %q при пределе над местами %d, %v", b, over, err)
 	}
 	for _, f := range []string{"memory.peak", "cpu.weight"} {
 		if b, err := os.ReadFile(filepath.Join(host, f)); err != nil || strings.TrimSpace(string(b)) == "0" {
@@ -116,6 +122,45 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	}
 	if text := journalText(s.home); strings.Contains(text, `"group_bare"`) {
 		t.Fatalf("в журнале есть group_bare: %s", text)
+	}
+}
+
+// Предел над местами — наименьший по цепочке групп вверх вместе с корнем, чисел нет — память компьютера. Занято больше потолка — он не ставится:
+// ядро сняло бы живые сессии.
+// чьё: факт — в контейнере предел стоит на корне его групп, а memory.max ниже занятого ядро исполняет снятием процессов.
+func TestSessionsLimit(t *testing.T) {
+	root := t.TempDir()
+	places := filepath.Join(root, "slice", "places")
+	put := func(rel, text string) {
+		file := filepath.Join(root, rel)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("meminfo", "MemTotal:       4096 kB\nMemFree: 1 kB\n")
+	put("slice/places/memory.max", "max\n")
+	put("slice/places/p/memory.stat", "anon_thp 9999999\nanon 1000\n")
+	for _, c := range []struct {
+		name, root, slice, anon, max string
+		of                           int64
+	}{
+		{"чисел нет — память компьютера", "", "max", "1000", "3145728", 4 << 20},
+		{"предел среза", "", "2097152", "1000", "1572864", 2 << 20},
+		{"предел корня ниже", "1048576", "2097152", "1000", "786432", 1 << 20},
+		{"занято больше потолка", "1048576", "2097152", "786432", "max", 1 << 20},
+	} {
+		os.Remove(filepath.Join(root, "memory.max"))
+		if c.root != "" {
+			put("memory.max", c.root+"\n")
+		}
+		put("slice/memory.max", c.slice+"\n")
+		put("slice/places/p/memory.stat", "anon_thp 9999999\nanon "+c.anon+"\n")
+		put("slice/places/p/memory.max", "max")
+		_, of, err := limitSessions(places, root, filepath.Join(root, "meminfo"))
+		b, _ := os.ReadFile(filepath.Join(places, "p", "memory.max"))
+		if of != c.of || !strings.HasPrefix(string(b), c.max) || (err != nil) != (c.max == "max") {
+			t.Fatalf("%s: предел %d, потолок %q, %v", c.name, of, b, err)
+		}
 	}
 }
 
