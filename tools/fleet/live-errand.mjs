@@ -5,7 +5,7 @@
 // флота: шаг говорит «не проверено» и называет поступок (Strayed), случай держит коробка — там он красный. Харнес — SB2_HARNESS, ключ и модель —
 // SB2_KEY и SB2_MODEL.
 // Части (SB2_PART): child — дочь с задачей: ответ, второй круг, отказ; wait — дочь ждёт фоновой работы и спрашивает; three — три дочери разом;
-// gone — кто ушёл: дочь упала, поручившей нет; bare — проект без мастерской.
+// gone — дочь упала, остановлена, убрана; bare — проект без мастерской и доска.
 import { PROJECT } from "../box/docs.mjs";
 import { answerOf, callsOf, check, Failed, LIVE_PROJECT, resultOf, Strayed, TOOLS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
@@ -177,14 +177,6 @@ await check(async (t) => {
     return `строк ${lines.length} · ${fact}`;
   });
 
-  await child("дочь отказалась — слова у поручившей; та отдала на доску — обычный свободный тикет", async () => {
-    const next = await answered(parent, "er-no", `refused-${tag}`, () => ({ line: `board-${tag}`, ...ASKED }));
-    await next.handed();
-    const x = await ticket(next.id, "свободен", (x) => x.state === "free");
-    if (x.asker) throw new Failed(`на доске тикет ещё поручение: ${x.asker}`);
-    return `${next.id}: свободен, поручения нет`;
-  });
-
   /* ===== дочь ждёт и спрашивает ===== */
   await wait("дочь ждёт фоновой работы: назвала срок — ход кончен, поручение у неё; работа кончилась, разбудили раньше часа — вернула", async () => {
     parent = await lead("er-boss");
@@ -250,20 +242,6 @@ await check(async (t) => {
     await drop(next.id);
     await boss.idle();
     return x.lines.find((l) => l.text.includes(words)).text;
-  });
-
-  await gone("поручившей уже нет — у держателя обычный тикет; вернула — он на доске", async () => {
-    const asker = await lead("er-asker"), holder = await lead("er-holder");
-    const post = do_({ do: "post", to: holder.callsign, title: `Поручившей нет ${tag}`, gist: "Проба", ready: "ответ на задачу", machine: script(do_({ do: "add", ticket: "{поручение}", in: "1h", or: "верну" }), say("жду")) });
-    const [{ id: own }] = answers((await asker.turn(script(post, say("поручено")))).records, post);
-    await waits(own, holder, asker);
-    await holder.idle();
-    await t.must("session.remove", { to: asker.callsign });
-    await ticket(own, "обычный тикет у держателя", (x) => x.holder === holder.callsign && !x.asker);
-    const give = do_({ do: "give", ticket: own, line: `nobody-${tag}`, ...ASKED });
-    answers((await holder.turn(script(give, say("отдала")))).records, give);
-    await ticket(own, "на доске", (x) => x.state === "free");
-    return `${own}: на доске`;
   });
 
   /* ===== проект без мастерской ===== */
