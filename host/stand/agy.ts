@@ -25,7 +25,7 @@ export class FakeAgy extends FakeHeld {
   notes: Array<{ method: string; params: any }> = [];
   /** принятые ходы: параметры session/prompt */
   prompts: Array<{ sessionId: string; prompt: Array<{ type: string; text?: string }> }> = [];
-  /** ссылки-номера сообщений флота принятых ходов, по порядку prompts: адрес ресурса первого блока; блока нет — пусто */
+  /** ссылки-номера сообщений флота принятых ходов, по порядку prompts: имя и адрес из первого блока, как их покажет agy; блока нет — пусто */
   links: string[] = [];
   /** ходы (места в prompts), где модель сказала слово */
   private spoke = new Set<number>();
@@ -52,6 +52,8 @@ export class FakeAgy extends FakeHeld {
   /** на session/new процесс молчит, как настоящий в ожидании серверов инструментов: ответ — по releaseNew() */
   holdNew = false;
   private heldNew: Array<number | string> = [];
+  /** рычаг: ответ на просьбу открыть разговор отдаёт тест — настоящий agy открывает его секундами */
+  opening?: (answer: () => void) => void;
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
 
@@ -97,11 +99,11 @@ export class FakeAgy extends FakeHeld {
     else if (m.method === "session/close" && this.silentClose) return;
     else if (m.method === "session/new") {
       this.sid = randomUUID();
-      this.holdNew ? void this.heldNew.push(m.id) : this.reply(m.id, { sessionId: this.sid });
+      this.holdNew ? void this.heldNew.push(m.id) : this.opened(() => this.reply(m.id!, { sessionId: this.sid }));
     } else if (m.method === "session/resume") {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
-      this.reply(m.id, {});
+      this.opened(() => this.reply(m.id!, {}));
     } else if (m.method === "session/fork") {
       // копия: новый разговор с памятью исходного; исходный жив
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to fork session ${p.sessionId}: conversation not found`);
@@ -114,7 +116,7 @@ export class FakeAgy extends FakeHeld {
       for (const [n, p0] of this.prompts.entries()) {
         if ((p0 as { sessionId?: string }).sessionId !== this.sid) continue;
         // ссылка на ресурс и текст — кусками сообщения человека, как у настоящего agy (проба 16 дек. 2026)
-        if (this.links[n]) this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `Resource link: message (${this.links[n]})\n` } });
+        if (this.links[n]) this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `Resource link: ${this.links[n]}\n` } });
         for (const b of p0.prompt) if (b.type === "text") this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: b.text } });
         if (this.helped.has(n)) this.update({ sessionUpdate: "tool_call", toolCallId: `call_${n}`, name: this.helped.get(n), status: "completed", kind: "other", title: `Run ${this.helped.get(n)}` });
         // слова модели — только у хода, где они были: прерванный или молчаливый ход оставляет сообщения человека подряд
@@ -131,9 +133,9 @@ export class FakeAgy extends FakeHeld {
       // новый prompt посреди хода настоящий agy принимает: прежний кончает end_turn со своим счётом (проба 21 дек. 2026, agy 1.6.1)
       if (this.turn !== undefined) this.holdCut ? void this.heldCut.push(this.turn) : this.end("end_turn", this.cutUsage);
       // ссылка-номер сообщения флота стоит первым блоком: она хранится отдельно — prompts несут слова и вложения, как их кладёт тест
-      const blocks = p.prompt as Array<{ type: string; uri?: string }>;
+      const blocks = p.prompt as Array<{ type: string; uri?: string; name?: string }>;
       const link = blocks[0]?.type === "resource_link" ? blocks[0] : undefined;
-      this.links.push(link?.uri ?? "");
+      this.links.push(link ? `${link.name} (${link.uri})` : "");
       p.prompt = link ? blocks.slice(1) : blocks;
       this.prompts.push(p);
       this.turn = m.id;
@@ -218,6 +220,10 @@ export class FakeAgy extends FakeHeld {
   /** Ответить на все session/set_model, на которые процесс молчал. */
   releaseModel(): void {
     for (const id of this.heldModel.splice(0)) this.reply(id, {});
+  }
+
+  private opened(answer: () => void): void {
+    this.opening ? this.opening(answer) : answer();
   }
 
   /** Ответить на session/new, на который процесс молчал. */

@@ -380,9 +380,7 @@ function replyGemini(res, body) {
 // имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
 // вторая — с окном меньше разговора: на неё проверка переводит сессию через сжатие
 // уровни — как в файле моделей Codex: у gpt-6.3-astra семь, с ultra и persistent
-export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] },
-  // модель вне списка пишущих память, с полным окном: на ней шаг «запрет перед инструментом» у Codex
-  { id: "gpt-5.5", window: 272_000, efforts: ["low", "medium", "high", "xhigh"] }];
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** Вход с одноразовым долгим токеном, как у OpenAI, — заказ «rotating-метка~0»: обмен отдаёт следующий, ~1, ~2…; второй обмен тем же токеном губит вход
  *  целиком. Первый токен доступа провайдер не принимает. Семья входа → какими токенами просили обмен. */

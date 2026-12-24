@@ -25,17 +25,17 @@ const TALK: TalkRecord[] = Array.from({ length: TURNS }, (_, i) => [
   { kind: "end", stop: "done", ms: 1000 },
 ]).flat().map((r, i) => ({ ...r, talk: "t", session: SRC, seq: i + 1, at: 1000 + i })) as unknown as TalkRecord[];
 
-let asked: number[], hold: ((go: () => void) => void) | null, /** последние строки ещё не нарисованы: ниже окна почти пусто */ bare: boolean, /** строка дорисовалась — стала выше на 177 */ grown: Element | string | null | undefined;
+let asked: number[], /** последние строки ещё не нарисованы: ниже окна почти пусто */ bare: boolean, /** строка дорисовалась — стала выше на 177 */ grown: Element | string | null | undefined;
 beforeEach(async () => {
   await fleetUp();
-  [asked, hold, bare, grown] = [[], null, false, null];
+  [asked, bare, grown] = [[], false, null];
   // страница истории — впятеро короче просьбы: место старше первой страницы есть и у короткого разговора, а рисовать впятеро меньше
   const real = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
     if (def === sessionWatch && input.to === SRC) return { seq: TALK.length };
     if (def === sessionOpen) return { callsign: OTHER };
-    if (def !== sessionHistory || input.to !== SRC) return real(def, input, o);
-    if (input.before !== undefined) { asked.push(input.before); if (hold) await new Promise<void>((go) => hold!(go)); }
+    if (def !== sessionHistory || (input.to !== SRC && input.talk !== "t")) return real(def, input, o);
+    if (input.before !== undefined) { asked.push(input.before); }
     const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit / 5);
     return { talk: "t", records, cut: records.length < all.length };
   }) as never);
@@ -83,55 +83,16 @@ it("ушли из «Фокуса» с итогового ответа — «На
   await waitFor(() => expect(off(reply(9)!)).toBe(40));
 });
 
-it("место старше первой страницы истории — лента дочитывает до него и встаёт на то же место", async () => {
+it("место старше первой страницы истории — «Назад» ставит ленту на него сразу: прочитанное не читается заново", async () => {
   open();
   await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
   await readTo(5);
   await leaveAt(5);
   asked = [];
   await goBack();
-  await waitFor(() => expect(reply(5)).toBeTruthy());
+  expect(reply(5)).toBeTruthy();
   await waitFor(() => expect(off(reply(5)!)).toBe(40));
-  // одним запросом: страница дочитывания — на весь предел истории
-  expect(asked).toEqual([21]);
-});
-
-it("человек прокрутил ленту сам, пока она дочитывала, — место ему не навязывается", async () => {
-  open();
-  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
-  await readTo(5);
-  await leaveAt(5);
-  let go!: () => void;
-  hold = (g) => (go = g);
-  asked = [];
-  await goBack();
-  await waitFor(() => expect(asked).toEqual([21]));
-  scrollTo(feed().scrollHeight - 1000);
-  const at = reply(TURNS - 3)!, was = off(at);
-  hold = null;
-  await act(async () => go());
-  await waitFor(() => expect(reply(6)).toBeTruthy());
-  expect(asked).toEqual([21]);
-  expect(off(reply(TURNS - 3)!)).toBe(was);
-});
-
-it("ушли посреди дочитывания — оно кончается, и в другой раз лента открывается в конце", async () => {
-  open();
-  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
-  await readTo(5);
-  await leaveAt(5);
-  let go!: () => void;
-  hold = (g) => (go = g);
-  asked = [];
-  await goBack();
-  await waitFor(() => expect(asked).toEqual([21]));
-  fireEvent.click(screen.getByText("Вперёд"));
-  await waitFor(() => expect(document.querySelector(`[data-conv="${SRC}"]`)).toBeNull());
-  hold = null;
-  await act(async () => go());
-  await goBack();
-  expect(feed().scrollTop).toBeGreaterThanOrEqual(feed().scrollHeight - 300);
-  expect(asked).toEqual([21]);
+  expect(asked).toEqual([]);
 });
 
 /** «Форк отсюда» у ответа i; ответ просьбы — соседняя сессия: в неё страница и переходит. */
@@ -147,7 +108,7 @@ it("вид и имя сменили при открытом разговоре �
   fireEvent.click(focusButton());
   await waitFor(() => expect(focusButton().getAttribute("aria-pressed")).toBe("true"));
   const row = useFleet.getState().sessions[SRC];
-  act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...row, spec: { ...row.spec, title: "Новое имя" } } }] }));
+  act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...row, title: "Новое имя", spec: { ...row.spec, title: "Новое имя" } } }] }));
   scrollTo(feed().scrollTop + off(reply(9)!) - 40);
   await forkAt(9);
   expect.soft(vi.mocked(apiModule.api.call).mock.calls.find((c) => (c[0] as unknown) === sessionOpen)![1]).toMatchObject({ spec: { title: "Новое имя" } });

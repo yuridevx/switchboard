@@ -1,164 +1,62 @@
-// «Документы» — обзоры: страницы, которые пульт собирает сам из реестра документов; в реестре документов их нет.
-// Отбор по частям документов («Ждёт слова», «Эталоны на ревью») человек проходит разбором — карточками (deck.tsx). Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
-// и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
-// что ждут отправки, и документы проекта по тегу.
-import { fixed, under, type LogEntry, type LogWhat, type MemoryDoc } from "@sb/protocol";
+// «Документы» — обзоры: страницы, которые пульт собирает сам. Журнал — кто и когда положил и убрал документы; здесь же — память сессии текстом.
+import type { LogEntry } from "@sb/protocol";
 import { useState } from "react";
+import { Link } from "react-router";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
-import { count, hhmm } from "../../lib/time.ts";
+import { byDay, hhmm, num, plural } from "../../lib/time.ts";
 import { useLog, useMemoryText } from "./book.ts";
-import { MdText, SourceToggle } from "./md.tsx";
-import { DocRow, Tile, type ListSpec, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
+import { MdText } from "./md.tsx";
+import { useDocs } from "./shared.tsx";
 
-/* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", drop: "снял", check: "проверка", gone: "убрал" };
-const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
-
-/** Строки журнала по дням. У строки: кто и что сделал, слова части или что нарисовано и ссылки —
- *  на документ (и часть на его странице), на версию, на разговор. own — журнал одного документа: его имя в строках не нужно. */
-export function LogRows({ log, more, own }: { log: LogEntry[]; /** сколько строк постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
-  const t = useDocs();
-  if (!log.length) return <div className="hole" data-log-none>В журнале пока ничего нет.</div>;
+/** Сколько записей одного коммита называет строка: хранительница правит их десятками, дальше — счёт. */
+const NAMED = 8;
+/** Строка на коммит: кто и когда, какие записи положил и какие убрал. Имя живой сессии ведёт в её разговор. Слова — у коммита, который писала не машина:
+ *  она перечисляет в нём записи. own — журнал одного документа: его имя в строках не нужно. */
+export function Journal({ log, more, own }: { log: LogEntry[]; /** сколько коммитов постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
+  const t = useDocs(), [whole, open] = useState(""), commits = log.reduce<LogEntry[][]>((all, e) => { const last = all.at(-1); if (last?.[0].at === e.at && last[0].who === e.who) last.push(e); else all.push([e]); return all; }, []);
   return (
-    <div className="jlog" data-log-rows={log.length}>
-      {[...new Set(log.map((e) => dayOf(e.at)))].map((d) => (
-        <section key={d} className="lgroup">
-          <span className="lwhere">{d}</span>
-          {log.filter((e) => dayOf(e.at) === d).map((e) => (
-            <div key={e.id} className="jrow" data-log={e.id} data-what={e.what} data-doc={e.doc}>
-              <span className="jwhen">{hhmm(e.at)}</span>
-              <span className="jwho trunc">{e.who}</span>
-              <span className="jbody">
-                <span className="jwhat">{WHAT[e.what]}</span>
-                {e.part ? <b>{e.text}</b> : <span>{e.text}</span>}
-              </span>
-              <span className="jlinks">
-                {!own && <button type="button" className="gwhere" data-to-doc={e.doc} onClick={() => t.toPage(e.doc, undefined, e.part)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>}
-                {((where) => where && t.talks.includes(where) && <button type="button" className="gwhere" data-talk={where} onClick={() => t.toTalk(where)}>в разговоре</button>)(e.said?.session ?? e.session)}
-              </span>
-            </div>
-          ))}
+    <div className="jlog">
+      {byDay(commits, (l) => l[0].at).map(([day, list]) => (
+        <section key={day} className="tlink-g">
+          <b>{day}</b>
+          {list.map((l) => {
+            const { id, at, who, text } = l[0], name = who.split("@")[0];
+            return (
+              <div key={id} className="jrow" data-log={id}>
+                <time>{hhmm(at)}</time>
+                {t.talks.includes(who) ? <Link to={`/work/${who}`} data-talk={who}>{name}</Link> : <span>{name}</span>}
+                <span>
+                  {own ? l[0].what === "gone" && "убрал" : l.slice(0, whole === id ? undefined : NAMED).map((e) => (e.what === "gone" ? <s key={e.id} data-doc={e.doc}>{e.doc}</s> : <button key={e.id} type="button" data-doc={e.doc} onClick={() => t.toPage(e.doc)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>))}
+                  {!own && whole !== id && l.length > NAMED && <button type="button" className="muted" onClick={() => open(id)}>и ещё {l.length - NAMED}</button>}
+                  {!text.startsWith(`${who}: `) && <em>{text}</em>}
+                </span>
+              </div>
+            );
+          })}
         </section>
       ))}
-      {more ? <div className="jmore" data-log-more={more}>ещё {more} раньше</div> : null}
+      {!!more && <p className="muted">ещё {more} раньше</p>}
     </div>
   );
 }
 
-/** Журнал места — данными: журналы документов этого места и ниже. */
-export function LogPage({ row }: { row: MemoryDoc }) {
-  const t = useDocs();
-  const q = useLog(t.project, { place: row.place });
-  if (q.error) return <Failed error={q.error} retry={q.refetch} />;
-  return (
-    <div className="scroll tlistp" data-journal>
-      {q.loaded && <LogRows log={q.log} more={q.more} />}
-    </div>
-  );
+/** Журнал всего проекта. */
+export function LogPage() {
+  const t = useDocs(), q = useLog(t.project);
+  return q.error ? <Failed error={q.error} retry={q.refetch} /> : <div className="scroll tlistp">{q.loaded && <Journal log={q.log} more={q.more} />}</div>;
 }
 
-/* ===== Сессия: что память проекта кладёт в сессию — тем же текстом, как его получит модель ===== */
-/** Сообщение «память целиком» для выбранных тегов: его сессия получает перед первым сообщением, после сжатия и очистки.
+/** Сессия: сообщение «память целиком» для выбранных тегов — тем же текстом, как его получит модель перед первым сообщением, после сжатия и очистки.
  *  Теги — из словаря проекта: здесь их выбирают, как у сессии. */
 export function SessionPage() {
-  const t = useDocs();
-  const [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []);
-  const on = tags.filter((x) => t.tagDefs.some((d) => d.name === x));
-  const q = useMemoryText(t.project, on);
-  const flip = (x: string) => setTags(on.includes(x) ? on.filter((y) => y !== x) : [...on, x].sort());
+  const t = useDocs(), [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []), on = tags.filter((x) => t.tagDefs.some((d) => d.name === x)), q = useMemoryText(t.project, on), n = q.data?.text.length;
   return (
-    <div className="scroll tlistp tsview" data-session>
+    <div className="scroll tlistp">
       <div className="ttags" role="group" aria-label="Теги сессии">
-        {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
+        {t.tagDefs.map(({ name: x, title, about }) => <button key={x} type="button" aria-pressed={on.includes(x)} data-tag={x} title={about} onClick={() => setTags(on.includes(x) ? on.filter((y) => y !== x) : [...on, x].sort())}>{title ?? x}</button>)}
       </div>
-      <section className="lgroup" data-layer="memory">
-        <span className="lwhere"><b>Память проекта</b>{q.data ? count(q.data.text.length, "знак", "знака", "знаков").replace(/^\d+/, (n) => Number(n).toLocaleString("ru")) : ""}<span className="grow" /><SourceToggle /></span>
-        {q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : q.data && <div className="spage"><div className="spre"><MdText md={q.data.text} /></div></div>}
-      </section>
-    </div>
-  );
-}
-
-/* ===== Тег: документы всего проекта поперёк дерева ===== */
-export function TagPage({ tag }: { tag: string }) {
-  const t = useDocs();
-  const docs = t.rows.filter((r) => r.tags?.includes(tag)).sort((a, b) => a.place.localeCompare(b.place) || byState(a, b));
-  if (!docs.length) return <div className="hole" data-tag={tag}>Документов с этим тегом нет.</div>;
-  const among = docs.map((r) => r.id);
-  return (
-    <div className="scroll tlistp" data-tag={tag}>
-      {[...new Set(docs.map((r) => r.place))].map((place) => (
-        <section key={place || "~"} className="lgroup">
-          <button type="button" className="lwhere" onClick={() => t.toPlace(place)}>{t.pathOf(place)}</button>
-          {docs.filter((r) => r.place === place).map((r) => (
-            <DocRow key={r.id} doc={r} cls="trow" attrs={{ "data-doc": r.id }} open={() => t.toPage(r.id, among)} mark={<Tile state={r.state} />} sub={r.about}>
-              <span className="vkind">{t.kindOf(r)}</span>
-              <span className="vkind">{stateWord(t.kinds.find((k) => k.name === r.kind), r.state)}</span>
-            </DocRow>
-          ))}
-        </section>
-      ))}
-    </div>
-  );
-}
-
-/* ===== Список: что ждёт слова ===== */
-
-/** Что попадает в список: ждущие слова части документов места списка и ниже — все или одного вида документа. */
-export const listOf = (t: Pick<DocsCtx, "said" | "rows">, spec: ListSpec, row: MemoryDoc) => t.said
-  .filter((s) => s.state === "ask" && under(row.place, s.place) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
-  .sort((a, b) => a.place.localeCompare(b.place));
-
-/* ===== Карта: место, что в нём и что в том — с погружением ===== */
-const RH = 34, NH = 26, X = [14, 236, 492] as const, W = [176, 206, 214] as const, MW = 724;
-
-export function MapPage({ row }: { row: MemoryDoc }) {
-  const t = useDocs();
-  const [at, setAt] = useState(row.place);
-  const kidsOf = (p: string) => t.places.filter((g) => parentOf(g.path) === p);
-  let y = 10;
-  const items = kidsOf(at).map((k) => {
-    const place = k.path, gs = kidsOf(place), h = Math.max(1, gs.length) * RH;
-    const o = { place, title: k.title, y: y + h / 2, gs: gs.map((g, i) => ({ place: g.path, title: g.title, y: y + i * RH + RH / 2 })) };
-    y += h + 12;
-    return o;
-  });
-  // корень стоит у верха: длинная карта читается сверху вниз
-  const H = Math.max(y, 96), cy = items.length ? Math.min((items[0].y + items[items.length - 1].y) / 2, 150) : H / 2;
-  const link = (c: 0 | 1, y1: number, y2: number) => { const x1 = X[c] + W[c], x2 = X[c + 1], m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; };
-  // погружение: место, в котором есть ещё места, становится корнем карты; последнее место открывается своей страницей
-  const dive = (place: string) => (kidsOf(place).length ? setAt(place) : t.toPlace(place));
-  const node = (c: 0 | 1 | 2, place: string, title: string, ny: number, run: () => void) => {
-    const mine = t.said.filter((s) => under(place, s.place)), bad = mine.some((s) => s.state === "bad"), ask = mine.some((s) => s.state === "ask"), lock = mine.some(fixed);
-    let mx = X[c] + W[c] - 12;
-    const mark = (cls: string) => {
-      const el = cls === "lock"
-        ? <g key={cls} className="mmark lock"><rect x={mx - 4} y={ny - 1.5} width="8" height="6" rx="1.2" /><path d={`M${mx - 2.2},${ny - 1.5} v-1.6 a2.2,2.2 0 0 1 4.4,0 v1.6`} /></g>
-        : <circle key={cls} className={`mmark ${cls}`} cx={mx} cy={ny} r="4" />;
-      mx -= 13;
-      return el;
-    };
-    return (
-      <g key={place || "~"} className={`mnode${c === 0 ? " root" : ""}`} data-map={place || "~"} role="button" tabIndex={0} onClick={run} onKeyDown={onKey(run)}>
-        <title>{t.pathOf(place)}</title>
-        <rect x={X[c]} y={ny - NH / 2} width={W[c]} height={NH} rx="7" />
-        <text x={X[c] + 11} y={ny + 4.5}>{title}</text>
-        {bad && mark("bad")}{ask && mark("ask")}{lock && mark("lock")}
-      </g>
-    );
-  };
-  const up = at === row.place ? [] : at.slice(row.place ? row.place.length + 1 : 0).split("/").map((_, i, a) => [row.place, ...a.slice(0, i)].filter(Boolean).join("/"));
-  return (
-    <div className="scroll tmap" data-map-at={at || "~"}>
-      {up.length > 0 && <nav className="tcrumbs" aria-label="Выше по карте">{up.map((p) => <button key={p || "~"} type="button" onClick={() => setAt(p)}>{t.titleOf(p)}</button>)}</nav>}
-      <svg viewBox={`0 0 ${MW} ${H}`} style={{ maxWidth: MW * 1.35 }} role="group" aria-label={`Карта: ${t.titleOf(at)}`}>
-        {items.map((k) => <path key={"l" + k.place} className="mlink" d={link(0, cy, k.y)} />)}
-        {items.flatMap((k) => k.gs.map((g) => <path key={"l" + g.place} className="mlink" d={link(1, k.y, g.y)} />))}
-        {node(0, at, t.titleOf(at), cy, () => t.toPlace(at))}
-        {items.map((k) => node(1, k.place, k.title, k.y, () => dive(k.place)))}
-        {items.flatMap((k) => k.gs.map((g) => node(2, g.place, g.title, g.y, () => dive(g.place))))}
-      </svg>
+      {q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : !!n && <section className="tlink-g" data-session><b>{num(n)} {plural(n, "знак", "знака", "знаков")}</b><MdText md={q.data!.text} /></section>}
     </div>
   );
 }

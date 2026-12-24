@@ -1,7 +1,7 @@
 // Строка дерева «Работы» и её карточка: состояние — одним знаком, слова — рядом с именем, справа — время.
 // чьё: дизайн «иерархия сессий и спокойный список», подтверждён владельцем 23 дек. 2026; его слова — «все статусы и иконки строго одного размера, чтоб
 // не мигало», «держат тикеты, свободны и так далее — это визуал поверх сессии», «отключение тикета, времени или модели должно двигать рамки текста».
-import type { SessionRow, WsRow } from "@sb/protocol";
+import { nameOfRow, type SessionRow, type WsRow } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocal } from "../lib/local.ts";
@@ -31,7 +31,7 @@ const ALL = { doing: true, ticket: true, model: true, when: true, call: false };
 const draw = (o: Partial<RowProps> = {}, s = one(), st: St = stateOf(s, ME)) => {
   cleanup();
   const on = acts();
-  page(<Row s={s} st={st} label={s.title ?? s.spec.name} depth={0} says={saysOf(s, st)} time={timeOf(s, st, NOW)} shows={ALL} on={on} {...o} />);
+  page(<Row s={s} st={st} label={nameOfRow(s)} depth={0} says={saysOf(s, st)} time={timeOf(s, st, NOW)} shows={ALL} on={on} {...o} />);
   return on;
 };
 const line = () => document.querySelector<HTMLElement>("[data-call]")!;

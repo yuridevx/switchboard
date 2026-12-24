@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TalkRecord } from "@sb/protocol";
+import type { Module } from "../src/core/contract.ts";
 import { memoryForever, memoryPlace } from "../src/core/engine/memory.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -170,10 +171,8 @@ describe("память разговора ушедшей сессии", () => {
     expect(logged(st, "left")).toMatchObject([{ level: "info", left: 1 }]);
   });
 
-  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
+  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть", async () => {
     const st = keep(await stand({ modules: modules() }));
-    // удаление с диска в сборке выключено, его код держат эталоны
-    st.kernel.removed.erasing = true;
     const { s, proc } = await st.open("site");
     const first = s.rec.sessionId, kept = memory(st, first);
     for (const n of [1, 2, 3]) {
@@ -184,10 +183,6 @@ describe("память разговора ушедшей сессии", () => {
     }
     expect(kept.length).toBe(16);
     expect(kept.filter(existsSync)).toEqual(kept);
-    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
-    await passed(st, kept.at(-1)!);
-    await until(() => !existsSync(kept[0]!), "первый разговор убран");
-    expect(kept.filter(existsSync)).toEqual(kept.slice(-4));
   });
 
   it("эталон «срок харнеса» · Host на старте ставит в настройки своей папки Claude срок очистки 36500 дней; остальные ключи файла целы", async () => {
@@ -197,6 +192,23 @@ describe("память разговора ушедшей сессии", () => {
     writeFileSync(file, JSON.stringify({ agentPushNotifEnabled: true, cleanupPeriodDays: 30 }));
     memoryForever();
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ agentPushNotifEnabled: true, cleanupPeriodDays: 36500 });
+  });
+
+  // чьё: проба 23 дек. — сессия кончается тремя путями, а модули слышали об одном
+  it("сессии больше нет — модули узнают при любом пути, один раз и со своим разделом: убрали, уборку довёл старт, открытие отказано", async () => {
+    const gone: unknown[] = [], CS = "site@laptop", PULT = "pult~yuri@example.com";
+    let made = "";
+    const spy: Module = { name: "spy", compose: (s) => ((made = s.serial), s.store().set({ mine: s.serial }), {}), on: { removed: (callsign, serial, own) => void gone.push([callsign, serial, own]) } };
+    const asked = keep(await stand({ modules: [spy] }));
+    await asked.open("site");
+    expect((await asked.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => gone.length > 0, "убрана по просьбе");
+    expect(gone.splice(0)).toEqual([[CS, made, { mine: made }]]);
+    keep(await stand({ modules: [spy], sessions: [{ callsign: CS, remove: PULT, serial: "s-1" }] }));
+    expect(gone.splice(0)).toEqual([[CS, "s-1", undefined]]);
+    const broken = keep(await stand({ modules: [spy, { name: "bad", compose: () => { throw new Error("не собрался"); } }] }));
+    expect(await broken.request("session.open", { to: "@laptop", spec: { name: "site", cwd: broken.dir } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    expect(gone).toEqual([[CS, made, { mine: made }]]);
   });
 
   it("место под память разговора: прежние копии разговора в памяти других папок удаляются, а не остаются в стороне", async () => {

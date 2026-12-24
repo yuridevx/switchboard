@@ -9,7 +9,7 @@ vi.hoisted(() => {
 });
 /** Кого шапка назвала в своём пути: каждая отрисовка зовёт имя заново. */
 const named = vi.hoisted(() => [] as string[]);
-vi.mock("../lib/work.ts", async (load) => { const real = await load<typeof import("../lib/work.ts")>(); return { ...real, nameOfRow: (s: Parameters<typeof real.nameOfRow>[0]) => (named.push(s?.callsign ?? ""), real.nameOfRow(s)) }; });
+vi.mock("@sb/protocol", async (load) => { const real = await load<typeof import("@sb/protocol")>(); return { ...real, nameOfRow: (s: Parameters<typeof real.nameOfRow>[0] & { callsign?: string }) => (named.push(s?.callsign ?? ""), real.nameOfRow(s)) }; });
 
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";

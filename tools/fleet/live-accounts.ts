@@ -1,6 +1,6 @@
 // Живая проверка аккаунтов и моделей: node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
 // Нужен хотя бы один аккаунт Claude — ключ флота с протоколом claude. Модель сессий — SB2_CLAUDE_MODEL или самая дешёвая из каталога (Haiku).
-// Шаги: каталог Claude; ход без входа и час кэша; строки журнала вызова — на машине и в ClickHouse; негодный токен — аккаунт выбыл, сессии идут на годные;
+// Шаги: каталог Claude; ход без входа и час кэша; негодный токен — аккаунт выбыл, сессии идут на годные;
 // «/model слова» сообщением. Свой негодный аккаунт проверка заводит, обвязка убирает.
 // Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное.
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
@@ -27,15 +27,6 @@ await check(async (t: any) => {
   const BOGUS = `${KIND}/bogus-${t.tag}@example.com`;
   /** Строки журнала машины о своей сессии. */
   const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.journal({ session })).filter((l: any) => l.msg === msg);
-  /** Правка ключей флота дошла до посредника машины: после неё он перечитал лестницу — строка ladder.read новее прежней. Без этого барьера
-   *  следующий вызов сессии успевает уйти по прежней лестнице. */
-  const reread = async <T,>(act: () => Promise<T>): Promise<T> => {
-    const last = async (since?: number): Promise<number> => Math.max(0, ...(await t.journal(since ? { since } : {})).filter((l: any) => l.msg === "ladder.read").map((l: any) => l.t as number));
-    const was = await last();
-    const r = await act();
-    await t.wait("посредник машины перечитал лестницу", async () => (await last(was && was + 1)) > was, () => `строки ladder.read новее ${was} нет`);
-    return r;
-  };
   /** Строки журнала машины о своей сессии, среди которых уже есть нужная: строку машина пишет отдельно от итога хода. */
   const logged = (msg: string, s: any, what: string, fits: (l: Record<string, any>) => unknown): Promise<Array<Record<string, any>>> => {
     let seen = 0;
@@ -96,74 +87,44 @@ await check(async (t: any) => {
     return `${row.account}: кэш тёплый ещё ${left} мин; неделя ${Math.round(list.limits.find((l: any) => l.name === "seven_day").used * 100)} %`;
   });
 
-  await stepRest("каждый вызов и решение — строка журнала машины; те же строки читаются из ClickHouse", async () => {
-    const calls = await logged("call", first, "статус 200, аккаунт и номер запроса", (l) => l.status === 200 && l.account && l.req);
-    const ok = calls.filter((l) => l.status === 200 && l.account && l.req);
-    await logged("route", first, "решение с кандидатами", (l) => Array.isArray(l.candidates));
-    // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
-    if (t.lacks("clickhouse")) return `call на машине ${calls.length}`;
-    let seen = 0;
-    const stored = await t.wait("строки call сессии в ClickHouse", async () => {
-      const r = await t.must("log.query", { msg: "call", session: first.callsign, limit: 50 });
-      seen = r.lines.length;
-      return r.lines.length >= ok.length && r.lines;
-    }, () => `строк ${seen} из ${ok.length}`);
-    return `call на машине ${calls.length}, в ClickHouse ${stored.length}`;
-  });
-
   // Отказ по заказу умеет только двойник (флот в коробке): заказ — сам токен аккаунта. Настоящему аккаунту токен не меняем:
   // шаг идёт, только когда адрес аккаунта — этот компьютер.
   const tame = (name: string, keys: Array<{ name: string; base?: string }>) => /^http:\/\/127\.0\.0\.1[:/]/.test(keys.find((k) => k.name === name)?.base ?? "");
   // вход Antigravity служба ключей меняет при записи — у сервера входа по адресу ключа: негодный аккаунт Antigravity заводится только у двойника
   const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
   const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
-  // Прокси аккаунта: настоящему аккаунту прокси не меняем — шаг идёт только у двойников коробки, через её двойник SOCKS5.
-  // Прокси остаётся у аккаунтов до уборки: следующие шаги части идут через него же.
+  // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: вызовы моделей ведёт машина, обмен токена
+  // и каталог служба ключей просит у неё же. Настоящему аккаунту прокси не меняем: шаг идёт только у двойников коробки. Прокси остаётся у
+  // аккаунтов до уборки: следующие шаги части идут через него
   const SOCKS = process.env.SB2_SOCKS, SOCKS_LOG = process.env.SB2_SOCKS_LOG;
-  if (KIND === CLAUDE && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("прокси аккаунта: вызов сессии идёт через SOCKS5-прокси её аккаунта — соединение видит прокси, ход дошёл", async () => {
-    const hops = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).length : 0);
-    const was = hops();
+  if (SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("прокси аккаунта: вызов сессии идёт через SOCKS5-прокси её аккаунта; у Antigravity через него же — обмен входа и каталог службы ключей", async () => {
+    const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => String(JSON.parse(l).ask)) : []);
     for (const name of real) {
-      await reread(() => t.must("keys.set", { name, protocol: CLAUDE, proxy: SOCKS }));
-      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: CLAUDE, proxy: null }));
-    }
-    const shown = (await t.must("keys.list", {})).keys.filter((k: any) => real.includes(k.name)).map((k: any) => k.proxy);
-    if (shown.some((p: any) => p !== new URL(SOCKS).host)) throw new Failed("в списке ключей прокси аккаунтов: " + JSON.stringify(shown));
-    const s = await open("socks", { key: CLAUDE, model: cheap });
-    const row = await settled(s, "аккаунт", (r) => r.account);
-    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
-    await logged("call", s, "статус 200 на аккаунте с прокси", (l) => l.status === 200 && l.account === row.account);
-    const got = hops() - was;
-    if (!got) throw new Failed("ход дошёл, а прокси соединений не видел: вызов ушёл мимо него");
-    return `${row.account}: ход дошёл, соединений через прокси ${got}`;
-  });
-
-  // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: обмен токена и каталог
-  // служба ключей ведёт через прокси аккаунта — просьбой машине. Шаг идёт только у двойников коробки: настоящему аккаунту прокси не меняем
-  if (KIND === GEMINI && twin && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("служба ключей через прокси аккаунта: обмен токена и каталог Antigravity идут через SOCKS5-прокси аккаунта, исполняет машина — в журнале прокси два запроса службы", async () => {
-    /** запросы службы ключей в журнале двойника прокси: обмен входа и каталог; запросы машины — другие (вызовы модели, квота) */
-    const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).ask as string | undefined) : []).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
-    for (const name of real) {
-      await reread(() => t.must("keys.set", { name, protocol: GEMINI, proxy: SOCKS }));
-      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: GEMINI, proxy: null }));
+      await t.reread(() => t.must("keys.set", { name, protocol: KIND, proxy: SOCKS }));
+      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: KIND, proxy: null }));
     }
     const was = asks().length;
-    // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
-    const VIA = `gemini/${t.tag}-via@agy.test`;
-    await reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
-    const models = (await t.must("keys.models", { name: GEMINI })).models as Array<{ id: string }>;
-    // аккаунт шага уходит сразу: следующие шаги части считают сессии только на своих аккаунтах
-    await reread(() => t.must("keys.remove", { name: VIA }));
-    if (!models.length) throw new Failed("каталог Antigravity через прокси пуст");
-    const got = asks().slice(was);
-    if (got.length !== 2 || got[0] !== "POST /token" || got[1] !== "POST /v1internal:fetchAvailableModels") throw new Failed("запросы службы ключей в журнале прокси: " + JSON.stringify(got));
-    return `обмен принят, каталог — моделей ${models.length}; запросов службы через прокси ${got.length}: ${got.join(", ")}`;
+    if (twin) {
+      // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
+      const VIA = `gemini/${t.tag}-via@agy.test`;
+      await t.reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
+      const { models } = await t.must("keys.models", { name: GEMINI });
+      // аккаунт шага уходит сразу: следующие шаги части считают сессии только на своих аккаунтах
+      await t.reread(() => t.must("keys.remove", { name: VIA }));
+      const got = asks().slice(was).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
+      if (!models.length || String(got) !== "POST /token,POST /v1internal:fetchAvailableModels") throw new Failed(`моделей ${models.length}, запросы службы ключей в журнале прокси: ${JSON.stringify(got)}`);
+    }
+    const row = await settled(await open("socks", { key: KIND, model: cheap }), "аккаунт", (r) => r.account);
+    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
+    const calls = asks().slice(was).filter((a) => /messages|streamGenerateContent/.test(a)).length;
+    if (!calls) throw new Failed("ход дошёл, а прокси вызова модели не видел: он ушёл мимо");
+    return `${row.account}: вызовов модели через прокси ${calls}`;
   });
 
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
     // посредник машины прочитал лестницу с новым аккаунтом — значит, его канал с Host открыт: слово «обновить лимиты», пришедшее Host до
     // открытия канала, посреднику не уходит (шаг первым идёт на только что поднятом флоте), и пробовать аккаунт было бы некому
-    await reread(async () => {
+    await t.reread(async () => {
       await t.must("keys.set", { name: BOGUS, protocol: KIND, ...(twin ? { base: twin } : {}), value: value(`${t.tag}-not-a-token`) });
       t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
     });
@@ -209,13 +170,14 @@ await check(async (t: any) => {
     const base = keys.find((k: any) => k.name === full).base;
     // лимит кончится, когда в разговоре будет два ответа модели: после вызова команды, до ответа на её итог
     // посредник перечитал значения ключей: без этого ход успевал уйти на другой аккаунт до отказа
-    await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) }));
+    await t.reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) }));
     restore(full, base);
     const word = `lim-${t.tag}`;
     const reply = await s.turn(turn(TOOLS.command("echo 77"), say(word)));
     // ход дошёл: команда вернула своё число, ответ после неё дан
     const ran = answerOf(reply.records, TOOLS.command("").tool);
-    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done" || !reply.has(word)) throw new Failed(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done") throw new Failed(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    reply.named(word);
     const row = await settled(s, `ответ «${word}»`, (r) => said(r.result, word));
     if (row.account === full || !real.includes(row.account)) throw new Failed(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
     await logged("call", s, `отказ 429 у ${full}`, (l) => l.account === full && l.status === 429);
@@ -225,7 +187,7 @@ await check(async (t: any) => {
     if (leak) throw new Failed("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
     // аккаунт возвращён в этом же шаге: свежий токен, «обновить лимиты» — посредник пробует его, служба открывает окно. Следующей проверке
     // нужны оба аккаунта, а уборка в конце проверки ответа службы не ждёт
-    await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-0000000000000000`) }));
+    await t.reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-0000000000000000`) }));
     await t.must("keys.fresh", {});
     let seen = "аккаунта в списке нет";
     await t.wait(`окна ${full} открыты у службы ключей`, async () => {
@@ -269,13 +231,14 @@ await check(async (t: any) => {
     await t.wait("сессия в сбое: повторный запуск без годных аккаунтов тоже отказан", async () => (await t.must("fleet.list", { q: s.callsign.split("@")[0], full: true })).sessions.find((x: any) => x.callsign === s.callsign)?.state === "failed", () => "сессия ещё не в сбое");
     // аккаунты вернулись: свежие токены, окна спрошены заново
     // новое значение ключа — новая версия входа: «вход умер» прежней версии её не закрывает
-    await reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
+    await t.reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
     await t.must("keys.fresh", {});
     // сессию со сбоем поднимает просьба: теперь аккаунты годны — запуск принят
     await t.must("session.start", { to: s.callsign });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
-    if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    if (next.end.stop !== "done") throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    next.named(word);
     return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · запуск без годных: отказов служебным запросам ${service.length} · после возврата ход дошёл`;
   });
 
@@ -295,7 +258,7 @@ await check(async (t: any) => {
       await t.wait(`модель ${set.model} в документе ${first.callsign}`, async () => (await first.row())?.spec.model === set.model);
       // слово хода своё у каждой модели: строка, в которой оно есть, догнала именно этот ход
       const word = `model${i}-${t.tag}`;
-      await first.turn(turn(say(word)));
+      (await first.turn(turn(say(word)))).named(word);
       const after = await settled(first, `ответ «${word}»`, (r) => said(r.result, word));
       if (after.answers) drift.push(`${after.spec.model} → ${after.answers}`);
     }

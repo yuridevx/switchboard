@@ -3,8 +3,9 @@
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach } from "vitest";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -116,8 +117,8 @@ const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
  *  Результат обработчика теста сверяется схемой результата. */
 export class FakeServices implements Transport {
   calls: Frame[] = [];
-  /** имя запроса → результат или отказ */
-  handlers: Record<string, (f: Frame) => unknown> = {};
+  /** имя запроса → результат или отказ; as — сессия, от чьего имени просит Host */
+  handlers: Record<string, (f: Frame, as?: string) => unknown> = {};
   call = async (given: Frame, as?: string): Promise<Reply> => {
     const def = contract.request(given.type), away = !!def && def.target !== "service" && def.target !== "fleet";
     const f = away ? { ...given, from: as ?? "@laptop" } : given;
@@ -131,7 +132,7 @@ export class FakeServices implements Transport {
       if (!input.success) return fail(f.id!, "bad_input", input.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
       const h = this.handlers[f.type] ?? EMPTY_FLEET[f.type];
       if (!h) return def.output === Done || def.output === Empty ? ok(f.id!, {}) : fail(f.id!, "unknown_request", `${def.name}: обработчика нет`);
-      const result = await h(f);
+      const result = await h(f, as);
       const out = def.output.safeParse(result);
       if (!out.success) offSchema.push(`${def.name}: ${out.error.issues.map((i) => `${i.path.join(".") || "результат"}: ${i.message}`).join("; ")}`);
       return ok(f.id!, result);
@@ -377,8 +378,6 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const link = new FakeLink();
   const services = new FakeServices();
   const proxy = o.proxy ?? new FakeProxy();
-  /** сколько сообщений ввода процесса уже взяли его ходы */
-  let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
   holders.now = () => clock.now();
   const exits: number[] = [];
@@ -430,12 +429,19 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     journal() {
       const j = join(home, "journal");
       if (!existsSync(j)) return [];
-      return readdirSync(j).filter((f) => !TALK_FILE.test(f)).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
+      return readdirSync(j).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
     },
     talk() {
-      const j = join(home, "journal");
-      if (!existsSync(j)) return [];
-      return readdirSync(j).filter((f) => TALK_FILE.test(f)).sort().flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => TalkRecord.parse(JSON.parse(l))));
+      const sql = "select value from record order by n", rows = (db: DatabaseSync) => (db.prepare(sql).all() as Array<{ value: string }>).map((r) => TalkRecord.parse(JSON.parse(r.value)));
+      const own = (kernel.disk as unknown as { db: DatabaseSync }).db;
+      if (own.isOpen) return rows(own);
+      // Host ушёл: база отдана
+      const db = new DatabaseSync(join(home, "store", "host.db"), { readOnly: true });
+      try {
+        return rows(db);
+      } finally {
+        db.close();
+      }
     },
     request: (type, fields, from) => link.request(type, fields, from),
     async open(name, spec = {}, from) {
@@ -453,18 +459,17 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       await until(() => marks.delete(id), `метка ввода ${callsign}`);
     },
     async turn(callsign, events = [], result = "готово") {
-      const taken = (turns ??= new WeakMap<object, number>());
       const p = holders.procs.get(callsign)!;
       const s = kernel.sessions.get(callsign)!;
       // формы сообщений хода — из записи настоящего движка (сценарий tool)
       const state = (to: string) => p.play("tool", (m) => m.subtype === "session_state_changed" && m.state === to);
       state("running");
       await until(() => s.state === "busy", `${callsign} busy`);
-      for (const e of events) p.send(e);
-      // как настоящий SDK: итог хода называет номера сообщений, которые ход взял, — всё принятое процессом с прошлого хода
-      const from = taken.get(p) ?? 0;
-      taken.set(p, p.inputs.length);
-      const uuids = p.inputs.slice(from).map((i) => i.uuid).filter((u): u is string => typeof u === "string");
+      // как настоящий SDK: взятые сообщения называет первый ответ хода (sdk.d.ts, user_message_uuids) и его итог — итог и те, что пришли по ходу
+      const took = p.take();
+      const first = events.find((e) => e.type === "assistant" && !e.parent_tool_use_id);
+      for (const e of events) p.send(e === first ? { ...took, ...e } : e);
+      const more = p.take(), uuids = [...(took.user_message_uuids ?? []), ...(more.user_message_uuids ?? [])];
       p.play("tool", (m) => m.type === "result", { result, ...(uuids.length ? { user_message_uuids: uuids } : {}) });
       state("idle");
       await until(() => s.state === "idle", `${callsign} idle`);

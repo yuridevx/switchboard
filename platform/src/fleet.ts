@@ -214,6 +214,11 @@ export class FleetObject extends DurableObject<Env> {
     // корневую переносят — строк с её номером две, а она одна: живая
     const roots = new Set([...this.roots().values()].map((serial) => bySerial(all, serial)));
     const sessions = rows.map((s) => ({ ...(full ? s : { ...brief(s, over(s)?.callsign), ...(roots.has(s) ? { root: true as const } : {}) }), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
+    // искали сессии — машины только их, а люди не о том: у поиска они были третью ответа, который читает модель
+    if (project || state || q || under) {
+      const on = new Set(rows.map((s) => machineOf(s.callsign)));
+      return { machines: machines.filter((m) => on.has(m.name)), sessions, people: [] };
+    }
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),
@@ -521,29 +526,33 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** Изменение от объекта машины. Снимок заменяет строки машины; изменение строки сливается; обрыв — «нет связи», строки остаются.
-   *  У машины для скриптов Host не бывает: её «на связи» и систему ведёт связь Keeper, вести о Host в её строку не идут. */
+   *  У машины для скриптов Host не бывает: её «на связи» и систему ведёт связь Keeper, вести о Host в её строку не идут.
+   *  Строку пишет сама машина, а проекту в ней верят корневая, сайты, сейф и память: чужой её владельцу проект в картину не ложится. */
   rows(machine: string, change: RowsChange): void {
     const m = this.machine(machine);
     if (!m) return; // машины во флоте нет: её пропуск отозван
     const scripts = m.kind === "scripts";
     if (scripts && change.kind !== "keeper") return;
     const now = Date.now();
+    const mine = this.isAdmin(m.owner) ? undefined : new Set(this.q<{ project: string }>("SELECT project FROM members WHERE person = ?", m.owner).map((r) => r.project));
+    const seated = (s: SessionRow): SessionRow => (!mine || !s.spec?.project || mine.has(s.spec.project) ? s : { ...s, spec: { ...s.spec, project: undefined } });
     if (change.kind === "snapshot") {
+      const sessions = change.sessions.map(seated);
       const were = this.rowsOn((x) => x === machine), was = new Set(were.map((r) => r.callsign));
       this.q("DELETE FROM sessions WHERE machine = ?", machine);
-      for (const s of change.sessions) {
+      for (const s of sessions) {
         this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", s.callsign, machine, JSON.stringify(s));
         was.delete(s.callsign);
       }
       this.q("UPDATE machines SET online = 1, since = ?, build = ?, sdk = ?, os = ? WHERE name = ?", m.online ? m.since : now, change.build ?? null, change.sdk ?? null, change.os ?? null, machine);
-      this.emit(machine, { machines: [machineRow(this.machine(machine)!)], sessions: [...change.sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
+      this.emit(machine, { machines: [machineRow(this.machine(machine)!)], sessions: [...sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
       if (!m.online) this.changed();
-      this.crown([...were, ...change.sessions]);
+      this.crown([...were, ...sessions]);
       return;
     }
     if (change.kind === "delta") {
       if (machineOf(change.callsign) !== machine) return;
-      const row = change.row && { ...change.row, callsign: change.callsign };
+      const row = change.row && seated({ ...change.row, callsign: change.callsign });
       const was = this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", change.callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
       if (row === null) this.q("DELETE FROM sessions WHERE callsign = ?", change.callsign);
       else this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", change.callsign, machine, JSON.stringify(row));

@@ -132,10 +132,11 @@ function questionOf(schema: { properties?: Record<string, Field> } | undefined) 
 }
 /** Шаг сжатия в файле разговора agy: он встаёт там, где agy заменил прежний разговор сводкой, — и по порогу, и по команде. */
 const CHECKPOINT = "CHECKPOINT";
-/** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
-const MESSAGE = "fleet://message/";
-/** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
-const linked = (text: unknown): string | undefined => /^Resource link: message \(fleet:\/\/message\/([^)\s]+)\)\s*$/.exec(String(text ?? ""))?.[1];
+/** Ссылка-номер сообщения человека в разговоре agy. Модель видит её строкой «Resource link: имя (адрес)»; имя «message» с адресом fleet://message/… она
+ *  принимала за страницу справки флота и первым делом читала: 15 сессий из 15, с этой формой — 0 из 104 (проба 24 дек. 2026, agy 1.6.1, две модели). */
+const link = (id: string) => ({ type: "resource_link", uri: `mid:${id}`, name: "message id" });
+/** Номер сообщения флота из куска перечитанного сообщения человека: конец адреса ссылки — и в разговорах, начатых с прежним адресом. */
+const linked = (text: unknown): string | undefined => /^Resource link: message(?: id)? \((?:mid:|fleet:\/\/message\/)([^)\s]+)\)\s*$/.exec(String(text ?? ""))?.[1];
 
 /** Предел ответа инструмента у agy, байт. У настоящего Google ответ длиннее 10 240 байт приходит модели без середины (рабочий флот, двое суток до 23 дек.
  *  2026: все 1 058 длинных board_get и 159 panel_get — не больше 10 240); у двойника коробки, который настроек Google не отдаёт, — 48 КиБ. */
@@ -210,6 +211,7 @@ const SERVERS = "серверы инструментов agy получает п
 const TASKS = "фоновых работ agy в ACP не называет: списка, вывода и остановки работы у него нет";
 const ABLE: Able = {
   turnEnd: "кончить ход вместе с последним вызовом agy не умеет: ход кончают слова модели",
+  serverWords: "инструкции серверов agy кладёт файлом рядом со схемами инструментов: модель их сама не открывает",
   acts: {
     interrupt: true, clear: true, commands: true, contextUsage: true,
     // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
@@ -253,7 +255,8 @@ export function agyEngine(a: AgyOpts): Engine {
   const serve = a.door.route(HOOK_PATH, "rootConversationId");
   /** Разговоры машины открываются по одному. Открывая разговор, agy переписывает формы инструментов сервера в общей папке данных; двое разом
    *  мешают друг другу переименовать файл, и agy весь разговор несёт модели объявления целиком, самые объёмные — выбросив (проба 23 дек. 2026,
-   *  agy 1.6.1: 9 из 56 при четырёх стартах разом, по одному — ни разу). Зависший держит остальных не дольше ALONE_MS. */
+   *  agy 1.6.1: 9 из 56 при четырёх стартах разом, по одному — ни разу). Зависший держит остальных не дольше ALONE_MS, поэтому и ждущий
+   *  ждёт не дольше, чем по ALONE_MS на каждого перед ним. */
   let door: Promise<unknown> = Promise.resolve();
   const alone = <T>(job: () => Promise<T>): Promise<T> => {
     const mine = door.then(job);
@@ -534,7 +537,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // номер сообщения — ссылкой на ресурс первым блоком: своих номеров сообщениям человека agy не даёт, а ссылку хранит в разговоре и
         // возвращает при перечитывании — по ней находится место отката и копии (проба 16 дек. 2026, agy 1.5.31; номер в полях запроса
         // он молча выбрасывает). Модель видит её одной строкой перед словами сообщения
-        const blocks = [{ type: "resource_link", uri: MESSAGE + m.id, name: "message" }, ...(long ? said : [...carried, ...said])];
+        const blocks = [link(m.id), ...(long ? said : [...carried, ...said])];
         // хвост хода: ответ модели уже кончен — ход закрывается здесь, новый prompt agy примет сразу
         // слова прежнего хода уже записаны: куски с ними названы обработанными, иначе новый Host приклеил бы их к ответу этого хода
         if (busy && tail) finish("end_turn", undefined), conn.emit(remember({ tail })), conn.settle();
@@ -591,14 +594,18 @@ export function agyEngine(a: AgyOpts): Engine {
       const meta = { _meta: { antigravity: o.append ? { systemPrompt: { append: o.append } } : {} } };
       /** Запрос, которым agy открывает разговор с серверами инструментов; took — сколько он его открывал, мс, без ожидания очереди. */
       let took = 0;
-      const open = (method: string, params: Record<string, unknown>) => alone(async () => {
-        const t0 = o.now();
-        try {
-          return await conn.call(method, { cwd: o.cwd, mcpServers, ...params }, limit);
-        } finally {
-          took = o.now() - t0;
-        }
-      });
+      const open = (method: string, params: Record<string, unknown>) => {
+        conn.emit({ queued: true });
+        return alone(async () => {
+          conn.emit({ queued: false });
+          const t0 = o.now();
+          try {
+            return await conn.call(method, { cwd: o.cwd, mcpServers, ...params }, limit);
+          } finally {
+            took = o.now() - t0;
+          }
+        });
+      };
       /** Режим разрешений — запросом разговору, и новому после очистки тоже; «разрешено всё» процесс получил флагом запуска. */
       let mode = o.mode;
       const moded = async (to = mode): Promise<void> => {
@@ -765,9 +772,9 @@ export function agyEngine(a: AgyOpts): Engine {
           return {};
         },
         // «разрешено всё» — флаг запуска: в него и из него — только новым процессом; остальные режимы agy меняет на ходу. С каким флагом
-        // запущен процесс, подхваченный у прежнего Host, движок не знает — и он ждёт нового
+        // запущен процесс, подхваченный у прежнего Host, движок не знает — и он ждёт нового. Вернули тот, с которым поднят, — ждать нечего
         async tune(t) {
-          if (o.start === "attach" || o.mode === "all" || !MODE_IDS[t.mode as Mode]) return false;
+          if (o.start === "attach" || o.mode === "all" || !MODE_IDS[t.mode as Mode]) return o.start !== "attach" && t.mode === o.mode;
           await moded(t.mode as Mode);
           return true;
         },
@@ -813,7 +820,6 @@ export function agyEngine(a: AgyOpts): Engine {
         for (const kid of kidsOf(root, id)) await this.drop(kid);
         for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
         await rm(join(root, "brain", id), { recursive: true, force: true });
-        return [];
       },
     },
     ask: () => undefined,

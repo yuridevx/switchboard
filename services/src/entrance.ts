@@ -91,7 +91,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     let parsed = def.input.safeParse(fields);
     // адресат — человек: запрос исполняет хозяин людей
     if (parsed.success && def.toPerson && kindOf(fields.to) === "person") parsed = (def = contract.request(def.toPerson)!).input.safeParse(parsed.data);
-    if (!parsed.success) throw new Refusal("bad_input", parsed.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+    // поле-секрет названо без пути внутрь: ключ в нём набрал человек, и им бывает само значение
+    if (!parsed.success)
+      throw new Refusal("bad_input", parsed.error.issues.map((i) => `${(def.secret?.includes(String(i.path[0])) ? i.path.slice(0, 1) : i.path).join(".") || "ввод"}: ${i.message}`).join("; "));
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
@@ -124,7 +126,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      const project = def.target === "project" ? (await member({ platform, fleet, who: who! }, String(input.project))).id : undefined;
+      // проект назван адресом или в документе сессии — открывают ли её в нём или переводят в него: спросивший — его участник
+      const project = def.target === "project" ? String(input.project) : undefined, named = project ?? ((input.spec ?? input.patch) as { project?: string | null } | undefined)?.project;
+      if (named) await member({ platform, fleet, who: who! }, named);
       reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {

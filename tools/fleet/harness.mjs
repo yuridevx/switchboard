@@ -65,7 +65,8 @@ const atHand = (name) => contract.tools().some((d) => d.atHand && d.name.replace
  *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
  *  detached — субагент в фоне: вызов отвечает сразу, субагент идёт дальше хода.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
- *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
+ *  У agy команда ждёт конца сама, но не дольше 10 секунд: потом она в фоне, сколько ни назови в WaitMsBeforeAsync (замер 24 дек. 2026, 1.6.1), а пришедшее
+ *  сообщение ведёт ход дальше. У инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
     command: (command) => tool("Bash", { command }),
@@ -134,28 +135,21 @@ const PAGE_EDGE_MS = 1000;
 /** Предел сбора дела красного шага: он идёт после бюджета, до жёсткого выхода списка, и оставляет время уборке. */
 const CASE_MS = 10_000;
 
-export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
-/** Запросы, которые задевают общее. fleet — общее для флота: такой проверке нужна дорожка «одна»; machine — программу машины: «шумная» или «одна». */
-const SHAKES = {
-  "project.set": "fleet", "project.remove": "fleet", "people.set": "fleet", "people.remove": "fleet", "keys.set": "fleet", "keys.remove": "fleet", "strategy.set": "fleet", "strategy.bill": "fleet",
-  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "part.restart": "machine",
-};
+export const QUIET = "тихая", ALONE = "одна";
+/** Запросы, которые задевают общее для флота: такой проверке нужна дорожка «одна». Программа машины — тоже общее: каталог моделей и память проекта
+ *  служба читает машиной по своему выбору, и перезапуск Host любой из них рвёт чтение соседней проверке (коробка поезда 63, 24 дек. 2026). */
+const SHAKES = new Set(["project.set", "project.remove", "people.set", "people.remove", "keys.set", "keys.remove", "strategy.set", "strategy.bill", "github.setup", "reach.bot", "builds.deploy", "part.restart"]);
 
 /** Отказ флота: слово и причина — как в ответе. */
 export class Refused extends Error {
   constructor(type, word, why) {
     super(`${type}: ${word}${why ? " " + why : ""}`);
-    this.type = type;
-    this.word = word;
-    this.why = why;
   }
 }
 /** Ожидание упёрлось в бюджет: чего ждали и что видели последним. */
 export class Waited extends Error {
   constructor(what, seen) {
     super(`ждал: ${what} · видел: ${seen ?? "ничего"}`);
-    this.what = what;
-    this.seen = seen;
   }
 }
 /** Ход кончился не ответом: модель отказалась (refused) или ход оборвала ошибка (error) — причина словами записи конца хода. */
@@ -177,10 +171,12 @@ export class Failed extends AssertionError {
  *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
 export class Strayed extends Failed {}
 /** Внешний мир не дал проверить один шаг: what — чего не дали, словом и подробностью («история: ClickHouse не ответил»). Шаг «не проверен», проверка идёт
- *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный. */
+ *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный;
+ *  real — часть мира, которая и в коробке настоящая: ядро ОС. */
 export class Unproven extends Failed {
-  constructor(words, what) {
+  constructor(words, what, { real = false } = {}) {
     super(words);
+    this.real = real;
     this.cause = `${ENVIRONMENT} (${what})`;
   }
 }
@@ -193,7 +189,7 @@ const OURS = [400, 413, 422];
  *  неподключённая база — не окружение. Не о ней — null. */
 const historyDown = (why) =>
   /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
-/** Отказы, которые показал экран, — все до одного о том, что история флота не ответила за предел служб. Слова — страницы (SAY, web/src/lib/words.ts) и среды
+/** Отказы, которые показал экран, — все до одного о том, что история флота не ответила за предел служб. Слова — таблицы договора (SAY, protocol/src/refusals.ts) и среды
  *  Cloudflare; переменятся — раздел станет красным, а не зелёным. */
 export const slowHistory = (shown) => shown.length > 0 && shown.every((s) => /Аналитика недоступна: The operation was aborted due to timeout\b/.test(s));
 /** Запрос проверки оборвался по дороге: соединение сброшено, закрыто другой стороной или не встало за срок. Код называет отказ провода
@@ -202,21 +198,28 @@ const wireDown = (why) => /\boffline fetch failed: .*?\b(ECONNRESET|EPIPE|ETIMED
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
-const short = (v) => (v === undefined || v === null || v === false ? "ещё нет" : typeof v === "string" ? v : JSON.stringify(v)).slice(0, 160);
+/** Значение одной строкой, не длиннее n знаков, — для слов причины. */
+export const short = (v, n = 140) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
+/** Начало ответа модели — строкой для причины. */
+const quoteOf = (text) => (text ? `ответ модели: «${text.replace(/\s+/g, " ").slice(0, 300)}»` : "ответ модели: текста нет");
 /** Текст ответа модели в записях разговора: текстовые части записей ответа основного разговора. */
 export const textOf = (records) => records.filter((r) => r.kind === "out" && !r.under).flatMap((r) => r.parts).filter((p) => p.t === "text").map((p) => p.text).join("\n");
 /** Вызовы инструментов в записях разговора: части call записей ответа; tool — только этого инструмента (имя у харнеса). */
 export const callsOf = (records, tool) => records.filter((r) => r.kind === "out").flatMap((r) => r.parts).filter((p) => p.t === "call" && (!tool || p.tool === tool));
 /** Результат вызова инструмента по номеру вызова: запись tool. */
 export const resultOf = (records, id) => records.find((r) => r.kind === "tool" && r.id === id);
-/** Что вернул последний вызов инструмента, чьё имя кончается на tool и чей вход подошёл: сам вызов, текст результата и был ли это отказ. Вызова нет — ошибка. */
+/** Свой вызов в записях — последний, который подошёл; what — чего просили. Нет его, потому что ход встал на отказе раньше, — красный с шагом сценария и словом
+ *  отказа; иначе модель его не сделала — её поступок, и названо, что она сделала вместо. */
+export function callOf(records, what, fits) {
+  const calls = callsOf(records), call = calls.findLast(fits);
+  if (call) return call;
+  const no = refusedStep(records);
+  if (no) throw new Failed(`шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${what} после него нет`);
+  throw new Strayed(`вызова ${what} нет · вызвано: ${calls.map((c) => c.tool).join(", ") || "ничего"} · ${quoteOf(textOf(records))}`);
+}
+/** Что вернул последний вызов инструмента, чьё имя кончается на tool и чей вход подошёл: сам вызов, текст результата и был ли это отказ. */
 export function answerOf(records, tool, fits = () => true) {
-  const call = callsOf(records).findLast((c) => c.tool.endsWith(tool) && fits(c.input));
-  if (!call) {
-    // вызова нет, потому что ход встал на отказе раньше: красный называет шаг сценария и слово отказа
-    const no = refusedStep(records);
-    throw new Failed(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
-  }
+  const call = callOf(records, tool, (c) => c.tool.endsWith(tool) && fits(c.input));
   const res = resultOf(records, call.id);
   return { call, text: res?.text ?? "", refused: !!res?.error };
 }
@@ -299,9 +302,8 @@ export function kit(o) {
     // имя запроса — словом или определением договора (@sb/protocol)
     if (typeof type !== "string") type = type.name;
     // папка проекта в git — поле записи проекта: состав не меняется, соединений страниц она не рвёт
-    const shakes = type === "project.set" && Object.keys(fields ?? {}).every((k) => k === "project" || k === "repo") ? undefined : SHAKES[type];
-    if (shakes === "fleet" && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
-    if (shakes === "machine" && lane !== NOISY && lane !== ALONE) throw new Error(`запрос ${type} трясёт машину: объявите проверке дорожку «${NOISY}» в списке`);
+    const folder = type === "project.set" && Object.keys(fields ?? {}).every((k) => k === "project" || k === "repo");
+    if (SHAKES.has(type) && !folder && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
     // запрос записан до ответа: в деле виден и тот, что не ответил
     const c = { type, trace: newId("t"), at: clock.now() };
     calls.push(c);
@@ -362,7 +364,7 @@ export function kit(o) {
         const at = frames;
         const v = await read();
         if (v) return v;
-        me.last = seen ? seen() : short(v);
+        me.last = seen ? seen() : (v ?? false) === false ? "ещё нет" : short(v, 160);
         // кадр пришёл, пока читали: прочитанное уже старое — перечитать сразу, а не ждать следующего сигнала
         if (frames !== at) continue;
         try {
@@ -406,7 +408,7 @@ export function kit(o) {
       let open;
       const note = await Promise.resolve(fn()).catch((e) => {
         // модель — двойник только в коробке
-        if (!(e instanceof Strayed || e instanceof Unproven) || (o.lacks ?? lacks)("mind")) throw e;
+        if (!(e instanceof Strayed || e instanceof Unproven) || ((o.lacks ?? lacks)("mind") && !e.real)) throw e;
         open = e instanceof Strayed ? { strayed: e.message.slice(0, 300) } : { unproven: true, cause: e.cause, why: e.message.slice(0, 300) };
         return `не проверено: ${open.cause ? `${open.cause} · ` : ""}${e.message}`;
       });
@@ -448,6 +450,22 @@ export function kit(o) {
   /** Строки журнала машины, новые первыми; о своей сессии — session, её машину называет позывной. Старше самой проверки ей ничего не нужно, а без
    *  начала (since) машина читает файлы за все дни: под полным списком ответ шёл до 25 с (23 дек. 2026). */
   const journalOf = async ({ session, machine = session ? session.slice(session.indexOf("@") + 1) : o.machine, ...q } = {}) => (await must("machine.journal", { to: "@" + machine, since: began, limit: 200, ...(session ? { session } : {}), ...q })).lines;
+  /** Правка ключей флота act дошла до посредников машин: каждый перечитал лестницу — строка ladder.read новее прежней. Без этого барьера следующий
+   *  вызов сессии успевает уйти по прежней лестнице. Ответ — ответ act. */
+  async function reread(act, machines = [o.machine]) {
+    const last = async (machine, since) => Math.max(0, ...(await journalOf({ machine, ...(since ? { since } : {}) })).filter((l) => l.msg === "ladder.read").map((l) => l.t));
+    const was = await Promise.all(machines.map((m) => last(m))), r = await act();
+    await wait("посредники машин перечитали лестницу", async () => (await Promise.all(machines.map((m, i) => last(m, was[i] && was[i] + 1)))).every((x, i) => x > was[i]), () => `строки ladder.read новее ${was} нет`);
+    return r;
+  }
+  /** Память, вставшую во ввод, модель этого хода назвала меткой mark. Не назвала — судит журнал: Host пишет строку «attach» с местом последней записи
+   *  разговора в миг, когда ход взял вложение. Отдал до конца хода — модель её видела и не назвала; позже или не отдал — красный. */
+  async function saw(s, reply, mark) {
+    if (reply.has(mark)) return;
+    const at = Math.max(-1, ...(await journalOf({ session: s.callsign })).filter((l) => l.msg === "attach" && l.name === "memory").map((l) => l.seq));
+    if (at >= reply.records[0].seq - 1 && at < reply.end.seq) reply.named(mark);
+    throw new Failed(`память с «${mark}» ${at < reply.records[0].seq - 1 ? "этому ходу не отдана" : "отдана после хода"} · ${reply.quote}`);
+  }
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
    *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). Предел в ней виден: команду без предела модель
@@ -484,6 +502,7 @@ export function kit(o) {
 
   /** Итог хода: records — записи хода, end — запись конца хода. has(mark) — есть ли в ответе модели метка: своя случайная метка проверки
    *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
+   *  named(mark) — метку модель назвала; не назвала — её поступок: дошло ли до неё сказанное, проверка узнаёт раньше — по записям и журналу.
    *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
    *  quote — начало ответа строкой для причины отказа шага: «что модель сказала вместо метки»; решений по нему проверка не принимает.
    *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs). */
@@ -492,7 +511,8 @@ export function kit(o) {
     return {
       records, end: records.at(-1),
       has: (mark = tag) => said(text, mark),
-      quote: text ? `ответ модели: «${text.replace(/\s+/g, " ").slice(0, 300)}»` : "ответ модели: текста нет",
+      named: (mark = tag) => { if (!said(text, mark)) throw new Strayed(`«${mark}» модель не назвала · ${quoteOf(text)}`); },
+      quote: quoteOf(text),
       get scripted() {
         if (!(o.lacks ?? lacks)("mind")) throw new Error("текст ответа настоящей модели проверка не читает: метка — has(), итог инструмента — запись результата в ленте");
         return text;
@@ -611,7 +631,7 @@ export function kit(o) {
           // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
           const end = after.find((r) => r.kind === "end");
           if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
-          if (end) throw new Failed(`ход ${cs} кончился без вызова ${name}`);
+          if (end) callOf(after, name, () => false);
           seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
         }, () => seen);
         await must("session.stop", { to: cs });
@@ -628,6 +648,15 @@ export function kit(o) {
       async hold(...then) {
         const g = gate(machine, cwd);
         const uuid = await send(script(TOOLS.command(g.command()), ...(then.length ? then : [say("готово")])));
+        /** Конец хода, который проверка держит. Кончен обычно, а результата команды нет — модель её не дождалась: её поступок. Вышла сама команда или ход
+         *  оборван — не модель. */
+        const over = (all) => {
+          const turn = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1), end = turn.find((r) => r.kind === "end");
+          if (!end) return;
+          const mine = callsOf(turn).find((c) => JSON.stringify(c.input).includes(g.id)), res = mine && resultOf(turn, mine.id);
+          const why = `ход ${cs} кончился раньше, чем проверка его отпустила: «${String(end.text ?? end.stop).slice(0, 80)}»`;
+          throw end.stop === "done" && !String(res?.text ?? "").includes("отпущено") ? new Strayed(why) : new Failed(why);
+        };
         await wait(`${cs} стоит на шаге сценария`, async () => {
           const x = await row();
           seen = `строка сессии — ${x?.state ?? "нет"}`;
@@ -636,12 +665,10 @@ export function kit(o) {
           if (at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id)) return true;
           // ход кончился ошибкой, не дойдя до шага: ждать его весь бюджет незачем
           await alive(uuid, all);
+          if (at >= 0) over(all);
         }, () => seen);
         // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
-        const still = async () => {
-          const all = await records(), end = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1).find((r) => r.kind === "end");
-          if (end) throw new Failed(`ход ${cs} кончился раньше, чем проверка его отпустила: «${String(end.text ?? end.stop).slice(0, 80)}»`);
-        };
+        const still = async () => over(await records());
         return { uuid, gate: g.id, still, open: g.open, release: async (how) => (await still(), await g.open(), ended(uuid, how)) };
       },
       /** Ход, чью правку файлов проверка потом откатывает: вызовы then идут, только когда снимок файлов к этому сообщению сделан. Claude Code
@@ -715,12 +742,12 @@ export function kit(o) {
   const feeds = [];
   /** Своё соединение страницы рядом с соединением картины — ещё одна открытая страница того же устройства. frames — его кадры по порядку прихода;
    *  каждый кадр будит ожидания проверки. Первый кадр — снимок картины: до него соединение флотом не принято, кадров «изменилось» оно не получит.
-   *  close() закрывает соединение; незакрытое закрывает уборка. */
+   *  Закрывает соединение уборка. */
   function feed() {
     const got = [];
     const l = o.transport.open("page", { onFrame: (f) => (got.push(f), wake()) });
     feeds.push(l);
-    return { frames: got, close: () => l.close() };
+    return { frames: got };
   }
 
   /* --- начало и конец --- */
@@ -823,7 +850,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, reread, saw, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

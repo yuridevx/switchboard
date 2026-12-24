@@ -295,18 +295,24 @@ describe("стирание выключено", () => {
 });
 
 // чьё: pmx6r0757-w965, 23 дек. 2026 — два запроса по номеру записи молчали минуту и полторы, и какая из машин держала ответ, узнать было неоткуда
-it("архив одной машины молчит: запись по номеру ищут по всем — отказ через десять секунд называет эту машину, ничего не удалено", async () => {
+// чьё: pmx6r0757-w1143, 23 дек. 2026 — архив снятой машины дев-флота отказывал больше сорока минут, и всё это время из архива не поднималась ни одна сессия
+it("архив одной машины молчит: запись по позывному отдаёт архив её машины, а по разговору и по номеру ищут по всем — отказ через десять секунд называет молчащую, ничего не удалено", async () => {
   const s = await stand();
   await lie(s, "p1", SHARED);
   let asked = 0;
   const real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/archive/server`).toString();
   s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
+  expect([(await s.ask("points.get", { session: "one@laptop" })).result, asked]).toMatchObject([{ session: { sid: "one", machine: "laptop" }, point: { point: "p1" } }, 0]);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const got = s.ask("points.delete", { sid: "one" });
   // остальные машины ответили: стоят только пределы молчащей — вопроса и самих записей — и предел всего запроса
   await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 3]));
   await vi.advanceTimersByTimeAsync(10_000);
   expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("архив машины server не ответил за 10 с") });
+  const left = vi.getTimerCount(), raise = s.ask("points.get", { talk: "t-one" });
+  await vi.waitFor(() => expect([asked, vi.getTimerCount() - left]).toEqual([2, 3]));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await raise).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("архив машины server не ответил за 10 с") });
   vi.useRealTimers();
   s.env.RECORDS = real;
   expect(await names(s)).toEqual(["p1"]);

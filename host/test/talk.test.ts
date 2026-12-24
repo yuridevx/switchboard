@@ -1,7 +1,7 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
@@ -70,18 +70,20 @@ describe("запись разговора", () => {
     expect(talk(st)).toEqual([]);
     await st.turn("site@laptop", reply(st, 1), "сделано");
     const got = talk(st);
-    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "out"], [4, "tool"], [5, "out"], [6, "end"]]);
+    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "out"], [4, "tool"], [5, "out"], [6, "out"], [7, "out"], [8, "end"]]);
     expect(new Set(got.map((r) => r.talk)).size).toBe(1);
     expect(got.every((r) => r.session === "site@laptop")).toBe(true);
     // входящее: слова человека без обёртки флота, от кого, номер сообщения — тот же, что ушёл процессу
     expect(got[0]).toMatchObject({ kind: "in", from: "pult~yuri@example.com", text: "запусти echo", id: st.proc("site@laptop").inputs[0]!.uuid });
-    // ответ: род действия и вход в общих полях; токены одного вызова модели записаны один раз — у последней его записи,
+    // ответ: род действия и вход в общих полях; токены вызова модели — один раз, своей записью без частей за его словами,
     // срок кэша — как назвал провайдер; конца вызова процесс не прислал — счёт из начала ответа
     expect(got[1]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [{ t: "think", text: "нужна одна команда" }] });
-    expect("usage" in got[1]!).toBe(false);
-    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
+    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }] });
     expect(got[3]).toMatchObject({ kind: "tool", id: "toolu_1", text: "fleet" });
-    expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    expect(got[4]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
+    expect(got[5]).toMatchObject({ kind: "out", parts: [{ t: "text", text: "сделано" }] });
+    expect(got.flatMap((r) => ("usage" in r ? [r.seq] : []))).toEqual([5, 7]);
+    expect(got[7]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
   // шаг 2 дизайна: «итог вызова сообщают сессии — аккаунт встаёт в запись ответа» — чьё: код — расход считается по аккаунту вызова
@@ -92,7 +94,7 @@ describe("запись разговора", () => {
     st = await stand({ modules: [chat(), caller] });
     await st.open("site");
     const called = (account: string) => host.session("site@laptop")!.called({ account });
-    // ответ и конец его вызова: запись ответа встаёт, когда вызов кончился
+    // ответ и конец его вызова
     const answer = (n: number) => {
       st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
       st!.proc("site@laptop").send(callEnd());
@@ -113,7 +115,7 @@ describe("запись разговора", () => {
     await say(st, "раз");
     await st.turn("site@laptop", reply(st, 1));
     const id = s.rec.talk!;
-    expect(talk(st).length).toBe(6);
+    expect(talk(st).length).toBe(8);
     // прежний Host упал посреди хода: счёт в записи сессии отстал от файла
     const recs = st.kernel.disk.records().map((r) => ({ ...r, seq: 2 }));
     const home = st.home, holders = st.holders;
@@ -127,7 +129,7 @@ describe("запись разговора", () => {
     await say(next, "два");
     await next.turn("site@laptop", reply(next, 2));
     const got = talk(next);
-    expect(got.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(got.map((r) => r.seq)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
     expect(new Set(got.map((r) => r.talk))).toEqual(new Set([id]));
   });
 
@@ -135,13 +137,12 @@ describe("запись разговора", () => {
   it("сжатие — отметка со сводкой; прерванный ход — «прерван»; ход с ошибкой — причина словами", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    await st.turn("site@laptop", [
-      { type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { pre_tokens: 180000, post_tokens: 9000 } },
-      { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
-    ], "");
-    // сводка — только суть, без обёртки харнеса
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" && r.what === "compact" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
+    // сводку отдаёт хук «после сжатия», раньше границы (проба на настоящей программе 0.3.357, 24 дек. 2026)
+    await p.hook("PostCompact", { compact_summary: "Summary:\nговорили о шапке сайта" });
+    await st.turn("site@laptop", [{ type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { pre_tokens: 180000, post_tokens: 9000 } }], "");
+    // сводка — только суть, без обёртки харнеса
+    expect(talk(st)).toMatchObject([{ kind: "mark", what: "compact", text: "говорили о шапке сайта", size: 9000 }, { kind: "end" }]);
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
     // на прерывание процесс сам отдаёт итог хода
@@ -214,8 +215,8 @@ describe("запись разговора", () => {
       return {};
     };
     s.clock.advance(SHIP_RETRY_MS);
-    await until(() => rows.size === 6, "шесть записей хода в истории");
-    expect([...rows.values()].map((l) => TalkRecord.parse(JSON.parse(l)).seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    await until(() => rows.size === 8, "все записи хода в истории");
+    expect([...rows.values()].map((l) => TalkRecord.parse(JSON.parse(l)).seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     // принятая пачка — та же, что была отказана: с начала файла разговора
     expect(sent().at(-1)).toMatchObject({ pos: 0 });
   });
@@ -254,19 +255,19 @@ describe("запись разговора", () => {
   });
 
   // дизайн, «Конец вызова»: счёт токенов — итоговый, его называет конец вызова модели — чьё: код — расход и кэш читают запись ответа
-  it("счёт токенов записи ответа — из конца вызова: ответ из двух сообщений одного вызова — две записи, счёт только у последней", async () => {
+  it("слова встают в разговор сразу, до конца вызова модели; его счёт — итоговый, один на вызов, своей записью за ними", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     // в начале ответа выход ещё не сосчитан: итог называет событие конца вызова
     const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
     proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "thinking", thinking: "думаю" }] } });
     proc.send({ type: "assistant", uuid: "a2", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "text", text: "готово" }] } });
+    await proc.settle();
+    const said = () => talk(st!).map((r) => (r.kind === "out" ? [r.parts.map((p) => p.t).join(), r.usage] : [r.kind]));
+    expect(said()).toEqual([["think", undefined], ["text", undefined]]);
     proc.send(callEnd({ output_tokens: 57 }));
     await proc.settle();
-    const got = talk(st);
-    expect(got.map((r) => (r.kind === "out" ? r.parts.map((p) => p.t).join() : r.kind))).toEqual(["think", "text"]);
-    expect("usage" in got[0]!).toBe(false);
-    expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+    expect(said()).toEqual([["think", undefined], ["text", undefined], ["", { in: 100, out: 57, cached: 5 }]]);
   });
 
   // чьё: слово владельца 16 дек. — «Число делай»; закреплено: число размышления — часть выхода, ноль — «не размышляла», не названо — числа нет.
@@ -283,14 +284,37 @@ describe("запись разговора", () => {
     if (end) proc.send(callEnd(end));
     proc.send({ type: "result", subtype: "success", uuid: "r1", result: "готово", usage: { input_tokens: 100, output_tokens: 40, output_tokens_details: { thinking_tokens: 0 } } });
     await proc.settle();
-    const got = talk(st).find((r) => r.kind === "out")!;
-    expect(got).toMatchObject({ usage: { in: 100, out: end ? 40 : 1 } });
-    expect((got as { usage: { think?: number } }).usage.think).toBe(think);
+    const counts = talk(st).flatMap((r) => (r.kind === "out" && r.usage ? [r.usage] : []));
+    expect(counts).toMatchObject([{ in: 100, out: end ? 40 : 1 }]);
+    expect(counts[0]!.think).toBe(think);
+  });
+
+  // чьё: слепой архитектор, 24 дек. (pmx6r0757-w1106) — вызов без видимых частей не заводился: его счёт пропадал, а после оборванного вызова ложился на чужой
+  it("вызов, в котором показать нечего, — записи слов нет, а счёт свой; оборванный перед ним получает своё начало, а не чужой итог", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const call = (id: string, start: number, block: object) => ({ type: "assistant", uuid: id, message: { id, model: "claude-fable-5-2", usage: { input_tokens: start, output_tokens: 1 }, content: [block] } });
+    proc.send(call("msg_1", 100, { type: "text", text: "начал" }));
+    proc.send(call("msg_2", 200, { type: "thinking", thinking: "" }));
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    expect(talk(st).map((r) => (r.kind === "out" ? (r.usage ?? r.parts.map((p) => p.t).join()) : r.kind))).toEqual(["text", { in: 100, out: 1 }, { in: 200, out: 57 }]);
+  });
+
+  // чьё: код — такие слова программа ставит сама, вызова за ними нет: нулевой счёт показал бы пустое окно контекста и лишний вызов в расходе
+  it("слова самой программы вместо ответа модели — запись без счёта", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "<synthetic>", usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: "text", text: "API Error" }] } });
+    proc.send({ type: "result", subtype: "success", is_error: true, uuid: "r1", result: "API Error" });
+    await proc.settle();
+    expect(talk(st)).toMatchObject([{ kind: "out", parts: [{ t: "text", text: "API Error" }] }, { kind: "end" }]);
+    expect(talk(st).some((r) => "usage" in r)).toBe(false);
   });
 
   // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
   // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
-  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
+  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый; результат стоит после своего вызова", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
@@ -303,13 +327,11 @@ describe("запись разговора", () => {
     proc.send(result(2));
     await proc.settle();
     const got = talk(st);
-    expect(got.map((r) => (r.kind === "out" ? `call ${(r.parts[0] as { id: string }).id}` : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", "tool toolu_2"]);
-    expect(got.filter((r) => r.kind === "out" && r.usage).length).toBe(1);
-    expect(got[2]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+    expect(got.map((r) => (r.kind === "out" ? (r.usage ?? `call ${(r.parts[0] as { id: string }).id}`) : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", { in: 100, out: 57, cached: 5 }, "tool toolu_2"]);
   });
 
   // то же у одиночного вызова — чьё: факт записи настоящего движка 0.3.332 (сценарий interrupt: результат раньше конца вызова)
-  it("результат инструмента пришёл раньше конца вызова модели: счёт записи ответа — итоговый, а не из начала ответа", async () => {
+  it("результат инструмента пришёл раньше конца вызова модели: счёт — итоговый, а не из начала ответа", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1 }, content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "echo 1" } }] } });
@@ -317,8 +339,8 @@ describe("запись разговора", () => {
     proc.send(callEnd({ output_tokens: 57 }));
     await proc.settle();
     const got = talk(st);
-    expect(got.map((r) => r.kind)).toEqual(["out", "tool"]);
-    expect(got[0]).toMatchObject({ usage: { in: 100, out: 57 } });
+    expect(got.map((r) => r.kind)).toEqual(["out", "tool", "out"]);
+    expect(got.map((r) => (r.kind === "out" ? r.usage : undefined))).toEqual([undefined, undefined, { in: 100, out: 57 }]);
   });
 
   // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
@@ -346,7 +368,7 @@ describe("лента: шов истории и живого", () => {
   const CS = "site@laptop";
   const PULT = "pult~yuri@example.com";
   const watch = async (s: Stand, after?: number) => (await s.request("session.watch", { to: CS, ...(after === undefined ? {} : { after }) }, PULT)).result as { seq: number; events?: FeedEvent[]; gap?: boolean; live?: Live[] };
-  /** Результат инструмента: запись разговора сразу, без придержки. */
+  /** Результат инструмента. */
   const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
 
   // эталон 26 дизайна — чьё: код — зритель дочитывает пропущенное по номеру
@@ -382,8 +404,8 @@ describe("лента: шов истории и живого", () => {
     await until(() => next.kernel.sessions.get(CS)?.state === "idle", "сессия поднята новым Host");
     const read = next.sdk.fnCalls.length;
     const r = await watch(next, 2);
-    expect(r.seq).toBe(6);
-    expect((r.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[3, "out"], [4, "tool"], [5, "out"], [6, "end"]]);
+    expect(r.seq).toBe(8);
+    expect((r.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[3, "out"], [4, "tool"], [5, "out"], [6, "out"], [7, "out"], [8, "end"]]);
     expect(next.sdk.fnCalls.slice(read).map((c) => c.name)).not.toContain("getSessionMessages");
   });
 
@@ -399,7 +421,7 @@ describe("лента: шов истории и живого", () => {
     proc.send({ type: "system", subtype: "task_started", task_id: "t1", description: "сборка", task_type: "local_bash", is_backgrounded: true });
     await proc.settle();
     expect(await watch(st)).toEqual({
-      seq: 2,
+      seq: 2, talk: talk(st)[0]!.talk,
       live: [{ t: "queue", id: uuid, status: "queued", from: PULT, text: "ещё", at: st.clock.now() }, { t: "task", id: "t1", title: "сборка", bg: true, at: st.clock.now() }],
     });
   });
@@ -452,11 +474,11 @@ describe("файл разговора и история флота", () => {
   });
 
   // дизайн «Где хранить историю флота»: записи новее ночной копии базы досылаются с машин — файл лежит ещё трое суток после своего дня
-  it("файл разговора, ушедший в историю целиком, лежит на машине трое суток после своего дня и убран на четвёртые", async () => {
+  it("запись, принятая историей, лежит на машине трое суток после своего дня и убрана на четвёртые", async () => {
     const s = await stand({ modules: [chat(), machine({ metricsMs: 7 * 24 * 3_600_000 })] });
     st = s;
     await s.open("site");
-    const files = () => readdirSync(join(s.home, "journal")).flatMap((f) => TALK_FILE.exec(f)?.[1] ?? []).sort();
+    const files = () => [...new Set(talk(s).map((r) => new Date(r.at).toISOString().slice(0, 10)))];
     // часы стенда — 30 окт. 14:00 UTC
     const days = ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"];
     const left: string[][] = [];
@@ -478,7 +500,7 @@ describe("файл разговора и история флота", () => {
     const s = await stand({ modules: [chat(), machine({ metricsMs: 30 * 24 * 3_600_000 })] });
     st = s;
     await s.open("site");
-    const files = () => readdirSync(join(s.home, "journal")).flatMap((f) => TALK_FILE.exec(f)?.[1] ?? []).sort();
+    const files = () => [...new Set(talk(s).map((r) => new Date(r.at).toISOString().slice(0, 10)))];
     const days = Array.from({ length: 8 }, (_, i) => new Date(Date.UTC(2026, 9, 30 + i)).toISOString().slice(0, 10));
     await say(s, days[0]!);
     await s.turn(CS);
@@ -559,126 +581,101 @@ describe("файл разговора и история флота", () => {
   });
 });
 
-// дизайн «Диск Host», блок «Разговор: файл — источник, индекс — производный»: эталоны «хвост», «счёт записей», «файла нет».
-// Чтение записи идёт по указателю базы Host; указатель строится из файла дня и по нему же сверяется.
-describe("индекс записей разговора", () => {
+// дизайн «Диск Host»: номер последней записи живёт в записи сессии, а не в самих записях
+describe("записи разговора в базе машины", () => {
+  // чьё: приёмка pmx6r0757-w1070 (code-triage, 23 дек.) — после возврата на прежнюю сборку и новой выкладки, а равно у сессии, которая уезжала и вернулась,
+  // машина отдавала начало разговора за весь
+  it("разговор продолжили не здесь: его начало с машины уходит, остальное отдаёт история; неотправленное и последняя запись на месте — остаются", () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-cut-")), disk = new Disk(join(home, "store")), log = new TalkLog(join(home, "journal"), disk);
+    const put = (talk: string, seq: number) => log.append({ talk, seq, at: 1, session: "site@laptop", kind: "end", stop: "done" });
+    const here = (talk: string) => log.after(talk, 0)?.map((r) => r.seq) ?? null;
+    for (const seq of [1, 2, 3]) put("ушёл", seq), put("здешний", seq);
+    log.sent([...log.unsent()].at(-1)!.n, []);
+    for (const seq of [1, 2]) put("не отправлен", seq);
+    log.cut("ушёл", 5), log.cut("здешний", 3), log.cut("не отправлен", 5);
+    expect([here("ушёл"), here("здешний"), here("не отправлен")]).toEqual([null, [1, 2, 3], [1, 2]]);
+    log.cut("здешний", 2);
+    expect(here("здешний")).toEqual([1, 2]);
+    disk.close();
+  });
+
+  // чьё: закреплено «Обновление флота процесс не трогает» — сборка читает память прежней о живом процессе; кусок с открытым вопросом или идущим
+  // субагентом держатель присылает новому Host снова с самого начала
+  it("запись, которую прежняя сборка вела файлом дня, узнаётся по источнику — из большого файла берётся одна её строка; файла нет — записи нет", () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-was-")), disk = new Disk(join(home, "store")), dir = join(home, "journal"), log = new TalkLog(dir, disk);
+    mkdirSync(dir); // у Host её заводит журнал
+    const lines = [1, 2, 3].map((seq) => JSON.stringify({ talk: "t1", seq, at: 1, session: "site@laptop", kind: "tool", id: `c${seq}`, text: `итог ${seq}` })), file = "talk-2026-12-23.jsonl";
+    writeFileSync(join(dir, file), `${lines.join("\n")}\n`);
+    const pos = Buffer.byteLength(`${lines[0]}\n`);
+    (disk as unknown as { db: { prepare(q: string): { run(...a: unknown[]): void } } }).db.prepare("insert into talk (talk, seq, file, pos, len, src) values (?, ?, ?, ?, ?, ?)").run("t1", 2, file, pos, Buffer.byteLength(lines[1]!), "9:4:0");
+    expect([log.from("t1", "9:4:0"), log.from("t1", "9:4:1"), log.from("t2", "9:4:0")]).toEqual([JSON.parse(lines[1]!), undefined, undefined]);
+    rmSync(join(dir, file));
+    expect(log.from("t1", "9:4:0")).toBeUndefined();
+    disk.close();
+  });
+
   const CS = "site@laptop";
-  /** Файл дня разговора на машине: на стенде он один. */
-  const dayFile = (s: Stand) => join(s.home, "journal", readdirSync(join(s.home, "journal")).find((f) => TALK_FILE.test(f))!);
-  /** Один ход прошёл: в разговоре шесть записей. */
-  const turned = async () => {
+  it("принятые записи убраны с машины: чтение отвечает «здесь нет»; новый Host даёт следующей записи следующий номер, а не первый", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const id = (await s.open("site")).s.rec.talk!;
+    await say(s, "раз");
+    await s.turn(CS, reply(s, 1));
+    const written = talk(s);
+    expect([s.kernel.talk.after(id, 2), s.kernel.talk.at(id, 3), s.kernel.talk.find(id, (written[0] as { id: string }).id)]).toEqual([written.slice(2), written[2], 1]);
+    s.kernel.talk.sent([...s.kernel.talk.unsent()].at(-1)!.n, []);
+    s.kernel.talk.drop("9999");
+    expect([s.kernel.talk.at(id, 3), s.kernel.talk.after(id, 0), s.kernel.talk.end(id)]).toEqual([undefined, null, { seq: 0, sent: true }]);
+    const { home, holders } = s;
+    await s.kernel.shutdown("подмена");
+    const next = await stand({ home, holders, modules: [chat()] });
+    st = next;
+    await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([9, 10, 11, 12, 13, 14, 15, 16].map((seq) => [id, seq]));
+  });
+
+  // чьё: слепой архитектор, 23 дек. — проверялась только первая запись, и модель получала разговор с дырой как целый
+  it("сессия уезжала и вернулась: середины разговора на машине нет — хвост не отдаётся целым; истории её тоже нет — отказ с номерами", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    for (const seq of [1, 2, 3, 7, 8]) s.kernel.talk.append({ talk: "t", seq, at: s.clock.now(), session: CS, kind: "end", stop: "done" });
+    expect([s.kernel.talk.after("t", 0), s.kernel.talk.after("t", 6)?.map((r) => r.seq)]).toEqual([null, [7, 8]]);
+    expect(() => s.kernel.talk.tail("t", 0)).toThrow(/записей 4–6 нет/);
+  });
+
+  // чьё: слепой архитектор и приёмка code-trim, 23 дек. — номер рос в памяти, а операция базы отступала: в разговоре оставалась дыра
+  it.each(["запись", "конец операции", "курсор"])("база отказала на шаге «%s»: кусок придёт снова, записи идут подряд", async (where) => {
     const s = await stand({ modules: [chat()] });
     st = s;
     const { s: session } = await s.open("site");
     await say(s, "раз");
-    await s.turn(CS, reply(s, 1));
-    return { s, id: session.rec.talk!, serial: session.rec.serial };
-  };
-  /** Прежний Host ушёл; между ним и новым с файлами машины делают between. */
-  const swap = async (s: Stand, between: () => void = () => {}) => {
-    const home = s.home, holders = s.holders;
-    await s.kernel.shutdown("подмена");
-    between();
-    const next = await stand({ home, holders, modules: [chat()] });
-    st = next;
-    await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
-    return next;
-  };
-
-  // эталон (е): место и длина указателя — в байтах — чьё: тикет «индекс записей разговора в базе Host»
-  it("запись с кириллицей читается по указателю: каждая запись файла — та же, что по месту в индексе", async () => {
-    const { s, id } = await turned();
-    const written = talk(s);
-    // указатель сам показывает на свою запись: чтение по нему перестройкой индекса не подменяется
-    const bytes = readFileSync(dayFile(s));
-    expect(s.kernel.disk.ptrs(id, 0).map((p) => JSON.parse(bytes.toString("utf8", p.pos, p.pos + p.len)))).toEqual(written);
-    expect(written.map((r) => s.kernel.talk.at(id, r.seq))).toEqual(written);
-    expect(s.kernel.talk.after(id, 2)).toEqual(written.slice(2));
-    expect(s.kernel.talk.find(id, (written[0] as { id: string }).id)).toBe(1);
+    let broke = 0, wrote = 0;
+    const real = s.kernel.talk.append.bind(s.kernel.talk);
+    s.kernel.talk.append = (...x) => { real(...x); wrote++; if (where === "запись" && !broke++) throw new Error("database or disk is full"); };
+    const db = (s.kernel.disk as any).db, exec = db.exec.bind(db);
+    if (where === "конец операции") db.exec = (q: string) => { if (q === "commit" && wrote && !broke) { broke++; throw new Error("database or disk is full"); } return exec(q); };
+    if (where === "курсор") { const b = (session as any).boundary, seen = b.seen.bind(b); b.seen = (...x: unknown[]) => { if (wrote && !broke) { broke++; throw new Error("database or disk is full"); } return seen(...x); }; }
+    await s.turn(CS, reply(s, 1)).catch(() => {});
+    await until(() => broke > 0, "отказ был");
+    await say(s, "два").catch(() => {});
+    await s.turn(CS, reply(s, 2)).catch(() => {});
+    const seqs = talk(s).map((r) => r.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
-
-  // сверка чтения: прочитанное по указателю — не та запись — чьё: тикет
-  it("указатель показывает не на свою запись: чужая не отдаётся, индекс файла строится заново", async () => {
-    const { s, id } = await turned();
-    const [one, two] = s.kernel.disk.ptrs(id, 0);
-    s.kernel.disk.putPtr({ ...two!, seq: 1 });
-    expect(s.kernel.talk.at(id, 1)).toMatchObject({ seq: 1, kind: "in", text: "раз" });
-    expect(s.kernel.disk.ptr(id, 1)).toEqual(one);
-  });
-
-  // эталон (а) «хвост»: Host упал между записью в файл и указателем — чьё: тикет
-  it("в файл дописаны записи без указателей: после старта чтение их находит, следующая запись получает следующий номер", async () => {
-    const { s, id } = await turned();
-    const end = talk(s)[5]!;
-    const file = dayFile(s);
-    const next = await swap(s, () => appendFileSync(file, [7, 8].map((seq) => JSON.stringify({ ...end, seq, text: `хвост ${seq}` }) + "\n").join("")));
-    expect(next.kernel.talk.at(id, 8)).toMatchObject({ seq: 8, text: "хвост 8" });
-    await say(next, "два");
-    await next.turn(CS, reply(next, 2));
-    expect(talk(next).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-    expect(next.kernel.talk.at(id, 9)).toMatchObject({ kind: "in", text: "два" });
-  });
-
-  // чьё: приёмка удаления фабрики 22 дек. — в файлах разговоров машин остались входящие вида ticket с полями ticket, on, key
-  it("прежнее входящее вида ticket в файле разговора: зритель получает его как записано, среди соседних", async () => {
-    const { s, id } = await turned();
-    const old = { ...talk(s)[0]!, seq: 7, id: "old-1", from: ".factory", text: "Тикет site-7: место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } };
-    const next = await swap(s, () => appendFileSync(dayFile(s), JSON.stringify(old) + "\n"));
-    expect(next.kernel.talk.at(id, 7)).toEqual(old);
-    const r = await next.request("session.watch", { to: CS, after: 5 });
-    expect(r).toMatchObject({ ok: true, result: { seq: 7, events: [{ seq: 6, kind: "end" }, old] } });
-  });
-
-  // эталон (б): задача hostcore-talk-3 — оборванный хвост файла закрывается переводом строки — чьё: тикет
-  it("файл кончается недописанной строкой: следующая запись к ней не приклеивается и читается", async () => {
-    const { s, id } = await turned();
-    const file = dayFile(s);
-    const next = await swap(s, () => appendFileSync(file, `{"talk":"${id}","seq":7,"kind":"in","te`));
-    await say(next, "два");
-    await next.turn(CS, reply(next, 2));
-    // обрывок записью не стал: его номер достался следующей
-    expect(next.kernel.talk.at(id, 7)).toMatchObject({ kind: "in", text: "два" });
-    expect(next.kernel.talk.after(id, 0)!.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  });
-
-  // эталон (в) «файла нет»: файл дня доставлен в историю и убран — чьё: тикет
-  it("файл дня удалён: чтение отвечает «на машине нет», строк индекса этого файла не остаётся", async () => {
-    const { s, id } = await turned();
-    expect(s.kernel.disk.ptrs(id, 0).length).toBe(6);
-    unlinkSync(dayFile(s));
-    expect(s.kernel.talk.at(id, 3)).toBeUndefined();
-    expect(s.kernel.talk.after(id, 0)).toBeNull();
-    expect(s.kernel.disk.ptrs(id, 0)).toEqual([]);
-    expect([...s.kernel.disk.talkFiles()]).toEqual([]);
-  });
-
-  // эталон (г) «счёт записей»: номер последней записи живёт в записи сессии — чьё: тикет
-  it("файл дня удалён, Host новый: следующая запись получает следующий номер, а не первый", async () => {
-    const { s, id } = await turned();
-    const file = dayFile(s);
-    const next = await swap(s, () => unlinkSync(file));
-    await say(next, "два");
-    await next.turn(CS, reply(next, 2));
-    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
-  });
-
-  // эталон (д): Host упал между записью входящего в файл и операцией базы — чьё: тикет pmx6r0757-65, пункт 5: достройка восстанавливает
-  // только указатели; строку ввода снимает операция с курсором, когда кусок вывода придёт снова, — запись он узнает по источнику
-  it("входящее, найденное в хвосте файла: достройка ставит указатель с источником записи, строку ввода не трогает", async () => {
-    const { s, id, serial } = await turned();
-    const first = talk(s)[0]!;
-    s.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
-    await until(() => s.kernel.sessions.get(CS)?.state === "busy", "ход идёт");
-    const uuid = ((await s.request("message", { to: CS, text: "ещё" })).result as { uuid: string }).uuid;
-    expect(s.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
-    const file = dayFile(s);
-    const src = { start: 1_796_300_000_000, seq: 99, i: 0 };
-    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё", src }) + "\n"));
-    expect(next.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
-    expect(next.kernel.talk.find(id, uuid)).toBe(7);
-    expect(next.kernel.talk.from(id, src)).toMatchObject({ seq: 7, id: uuid });
-    expect(next.kernel.talk.from(id, { ...src, i: 1 })).toBeUndefined();
-    expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
+  it("база отказала в отметке вне куска: следующая запись не оставляет дыры", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const { s: session } = await s.open("site");
+    await say(s, "раз"); await s.turn(CS, reply(s, 1));
+    const real = s.kernel.talk.append.bind(s.kernel.talk);
+    let broke = 0;
+    s.kernel.talk.append = (...x) => { if (!broke++) throw new Error("database or disk is full"); return real(...x); };
+    try { session.record({ kind: "mark", what: "clear" } as any); } catch {}
+    session.record({ kind: "mark", what: "clear" } as any);
+    const seqs = talk(s).map((r) => r.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
 });
 

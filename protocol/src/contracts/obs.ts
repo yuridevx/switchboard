@@ -3,7 +3,7 @@ import { Done, Empty, Name, Person, request, z } from "../define.ts";
 import { LedgerEvent } from "./ledger.ts";
 import { HostMetrics } from "./machine.ts";
 
-/** Оповещения флота о сбоях: off — не звать; min — с какого числа отказов за окно звать; to — кого звать (не названы — админы);
+/** Оповещения флота о сбоях: off — не звать; min — с какого числа сбоев за окно звать; to — кого звать (не названы — админы);
  *  offline — машина без связи дольше стольких минут — звать, 0 — не звать; failed: false — о сессии со сбоем не звать. */
 export const AlertPrefs = z.object({ off: z.boolean().optional(), min: z.number().int().min(1).optional(), to: z.array(Person).optional(), offline: z.number().min(0).optional(), failed: z.boolean().optional() });
 export type AlertPrefs = z.infer<typeof AlertPrefs>;
@@ -17,7 +17,7 @@ export const alertsGet = request("alerts.get", {
 /** Запись заменяет оповещения целиком. */
 export const alertsSet = request("alerts.set", {
   owner: "obs", target: "service", admin: true,
-  tool: "Поменять, когда флот зовёт людей о сбоях, — по просьбе админа. Запись заменяет прежнюю целиком: возьми set из alerts_get, поправь своё и пошли всё. min — сколько отказов за 5 минут; offline — сколько минут машина без связи, 0 — не звать; failed: false — не звать о сессии со сбоем; to — кого звать (~почта; без него — админов); off: true — не звать никого.",
+  tool: "Поменять, когда флот зовёт людей о сбоях, — по просьбе админа. Запись заменяет прежнюю целиком: возьми set из alerts_get, поправь своё и пошли всё. min — сколько сбоев за 5 минут; offline — сколько минут машина без связи, 0 — не звать; failed: false — не звать о сессии со сбоем; to — кого звать (~почта; без него — админов); off: true — не звать никого.",
   example: { min: 80, offline: 15 },
   input: AlertPrefs, output: Done,
 });
@@ -29,13 +29,13 @@ export const ObsRow = z.object({
 });
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
-  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"limit":20}, reads: true, long: { list: "rows" },
+  owner: "obs", target: "service", reads: true,
   // of — строки одного запроса по его trace; name — имя запроса
   input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), cut: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {
-  owner: "obs", target: "service", tool: "Отказы флота за период: число по именам запросов и по времени.", example: {"since":1794700000000,"until":1794786400000}, reads: true,
+  owner: "obs", target: "service", reads: true,
   input: z.object({ since: z.number(), until: z.number() }),
   output: z.object({ types: z.array(z.object({ type: z.string(), failed: z.number() })), buckets: z.array(z.object({ at: z.number(), failed: z.number() })) }),
 });
@@ -60,7 +60,7 @@ export const obsHealth = request("obs.health", {
 export const obsMetrics = request("obs.metrics", { owner: "obs", target: "service", machineOnly: true, input: HostMetrics, output: Done });
 /** Ряд чисел Host одной машины за период (хранится 7 дней), старые первыми. */
 export const obsSeries = request("obs.series", {
-  owner: "obs", target: "service", tool: "Ряд чисел Host машины по минутам за период: сессии, очередь ввода, время провайдера, сбои процессов. Хранится 7 дней; limit: 1 — последняя минута.", example: {"machine":"laptop"}, reads: true,
+  owner: "obs", target: "service", reads: true,
   input: z.object({ machine: Name, since: z.number().optional(), until: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(HostMetrics) }),
 });

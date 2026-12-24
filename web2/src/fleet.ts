@@ -1,5 +1,5 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, machineOf, peopleList, personOf, type Picture, type SessionRow, takesMessages, workshopGet, works, type WsRow } from "@sb/protocol";
+import { applyFrame, boardGet, emptyPicture, forHuman, found, type Link, linkTo, type LinkState, machineOf, peopleList, personOf, type Picture, type SessionRow, type St, stateOf, workshopGet, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
@@ -29,25 +29,17 @@ export function openFleet(): void {
   });
 }
 
-export const nameOf = (callsign: string) => callsign.split("@")[0];
 /** Кто просил — коротко: человек — именем из почты, сессия — позывным; сама машина не названа. */
 export const byWord = (by: string): string => { const person = personOf(by); return person ? person.slice(1).split("@")[0] : by.startsWith("@") ? "" : by; };
 /** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
 export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign) ?? ""]?.online !== false;
-export const titleOf = (s: SessionRow) => s.spec.title ?? s.title ?? nameOf(s.callsign);
 
 /** Чего сессия хочет от человека: ответа, починки, чтения. Это же — цвет её лампы. */
 export type Lamp = "ask" | "fail" | "new" | "busy" | "rest" | "idle" | "off";
-export function lampOf(p: Picture, s: SessionRow): Lamp {
-  const me = p.you?.person ?? "";
-  if (asks(s, me) && onlineAt(p, s.callsign)) return "ask";
-  if (s.state === "failed") return "fail";
-  if (inTurn(s.state)) return "busy";
-  if (me && s.unread?.includes(me)) return "new";
-  // ход кончен, а фон идёт — работает; отдыхает до своего часа — не свободна
-  if (works(s)) return "busy";
-  return s.rest ? "rest" : takesMessages(s.state) ? "idle" : "off";
-}
+const LAMP: Record<St, Lamp> = {
+  ask: "ask", failed: "fail", done: "new", busy: "busy", back: "busy", pack: "busy", starting: "busy", other: "busy", limit: "busy", rest: "rest", idle: "idle", asleep: "idle", stopping: "off", off: "off", stopped: "off",
+};
+export const lampOf = (p: Picture, s: SessionRow): Lamp => LAMP[stateOf(s, p.you?.person ?? "", linkTo(p.machines, s.callsign))];
 /** Без человека не двинется: вопрос или сбой. Законченное и непрочитанное (new) — не зов, а итог. */
 export const calls = (l: Lamp) => l === "ask" || l === "fail";
 

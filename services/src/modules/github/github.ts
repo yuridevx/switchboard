@@ -3,8 +3,9 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken, splitFolder } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
@@ -103,8 +104,14 @@ const manifestForm = (redirect: string, hook: string, org?: string) => ({
   },
 });
 
-/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — слит, закрыт без слияния, открыт снова или ревью просит правок (text — его слова). */
-export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; text: string; by: string };
+/** Чем кончился PR: слит или закрыт без слияния, и когда — по часам GitHub: спрашивают о нём и много позже. */
+export type PrEnd = { word: "merged" | "closed"; at: number };
+type Pull = { merged?: boolean; body?: string | null; merged_at?: string | null; closed_at?: string | null };
+const endOf = (p: Pull): PrEnd => ({ word: p.merged ? "merged" : "closed", at: Date.parse((p.merged ? p.merged_at : p.closed_at)!) });
+
+/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — кончился (end; body — описание
+ *  запроса), открыт снова или ревью просит правок (text — его слова). */
+export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; end?: PrEnd; body?: string; text: string; by: string };
 
 /** Принятое событие приложения: подпись сверена секретом приложения флота. Ответ — событие о PR или null, если флоту оно ни о чём не говорит.
  *  Секрета нет (приложение создано без событий) или подпись не та — отказ bad_signature. */
@@ -114,7 +121,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   const want = Buffer.from("sha256=" + createHmac("sha256", secret).update(raw).digest("hex"));
   const got = Buffer.from(headers.get("x-hub-signature-256") ?? "");
   if (got.length !== want.length || !timingSafeEqual(got, want)) throw new Refusal("bad_signature", "подпись события не сошлась");
-  let x: { action?: string; repository?: { full_name?: string }; sender?: { login?: string }; pull_request?: { number?: number; merged?: boolean }; review?: { state?: string; body?: string | null; user?: { login?: string } } };
+  let x: { action?: string; repository?: { full_name?: string }; sender?: { login?: string }; pull_request?: Pull & { number?: number }; review?: { state?: string; body?: string | null; user?: { login?: string } } };
   try {
     x = JSON.parse(raw) as typeof x;
   } catch {
@@ -124,7 +131,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   if (!repo || !n) return null;
   const pr = `${repo}#${n}`;
   const kind = headers.get("x-github-event");
-  if (kind === "pull_request" && x.action === "closed") return { pr, outcome: x.pull_request!.merged ? "merged" : "closed", text: "", by: x.sender?.login ?? "" };
+  if (kind === "pull_request" && x.action === "closed") { const end = endOf(x.pull_request!); return { pr, outcome: end.word, end, body: x.pull_request!.body ?? "", text: "", by: x.sender?.login ?? "" }; }
   if (kind === "pull_request" && x.action === "reopened") return { pr, outcome: "reopened", text: "", by: x.sender?.login ?? "" };
   if (kind === "pull_request_review" && x.action === "submitted" && x.review?.state === "changes_requested") return { pr, outcome: "changes", text: x.review.body ?? "", by: x.review.user?.login ?? "" };
   return null;
@@ -166,26 +173,31 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
 /** Первый из названных файлов, который есть на голове основной ветки репозитория, — соседнему модулю служб: его путь и байты как в git
  *  (страница, картинка). Читается в момент вопроса: голову ветки называет сам GitHub, отдельного запроса о ней нет. Ни одного нет — null;
  *  папка под таким путём — не файл. etag — отпечаток содержимого, который назвал GitHub (нет — пустая строка). Спросивший называет отпечаток,
- *  который у него уже есть: файл тот же — GitHub отвечает «не изменилось», в предел запросов это не идёт, и body — null. */
-export async function bytes(ctx: Net, repo: string, paths: string[], etag?: string): Promise<{ path: string; etag: string; body: Uint8Array | null } | null> {
+ *  который у него уже есть: файл тот же — GitHub отвечает «не изменилось», в предел запросов это не идёт, и body — null. Имена одного ряда
+ *  спрашиваются разом, берётся первое по порядку, что есть; ряд за рядом — по очереди. */
+export async function bytes(ctx: Net, repo: string, rows: string[][], etag?: string): Promise<{ path: string; etag: string; body: Uint8Array | null } | null> {
   const auth = `token ${await reader(ctx, repo, { contents: "read" })}`;
-  for (const path of paths) {
+  const one = async (path: string) => {
     const { r, got } = await send(ctx, "GET", `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`, { auth, accept: "application/vnd.github.raw+json", etag }, async (x) => new Uint8Array(await x.arrayBuffer()));
     if (r.status === 304) return { path, etag: etag!, body: null };
-    if (r.status === 404) continue;
+    if (r.status === 404) return null;
     if (!r.ok) throw new Refusal("github_failed", `GitHub ответил ${r.status}`);
     // на путь папки GitHub отвечает её списком (JSON), а не содержимым
-    if ((r.headers.get("content-type") ?? "").includes("raw")) return { path, etag: r.headers.get("etag") ?? "", body: got };
+    return (r.headers.get("content-type") ?? "").includes("raw") ? { path, etag: r.headers.get("etag") ?? "", body: got } : null;
+  };
+  for (const row of rows) {
+    const hit = (await Promise.all(row.map(one))).find((x) => x);
+    if (hit) return hit;
   }
   return null;
 }
 
 /** Исход PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса; открыт — null. PR с таким номером нет — no_pr. */
-export async function prOutcome(ctx: Net, repo: string, n: number): Promise<"merged" | "closed" | null> {
+export async function prOutcome(ctx: Net, repo: string, n: number): Promise<PrEnd | null> {
   const got = await api(ctx, "GET", `/repos/${repo}/pulls/${n}`, `token ${await reader(ctx, repo, { pull_requests: "read" })}`);
   if (got.status === 404) throw new Refusal("no_pr", `в ${repo} нет PR #${n}`);
-  const pr = json<{ merged: boolean; state: string }>(got);
-  return pr.merged ? "merged" : pr.state === "closed" ? "closed" : null;
+  const pr = json<Pull & { state: string }>(got);
+  return pr.merged || pr.state === "closed" ? endOf(pr) : null;
 }
 
 /** Репозитории флота — соседнему модулю служб. Не заданы — пустой список. */
@@ -211,13 +223,14 @@ export const github: Module = {
     handle(githubApp, async (_i, ctx) => {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
-      const auth = jwt(app);
+      const auth = jwt(app), given = await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list);
       const repos: string[] = [];
-      for (const { id } of await pages(ctx, "/app/installations", auth, (list: { id: number }[]) => list)) {
+      for (const { id } of given) {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }
-      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
+      // создано — ещё не установлено: доступ к репозиториям человек даёт на GitHub вторым шагом
+      return { installed: given.length > 0, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
     }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.
@@ -251,8 +264,12 @@ export const github: Module = {
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
       // токен — только репозиторию из списка флота, а заказанному компьютеру — ещё из его заказа: допуск приложения GitHub к репозиторию сам его флоту не открывает
-      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo) && !(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo))
-        throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
+      if (!(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo)) {
+        if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
+        // в репозитории память проектов — токен машине участника хотя бы одного из них: GitHub открывает репозиторий целиком
+        const held = (await projects(ctx, ctx.fleet)).filter((p) => p.repo && (splitFolder(p.repo)?.repo ?? p.repo) === i.repo);
+        if (held.length && !ctx.who.admin && !held.some((p) => p.members.includes(ctx.who.person))) throw new Refusal("forbidden", `в ${i.repo} память проектов, где владелец машины не участник`);
+      }
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);

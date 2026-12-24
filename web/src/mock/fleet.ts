@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
+  type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type FleetLine, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
@@ -18,6 +18,7 @@ import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
+import { secretsMock } from "./secrets.ts";
 import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
 import { BLOBS, goneTurn, showTurn } from "./show.ts";
 
@@ -39,7 +40,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean; /** сейф «Арены»: секреты и две просьбы (адрес страницы: ?safe) */ safe?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -57,7 +58,8 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
-  workshop: ["workshop.pause"],
+  workshop: ["workshop.pause", "board.do"],
+  secrets: ["secret.put", "secret.deny", "secret.remove"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
 /** Скилы памяти: столько же, сколько у живой сессии проекта, — меню длиннее окна списка. */
@@ -493,14 +495,14 @@ export function createMock(o: MockOptions = {}) {
     ...(o.stock ? [] : [{ name: "xai-down", protocol: "openai" as const, at: T - DAY, tail: "…0b1e" }]),
   ];
   /** История флота (ClickHouse): что система сделала с аккаунтами сама. */
-  const moves: LogRow[] = ([
+  const moves: FleetLine[] = ([
     ["account.moved", "laptop", 14 * MIN, "docs@laptop", "ops@example.com", "docs: work → ops · неделя work выбрана, вызов перешёл"],
     ["account.moved", "anya-pc", 47 * MIN, "forms@anya-pc", "anya@example.com", "forms → anya · кэш остыл, выбран заново"],
     ["account.closed", "laptop", 3 * HOUR + 10 * MIN, undefined, "work@example.com", "work: окно Fable закрыто до сброса"],
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
-  ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
+  ] as const).map(([msg, machine, agoMs, callsign, account, why]) => ({ t: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(callsign ? { callsign } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), why }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
-  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
+  moves.push({ t: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", why: `work · обычные: первым · ${ME}` });
   const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), ...(o.stock ? { projects: [STOCK_PROJECT] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
@@ -512,17 +514,17 @@ export function createMock(o: MockOptions = {}) {
 
   const obs: ObsRow[] = [];
   const FAILS: Array<[string, string, string, string, Span[]]> = [
-    ["message", "crawler@base2", "offline", "машина base2 не на связи", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }]],
+    ["message", "crawler@base2", "offline", "машина base2 не на связи", [{ part: "platform", ms: 2 }, { part: "services", ms: 5 }]],
     ["builds.deploy", "", "forbidden", "нужен админ флота", [{ part: "services", ms: 2 }]],
-    ["session.open", "@laptop", "bad_input", "spec.cwd: папка не найдена — ~/projects/nope", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }, { part: "host", ms: 12 }]],
-    ["analytics.query", "", "analytics_unavailable", "ClickHouse не ответил за 10 с", [{ part: "services", ms: 4 }, { part: "analytics", ms: 10_004 }]],
-    ["shell.run", "@server", "timeout", "Host не ответил за 120 с", [{ part: "services", ms: 3 }, { part: "platform", ms: 120_000 }]],
+    ["session.open", "@laptop", "bad_input", "spec.cwd: папка не найдена — ~/projects/nope", [{ part: "host", ms: 12 }, { part: "platform", ms: 14 }, { part: "services", ms: 17 }]],
+    ["analytics.query", "", "analytics_unavailable", "ClickHouse не ответил за 10 с", [{ part: "services", ms: 10_004 }]],
+    ["shell.run", "@server", "timeout", "Host не ответил за 120 с", [{ part: "platform", ms: 120_000 }, { part: "services", ms: 120_003 }]],
   ];
   const FROM = ["pult" + ME, "pult" + ME, "phone" + ME, "pult" + ANYA, "site@laptop", "lead@laptop", "@server"];
   // строка наблюдения есть только у отказа: восемь за последний час, дальше — раз в 26 минут на сутки назад
   for (let i = 0; i < 60; i++) {
     const [type, to, word, why, spans] = FAILS[i % FAILS.length];
-    obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - (i < 8 ? i * 7 * MIN : (i - 5) * 26 * MIN), type, from: FROM[i % FROM.length], ...(to ? { to } : {}), word, why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
+    obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - (i < 8 ? i * 7 * MIN : (i - 5) * 26 * MIN), type, from: FROM[i % FROM.length], ...(to ? { to } : {}), word, why, ms: spans.at(-1)!.ms, spans });
   }
   const journal = (machine: string) => {
     const parts = ["host", "host", "keeper", "holder", "host"];
@@ -696,7 +698,7 @@ export function createMock(o: MockOptions = {}) {
   const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { number?: boolean; prompt?: string; place?: Place }): { callsign: string } => {
     if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
-    const open = (way: "own" | "memory" | "history", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
+    const open = (way: "own" | "memory" | "history", o: { from?: string; upto?: number; text?: string }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}), ...(o.text ? { text: o.text } : {}) });
     const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
     if (here && !source.point) {
       if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
@@ -737,8 +739,8 @@ export function createMock(o: MockOptions = {}) {
       moved.set(c, talkOf(was.callsign));
       talks.set(c, talk(was.callsign));
       talks.delete(was.callsign);
-      emit(c, [open("memory", {})]);
-    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: pt.talk, upto: pt.seq })]);
+      emit(c, [open("memory", { text: `Сессия перенесена с ${machineOf(was.callsign)}` })]);
+    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: pt.talk, upto: pt.seq, ...(source.move ? { text: "Сессия поднята из архива" } : {}) })]);
     // прежняя машина убирает сессию у себя, и та продолжается здесь со своим номером; не на связи — сессия остаётся на ней, её уберёт человек
     if (gone) (setRow(was.callsign, null), setRow(c, { serial: was.serial }));
     if (source.move) Object.assign(src, { machine: m, callsign: c, serial: sessions[c]!.serial });
@@ -1065,7 +1067,7 @@ export function createMock(o: MockOptions = {}) {
       watched.add(c);
       const all = talk(c), seq = all.length;
       const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
-      const base = { seq, ...(going.length ? { live: going } : {}) };
+      const base = { seq, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },
@@ -1201,6 +1203,10 @@ export function createMock(o: MockOptions = {}) {
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
+  // «Сейф»: просьбы и список; ключ, вставленный сообщением, уходит в него до разговора — как у Host
+  const safe = secretsMock(screenCtx, { seeds: !!o.safe, add: (c, state, project, r) => void add(row(c, state, project, r)), run: (c, steps) => (live.set(c, { steps }), setRow(c, { state: "busy", doing: "Читает новость", unread: [] })) });
+  const heard = H.message!;
+  Object.assign(H, safe.handlers, { message: (f: Frame) => heard({ ...f, text: safe.found(String(f.to), String(f.text)) }) });
   // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
   if (o.hired) {
     const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });
@@ -1234,19 +1240,22 @@ export function createMock(o: MockOptions = {}) {
     return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
   };
 
-  const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
+  const SPANS: Record<string, string[]> ={ session: ["host", "platform", "services"], machine: ["host", "platform", "services"], fleet: ["platform", "services"] };
   const call = async (f: Frame): Promise<Reply> => {
     // latency: 0 — тихий мок тестов: ответ без таймера, ждать его часам теста не нужно
     if (latency) await new Promise((r) => setTimeout(r, latency));
     const t0 = now();
     const h = H[f.type];
     const kind = typeof f.to === "string" ? (f.to.startsWith("@") || f.to.startsWith(".") ? "machine" : f.to.includes("@") && !f.to.includes("~") ? "session" : "fleet") : "service";
-    const parts = SPANS[kind] ?? ["services", f.type.split(".")[0]];
-    const spans: Span[] = parts.map((part, i) => ({ part, ms: i === parts.length - 1 ? 8 + (f.type.length % 5) * 9 : 2 + (i % 2) }));
+    // как на флоте: отрезки дописывают по дороге ответа, и время каждой части держит в себе прежние
+    const spans: Span[] = (SPANS[kind] ?? ["services"]).map((part, i) => ({ part, ms: 8 + (f.type.length % 5) * 9 + i * 3 }));
     let r: Reply;
     try {
       if (!h) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
-      const result = structuredClone(h(f)), shape = contract.request(f.type)?.output.safeParse(result);
+      // ввод — тот, что отдаёт обработчику вход служб: поля мимо договора до него не доходят, негодный — отказ
+      const { type: _t, id: _i, trace: _r, hand: _h, ...fields } = f, asked = contract.request(f.type)?.input.safeParse(fields);
+      if (asked && !asked.success) throw new Refusal("bad_input", asked.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+      const result = structuredClone(h(asked ? { ...(asked.data as Frame), type: f.type, id: f.id, ...(f.from === undefined ? {} : { from: f.from }) } : f)), shape = contract.request(f.type)?.output.safeParse(result);
       // ответ мимо договора — ошибка мока, а не страницы: отказ называет поле, и краснеет любой тест, который об этом спросил
       if (shape && !shape.success) throw new Error(`мок: ответ ${f.type} не по договору — ${shape.error.issues.map((i) => `${i.path.join(".") || "ответ"}: ${i.message}`).join("; ")}`);
       r = ok(f.id!, result);
@@ -1255,8 +1264,8 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project)) : undefined);
-    if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
+    if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.at(-1)!.ms, spans });
     return r;
   };
 
@@ -1295,6 +1304,8 @@ export function createMock(o: MockOptions = {}) {
     /** память проекта в git не отвечает: нет машины на связи */
     /** строка сессии меняется, как от машины: кадром всем страницам */
     setRow,
+    /** события ленты, как их шлёт машина: записи встают в разговор, живые куски идут одним зрителям */
+    feed: (c: string, events: Ev[]) => void emit(c, events),
     /** прошлый ход разговора: что сказал человек и чем сессия ответила */
     pastTurn: (c: string, ago: number, ask: string, answer: string) => void emit(c, shortTurn(now() - ago, ask, answer)),
     setMemoryDown: memory.setDown,

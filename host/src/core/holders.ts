@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { HOLD, HoldExit, HoldGreet, PROC_FILES, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor } from "@sb/protocol";
+import { HOLD, HOLD_WORDS, HoldExit, HoldGreet, PROC_FILES, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor, type Known } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
 /** Запись о процессе procs/<id>.json; id — постоянный номер сессии. */
@@ -34,6 +34,8 @@ const SPAWN_MS = 30_000;
 /** Срок приветствия Host считает своими ходами, а не часами: ход — четверть секунды работы. Встал сам — на сколько угодно — прошёл один ход. */
 const GREET_STEP_MS = 250;
 const F = HOLD.frames;
+/** Слово держателя: под этим номером сессии программа уже идёт. */
+export const LOCKED: keyof typeof HOLD_WORDS = "locked";
 const utf8 = (b: Uint8Array) => Buffer.from(b).toString("utf8");
 const json = (x: unknown) => new TextEncoder().encode(JSON.stringify(x));
 
@@ -122,12 +124,12 @@ export class Hold extends EventEmitter {
     this.stdin.on("error", () => {});
     file.then(
       (f) => this.connect(f),
-      (e: Error) => this.finish({ code: null, signal: null, stderr: `держатель: ${e.message}` }),
+      (e: Error & { word?: string }) => this.finish({ code: null, signal: null, stderr: `держатель: ${e.message}`, ...(e.word ? { word: e.word } : {}) }),
     );
   }
 
   /** Отказ словом: процесс у держателя больше не ведётся этим хозяином. kill — снять его: состояние неизвестно, сессия начнёт начисто. */
-  private refuse(word: string, why: string, kill = false): void {
+  private refuse<W extends string>(word: Known<W>, why: string, kill = false): void {
     if (kill) this.sock?.write(holdFrame(F.kill));
     this.finish({ code: null, signal: null, stderr: `держатель: ${word} — ${why}`, word, lost: true });
     this.sock?.end();
@@ -369,7 +371,8 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
         // о себе пишет второй в те же трубы; close приходит, когда трубы закрыты всеми
         child.on("close", (code) => {
           clock.clearTimeout(timer);
-          reject(new Error(`держатель вышел с кодом ${code}: ${err.trim()}`));
+          // слово держателя — locked: программа этой сессии уже идёт у другого держателя
+          reject(Object.assign(new Error(`держатель вышел с кодом ${code}: ${err.trim()}`), err.trim().endsWith(`hold: ${LOCKED}`) ? { word: LOCKED } : {}));
         });
         child.stderr.on("data", (d) => (err += d));
         child.stdout.on("data", (d) => {

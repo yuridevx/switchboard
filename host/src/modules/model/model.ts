@@ -7,8 +7,9 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
-import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
+import { dictionaryOf } from "../work/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
@@ -19,8 +20,9 @@ type Place = { account: string; at: number };
  *  ход, возможно, прерван — удачный вызов пометку снимает, простой с пометкой получает «Продолжай».
  *  pair — что известно о паре документа: пишется при смене и при запуске; pairs — прежние пары по имени «ключ/модель»: документ вернулся к
  *  прежней паре (смена не состоялась) — её находят здесь, без каталога; ran — подпись окружения, с которым поднят процесс;
- *  cache — кэш разговора у модели, которая ответила; answers — ответила не та модель. */
-type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; pairs?: Record<string, Pair>; ran?: string; cache?: Cache; answers?: string };
+ *  cache — кэш разговора у модели, которая ответила; answers — ответила не та модель; compact — окно сжатия, которое
+ *  назвал проект в час последней сборки запуска. */
+type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; pairs?: Record<string, Pair>; ran?: string; cache?: Cache; answers?: string; compact?: number };
 const idOf = (p: { key?: string; model?: string }) => `${p.key}/${p.model}`;
 
 export type ModelApi = {
@@ -31,9 +33,6 @@ export type ModelApi = {
   move(spec: { effort?: string }, key: string, model: string): Promise<{ key: string; model: string; effort?: string | null }>;
 };
 
-/** Уровень новой сессии, когда его не назвал никто: ни открывший, ни каталог провайдера. Слово code-chief 24 дек.: уровень, на котором модель идёт сама,
- *  меняется с выпуском программы и нигде не виден. */
-const EFFORT = "high";
 const CONTINUE = "Продолжай";
 /** Сколько последних записей разговора читается, чтобы узнать аккаунт и кэш его последнего ответа. */
 const CARRY = 20;
@@ -62,8 +61,9 @@ export function make(): Module {
   const squeezed = new Set<string>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
-  /** каталог, прочитанный ради уровня открываемой сессии, — по её имени: проверка документа берёт его, второй раз он не читается */
-  const read = new Map<string, Model[]>();
+  /** каталог провайдера, прочитанный ради уровня открываемой сессии, — по её имени: проверка документа берёт его, второй раз он не читается. Открытие
+   *  отклонили раньше проверки — он остаётся лежать, поэтому берётся только своему провайдеру */
+  const read = new Map<string, { key: string; models: Model[] }>();
   /** идущие пробы аккаунтов: на аккаунт — одна */
   const probing = new Set<string>();
 
@@ -134,6 +134,18 @@ export function make(): Module {
     fresh.delete(id);
     seatOf(s).update((x) => ({ ...x, ...paired(x, pair) }));
     return pair;
+  }
+
+  /** Окно сжатия, которое назвал проект сессии: прочитано при сборке запуска и лежит в её записи. Служба промолчала — прежнее из записи:
+   *  без ответа запуск обойдётся и всего своего предела на него не тратит. */
+  async function compactOf(s: SessionApi): Promise<number | undefined> {
+    const { project, key } = s.spec, was = seatOf(s).get()?.compact;
+    const now = project && harnessOf(key) === CLAUDE ? await limit(dictionaryOf(host, project), OUTER_MS, `службы не ответили за ${OUTER_MS / 1000} с`).then((d) => d.compact, (e: unknown) => {
+      host.log.warn("compact_window", { callsign: s.callsign, why: `окно сжатия проекта не получено — сессия идёт с ${was ?? "окном модели"}: ${say(e)}` });
+      return was;
+    }) : undefined;
+    if (now !== was) seatOf(s).update((x) => ({ ...x, compact: now }));
+    return now;
   }
 
   /** Пара глазами посредника: готовые факты — имя модели для провайдера, протокол, окно. */
@@ -320,12 +332,12 @@ export function make(): Module {
       key() {
         throw new Refusal("key_required", "назовите провайдера и модель: key — claude или имя ключа флота (keys.list), model — точное имя из его каталога (keys.models)");
       },
-      /** Высокий — у модели, у которой он есть и чей провайдер своего уровня не называет: он виден на странице и меняется рукой. */
+      /** Уровень, который назвал провайдер, в документ не идёт: он и так виден у модели. */
       async effort({ name, key, model }) {
         if (!key || !model) return undefined;
         const models = await catalog(key), m = models.find((x) => x.id === model);
-        read.set(name, models);
-        return m && !m.effortDefault && m.efforts?.includes(EFFORT) ? EFFORT : undefined;
+        read.set(name, { key, models });
+        return m?.effortDefault ? undefined : effortFresh(m);
       },
     },
     /** Провайдер, модель и усилие согласованы: модель есть в каталоге провайдера, усилие — среди её уровней. Нет — отказ словом, документ не меняется.
@@ -337,7 +349,7 @@ export function make(): Module {
       if (!spec.model) throw new Refusal("model_required", `назовите модель: model — точное имя из каталога провайдера ${spec.key} (keys.models)`);
       const have = read.get(spec.name);
       read.delete(spec.name);
-      const learned = await learn(spec.key, spec.model, spec.effort, have);
+      const learned = await learn(spec.key, spec.model, spec.effort, have?.key === spec.key ? have.models : undefined);
       if (!pair) return;
       fresh.set(`${spec.key}/${spec.model}`, learned);
     },
@@ -352,7 +364,7 @@ export function make(): Module {
       const was = seatOf(s).get();
       const live = isReady(s.state);
       // окружение пары (окно сжатия) процесс берёт при запуске: поднят с другим — пара ждёт нового целиком
-      const waits = live && launchSig(pair) !== was?.ran, later = waits ? keys.filter((key) => key === "model" || key === "key") : undefined;
+      const waits = live && launchSig(pair, was?.compact) !== was?.ran, later = waits ? keys.filter((key) => key === "model" || key === "key") : undefined;
       // та же пара, что уже в документе: ни команды, ни перезапуска
       if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair })), later;
       // разговор живой сессии больше окна новой модели: она его не прочтёт. Отказ словом — ядро сначала сжимает разговор прежней моделью
@@ -366,7 +378,7 @@ export function make(): Module {
         swapped.delete(s.callsign);
       };
       // кэш новой модели холодный до её первого ответа; место на аккаунте остаётся, пока провайдер тот же
-      seatOf(s).set({ ...(pair.key === was?.pair?.key && was.seat ? { seat: was.seat } : {}), ...paired(was, pair), ran: was?.ran });
+      seatOf(s).set({ ...(pair.key === was?.pair?.key && was.seat ? { seat: was.seat } : {}), ...paired(was, pair), ran: was?.ran, compact: was?.compact });
       caches.delete(s.callsign);
       disarm(s.callsign);
       // смена не закончена, пока посредник не применил снимок с новой парой; у сессии без процесса строки в снимке нет
@@ -393,12 +405,12 @@ export function make(): Module {
     },
     // Пара — из записи сессии, пока она о паре документа: на старте связи с флотом может не быть. Секрет сессии и дверь посредника процессу ставит ядро.
     async compose(s): Promise<QueryPart> {
-      const pair = await pairOf(s);
+      const [pair, compact] = await Promise.all([pairOf(s), compactOf(s)]);
       if (s.info.past) await carry(s, pair, s.info.past.talk, s.info.past.upto);
       return {
         model: pair.model,
         ...(pair.window ? { window: pair.window } : {}),
-        env: launchEnv(pair),
+        env: launchEnv(pair, compact),
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };
     },
@@ -453,7 +465,7 @@ export function make(): Module {
         // процесс поднят: с каким окружением — в запись сессии. Пережил подмену Host — окружение у него прежнее, и запись о нём уже есть
         if (was === "starting" && takesMessages(state) && s.info.launch !== "attach") {
           const pair = known(s);
-          if (pair) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
+          if (pair) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair, x?.compact) }));
         }
         if (state === "idle") {
           swapped.delete(s.callsign);

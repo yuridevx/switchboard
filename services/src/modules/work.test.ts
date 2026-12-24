@@ -103,22 +103,22 @@ describe("мастерская: комментарии к сайту", () => {
 /** Сигнал машины о коммите памяти: поля по умолчанию пусты. */
 let commits = 0;
 const pushed = (s: Stand, fields: Record<string, unknown>) =>
-  s.ask("memory.pushed", { repo: "team/roles", commit: `c${++commits}`, project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
-const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" }, ASK = { path: RECORD.path, name: "color", title: "Цвет" };
+  s.ask("memory.pushed", { repo: "team/roles", commit: `c${++commits}`, project: "site", by: CS, paths: [], records: [], sites: [], ...fields }, "klaptop");
+const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" };
 
 describe("мастерская: события служб", () => {
-  it("доска событий не названа: сигнал о закреплённом проходит без отказа, событие — строка журнала warn со словом", async () => {
+  it("доска событий не названа: машине о неушедшей правке — отказ словом, событие — строка журнала warn с ним же", async () => {
     const s = await shop({ ...DEF, events: undefined });
     const logged: string[] = [];
     const spy = vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => void logged.push(a.join(" ")));
     try {
-      expect(await pushed(s, { fixed: [ASK] })).toMatchObject({ ok: true });
+      expect(await s.ask("memory.unsent", { project: "site", by: CS, dir: "/data/copy", files: [RECORD.path] }, "klaptop")).toMatchObject({ ok: false, error: "no_rule" });
     } finally {
       spy.mockRestore();
     }
     const warns = logged.map((l) => JSON.parse(l) as { msg: string; level: string; key?: string; word?: string }).filter((l) => l.msg === "событие службы не легло на доску мастерской");
     // журнал общий на процесс: рядом может стоять строка соседнего события, поэтому своя узнаётся по ключу
-    expect(warns).toContainEqual(expect.objectContaining({ level: "warn", key: "memory/fixed/plan", word: "no_rule" }));
+    expect(warns).toContainEqual(expect.objectContaining({ level: "warn", key: `memory/unsent/${CS}`, word: "no_rule" }));
     expect(await board(s)).toEqual([]);
   });
 });
@@ -156,6 +156,17 @@ describe("словарь проекта — из определения маст
     expect(await text()).toBeUndefined();
   });
 
+  // чьё: решение code-chief 24 дек. (pmx6r0757-w1104) — порог сжатия — число в определении мастерской
+  it("окно сжатия — число определения: названо — в словаре, снято — поля нет; уже 200 тысяч и дробное — определение не принято", async () => {
+    const { s, repo } = await shopOf();
+    const put = (compact?: number) => (repo.files[FILE] = JSON.stringify({ ...DEF, ...(compact ? { compact } : {}) }), s.ask("workshop.apply", { project: "site" }));
+    const now = async () => result<{ compact?: number }>(await dictionary(s)).compact;
+    expect([await put(400_000), await now()]).toMatchObject([{ ok: true }, 400_000]);
+    for (const bad of [100_000, 1_500_000, 300_000.5]) expect(await put(bad)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("compact") });
+    expect(await now()).toBe(400_000);
+    expect([await put(), await now()]).toMatchObject([{ ok: true }, undefined]);
+  });
+
   it("определение не применено: словарь пуст, отказа нет", async () => {
     const s = await bare();
     expect(result(await dictionary(s))).toEqual({ kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
@@ -174,8 +185,8 @@ describe("мастерская: запись памяти и выкладка с
   const open = async (s: Stand) => (await board(s)).length + (await board(s, "human")).length;
 
   it("автор — работник этой роли: своей работой роль не будят", async () => {
-    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
-    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK], by: "checker@laptop" })).toMatchObject({ ok: true });
+    const s = await shop(def([{ when: "doc" }]), SESSIONS);
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD], by: "checker@laptop" })).toMatchObject({ ok: true });
     expect(wakes(s)).toEqual([]);
   });
 
@@ -204,10 +215,10 @@ describe("мастерская: запись памяти и выкладка с
   };
 
   it("событие работы автора не дошло при записи памяти: сигнал о коммите принят, в журнале warn с причиной", async () => {
-    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
-    await stale(s, [{ when: "doc", asks: true }]);
+    const s = await shop(def([{ when: "doc" }]), SESSIONS);
+    await stale(s, [{ when: "doc" }]);
     let reply: Reply | undefined;
-    const lines = await warned(async () => void (reply = await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK] })));
+    const lines = await warned(async () => void (reply = await pushed(s, { paths: [RECORD.path], records: [RECORD] })));
     expect(reply).toMatchObject({ ok: true });
     expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", text: expect.stringContaining("Запись памяти plan"), by: CS, why: expect.stringContaining("workshop_apply") })]);
     expect(wakes(s)).toEqual([]);
@@ -228,18 +239,20 @@ describe("мастерская: запись памяти и выкладка с
   });
 
   // чьё: факт 22 дек. 2026 — после переезда памяти sbdev в git роль с будильником на запись не проснулась ни разу: событие служб памяти до мастерской не доходило
-  it("память в git: сигнал о коммите с записью, чья секция ждёт слова, и с сайтом — роли по побудке вида doc и site с именем и автором; запись без ждущей секции не будит", async () => {
-    const s = await shop(def([{ when: "doc", asks: true }, { when: "site" }]), SESSIONS);
+  it("память в git: сигнал о коммите с записью и с сайтом — роли по побудке вида doc и site с именем и автором; будильник прежнего определения со словом asks молчит", async () => {
+    const s = await shop(def([{ when: "doc" }, { when: "site" }]), SESSIONS);
     s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/site" }));
     const before = await open(s);
-    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK] })).toMatchObject({ ok: true });
-    expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringMatching(new RegExp(`Запись памяти plan: .*Автор: ${CS}\\.`)) }]);
     expect(await pushed(s, { paths: [RECORD.path], records: [RECORD] })).toMatchObject({ ok: true });
-    expect(wakes(s)).toEqual([]);
+    expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringMatching(new RegExp(`Запись памяти plan: .*Автор: ${CS}\\.`)) }]);
     const { sites } = result<{ sites: { url: string }[] }>(await pushed(s, { paths: ["site/sites/report/index.html"], sites: [{ name: "report" }] }));
     expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringContaining(`Сайт report: ${sites[0]!.url}`) }]);
     expect(history(s).map((h) => [h.kind, h.session])).toEqual([["doc", "checker@laptop"], ["site", "checker@laptop"]]);
     expect(await open(s)).toBe(before);
+    // такой будильник ждал записей, о которых просили слова человека: их больше нет, и правка каждой записи роль не будит
+    const old = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
+    expect(await pushed(old, { paths: [RECORD.path], records: [RECORD] })).toMatchObject({ ok: true });
+    expect(wakes(old)).toEqual([]);
   });
 
   it("вид не из словаря в wake.work — отказ применения называет вид", async () => {

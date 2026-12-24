@@ -43,12 +43,9 @@ export type Usage = z.infer<typeof Usage>;
 export const contextOf = (u: Usage): number => u.size ?? u.in + (u.cached ?? 0) + (u.written ?? 0);
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
- *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер
- *  куска, i — номер записи внутри куска); ставит ядро Host, живёт только в файле разговора машины — в историю флота не едет. По нему ядро
- *  не пишет запись второй раз, когда кусок пришёл повторно. */
+ *  under — номер вызова субагента, под которым запись идёт. */
 const Base = {
   talk: z.string(), seq: z.number().int().positive(), at: z.number(), session: z.string(), under: z.string().optional(),
-  src: z.object({ start: z.number().int(), seq: z.number().int(), i: z.number().int() }).optional(),
 };
 
 /** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. Записью входящее становится,
@@ -70,7 +67,7 @@ export const ToolRecord = z.object({
 }).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Почему остановлено — хода, сессии и процесса одним закрытым списком: слово записи и журнала и его слова человеку. */
 export const HALT_WORD = {
-  asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора", save: "сохранение точки",
+  asked: "просьба прервать", message: "срочное сообщение", clear: "очистка разговора", rewind: "откат разговора",
   stop: "просьба остановить", remove: "просьба убрать", move: "перенос на другую машину", folder: "открыта без запуска",
   late: "не уложилось в срок", died: "процесс умер", system: "компьютер выключается", update: "новая сборка или остановка службы",
   harness: "прервала сама программа модели",
@@ -80,6 +77,9 @@ export const HALT_WORD = {
 export const Halt = z.object({ why: z.enum(Object.keys(HALT_WORD) as [keyof typeof HALT_WORD, ...Array<keyof typeof HALT_WORD>]), by: z.string(), text: z.string().optional() });
 export type Halt = z.infer<typeof Halt>;
 /** Причина словами; кто просил, стоит рядом — в by. */
+const BY_HAND = new Set<Halt["why"]>(["asked", "clear", "rewind", "stop", "remove"]);
+/** Прерванный так ход — за человеком: его прервали не затем, чтобы сессия взялась дальше сама, как срочным сообщением, и не машина. */
+export const byHand = (h: Pick<Halt, "why"> | undefined): boolean => !!h && BY_HAND.has(h.why);
 export const haltWord = ({ why, text }: Pick<Halt, "why" | "text">): string => HALT_WORD[why] + (text ? `: ${text}` : "");
 /** Остановка — в поля строки журнала. */
 export const haltFields = (h: Halt): { stop: true; word: string; by: string; why: string } => ({ stop: true, word: h.why, by: h.by, why: haltWord(h) });
@@ -92,7 +92,7 @@ const Mark = { ...Base, kind: z.literal("mark") };
 /** Сжатие: text — сводка, size — контекст после сжатия, токены. */
 export const CompactMark = z.object({ ...Mark, what: z.literal("compact"), text: z.string().optional(), size: z.number().optional() });
 /** Разговор открыт: харнесом harness, способом way (own — свой разговор харнеса, memory — из точки памяти, history — из записей флота), до записи upto;
- *  was — прежний харнес; from — исходный разговор копии; by — кто открыл; text — подпись отката. carried — смена без сути прежней модели:
+ *  was — прежний харнес; from — разговор, из которого взято прошлое; by — кто открыл; text — чем он открыт, словами человеку: откат, подъём из архива, перенос; у копии слов нет. carried — смена без сути прежней модели:
  *  сколько записей новая получила дословно и сколько их было. */
 export const OpenMark = z.object({
   ...Mark, what: z.literal("open"), harness: z.string(), way: z.enum(["own", "memory", "history"]), was: z.string().optional(),
@@ -141,19 +141,19 @@ export function wordOf(r: TalkRecord): { who: string; words: string; id?: string
   return words.length ? { who: r.by, words: words.join("\n"), id: r.id } : null;
 }
 
-/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
+/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
-export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness", "src"] as const;
+export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness"] as const;
 /** Запись для модели: запись разговора без служебных полей. Запись узнаётся по виду (kind, seq, talk); что не запись — возвращается как есть. */
 export function forModel(v: Record<string, unknown>): Record<string, unknown> {
   if (typeof v.kind !== "string" || typeof v.seq !== "number" || typeof v.talk !== "string") return v;
   return Object.fromEntries(Object.entries(v).filter(([k]) => !(RECORD_SERVICE as readonly string[]).includes(k)));
 }
 
-/** Запись, как её отдаёт движок: без разговора, места, времени, позывного и источника — их ставит ядро Host. */
-type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session" | "src"> : never;
+/** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
+type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
 /** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер;
- *  запись, которую движок держит до конца ответа, несёт уже их. */
+ *  запись, которую держала прежняя сборка, несёт уже их. */
 export type EnginePic = { name: string; data: string };
 export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics"> & { pics?: Array<EnginePic | NonNullable<ToolRecord["pics"]>[number]> });
 
@@ -221,6 +221,7 @@ export const Live = z.discriminatedUnion("t", [
   }),
   z.object({
     t: z.literal("queue"), id: z.string(), status: z.enum(["queued", "cancelled"]), from: z.string().optional(), text: z.string().optional(), at: z.number().optional(),
+    /** письмо «к сведению»: ждёт ближайшего хода и само его не начинает */ quiet: z.literal(true).optional(),
     tag: Tag.optional(), files: z.array(FileNote).optional(), voice: Voice.optional(),
   }),
   z.object({ t: z.literal("status"), compacting: z.boolean().optional(), thinking: z.number().nullable().optional() }),

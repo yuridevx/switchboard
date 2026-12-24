@@ -84,14 +84,36 @@ describe("меры страницы сайта", () => {
     expect(siteNotes(page(`<section data-block id="s"><svg viewBox="0 0 360 120"><g data-tip="Источник: services/src/modules/docs/page.ts, вызов doc_put > 3 раз."><text>запись</text></g></svg></section>`), "index.html")).toEqual([]);
   });
 
+  // чьё: решение code-design-shop 24 дек. — страницы записей рисуют блоками стиля: все шесть образцов получили ложное «вне рисунка 407 знаков»
+  test("рисунок из блоков (data-pic) считается рисунком, как svg: его подписи в меру текста не идут; абзац вне его длиннее меры назван, служебное видно и внутри", () => {
+    const pic = (mark: string, inner = "") => `<div class="way"${mark}><div class="win"><span class="me">Сделай выгрузку</span>${TEXTY}${inner}</div></div>`;
+    const block = (body: string) => page(`<section data-block id="how"><h2>Форк</h2>${body}</section>`);
+    expect(signs(siteNotes(block(pic("")), "fork.html"))).toEqual(["текст"]);
+    expect(siteNotes(block(pic(" data-pic") + "<p>Исходная цела.</p>"), "fork.html")).toEqual([]);
+    const words = `<p>${LINE.repeat(6)}</p>`, [n, ...rest] = siteNotes(block(pic(" data-pic") + words), "fork.html");
+    expect([n!.sign, n!.section, n!.text.includes(`абзац «${LINE.slice(0, 40)}`), rest]).toEqual(["текст", "how", true, []]);
+    // подписи svg внутри него пояснения не требуют; вне его — требуют
+    const icon = '<svg viewBox="0 0 9 9"><text>40%</text></svg>';
+    expect([siteNotes(block(pic(" data-pic", icon)), "fork.html"), signs(siteNotes(block(icon), "fork.html"))]).toEqual([[], ["подпись"]]);
+    // абзац самого рисунка автору лишним не называют, даже когда он длиннее
+    expect(siteNotes(block(pic(" data-pic", `<p>Я${"я".repeat(500)}</p>`) + words + words), "fork.html")[0]!.text).not.toContain("Яяя");
+    expect(signs(siteNotes(block(pic(" data-pic", "<p>services/src/modules/sites/sites.ts</p>")), "fork.html"))).toEqual(["служебное"]);
+  });
+
+  test("«повтор»: id у двух элементов назван один раз; у каждого свой — замечания нет", () => {
+    const [n, ...rest] = siteNotes(page(`<p id="a">раз</p><p id="a">два</p><p id="a">три</p><p id="b">четыре</p>`), "index.html");
+    expect([n!.sign, n!.text.includes("«a»"), n!.text.includes("«b»"), rest]).toEqual(["повтор", true, false, []]);
+    expect(siteNotes(page(`<p id="a">раз</p><p id="b">два</p>`), "index.html")).toEqual([]);
+  });
+
   // чьё: факт — слово в 512 КБ (предел страницы у службы сайтов) разбиралось 5 минут, цикл Host и службы стоял
   test("страница из одного слова в 512 КБ разбирается сразу", () => {
     expect(siteNotes(page(`<p>${"x".repeat(524_288)}</p>`), "index.html")).toEqual([]);
   }, 2_000);
 
   // чьё: слово пользователя (секция «Служебное — отдельно»); номер — проект и порядковый номер тикета его мастерской
-  test("«служебное»: номер тикета мастерской на виду назван; номер машины и версия модели — нет", () => {
-    expect(siteNotes(page(`<p>Сделано в pmx6r0757-w148.</p>`), "index.html")[0]!.text).toContain("«pmx6r0757-w148»");
-    expect(siteNotes(page(`<p>Машина hz-ex44-win-2, модель gemini-4-neon, сборка 133.</p>`), "index.html")).toEqual([]);
+  test("«служебное»: номер тикета мастерской — полный и короткий — и хэш коммита на виду названы; номер машины, версия модели, число и слово из букв a–f — нет", () => {
+    for (const code of ["pmx6r0757-w148", "w148", "b7eace6e8"]) expect(siteNotes(page(`<p>Сделано в ${code}.</p>`), "index.html")[0]!.text).toContain(`«${code}»`);
+    expect(siteNotes(page(`<p>Машина hz-ex44-win-2, модель gemini-4-neon, сборка 133, строк 1234567, фасад — facade, defaced.</p>`), "index.html")).toEqual([]);
   });
 });

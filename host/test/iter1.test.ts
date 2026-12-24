@@ -1,10 +1,9 @@
 // Эталоны первой итерации: функции старой системы, которых не хватало в Host v2.
-import { existsSync, mkdirSync, mkdtempSync, appendFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, appendFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
@@ -209,16 +208,17 @@ describe("chat: строка и лента", () => {
   });
 
   // чьё: код — зритель дочитывает пропущенное по месту записи; хвост, которого у машины уже нет, он дочитывает историей
-  it("лента: зритель называет место последней записи и получает записи после него из файла разговора; следующей записи у машины нет — gap", async () => {
+  it("лента: зритель называет место последней записи и получает записи после него с машины; следующей записи у машины нет — gap", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     expect((await st.request("session.watch", { to: CS }, PULT)).result).toEqual({ seq: 0 });
     /** Результат инструмента: запись разговора сразу. */
     const result = (n: number) => proc.send({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
-    /** Файл разговора ушёл в историю и убран с машины — так его убирает отправка журнала. */
+    /** Записи ушли в историю и убраны с машины — так его убирает отправка журнала. */
     const shipped = () => {
-      const dir = join(st!.home, "journal");
-      for (const f of readdirSync(dir).filter((n) => TALK_FILE.test(n))) unlinkSync(join(dir, f));
+      const log = st!.kernel.talk;
+      log.sent([...log.unsent()].at(-1)!.n, []);
+      log.drop("9999");
     };
     const watch = async (after: number) => (await st!.request("session.watch", { to: CS, after }, PHONE)).result as { seq: number; events?: Array<{ seq: number }>; gap?: boolean };
     for (const n of [1, 2, 3]) result(n);
@@ -228,16 +228,17 @@ describe("chat: строка и лента", () => {
     const again = await watch(1);
     expect(again.seq).toBe(3);
     expect(again.events!.map((e) => e.seq)).toEqual([2, 3]);
-    expect(await watch(3)).toEqual({ seq: 3 });
+    const { talk } = events(st)[0]!;
+    expect(await watch(3)).toEqual({ seq: 3, talk });
     shipped();
     for (const n of [4, 5]) result(n);
     await proc.settle();
     // у машины записи с 4-й: после места 1 следующей нет
-    expect(await watch(1)).toEqual({ seq: 5, gap: true });
+    expect(await watch(1)).toEqual({ seq: 5, talk, gap: true });
     expect((await watch(3)).events!.map((e) => e.seq)).toEqual([4, 5]);
     // файла разговора у машины нет совсем: после места 3 следующей записи тоже нет
     shipped();
-    expect(await watch(3)).toEqual({ seq: 5, gap: true });
+    expect(await watch(3)).toEqual({ seq: 5, talk, gap: true });
   });
 
   it("сообщение «сейчас» посреди хода: сначала прерывание, потом сообщение процессу; «следующим» хода не прерывает", async () => {

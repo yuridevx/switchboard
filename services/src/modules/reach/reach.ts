@@ -1,7 +1,7 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
@@ -233,7 +233,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
   const done = new Response(null, { status: 200 });
   const d = db(env, fleet);
   const mark = (chat: number, msg: number, emoji: string) => exec.waitUntil(scheduler.wait(REACT_MS).then(() => bot(wire, token, "setMessageReaction", { chat_id: chat, message_id: msg, reaction: [{ type: "emoji", emoji }] })));
-  const refuse = (word: string, why: string) => log.warn("Telegram: отказ", { module: NAME, fleet, word, why });
+  const refuse = (word: RefusalWord, why: string) => log.warn("Telegram: отказ", { module: NAME, fleet, word, why });
 
   if (u.callback_query) {
     const q = u.callback_query, m = q.message;

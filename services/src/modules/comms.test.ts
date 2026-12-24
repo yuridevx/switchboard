@@ -1,8 +1,8 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, toolText, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, RULES, sessionHistory, toolName, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
+import { GUIDES, RULES_OUT } from "./mcp/guide.ts";
 import { lean, toolContent } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
@@ -56,64 +56,40 @@ describe("знание о флоте", () => {
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
     // чьё: проба 23 дек. (page/d-direction) — без этой строки «слова моего не ждать» читалось и как «выложи» или «закажи платное»: 9 ответов из 43
     expect(RULES).toContain("Необратимое — по слову человека");
-  });
-
-  // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
-  it("текст проекта сессии называют записями памяти: в инструкциях и на странице «Память» нет взятия и записи документов и кусочка профиля; страницы «Документы» нет", async () => {
-    const s = stand();
-    const read = async (uri: string) => await rpc(s, "resources/read", { uri }, "klaptop", SESSION);
-    const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
-    const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
-    for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
-    expect(rules).toContain("memory_word");
-    expect(page).toContain("сообщением памяти");
-    expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
+    // чьё: совет 24 дек. — у сессии без человека вопрос инструментом получает отказ: строка называет, кого спросить
+    expect(RULES).toContain("спроси того, кто дал дело; спросить некого — тикетом на доску человека");
   });
 
   // чьё: код — сервер один для сессий флота и внешнего Claude
   it("подключился внешний Claude по пропуску человека — инструкции без позывного, родителя и входящего", async () => {
     const got = (await rpc(stand(), "initialize", {})).result;
     expect(got.instructions).toBe(RULES_OUT);
+    // чьё: совет 24 дек. — необратимое и внешнему Claude
+    expect(RULES_OUT).toContain("- Необратимое — по слову человека об этом самом деле");
     for (const word of ["позывной ты знаешь", "родител", "<fleet", "дочь"]) expect(RULES_OUT).not.toContain(word);
     const all = known();
     for (const n of names(RULES_OUT)) expect(all.has(n), n).toBe(true);
   });
 
   // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»
-  // страница «Мастерская» — дизайн мастерской, слово владельца 10 дек.
-  it("справка: страниц четыре — практики, архитектура, память и мастерская; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  it("справка: страниц две — флот и мастерская; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком; инструкции ведут на обе", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/workshop"]);
-    const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
-    expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
-    expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/fleet", "fleet://guide/workshop"]);
+    const page = (await rpc(s, "resources/read", { uri: "fleet://guide/fleet" }, "klaptop", SESSION)).result.contents[0];
+    expect(page).toMatchObject({ uri: "fleet://guide/fleet", mimeType: "text/markdown", text: GUIDES[0]!.text });
+    expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/workshop");
     const all = known();
-    for (const g of GUIDES) for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
+    for (const g of GUIDES) {
+      for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
+      expect(RULES).toContain(g.uri);
+    }
+    // чьё: слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
+    expect(GUIDES[0]!.text).toContain("Это ориентир, а не приказ");
   });
 
-  // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
-  // чьё: сверка закреплённого 12 дек. — четыре указания дизайнов документов, не сказанные сессии на памяти
-  it("сессии на памяти страница «Память» и описание memory_word говорят: строка «нарушена», адрес записи, слово у предложения, сайт — папка памяти", () => {
-    const page = GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text;
-    expect(page).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»");
-    expect(page).toContain("page/имя файла без «.md»");
-    expect(page).toContain("Пишешь предложение с его слов — тоже сначала memory_word");
-    expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
-    expect(page).not.toContain("site_publish");
-    expect(toolText(contract.tools().find((d) => d.name === "memory.word")!)).toContain("перед предложением (секция 🟡), которое пишешь с его слов");
-  });
-
-  it("страница «Память»: три слоя, пути к сырью и правило «пишут семейства из списка мастерской» без имён моделей; инструкции ведут на неё одной строкой", async () => {
-    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/memory" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["Ядро", "Записи", "Сырьё", "session_history", "points_list", "семейств из списка мастерской", "не состояние работы"]) expect(page, word).toContain(word);
-    expect(page).not.toMatch(/claude-|opus|fable|sonnet|haiku/i);
-    expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/memory"))).toHaveLength(1);
-    expect(RULES.length).toBeLessThanOrEqual(4096);
-  });
-
-  // чьё: код — дизайн «Разговор голосом»: сказанное голосом приходит в теге <voice>; о нём говорит блок входящего, справка архитектуры называет тег
-  it("голос: тег <voice> назван только в блоке «Что приходит во ввод», строка «сказанное голосом» одна; справка архитектуры называет <voice>", () => {
+  // чьё: код — дизайн «Разговор голосом»: сказанное голосом приходит в теге <voice>; о нём говорит блок входящего
+  it("голос: тег <voice> назван только в блоке «Что приходит во ввод», строка «сказанное голосом» одна", () => {
     const lines = RULES.split("\n");
     const head = lines.indexOf("Что приходит во ввод");
     const tail = lines.indexOf("", head);
@@ -123,7 +99,6 @@ describe("знание о флоте", () => {
     for (const i of voiced) expect(i > head && i < tail, `строка ${i} о <voice> вне блока входящего`).toBe(true);
     expect(lines.filter((l) => l.includes("сказанное голосом"))).toHaveLength(1);
     expect(RULES.length).toBeLessThanOrEqual(4096);
-    expect(GUIDES.find((g) => g.uri === "fleet://guide/architecture")!.text).toContain("<voice>");
   });
 });
 
@@ -162,8 +137,7 @@ describe("ответ инструмента — только нужное мод
   });
 
   // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
-  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
-    expect(RECORD_SERVICE).toContain("src");
+  it("история записями: любое служебное поле из списка договора пропадает из ответа", () => {
     const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
     expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
@@ -227,7 +201,7 @@ describe("ответ инструмента — только нужное мод
 
   it("список, который укорачивают, есть в ответе своего запроса", () => {
     const long = contract.tools().filter((d) => d.long);
-    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "obs.recent", "points.list", "session.history"]);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "fleet.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
     for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 

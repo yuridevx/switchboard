@@ -1,6 +1,6 @@
 // Мок большого проекта «Склад» (адрес страницы: ?stock): 88 сессий, работают 17, три доски мастерской; у двоих работа встала, двое держат
 // тикет, который ждёт. Имена и доли — по образцу живого проекта, содержание вымышлено.
-import { HUMAN, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { hasWords, HUMAN, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 
 const MIN = 60_000, HOUR = 60 * MIN, AT = "@server";
 export const STOCK_PROJECT = "stock";
@@ -59,12 +59,12 @@ export function stockHandlers(T: number, was: H): H {
   const boards = stockBoards(T), tickets = boards.flatMap((b) => b.tickets);
   const def: Partial<WorkshopDef> = { project: STOCK_PROJECT, roles: {}, boards: Object.fromEntries(boards.map((b) => [b.name, { title: b.title, about: b.about, owner: b.owner }])), numbers: {}, checks: {}, connections: {} };
   const mine: H = {
-    "board.get": (f: { ticket?: string }) => {
+    "board.get": (f: { ticket?: string; find?: string }) => {
       const t = tickets.find((x) => x.id === f.ticket);
       const full: WsTicket | undefined = t && { ...t, by: `stock-lead${AT}`, gist: t.title, ready: "владелец посмотрел", lines: [{ at: t.since, by: `stock-lead${AT}`, text: "Завела по итогам смены." }], machine: "", links: t.waits ?? [] };
-      return full ? { ticket: full } : { boards };
+      return full ? { ticket: full } : f.find === undefined ? { boards } : { boards: boards.map((b) => ({ ...b, tickets: b.tickets.filter((x) => hasWords(`${x.title} ${x.id.split("-").at(-1)}`, f.find!)) })) };
     },
-    "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, paused: false, def }),
+    "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, def }),
     "panel.get": () => ({ project: STOCK_PROJECT, workers: [] }), "book.get": () => ({ now: T, numbers: [], connections: [] }),
   };
   return Object.fromEntries(Object.entries(mine).map(([name, h]) => [name, (f: { project?: string; ticket?: string }) => (f.project === STOCK_PROJECT || f.ticket?.startsWith(STOCK_PROJECT + "-w") ? h(f) : was[name](f))]));

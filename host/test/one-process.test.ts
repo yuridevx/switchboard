@@ -55,7 +55,7 @@ describe("связь с живым держателем оборвалась", (
     proc.play("tool", (m) => m.type === "result", {});
     proc.send({ ...running, state: "idle" });
     await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
-    expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "mark", "out", "end"]);
+    expect(st.talk().map((r) => r.kind)).toEqual(["in", "out", "out", "mark", "out", "end"]);
     await st.request("message", { to: CS, text: "ещё" }, PULT);
     await until(() => proc.inputs.length === 2, "следующее сообщение у того же процесса");
   });
@@ -129,6 +129,21 @@ describe("связь с живым держателем оборвалась", (
     proc.noKill = false;
     expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect([proc.alive, st.holders.spawns.length, s.state]).toEqual([false, 2, "idle"]);
+  });
+});
+
+describe("процесс жив, а записи о нём на диске нет", () => {
+  // чьё: тикет pmx6r0757-w1145 — смена Host молча поднимала рядом с живым второй процесс
+  it("новый Host второго рядом не ставит: сессия стоит с причиной; процесса не стало — встаёт по просьбе", async () => {
+    const holders = new FakeHolders(), spawn = holders.spawn.bind(holders);
+    let asked = 0, alive = true;
+    holders.spawn = (x) => (asked++, alive ? Promise.reject(Object.assign(new Error("держатель вышел с кодом 1: hold: locked"), { word: "locked" })) : spawn(x));
+    st = await stand({ holders, sessions: [{ callsign: CS }] });
+    await until(() => session().state === "failed", "сессия стоит");
+    expect([asked, session().rec.error]).toEqual([1, expect.stringContaining("процесс этой сессии жив, а записи о нём нет")]);
+    alive = false;
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    expect([session().state, holders.spawns.length]).toEqual(["idle", 1]);
   });
 });
 

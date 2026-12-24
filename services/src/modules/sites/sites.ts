@@ -6,10 +6,10 @@
 // Источник файлов у сайта один: список «путь → хэш» выкладки либо папки проекта в git — оттуда файл читается в момент запроса, копии нет:
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
-import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
+import { FLEET, home, layout, page as recordPage } from "@memory/core";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, within, sitesPut, siteRemove, siteGet, siteDb, sitesFresh } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
-import { member } from "../../project.ts";
+import { member, projectOf } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
@@ -19,7 +19,13 @@ const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
 const FROM = ".sites";
 
-const NAMES = ["CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)"];
+/** made — последняя выкладка папкой: чья, как зовут для человека и когда; её показывает страница мастерской. */
+const NAMES = [
+  "CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS made (name TEXT PRIMARY KEY, project TEXT, title TEXT, by TEXT NOT NULL, at INTEGER NOT NULL)",
+];
+/** Сколько дней выкладка свежая и сколько их видно. */
+const FRESH_MS = 3 * 86_400_000, FRESH_MAX = 12;
 /** Таблицы панели в базе сайта: комментарий привязан к элементу блока своей страницы, метка — страница, блок и правки, которые человек в нём видел. */
 const KIT = [
   "CREATE TABLE IF NOT EXISTS sb_comments (id INTEGER PRIMARY KEY, page TEXT NOT NULL, block TEXT NOT NULL, el TEXT NOT NULL, label TEXT NOT NULL, quote TEXT, text TEXT NOT NULL, ticket TEXT, reply TEXT, at INTEGER NOT NULL)",
@@ -45,9 +51,26 @@ const siteKey = (label: string) => `sites/${label}.json`;
 const names = (env: Env, fleet: string) => records(env, fleet, NAME, NAMES);
 /** Адрес сайта по имени; имени во флоте нет — undefined. */
 const labelIn = async (env: Env, fleet: string, name: string): Promise<string | undefined> => (await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name))?.label;
-/** Запись сайта под адресом; нет — undefined. */
-const siteOf = async (env: Env, label: string): Promise<Site | undefined> => (await env.FILES.get(siteKey(label)))?.json<Site>();
+/** Запись сайта под адресом и её отпечаток в хранилище. Запись не читается — её как нет: новая выкладка встаёт на её место, причина в журнале. */
+async function recordAt(env: Env, label: string): Promise<{ site?: Site; etag?: string }> {
+  const rec = await env.FILES.get(siteKey(label));
+  const site = await rec?.json<Site>().catch((e: Error) => {
+    if (e.name !== "SyntaxError") throw e;
+    log.warn("запись сайта не читается", { module: NAME, label, why: String(e) });
+    return undefined;
+  });
+  return { site, etag: rec?.etag };
+}
 const base = (env: Env, s: Pick<Site, "fleet">, label: string) => records(env, s.fleet, NAME, KIT, label);
+
+/** Сайты флота по именам, с записями; name — только он. */
+async function all(env: Env, fleet: string, name?: string): Promise<{ name: string; label: string; site: Site }[]> {
+  const rows = await names(env, fleet).all<{ name: string; label: string }>("SELECT name, label FROM sites WHERE name = coalesce(?, name) ORDER BY name", name ?? null);
+  return (await Promise.all(rows.map(async (r) => ({ ...r, ...(await recordAt(env, r.label)) })))).flatMap(({ name, label, site }) => (site ? { name, label, site } : []));
+}
+
+/** Сайт по имени; имени во флоте нет или под адресом ничего не выложено — undefined. */
+const found = async (env: Env, fleet: string, name: string) => (await all(env, fleet, name))[0];
 
 /** Секрет адреса: 80 случайных бит шестнадцатью знаками. */
 function secret(): string {
@@ -65,24 +88,19 @@ function tail(env: Env): string {
   return env.SITES_HOST;
 }
 
-async function labelOf(ctx: Ctx, name: string): Promise<string> {
-  const label = await labelIn(ctx.env, ctx.fleet, name);
-  if (!label) throw new Refusal("no_site", `сайта ${name} во флоте нет`);
-  return label;
-}
-
 /** Сайт по имени — только хозяину: имя в адресе, по которому идут удаление и запрос к базе. Хозяева — сессия, которая сайт выложила,
  *  и сессии его проекта; админ флота со своего устройства — хозяин любого сайта. Сессия идёт с пропуском машины и несёт признак админа
  *  её владельца: хозяином он её не делает. Проект сессии читается из картины флота в момент запроса. sessions: false — хозяин один,
  *  админ: так удаляется адрес записей проекта, его ведёт служба памяти. База этого адреса открыта и участникам проекта: страницы записей
  *  они читают и комментируют, и комментарий отсюда уходит сессии их запросом. */
 async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
-  const label = await labelOf(ctx, name);
+  const at = await found(ctx.env, ctx.fleet, name);
+  if (!at) throw new Refusal("no_site", `сайта ${name} во флоте нет`);
+  const { label, site: s } = at;
   const { addr, admin } = ctx.who;
   if (admin && kindOf(addr) === "device") return label;
-  const s = await siteOf(ctx.env, label);
-  if (s && sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, addr))) return label;
-  if (s?.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
+  if (sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, ctx.fleet, addr))) return label;
+  if (s.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
     await member(ctx, s.project);
     return label;
   }
@@ -90,11 +108,9 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
 }
 /** Хозяин ли сессия: сайт выложила она или сессия её проекта. Правило одно — у выкладки под тем же именем, удаления и базы. */
 const owns = (s: Site, callsign: string, project?: string): boolean => callsign === s.callsign || (!!s.project && project === s.project);
-/** Проект сессии — из картины флота в момент запроса. */
-const projectOf = async (ctx: Ctx, callsign: string): Promise<string | undefined> => (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((x) => x.callsign === callsign)?.spec.project;
 /** Отказ чужому: кто хозяин — словами. */
-function foreign(ctx: Ctx, name: string, label: string, s: Site | undefined, from: string, owner = s ? `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}` : "неизвестен, удалить может админ флота", more = ""): Refusal {
-  ctx.log.warn("чужой сайт не тронут", { site: name, label, from, ...(s ? { by: s.callsign, project: s.project } : {}) });
+function foreign(ctx: Ctx, name: string, label: string, s: Site, from: string, owner = `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}`, more = ""): Refusal {
+  ctx.log.warn("чужой сайт не тронут", { site: name, label, from, by: s.callsign, project: s.project });
   return new Refusal("not_owner", `хозяин сайта ${name} — ${owner}${more}`);
 }
 
@@ -124,6 +140,9 @@ const HEADERS = { "x-content-type-options": "nosniff", "cache-control": "no-cach
 /** Скрипт панели в странице: строка одна и всегда та же, её добавляет только сервер. Настройки сайта приходят вместе со скриптом. */
 export const KIT_LINE = `\n<script src="/_sb/kit.js"></script>\n`;
 const KIT_PATH = "/_sb/kit.js";
+/** Общий вид страниц записей: стиль и его шрифт — файлы страницы флота, один на все сайты. Правка вида — один файл, страницы о ней не знают. */
+const PAGE_CSS = "/_sb/page.css";
+const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
 
 const text = (body: string, status: number) => new Response(body + "\n", { status, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -174,38 +193,43 @@ async function siteAt(req: Request, env: Env): Promise<{ label: string; site: Si
   if (!env.SITES_HOST || !url.hostname.endsWith(env.SITES_HOST)) return null;
   const label = url.hostname.slice(0, -env.SITES_HOST.length);
   if (!label || label.includes(".")) return null;
-  return { label, site: (await siteOf(env, label)) ?? null };
+  return { label, site: (await recordAt(env, label)).site ?? null };
 }
 
 /** Сайт флота по имени — для соседней службы: его адрес и запись. Сайта нет — null. */
 export async function published(env: Env, fleet: string, name: string): Promise<{ url: string; site: Site } | null> {
-  const label = await labelIn(env, fleet, name), site = label && env.SITES_HOST ? await siteOf(env, label) : undefined;
-  return site ? { url: `https://${label}${env.SITES_HOST}/`, site } : null;
+  const at = env.SITES_HOST ? await found(env, fleet, name) : undefined;
+  return at ? { url: `https://${at.label}${env.SITES_HOST}/`, site: at.site } : null;
 }
 
 /** Сколько раз правка записи сайта перечитывает её, когда запись за это время сменила соседняя правка. */
 const AMEND_TRIES = 8;
 
-/** Правка записи сайта под адресом: прочитать, изменить, записать — и запись встаёт, только если с чтения её никто не менял.
- *  Сменили — правка идёт заново по свежей записи: две страницы одного адреса, положенные разом, обе остаются в списке.
- *  Записи нет: fresh задан — заводится из него, не задан — править нечего. */
-async function amend(env: Env, label: string, change: (site: Site) => void, fresh?: Site): Promise<void> {
+/** Единственный путь, которым запись сайта встаёт под адрес: прочитать, решить, записать — и запись встаёт, только если с чтения её никто
+ *  не менял. Сменили — решение принимается заново, по свежей: выкладка и коммит, пришедшие разом, видят друг друга. next получает прежнюю
+ *  запись (нет — undefined) и отдаёт новую или бросает отказ; запись вышла та же — хранилище не трогается. Ответ — прежняя запись. */
+async function settle(env: Env, label: string, next: (was?: Site) => Site): Promise<Site | undefined> {
   for (let n = 0; n < AMEND_TRIES; n++) {
-    const rec = await env.FILES.get(siteKey(label));
-    if (!rec && !fresh) return;
-    const site = rec ? await rec.json<Site>() : structuredClone(fresh!);
-    change(site);
+    const { site: was, etag } = await recordAt(env, label);
+    const text = JSON.stringify(next(was));
+    if (text === JSON.stringify(was)) return was;
     // условие записи держит хранилище: запись та же, что прочитана, а новой под адресом ещё нет
-    const onlyIf = rec ? { etagMatches: rec.etag } : new Headers({ "if-none-match": "*" });
-    if (await env.FILES.put(siteKey(label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" }, onlyIf })) return;
+    const onlyIf = etag ? { etagMatches: etag } : new Headers({ "if-none-match": "*" });
+    if (await env.FILES.put(siteKey(label), text, { httpMetadata: { contentType: "application/json" }, onlyIf })) return was;
   }
   throw new Refusal("busy", `запись сайта ${label} меняют слишком часто: правка не встала за ${AMEND_TRIES} попыток — повторите`);
 }
 
-/** Адрес имени: есть — прежний, нет — выдаётся с секретом. Адрес у имени один: двое просят разом — выдаёт та вставка, что успела, вторая берёт его же. */
-async function issued(env: Env, fleet: string, name: string): Promise<string> {
-  await names(env, fleet).run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", name, `${name}-${secret()}`);
-  return (await labelIn(env, fleet, name))!;
+const busy = (env: Env, label: string) => new Refusal("taken", `адрес ${label}${env.SITES_HOST} занят другим сайтом`);
+
+/** Адрес имени: есть — прежний, нет — названный либо с секретом. Адрес у имени один: двое просят разом — выдаёт та вставка, что успела, вторая
+ *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись.
+ *  Адрес, выданный другому имени, второй раз не выдаётся, хоть записи под ним ещё нет, — отказ. */
+async function issued(env: Env, fleet: string, name: string, label = `${name}-${secret()}`): Promise<string> {
+  await names(env, fleet).run("INSERT INTO sites (name, label) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM sites WHERE label = ?2) ON CONFLICT(name) DO NOTHING", name, label);
+  const at = await labelIn(env, fleet, name);
+  if (!at) throw busy(env, label);
+  return at;
 }
 
 /** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
@@ -214,67 +238,54 @@ async function issued(env: Env, fleet: string, name: string): Promise<string> {
  *  Сайт, выложенный папкой, переходит на git целиком: список файлов, коммит и счёт замечаний выкладки уходят, настройки панели остаются.
  *  Имя сайта записей проекта (docs-проект) отдаёт страницы записей из memory/, любое другое — файлы папки sites/<имя>. Ответ — адрес. */
 export async function gitSite(env: Env, fleet: string, i: { name: string; project: string; repo: string; folders: string[]; by?: string }): Promise<{ url: string; fresh: boolean }> {
-  const host = tail(env), git = { repo: i.repo, folders: i.folders }, label = await issued(env, fleet, i.name);
-  // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник.
-  // Сверка — по той записи, поверх которой ляжет правка: два первых запроса имени разом — владелец тот, чья запись встала первой
-  const mine = (site: Site) => {
-    if (site.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${site.project ? `проекта ${site.project}` : `сессии ${site.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
-  };
-  const was = await siteOf(env, label);
-  if (was) mine(was);
-  const placed = (site: Site) => Object.keys(site.files).length > 0;
-  // источник и автор те же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
-  if (!was || JSON.stringify(was.git) !== JSON.stringify(git) || (i.by !== undefined && was.callsign !== i.by) || placed(was))
-    await amend(env, label, (site) => {
-      mine(site);
-      site.git = git;
-      if (i.by !== undefined) site.callsign = i.by;
-      if (placed(site)) site.files = {}, delete site.commit, delete site.dirty, delete site.stays;
-    }, { fleet, name: i.name, callsign: i.by ?? "", project: i.project, comments: true, marks: false, files: {}, git });
+  const host = tail(env), label = await issued(env, fleet, i.name);
+  const was = await settle(env, label, (site) => {
+    // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник
+    if (site && site.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${site.project ? `проекта ${site.project}` : `сессии ${site.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
+    const { commit: _c, dirty: _d, stays: _s, ...kept }: Site = site ?? { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {} };
+    return { ...kept, callsign: i.by ?? kept.callsign, files: {}, git: { repo: i.repo, folders: i.folders } };
+  });
   return { url: `https://${label}${host}/`, fresh: !was };
 }
 
-/** Стереть сайт под адресом: запись, база и имя. */
+/** Стереть сайт под адресом: база, запись и имя. Запись — после базы: оборвалось на базе — сайт ещё есть, и повтор его доводит. */
 async function erase(env: Env, fleet: string, name: string, label: string): Promise<void> {
-  await env.FILES.delete(siteKey(label));
   await base(env, { fleet }, label).wipe();
-  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", name);
+  await env.FILES.delete(siteKey(label));
+  await names(env, fleet).batch([["DELETE FROM sites WHERE name = ?", name], ["DELETE FROM made WHERE name = ?", name]]);
 }
 
-/** Снять сайт записей проекта — вход для службы памяти: проект убран из флота. Сайта нет — ничего. */
-export async function dropDocsSite(env: Env, fleet: string, project: string): Promise<void> {
-  const name = docsSite(project), label = await labelIn(env, fleet, name);
-  if (label) await erase(env, fleet, name, label);
-}
-
-/** Снять адрес сайта из git — вход для соседней службы: папки сайта в ветке больше нет. Адрес перестаёт отвечать, база сайта стирается,
- *  имя свободно. Сайта нет, он другого проекта или выложен папкой, а не из git, — не трогается. Ответ — снят ли. */
+/** Снять сайт проекта из git — вход для службы памяти: проект убран из флота (сайт его записей) либо папки сайта в ветке больше нет. Адрес
+ *  перестаёт отвечать, база сайта стирается, имя свободно. Сайта нет, он другого проекта или выложен папкой — не трогается. Ответ — снят ли. */
 export async function dropGitSite(env: Env, fleet: string, i: { name: string; project: string }): Promise<boolean> {
-  const label = await labelIn(env, fleet, i.name), s = label && (await siteOf(env, label));
-  if (!label || !s || !s.git || s.project !== i.project) return false;
-  await erase(env, fleet, i.name, label);
+  const at = await found(env, fleet, i.name);
+  if (!at?.site.git || at.site.project !== i.project) return false;
+  await erase(env, fleet, i.name, at.label);
   return true;
 }
 
-/** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
- *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
+/** Файл сайта из git по пути запроса: байты и, если это текст записи проекта, её имя. Сайт записей: <место>/<имя>.md — файл записи
+ *  memory/<место>/<имя>.md, .html — страница рядом с ним, нарисованная сессией, а нет её — тот же файл записи; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
 async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
   const records = s.name === docsSite(s.project ?? "");
-  const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
-  if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
-  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
-  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+  const sub = `${records ? "memory" : `sites/${s.name}`}/${path}`, at = layout(sub);
+  if (records && at.kind !== "record" && at.kind !== "page") return null;
+  // страницу и текст записи спрашивают разом: у большинства записей страницы нет, и её отсутствие ответа не задерживает. Папка решает раньше
+  // вида: страница общей записи не встаёт под именем записи проекта
+  const names = at.kind === "page" ? [sub, sub.replace(/\.html$/, ".md")] : [sub];
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => names.map((n) => (f ? `${f}/${n}` : n))), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && got.path.endsWith(".md") ? { record: (at as { name: string }).name } : {}) };
 }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
  *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
-const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## Часть {#part}\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## Без имени\n\n`код`\n";
 let drawnAs: Promise<string> | undefined;
 const drawing = (): Promise<string> =>
-  (drawnAs ??= sha256hex(recordPage(PROBE, "probe").html + KIT_LINE).then((h) => h.slice(0, 16)));
+  (drawnAs ??= sha256hex(recordPage(PROBE, "probe", PAGE_CSS).html + KIT_LINE).then((h) => h.slice(0, 16)));
 /** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
  *  отпечаток не той формы — undefined: файл читается заново. */
 function known(asked: string | null, draw: string): string | undefined {
@@ -300,6 +311,12 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
         if (!kit?.ok) return text("скрипта панели в этой сборке нет", 404);
         const about = { name: s.name, comments: s.comments, marks: s.marks, ...(s.commit ? { commit: s.commit, dirty: !!s.dirty } : {}) };
         return new Response(`window.sbSite=${JSON.stringify(about)};\n${await kit.text()}`, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8" } });
+      }
+      if (LOOK[url.pathname] && req.method === "GET") {
+        const asked = req.headers.get("if-none-match"), got = env.ASSETS ? await env.ASSETS.fetch(new Request(new URL(url.pathname, req.url), asked ? { headers: { "if-none-match": asked } } : {})) : null;
+        if (!got || (!got.ok && got.status !== 304)) return text("стиля страниц в этой сборке нет", 404);
+        const etag = got.headers.get("etag");
+        return new Response(got.body, { status: got.status, headers: { ...HEADERS, "content-type": LOOK[url.pathname]!, ...(etag ? { etag } : {}) } });
       }
       if (url.pathname === "/_sb/db" && req.method === "POST") {
         const q = await body<{ sql?: unknown; params?: unknown }>(req);
@@ -343,7 +360,7 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
     const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(got.record && !page ? { "access-control-allow-origin": "*" } : {}) };
     if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
-    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
+    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record, PAGE_CSS).html : null;
     const out = drawn === null && !page ? got.body : new TextEncoder().encode((drawn ?? new TextDecoder().decode(got.body)) + KIT_LINE);
     return new Response(req.method === "HEAD" ? null : out, { headers: { ...headers, "content-length": String(out.length) } });
   }
@@ -361,19 +378,6 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
-/** Замечания к странице: меры — одни с проверкой памяти проекта, у замечания службы место — блок страницы. */
-const siteNotes = (html: string, path: string): Note[] => measured(html, path).map(({ sign, text, section }) => ({ sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) }));
-
-/** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
-async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
-  const out: Array<{ path: string; note: Note }> = [];
-  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages)) {
-    const body = await read(ctx.env, ctx.fleet, f.hash);
-    for (const note of body ? siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
-  }
-  return out;
-}
-
 export const sites: Module = {
   name: NAME,
   handlers: [
@@ -381,61 +385,38 @@ export const sites: Module = {
       const host = tail(ctx.env);
       // адрес записей проекта ведёт служба памяти: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
-      const was = await labelIn(ctx.env, ctx.fleet, i.name), project = await projectOf(ctx, i.callsign);
-      // запись испорчена — хозяина у сайта не узнать: новая встаёт на её место. Хранилище молчит — не то же самое: выкладка отказывает
-      const old = was ? await siteOf(ctx.env, was).catch((e: unknown) => {
-        if ((e as Error).name !== "SyntaxError") throw e;
-        ctx.log.warn("запись сайта не читается", { site: i.name, label: was, why: String(e) });
-        return undefined;
-      }) : undefined;
-      if (old?.git) throw new Refusal("taken", `сайт ${i.name} идёт из git: папка sites/${i.name} проекта ${old.project}. Правь файлы в ней — коммит и есть выкладка, адрес прежний: https://${was}${host}/`);
-      // автор — в поле callsign: запрос шлёт Host пропуском машины. Раньше прочих проверок: они называют адрес сайта, а он секрет хозяина
-      if (was && old && !owns(old, i.callsign, project)) throw foreign(ctx, i.name, was, old, i.callsign, undefined, ". Выложи под другим именем; это освободит хозяин или админ флота — site_remove");
-      if (was && i.address && i.address !== was) throw new Refusal("bad_input", `адрес сайта ${i.name} уже выдан: ${was}${host}. Сменить адрес — удалить сайт (site_remove) и выложить снова`);
-      const label = was ?? i.address ?? `${i.name}-${secret()}`;
-      // занятый адрес не перезаписывается: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
-      if (!was && (await ctx.env.FILES.head(siteKey(label)))) throw new Refusal("taken", `адрес ${label}${host} занят другим сайтом`);
-      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
-      // предела: мера — подсказка, а не ревизия всего сайта
+      // занятый адрес не берётся: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
+      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw busy(ctx.env, i.address);
+      const project = await projectOf(ctx, ctx.fleet, i.callsign);
+      const label = await issued(ctx.env, ctx.fleet, i.name, i.address), url = `https://${label}${host}/`;
       let notes: Note[] = [], stays: Record<string, number> = {};
-      try {
-        // сбой ниже счёт не сбрасывает: в запись идёт прежний
-        const before = (stays = old?.stays ?? {}), now: Record<string, number> = {};
+      const was = await settle(ctx.env, label, (old) => {
+        // автор — в поле callsign: запрос шлёт Host пропуском машины. Раньше прочих отказов: они называют адрес сайта, а он секрет хозяина
+        if (old && !owns(old, i.callsign, project)) throw foreign(ctx, i.name, label, old, i.callsign, undefined, ". Выложи под другим именем; это освободит хозяин или админ флота — site_remove");
+        if (old?.git) throw new Refusal("taken", `сайт ${i.name} идёт из git: папка sites/${i.name} проекта ${old.project}. Правь файлы в ней — коммит и есть выкладка, адрес прежний: ${url}`);
+        if (i.address && i.address !== label) throw new Refusal("bad_input", `адрес сайта ${i.name} уже выдан: ${label}${host}. Сменить адрес — удалить сайт (site_remove) и выложить снова`);
+        const before = old?.stays ?? {}, files = Object.fromEntries(i.files.map((f) => [f.path, { hash: f.hash, size: f.size }]));
         // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
-        const kept = old?.files, repeat = !!kept && Object.keys(kept).length === i.files.length && i.files.every((f) => kept[f.path]?.hash === f.hash);
-        for (const { path, note: n } of await pageNotes(ctx, i.files)) {
-          // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
-          // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
-          const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (now[key] = repeat ? (before[key] ?? 1) : (before[key] ?? 0) + 1);
-          notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
-        }
-        stays = now;
-      } catch (e) {
-        // замечания — подсказка автору: их сбой сайт записать не мешает, выкладка идёт без них
-        notes = [];
-        ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, label, why: e instanceof Error ? e.message : String(e) });
-      }
-      const rec: Site = {
-        fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false, ...(Object.keys(stays).length ? { stays } : {}),
-        ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}),
-        files: Object.fromEntries(i.files.map((f) => [f.path, { hash: f.hash, size: f.size }])),
-      };
-      await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
-      if (!was) await names(ctx.env, ctx.fleet).run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+        const step = old && i.files.length === Object.keys(old.files).length && i.files.every((f) => old.files[f.path]?.hash === f.hash) ? 0 : 1;
+        // замечания машина не посчитала — в запись идёт прежний счёт
+        stays = i.notes ? {} : before;
+        // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
+        // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
+        notes = (i.notes ?? []).map(({ path, note: n }) => {
+          const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (stays[key] = Math.max(1, (before[key] ?? 0) + step));
+          return times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n;
+        });
+        return {
+          fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false, ...(Object.keys(stays).length ? { stays } : {}),
+          ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}), files,
+        };
+      });
+      await names(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO made (name, project, title, by, at) VALUES (?, ?, ?, ?, ?)", i.name, project ?? null, i.title ?? null, i.callsign, Date.now());
       await changed(ctx, NAME);
       // «сайт выложен» — событие работы автора: будит роли, которые назвали его в будильниках
-      const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });
       return { url, notes };
-    }),
-
-    // те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет; текст страниц — в запросе
-    handle(sitesCheck, async (i, ctx) => {
-      const notes: Note[] = [];
-      for (const p of i.pages) notes.push(...siteNotes(p.text, p.path));
-      ctx.log.info("страницы проверены", { pages: i.pages.length, from: i.callsign, notes: notes.length });
-      return { notes };
     }),
 
     handle(siteRemove, async (i, ctx) => {
@@ -466,11 +447,10 @@ export const sites: Module = {
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
     }),
 
-    handle(siteList, async (i, ctx) => {
-      const rows = await names(ctx.env, ctx.fleet).all<{ name: string; label: string }>("SELECT name, label FROM sites ORDER BY name");
-      const sites = await Promise.all(rows.map(async (r) => ({ name: r.name, site: await siteOf(ctx.env, r.label) })));
-      // сайт записей проекта и сайт из папки в git сессия перевести не может: исполнителя их комментариев ведёт не выкладка
-      return { sites: sites.filter(({ name, site }) => site && !site.git && !name.startsWith(DOCS_SITE) && (site.feedback ?? site.callsign) === i.to).map(({ name }) => ({ name })) };
+    handle(sitesFresh, async (i, ctx) => {
+      await member(ctx, i.project);
+      const rows = await names(ctx.env, ctx.fleet).all<{ name: string; label: string; title: string | null; by: string; at: number }>("SELECT m.name, s.label, m.title, m.by, m.at FROM made m JOIN sites s ON s.name = m.name WHERE m.project = ? AND m.at > ? ORDER BY m.at DESC LIMIT ?", i.project, Date.now() - FRESH_MS, FRESH_MAX);
+      return { sites: rows.map((r) => ({ name: r.name, ...(r.title ? { title: r.title } : {}), url: `https://${r.label}${tail(ctx.env)}/`, by: r.by, at: r.at })) };
     }),
 
     handle(siteDb, async (i, ctx) => {

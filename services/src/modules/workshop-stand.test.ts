@@ -250,6 +250,8 @@ describe("о стоящем говорят по очереди", () => {
   it("эталон 15 · пауза мастерской — проход молчит; снята — о накопленном говорит первый проход", async () => {
     const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены");
     await s.ask("workshop.pause", { project: "site", on: true });
+    // доски говорят о паузе: меню проектов читает соседей только по ним
+    expect((await s.ask("board.get", { project: "site" })).result).toMatchObject({ paused: { by: expect.any(String) } });
     await at(s, t0 + 3 * HOUR);
     expect([nudges(s), notes(s)]).toEqual([[], []]);
     await s.ask("workshop.pause", { project: "site", on: false });

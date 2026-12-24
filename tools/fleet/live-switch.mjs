@@ -2,14 +2,13 @@
 // node tools/fleet/live-switch.mjs <флот> <устройство> <машина> <key/model> <key/model> [<key/model> …]
 // Первая пара — с чем открыть; каждая следующая — смена и ход. Ход печатает число командой: её итог проверка читает из записи результата в ленте.
 // Что разговор переехал целиком, видно за двойником модели: он называет число прошлого хода из запроса, который получил.
-// В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит. Последней строкой — что о сменах записал журнал машины.
+// В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит.
 // SB2_ENV=prod — прод; KEEP=1 — сессию не убирать.
-import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, short, TOOLS } from "./harness.mjs";
 import { mark as latin, said, say, turn as script } from "./turn.mjs";
 
 const pairs = process.argv.slice(5);
 const doc = (s) => ({ key: s.slice(0, s.indexOf("/")), model: s.slice(s.indexOf("/") + 1) });
-const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 const ECHO = TOOLS.command("").tool;
 
 await check(async (t) => {
@@ -32,7 +31,6 @@ await check(async (t) => {
       return said(x?.result ?? "", want) && x;
     });
     if (r.answers) throw new Failed(`ответила не та модель: ${r.answers}`);
-    return r;
   };
 
   await t.step(`открыта на ${pairs[0]}`, async () => {
@@ -47,11 +45,9 @@ await check(async (t) => {
     const out = echoed(reply, String(n * 11));
     // разговор переехал целиком: двойник называет число прошлого хода из запроса, который получил. Слов настоящей модели проверка не читает
     if (t.lacks("mind") && !reply.scripted.includes(String((n - 1) * 11))) throw new Failed(`в ответе нет числа прошлого хода ${(n - 1) * 11}: ${short(reply.scripted)}`);
-    const r = await settled(mark(n));
-    // окно, которое считает живой процесс: должно совпасть с окном каталога
-    const w = await t.call("session.call", { to: s.callsign, method: "contextUsage" });
-    const cache = r.cache ? ` · кэш ${r.cache.until ? "до " + new Date(r.cache.until).toISOString().slice(11, 16) : "—"}${r.cache.size ? `, ${Math.round((100 * (r.cache.read ?? 0)) / r.cache.size)} % из кэша` : ""}` : "";
-    return `${(u.later ?? []).length ? "окружение ждёт нового процесса · " : ""}команда хода: ${out}${cache}${w.ok ? ` · окно процесса ${w.result?.max ?? "?"}` : ""}`;
+    reply.named(mark(n));
+    await settled(mark(n));
+    return `${(u.later ?? []).length ? "окружение ждёт нового процесса · " : ""}команда хода: ${out}`;
   });
 
   const target = pairs.find((p) => p !== pairs.at(-1));
@@ -59,17 +55,12 @@ await check(async (t) => {
     // ход стоит на команде, пока проверка его не отпустит: смена приходит именно посреди хода
     const hold = await s.hold(say(mark("mid")));
     await t.must("session.update", { to: s.callsign, patch: { ...doc(target), effort: null } });
-    const reply = await hold.release();
+    const reply = await hold.release(), out = echoed(reply, "отпущено", (input) => JSON.stringify(input).includes(hold.gate));
+    reply.named(mark("mid"));
     await settled(mark("mid"));
     // итог — у той команды, что стояла на воротах: настоящая модель, принявшая ход посреди него, может позвать команду ещё раз своими
     // словами (дев-флот 16 дек.: Muse повторила шаг с выдуманным именем файла ворот и ждала его 120 с) — её слов проверка не читает
-    return `смена принята · команда хода: ${echoed(reply, "отпущено", (input) => JSON.stringify(input).includes(hold.gate))}`;
+    return `смена принята · команда хода: ${out}`;
   });
 
-  // что о сменах записал журнал машины — строкой для чтения, не шагом
-  const lines = await t.journal({ session: s.callsign, limit: 400 });
-  const switches = lines.filter((l) => l.msg === "model_switch");
-  const refused = lines.filter((l) => l.msg === "call" && (l.status ?? 200) >= 400);
-  console.log(`журнал машины: строк model_switch ${switches.length} (на лету ${switches.filter((l) => l.how === "hot").length}, окружение ждёт нового процесса ${switches.filter((l) => l.how === "waits").length}) · перезапусков процесса ${lines.filter((l) => l.msg === "restart").length} · отклонённых вызовов ${refused.length}`);
-  for (const l of refused.slice(0, 6)) console.log(`  отказ вызова: ${l.status} ${short(l.why ?? l.text ?? "", 200)}`);
 }, { second: "" });

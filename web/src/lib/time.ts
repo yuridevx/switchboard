@@ -6,6 +6,14 @@ export function hhmm(t: number | Date = new Date()) {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 export const day = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+const MONTH = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const HOUR = /(?:\b(\d{4})-(\d\d)-(\d\d)[ T]|\b(\d{1,2}) (янв(?:аря)?|фев(?:раля)?|мар(?:та)?|апр(?:еля)?|ма[йя]|июн[ья]?|июл[ья]?|авг(?:уста)?|сен(?:т(?:ября)?)?|окт(?:ября)?|ноя(?:б(?:ря)?)?|дек(?:абря)?)\.?,? )?\b(\d{1,2}):(\d{2}) ?(?:UTC|Z)\b/g;
+/** Час по Гринвичу в словах службы и сессий — часом того, кто их читает: ночью сменится и день, поэтому дата переводится вместе с часом; даты не было —
+ *  только час. Правило одно на «Историю» и строки тикета. */
+export const localWord = (text: string) => text.replace(HOUR, (_, y?: string, mo?: string, d?: string, dd?: string, mm?: string, h = "0", min = "0") => {
+  const now = new Date(), month = mo ? Number(mo) - 1 : mm ? MONTH.findIndex((x) => mm.startsWith(x)) : now.getUTCMonth(), at = Date.UTC(Number(y ?? now.getUTCFullYear()), month, Number(d ?? dd ?? now.getUTCDate()), Number(h), Number(min));
+  return `${d || dd ? `${day(at)} ` : ""}${hhmm(at)}`;
+});
 
 /** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
 export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;
@@ -20,6 +28,10 @@ export function ago(t: number, now = Date.now()) {
   if (min < 24 * 60) return `${Math.floor(min / 60)} ч`;
   return day(t);
 }
+/** Когда это было, внутри фразы: «12 мин назад»; дальше суток — датой. */
+export const back = (t: number, now = Date.now()) => ago(t, now).replace(/(мин|ч)$/, "$1 назад");
+/** Сколько длится — коротко и дольше суток: «14 ч», «8 дн». */
+export const lasts = (t: number, now = Date.now()) => { const h = (now - t) / 3_600_000; return h < 1 ? ago(t, now) : h < 48 ? `${Math.floor(h)} ч` : `${Math.floor(h / 24)} дн`; };
 export function duration(time: number) {
   const s = Math.round(time / 1000);
   const min = Math.floor(s / 60);
@@ -34,11 +46,11 @@ export function plural(n: number, one: string, few: string, many: string) {
 }
 /** Сколько календарных дней от одного часа до другого: вчера — минус один. */
 export const daysTo = (t: number, now = Date.now()) => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
-/** День, когда наступит: сегодня — пусто, ближайшие шесть дней — день недели, дальше — дата. Считаются дни, а не часы: через неделю день недели
+/** День, когда наступит: сегодня — пусто, завтра — словом, ближайшие шесть дней — день недели, дальше — дата. Считаются дни, а не часы: через неделю день недели
  *  тот же, что сегодня, и «ср» в среду читалось бы как сегодняшнее. */
 export function dueDay(t: number, now = Date.now()) {
   const days = daysTo(t, now);
-  return days === 0 ? "" : days > 0 && days < 7 ? new Date(t).toLocaleDateString("ru-RU", { weekday: "short" }) : day(t);
+  return days === 0 ? "" : days === 1 ? "завтра" : days > 1 && days < 7 ? new Date(t).toLocaleDateString("ru-RU", { weekday: "short" }) : day(t);
 }
 /** Когда наступит — сброс лимита, конец отдыха или срока: день и час, сегодня — только час. */
 export const resetWord = (t: number, now = Date.now()) => `${dueDay(t, now)} ${hhmm(t)}`.trim();

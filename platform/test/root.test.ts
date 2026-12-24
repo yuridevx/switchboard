@@ -44,6 +44,16 @@ describe("корневая становится сама", () => {
     expect(await f.marked()).toEqual(["lead@laptop"]);
   });
 
+  // источник: тикет w1300 — строку пишет сама машина, а проекту в ней верят корневая, сайты, сейф и память
+  it("машина назвала проект, где её владелец не участник: в картину он не ложится, корневой у проекта нет; свой проект — ложится", async () => {
+    const f = await fleet(), his = await host(f.fleet, "oleg-mac", f.omac), at = async () => (await api.sessions(f.fleet)).filter((s) => s.callsign.endsWith("@oleg-mac")).map((s) => [s.callsign, s.spec.project]);
+    const said = async (id: string, frame: object) => (his.send({ ...frame, id } as never), expect(await his.next((x) => x.type === "reply" && x.id === id)).toMatchObject({ ok: true }));
+    his.send({ type: "machine.hello", build: 1, sessions: [one("a@oleg-mac", 1), one("b@oleg-mac", 2, {}, "infra")] });
+    await said("r1", { type: "session.state", callsign: "c@oleg-mac", row: one("c@oleg-mac", 3) });
+    expect(await at()).toEqual([["a@oleg-mac", undefined], ["b@oleg-mac", "infra"], ["c@oleg-mac", undefined]]);
+    expect([await f.root(), await f.root("infra")]).toEqual([undefined, S(2)]);
+  });
+
   it("папка в счёт не идёт и корневой не становится; её запустили — стала", async () => {
     const f = await fleet();
     await f.put(one("folder@laptop", 1, { state: "stopped", fresh: true }));

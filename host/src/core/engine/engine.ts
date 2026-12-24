@@ -9,20 +9,21 @@ import type { Line } from "./troubles.ts";
 export type Launch = "spawn" | "resume" | "attach" | "fork";
 
 /** Что одно событие харнеса дало флоту. records, live, lines — записи разговора, живые куски ленты и строки журнала машины.
- *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
+ *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; back — харнес их не взял: они снова у ядра, и движок о них не помнит; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
  *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
  *  unfit — харнес не смог сжать разговор: он не помещается в окно; словом харнеса.
+ *  queued — запуск ждёт очереди своего харнеса (true) и дождался её (false): предел готовности считает открытие, а не ожидание чужих.
  *  quiet — работа этого шага кончила, а хода с её итогом харнес не начнёт: ждать его нечего.
  *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
- *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
+ *  кусок обязан дать те же записи в том же порядке; шагов у куска может быть несколько. upto — обработано всё по этот кусок
  *  включительно: ядро кладёт курсор той же операцией базы, что последствия шага, и подтверждает держателю; кусок без последствий движок
  *  называет так же, пустым шагом, — иначе буфер держателя не освобождается. keep — память движка между кусками изменилась: ядро
  *  хранит её при курсоре, не разбирая (null — памяти больше нет), и отдаёт движку нового Host (StartOpts.kept). parts — то, чего копится много: каждая
  *  часть хранится своей строкой под своим именем, и шаг называет только изменившиеся (null — части больше нет): запись стоит нового, а не накопленного. */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
-  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; unfit?: string; quiet?: boolean;
+  state?: SessionState; taken?: string[]; back?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; unfit?: string; quiet?: boolean; queued?: boolean;
   seq?: number; upto?: number; keep?: unknown; parts?: Array<[name: string, value: unknown]>;
 };
 
@@ -74,7 +75,7 @@ export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v =
 /** Что харнес умеет: по каждому действию над разговором и по каждой настройке — true либо причина словами, почему нет. Запись полная:
  *  движок, пропустивший действие или настройку, не собирается. Отказ «харнес не умеет» со словами причины говорит ядро (session.ts) —
  *  до движка такое действие не доходит. */
-export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string>; /** кончить ход вместе с последним вызовом: инструмент turn_end */ turnEnd: true | string };
+export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string>; /** кончить ход вместе с последним вызовом: инструмент turn_end */ turnEnd: true | string; /** показать модели инструкции серверов инструментов */ serverWords: true | string };
 /** Харнес не умеет того, чего запись Able знать не может: метода по имени (Wire.call) или функции, пропавшей из его программы.
  *  Причина — словами; отказом её делает ядро, там же, где отказ по записи. */
 export class Unable extends Error {}
@@ -169,9 +170,6 @@ export type StartOpts = Launching & {
   kept?: unknown;
   /** Её части (Step.parts), какими их сохранил прежний Host. */
   parts?: Array<[string, unknown]>;
-  /** Вложения записи — картинки и длинный текст результата — файлами, в записи — их имена и хэши. Запись, которую движок держит у себя, проходит здесь сразу:
-   *  содержимого вложений память движка не несёт. */
-  filed(r: EngineRecord): EngineRecord;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
   hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
   /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */
@@ -201,8 +199,8 @@ export interface Engine {
   /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); kids — и память его субагентов,
    *  отдельных разговоров, которых drop уносит вместе с ним; place — куда и что из файлов снимка
    *  лечь, чтобы разговор встал в рабочей папке, и под каким номером он встанет: кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его
-   *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
-  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
+   *  номером, и разговоры его субагентов; памяти нет — ничего не делает. На разговоре стоит чужой — отказ. */
+  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<void> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

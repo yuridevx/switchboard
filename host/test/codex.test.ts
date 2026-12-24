@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
+import { CODEX_PROGRAM, codexSecret, RULES } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { cutOf } from "../src/core/engine/codex-turns.ts";
@@ -129,6 +129,8 @@ describe("движок Codex", () => {
     expect(opened.config.bypass_hook_trust).toBe(true);
     expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-tools-lack": "turn_end", "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
+    // чьё: факт опыта 23 дек. — инструкций сервера Codex модели не показывает: правила флота несёт добавка
+    expect(opened.developerInstructions.split(RULES)).toHaveLength(2);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
     const auth = JSON.parse(readFileSync(join(st!.home, "codex", "auth.json"), "utf8"));
@@ -740,6 +742,96 @@ describe("вложение и ход Codex, который его не берё�
   });
 });
 
+// чьё: тикет pmx6r0757-w1264 — проба подмены 24 дек.: сообщение, пришедшее во время сжатия, после смены Host стояло до нового процесса;
+// правило code-triage — отвергнутое харнесом снова у ядра, путь один для живого Host и для ответа, пришедшего новому
+describe("ввод, который ход Codex не взял", () => {
+  /** Сколько раз слово дошло до модели — ходом или вводом в ход. */
+  const got = (word: string) => [...st!.codex(CS).turns, ...st!.codex(CS).steers].flatMap((t) => t.input).filter((i) => i.text?.includes(word)).length;
+  const session = () => st!.kernel.sessions.get(CS)!, asked = () => st!.codex(CS).of("turn/steer").length;
+  const send = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+  async function compacting(): Promise<void> {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.say("ок");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончен");
+    cx.longCompact = true;
+    expect((await st!.request("session.call", { to: CS, method: "compact" }, PULT)).ok).toBe(true);
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
+  }
+  const swapped = async () => {
+    await swap();
+    await until(() => session().launched === "attach", "подключение к процессу Codex");
+  };
+
+  it.each([["прежний Host", false], ["новый Host", true]])("сжатие, сообщение, смена Host; отказ застал %s — после сжатия сообщение у модели один раз", async (_who, late) => {
+    await compacting();
+    const cx = st!.codex(CS);
+    cx.slowSteer = late;
+    await send("ПОСЛЕ");
+    await until(() => asked() === 1, "сообщение предложено ходу сжатия");
+    await cx.settle();
+    await swapped();
+    if (late) cx.answerSteer();
+    await cx.settle();
+    expect([got("ПОСЛЕ"), cx.turns.length]).toEqual([0, 1]);
+    cx.end();
+    await until(() => cx.turns.length === 2, "сообщение начало ход");
+    cx.say("беру");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    await say("ДАЛЬШЕ", 3);
+    expect([got("ПОСЛЕ"), got("ДАЛЬШЕ"), st!.talk().filter((r) => r.kind === "in" && r.text === "ПОСЛЕ").length]).toEqual([1, 1, 1]);
+  });
+
+  it("ход ввод взял, а ответ об этом застал новый Host: сообщение — в ленте, второй раз не уходит", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.slowSteer = true;
+    await send("ВДОГОНКУ");
+    await until(() => asked() === 1, "ввод посреди хода");
+    await swapped();
+    cx.answerSteer();
+    await until(() => st!.talk().some((r) => r.kind === "in" && r.text === "ВДОГОНКУ"), "сообщение в ленте");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    await cx.settle();
+    expect([got("ВДОГОНКУ"), asked(), cx.turns.length, session().messages()]).toEqual([1, 1, 1, []]);
+  });
+
+  it("отвергнута команда Host: она не теряется, а до конца хода ему больше ничего не предлагают", async () => {
+    await compacting();
+    const cx = st!.codex(CS);
+    session().input("КОМАНДА");
+    await until(() => asked() === 1, "команда предложена ходу сжатия");
+    await send("ВТОРОЕ");
+    await cx.settle();
+    // до конца хода, который ввода не берёт, ему больше ничего не предлагают
+    expect(asked()).toBe(1);
+    cx.end();
+    await until(() => got("КОМАНДА") === 1 && got("ВТОРОЕ") === 1, "оба у модели");
+    cx.end();
+    await until(() => session().state === "idle", "всё взято");
+    expect([got("КОМАНДА"), got("ВТОРОЕ")]).toEqual([1, 1]);
+  });
+
+  it("отвергнуты двое: порядок — как пришли", async () => {
+    await compacting();
+    const cx = st!.codex(CS);
+    await send("ПЕРВЫМ");
+    await until(() => asked() === 1, "предложено ходу сжатия");
+    await send("ВТОРЫМ");
+    await cx.settle();
+    cx.end();
+    await until(() => cx.turns.length === 2 && cx.steers.length === 1, "оба у модели");
+    expect([JSON.stringify(cx.turns[1]!.input).includes("ПЕРВЫМ"), JSON.stringify(cx.steers[0]!.input).includes("ВТОРЫМ")]).toEqual([true, true]);
+  });
+});
+
 describe("сессия на аккаунте ChatGPT, чей разговор вёл Claude Code", () => {
   // чьё: тикет pmx6r0757-w305 — прод 16 дек.: первый ход переведённой сессии не состоялся, вложение истории ушло с ним; памяти у Codex нет
   it("сессия Codex без памяти харнеса, а записи разговора флота есть: перезапуск начинает новый разговор с историей вложением", async () => {
@@ -1155,7 +1247,7 @@ describe("движок Codex: действия над разговором", () 
     cx.end();
     await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился, команда идёт");
     expect(lives).toMatchObject([{ t: "task", id: "c1", call: "c1", title: "npm run dev", bg: false }, { t: "task", id: "c1", bg: true }]);
-    expect([s.rec.tasks, st!.talk().map((r) => r.kind)]).toEqual([["c1"], ["in", "out", "out", "end"]]);
+    expect([s.rec.tasks?.map((t) => t.id), st!.talk().map((r) => r.kind)]).toEqual([["c1"], ["in", "out", "out", "end"]]);
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: true, result: { text: "ready\n", total: 6 } });
     expect(await call("taskStop", ["нет такой"])).toMatchObject({ ok: false, error: "not_found" });
     expect(await call("taskStop", ["c1"])).toMatchObject({ ok: true });
@@ -1232,7 +1324,7 @@ describe("движок Codex: действия над разговором", () 
     await until(() => st!.talk().filter((r) => r.kind === "tool").length === 2, "итоги снятых команд");
     expect(cx.of("thread/backgroundTerminals/terminate").map((p) => p.processId)).toEqual(["p-test", "p-lint"]);
     expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ stop: "interrupted" });
-    expect(st!.kernel.sessions.get(CS)!.rec.tasks).toEqual(["dev"]);
+    expect(st!.kernel.sessions.get(CS)!.rec.tasks).toMatchObject([{ id: "dev" }]);
   });
 
   // чьё: закреплённая секция «Обновление флота процесс не трогает» — то, что Host помнит о живом процессе, новая сборка читает у прежней
@@ -1248,7 +1340,7 @@ describe("движок Codex: действия над разговором", () 
     await swap();
     const again = st!.kernel.sessions.get(CS)!;
     await until(() => again.launched === "attach", "подключение к процессу Codex");
-    expect(again.rec.tasks).toEqual(["c1"]);
+    expect(again.rec.tasks).toMatchObject([{ id: "c1" }]);
     cx.ran("c1", "npm run dev", "bye\n");
     await until(() => !again.rec.tasks, "работа кончена");
     const got = st!.talk();
@@ -1335,6 +1427,33 @@ describe("движок Codex: действия над разговором", () 
     sub.ended("c-10", "echo два", "два");
     await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c-10"), "итог команды субагента");
     expect(st!.talk().filter((r) => r.under === "call_1").map((r) => r.kind)).toEqual(["out", "tool"]);
+  });
+
+  // чьё: pmx6r0757-w1192 — «стоп» у субагента отвечал «уже кончила», а он шёл дальше; как Codex его снимает — проба на настоящей программе 23 дек.
+  it("«стоп» снимает субагента Codex: его ход прерван, его команда снята, работа кончена и держать перезапуск нечему — и после подмены Host", async () => {
+    for (const after of [false, true]) {
+      await fleet();
+      await st!.open("site", CHATGPT);
+      const cx = st!.codex(CS);
+      await say("поручи", 1);
+      await cx.settle();
+      const sub = cx.helper("call_1", "t-sub", "probe");
+      sub.say("начал");
+      sub.began("c-10", "npm test");
+      cx.end();
+      const s = () => st!.kernel.sessions.get(CS)!;
+      await until(() => s().rec.tasks?.length === 1 && s().state === "idle" && st!.talk().some((r) => r.under === "call_1"), "субагент — идущая работа");
+      if (after) {
+        await cx.settle();
+        await swap();
+        await until(() => s().launched === "attach" && s().state === "idle", "подключение");
+      }
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: true });
+      await until(() => !s().rec.tasks, "работы нет");
+      expect([cx.of("turn/interrupt").at(-1), cx.asides.get("t-sub")!.size, s().free]).toEqual([{ threadId: "t-sub", turnId: "turn-t-sub" }, 0, true]);
+      expect(st!.talk().find((r) => r.kind === "tool" && r.id === "call_1")).toMatchObject({ error: true, ...(after ? {} : { text: "начал" }) });
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    }
   });
 
   // чьё: приёмка w502 (code-triage, 22 дек.) — прежний тред движок больше не слушает: без конца работа держала бы перезапуск и удаление до 6 часов

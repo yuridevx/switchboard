@@ -1,41 +1,62 @@
-// Файл разговора в журнале машины: talk-<дата>.jsonl, по записи на строку. Файл — источник записей и очередь отправки в историю флота:
-// её везёт та же отправка, что журнал, она же убирает доставленный файл через трое суток после его дня. Индекс в базе Host — производный: указатель
-// «разговор, номер записи → файл, место, длина». Чтение идёт по указателю и сверяет прочитанное; на старте индекс достраивается по файлам.
+// Разговоры машины: записи строками базы Host. Они — источник записей и очередь отправки в историю флота: принятое ею лежит здесь ещё трое суток
+// после своего дня. Запись, место сессии в разговоре и курсор вывода ложатся одной операцией базы: кусок вывода либо записан целиком, либо придёт снова. Кусок, который держит курсор на месте
+// (вопрос ещё открыт), придёт и записанным: его записи узнаются по источнику.
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Refusal, TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
-import { srcKey, type CoreRecord, type Disk, type TalkPtr } from "./store.ts";
+import { Refusal, TALK_BLOBS, type TalkRecord } from "@sb/protocol";
+import type { CoreRecord, Disk } from "./store.ts";
 
-const NL = 0x0a;
+/** Раздел ядра на машину: номер последней записи, которую приняла история флота. */
+const SENT = "core.sent";
+/** Столько самых старых записей уборка смотрит за вызов: миллисекунды при любом размере базы. */
+const DROP = 500;
+/** n — порядок записи на машине; day — день записи; msg — номер сообщения у входящего; src — источник: старт держателя, номер куска вывода и номер
+ *  записи в нём; lost — длиннее пачки, в историю не ушла. */
+const TABLE = `
+  create table if not exists record (n integer primary key autoincrement, talk text not null, seq integer not null, day text not null, msg text, src text, value text not null, lost integer, unique (talk, seq));
+  create index if not exists record_msg on record (talk, msg) where msg is not null;
+  create index if not exists record_src on record (src) where src is not null`;
+/** Указатели на файлы дня прежней сборки. Читаются только ради куска, который она уже записала, а держатель пришлёт снова: у идущего процесса это весь
+ *  вывод с начала незакрытого вопроса или субагента. Снять со следующим выпуском, вместе с читателем в from. */
+const WAS = `
+  create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
+  create index if not exists talk_src on talk (src) where src is not null`;
+type Row = { value: string };
+const parsed = (r: unknown) => (r ? (JSON.parse((r as Row).value) as TalkRecord) : undefined);
 
 export class TalkLog {
-  private dir: string;
-  private disk: Disk;
+  private readonly dir: string;
+  private readonly disk: Disk;
+  private readonly q;
+  private readonly was;
+  private readonly place;
 
   constructor(dir: string, disk: Disk) {
     this.dir = dir;
     this.disk = disk;
-    mkdirSync(dir, { recursive: true });
+    this.place = disk.section<number>(SENT);
+    this.was = disk.table(WAS, { src: "select file, pos, len from talk where src = ? and talk = ?" });
+    this.q = disk.table(TABLE, {
+      put: "insert into record (talk, seq, day, msg, src, value) values (?, ?, ?, ?, ?, ?)",
+      after: "select value from record where talk = ? and seq > ? order by seq",
+      at: "select value from record where talk = ? and seq = ?",
+      msg: "select seq from record where talk = ? and msg = ?",
+      src: "select value from record where src = ? and talk = ?",
+      end: "select n, seq from record where talk = ? order by seq desc limit 1",
+      cut: "delete from record where talk = ? and seq > ?",
+      leave: "delete from record where talk = ? and lost is null",
+      unsent: "select n, day, value from record where n > ? order by n",
+      lose: "update record set lost = 1 where n = ?",
+      lost: "select seq from record where talk = ? and lost = 1",
+      drop: `delete from record where n in (select n from (select n, day, lost from record order by n limit ${DROP}) where n <= ? and day < ? and lost is null)`,
+    });
   }
 
-  /** Запись — строкой в файл дня, затем указатель на неё в базу. Тем же шагом базы — запись сессии rec с номером последней записи:
-   *  номер не производный, файл дня уйдёт в историю и с машины исчезнет. Упал между файлом и базой — указатель достроит старт.
-   *  Внутри операции базы (шаг куска вывода) указатель ложится вместе с ней: файл — сразу, база — одной операцией с курсором. */
-  append(r: TalkRecord, rec?: CoreRecord): void {
-    const file = `talk-${new Date(r.at).toISOString().slice(0, 10)}.jsonl`;
-    const line = Buffer.from(JSON.stringify(r) + "\n");
-    const fd = openSync(join(this.dir, file), "a");
-    let pos: number;
-    try {
-      pos = fstatSync(fd).size;
-      appendFileSync(fd, line);
-    } finally {
-      closeSync(fd);
-    }
+  /** Запись — в базу; тем же шагом — запись сессии rec с её номером: принятое историей с машины уйдёт, а счёт записей — нет. */
+  append(r: TalkRecord, rec?: CoreRecord, src?: string): void {
     this.disk.tx(() => {
-      this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos, len: line.length - 1, ...(r.kind === "in" && r.id ? { msg: r.id } : {}), ...(r.src ? { src: srcKey(r.src) } : {}) });
-      this.disk.putTalkFile(file, pos + line.length);
+      this.q.put.run(r.talk, r.seq, new Date(r.at).toISOString().slice(0, 10), (r.kind === "in" && r.id) || null, src ?? null, JSON.stringify(r));
       if (rec) this.disk.saveRecord(rec);
     });
   }
@@ -55,141 +76,89 @@ export class TalkLog {
     return { hash, size: body.length };
   }
 
-  /** Достройка индекса на старте Host: файла уже нет — его строки убраны; файл длиннее учтённого — дочитан хвост; короче — индекс файла заново. */
-  sync(): void {
-    const known = this.disk.talkFiles();
-    const names = readdirSync(this.dir).filter((n) => TALK_FILE.test(n));
-    for (const file of known.keys()) if (!names.includes(file)) this.disk.dropTalkFile(file);
-    for (const file of names) {
-      const size = statSync(join(this.dir, file)).size, had = known.get(file) ?? 0;
-      if (size < had) this.disk.dropTalkFile(file);
-      if (size !== had) this.index(file, size < had ? 0 : had);
-    }
-  }
-
-  /** Строки файла дня с места from — в индекс. Последняя строка, недописанная при падении, закрывается переводом строки: следующая запись
-   *  к ней не приклеится. Строка, которая не читается, указателя не получает. Достройка восстанавливает только указатели: строку ввода
-   *  взятого сообщения снимает операция базы с курсором — кусок вывода, записанный в файл без неё, придёт снова. */
-  private index(file: string, from: number): void {
-    const path = join(this.dir, file);
-    const fd = openSync(path, "r");
-    let tail: Buffer;
-    try {
-      tail = Buffer.alloc(fstatSync(fd).size - from);
-      readSync(fd, tail, 0, tail.length, from);
-    } finally {
-      closeSync(fd);
-    }
-    const torn = tail.length > 0 && tail[tail.length - 1] !== NL;
-    if (torn) appendFileSync(path, "\n");
-    this.disk.tx(() => {
-      for (let start = 0, end = 0; start < tail.length; start = end + 1) {
-        end = tail.indexOf(NL, start);
-        if (end < 0) end = tail.length;
-        let r: Partial<TalkRecord>;
-        try {
-          r = JSON.parse(tail.toString("utf8", start, end)) as Partial<TalkRecord>;
-        } catch {
-          continue; // пустая строка или недописанная при падении
-        }
-        if (typeof r?.talk !== "string" || typeof r.seq !== "number") continue;
-        const msg = r.kind === "in" && r.id ? r.id : undefined;
-        const src = r.src && typeof r.src.start === "number" && typeof r.src.seq === "number" && typeof r.src.i === "number" ? srcKey(r.src) : undefined;
-        this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos: from + start, len: end - start, ...(msg ? { msg } : {}), ...(src ? { src } : {}) });
-      }
-      this.disk.putTalkFile(file, from + tail.length + (torn ? 1 : 0));
-    });
-  }
-
-  /** Записи по указателям, каждая одним чтением по месту. Прочитанное сверяется с указателем: чужая запись не отдаётся. Файла уже нет
-   *  (доставлен и убран) — его строки из индекса уходят; на месте не та запись — индекс файла строится заново. В обоих случаях указатели
-   *  берутся снова; файл, который не сошёлся и после перестройки, — ошибка. */
-  private read(query: () => TalkPtr[]): TalkRecord[] {
-    const rebuilt = new Set<string>();
-    again: for (;;) {
-      const fds = new Map<string, number>();
-      try {
-        const out: TalkRecord[] = [];
-        for (const p of query()) {
-          let fd = fds.get(p.file);
-          if (fd === undefined) {
-            try {
-              fd = openSync(join(this.dir, p.file), "r");
-            } catch (e) {
-              if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-              this.disk.dropTalkFile(p.file);
-              continue again;
-            }
-            fds.set(p.file, fd);
-          }
-          const buf = Buffer.alloc(p.len);
-          const n = readSync(fd, buf, 0, p.len, p.pos);
-          let r: TalkRecord | undefined;
-          try {
-            r = JSON.parse(buf.toString("utf8", 0, n)) as TalkRecord;
-          } catch {
-            // на месте не запись
-          }
-          if (r?.talk !== p.talk || r.seq !== p.seq) {
-            if (rebuilt.has(p.file)) throw new Error(`индекс разговора: ${p.file} не сходится с указателем записи ${p.talk}:${p.seq} и после перестройки`);
-            rebuilt.add(p.file);
-            this.disk.dropTalkFile(p.file);
-            this.index(p.file, 0);
-            continue again;
-          }
-          out.push(r);
-        }
-        return out;
-      } finally {
-        for (const fd of fds.values()) closeSync(fd);
-      }
-    }
-  }
-
-  /** Записи разговора после места seq, по порядку: зовут, когда такие записи у разговора есть. Следующей за местом записи в файлах машины нет —
-   *  null: хвост уже убран, его отдаёт история. */
+  /** Записи разговора после места seq, по порядку: зовут, когда такие записи у разговора есть. Идут не подряд с этого места — null: чего-то на
+   *  машине нет, его отдаёт история. */
   after(talk: string, seq: number): TalkRecord[] | null {
-    const found = this.read(() => this.disk.ptrs(talk, seq));
-    return found[0]?.seq === seq + 1 ? found : null;
+    const found = this.rows(talk, seq);
+    return found.length && found.at(-1)!.seq === seq + found.length ? found : null;
   }
 
-  /** Хвост разговора на машине после места seq, которым кончается история флота. Записей после него нет — хвост пустой. Первая — не
-   *  следующая за ним: записей между историей и машиной нет нигде — отказ словом с номерами, а не обрезанный разговор. */
+  /** Хвост разговора на машине после места seq, которым кончается история флота. Записей после него нет — хвост пустой. Идут не подряд —
+   *  записей между ними нет нигде: отказ словом с номерами, а не разговор с дырой. */
   tail(talk: string, seq: number): TalkRecord[] {
-    const found = this.read(() => this.disk.ptrs(talk, seq));
-    const first = found[0]?.seq;
-    if (first !== undefined && first !== seq + 1) throw new Refusal("talk_gap", `разговор ${talk}: история флота кончается записью ${seq}, на машине следующая — ${first}; записей ${seq + 1}–${first - 1} нет ни там, ни тут`);
+    const found = this.rows(talk, seq), hole = found.findIndex((r, i) => r.seq !== seq + i + 1);
+    if (hole >= 0) throw new Refusal("talk_gap", `разговор ${talk}: история флота кончается записью ${seq}, на машине после ${hole ? seq + hole : "неё"} следующая — ${found[hole]!.seq}; записей ${seq + hole + 1}–${found[hole]!.seq - 1} нет ни там, ни тут`);
     return found;
   }
 
-  /** Запись разговора на месте seq; в файлах машины её нет — undefined. */
-  at(talk: string, seq: number): TalkRecord | undefined {
-    return this.read(() => [this.disk.ptr(talk, seq)].filter((p) => !!p))[0];
+  private rows(talk: string, seq: number): TalkRecord[] {
+    return this.q.after.all(talk, seq).map((r) => parsed(r)!);
   }
 
-  /** Запись разговора с этим источником: кусок вывода уже дал её — она в файле. */
-  from(talk: string, src: { start: number; seq: number; i: number }): TalkRecord | undefined {
-    return this.read(() => [this.disk.ptrSrc(talk, srcKey(src))].filter((p) => !!p))[0];
+  /** Запись разговора на месте seq; на машине её нет — undefined. */
+  at(talk: string, seq: number): TalkRecord | undefined {
+    return parsed(this.q.at.get(talk, seq));
   }
 
   /** Место входящего с этим номером сообщения. */
-  find(talk: string, id: string): number | undefined {
-    return this.read(() => [this.disk.ptrMsg(talk, id)].filter((p) => !!p))[0]?.seq;
+  find(talk: string, msg: string): number | undefined {
+    return (this.q.msg.get(talk, msg) as { seq: number } | undefined)?.seq;
   }
 
-  /** Файлы дня, где ещё лежат записи разговора. Ушедший в историю целиком через три дня убирают: чего здесь нет, то она приняла. */
-  files(talk: string): string[] {
-    return [...new Set(this.disk.ptrs(talk, 0).map((p) => p.file))];
+  /** Запись разговора с этим источником: кусок вывода её уже дал. */
+  from(talk: string, src: string): TalkRecord | undefined {
+    const own = parsed(this.q.src.get(src, talk));
+    if (own) return own;
+    const p = this.was.src.get(src, talk) as { file: string; pos: number; len: number } | undefined, file = p && join(this.dir, p.file);
+    if (!file || !existsSync(file)) return undefined;
+    // файл дня бывает в сотни мегабайт: из него берётся одна строка
+    const fd = openSync(file, "r"), line = Buffer.alloc(p.len);
+    try {
+      readSync(fd, line, 0, p.len, p.pos);
+    } finally {
+      closeSync(fd);
+    }
+    return parsed({ value: line.toString("utf8") });
   }
 
-  /** Последняя запись разговора в файлах машины: место и где её строка лежит. Файл убран — история приняла его целиком, и здесь записи нет. */
-  end(talk: string): TalkPtr | undefined {
-    const p = this.disk.ptr(talk, this.last(talk));
-    return p && existsSync(join(this.dir, p.file)) ? p : undefined;
+  /** Последняя запись разговора на машине: место и ушла ли она в историю; записей нет — место 0. */
+  end(talk: string): { seq: number; sent: boolean } {
+    const r = this.q.end.get(talk) as { n: number; seq: number } | undefined;
+    return { seq: r?.seq ?? 0, sent: (r?.n ?? 0) <= this.sentTo };
   }
 
-  /** Место последней записи разговора в файлах машины; записей нет — 0. */
-  last(talk: string): number {
-    return this.disk.ptrLast(talk);
+  /** Разговор идёт на этой машине с места seq. Записи после него — след сорванной посадки. Кончаются раньше него — дальше разговор вели не здесь: в другой
+   *  сборке или на другой машине; начало без продолжения выдало бы себя за весь разговор, и целиком его отдаёт история. */
+  cut(talk: string, seq: number): void {
+    this.q.cut.run(talk, seq);
+    const end = this.end(talk);
+    if (end.seq < seq && end.sent) this.q.leave.run(talk);
+  }
+
+  private get sentTo(): number {
+    return this.place.get() ?? 0;
+  }
+
+  /** Записи, которых история флота ещё не приняла, старшие первыми. */
+  unsent(): Iterable<{ n: number; day: string; value: string }> {
+    return this.q.unsent.iterate(this.sentTo) as Iterable<{ n: number; day: string; value: string }>;
+  }
+
+  /** История приняла записи по n включительно, кроме lost: они длиннее пачки, в историю не уйдут и остаются на машине. */
+  sent(n: number, lost: number[]): void {
+    this.disk.tx(() => {
+      for (const x of lost) this.q.lose.run(x);
+      this.place.set(n);
+    });
+  }
+
+  /** Место записи разговора, которой история флота не получила. */
+  lost(talk: string): number | undefined {
+    return (this.q.lost.get(talk) as { seq: number } | undefined)?.seq;
+  }
+
+  /** Принятые историей записи дней раньше day — с машины, частью за вызов: день занятой машины одним удалением останавливал бы Host на секунды. */
+  drop(day: string): void {
+    this.q.drop.run(this.sentTo, day);
   }
 }

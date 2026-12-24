@@ -1,5 +1,6 @@
 // Аналитика (analytics): цены моделей, запросы к ClickHouse, история журналов.
 import { Done, Empty, Person, request, z } from "../define.ts";
+import { JournalLine } from "./machine.ts";
 
 /* ===== Цены моделей (analytics) ===== */
 
@@ -45,18 +46,18 @@ export const logWrite = request("log.write", {
   owner: "analytics", target: "service", machineOnly: true,
   input: z.object({ files: z.array(z.object({ file: z.string(), pos: z.number(), lines: z.array(z.string()) })) }), output: Done,
 });
-/** Строка истории: at — мс; session — позывной; account — аккаунт Claude; status — статус ответа провайдера; kind — вид отказа или события; text — причина словами; data — остальные поля строки журнала. */
-export const LogRow = z.object({
-  at: z.number(), machine: z.string(), part: z.string(), level: z.string(), msg: z.string(),
-  session: z.string().optional(), account: z.string().optional(), status: z.number().optional(), kind: z.string().optional(), text: z.string().optional(), data: z.unknown().optional(),
+/** Строка журнала машины, как её отдаёт история флота: та же форма, что у machine.journal, и машина; пусто — строка службы. account — аккаунт;
+ *  status — статус ответа провайдера; kind — вид отказа или события. */
+export const FleetLine = JournalLine.extend({
+  machine: z.string(), callsign: z.string().optional(), account: z.string().optional(), status: z.number().optional(), kind: z.string().optional(), why: z.string().optional(),
 });
-export type LogRow = z.infer<typeof LogRow>;
+export type FleetLine = z.infer<typeof FleetLine>;
 /** Чтение истории из ClickHouse, новые первыми. msg — имя строки или его начало: call — вызов модели, route — решение о выборе аккаунта, account. — события аккаунтов. */
 export const logQuery = request("log.query", {
   owner: "analytics", target: "service",
-  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true, long: { list: "lines" },
+  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. Строка — как в machine_journal: t (мс), part, level, msg, callsign, why и остальные поля строки рядом; сверх них machine. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true, long: { list: "lines" },
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
+  output: z.object({ lines: z.array(FleetLine), cut: z.boolean() }),
 });
 
 /* ===== Чем пользуются люди (analytics) — действия человека на странице, сложенные по фичам ===== */
@@ -76,6 +77,8 @@ export const USES = {
   "session.call:tasks": "session-work", "session.call:taskStop": "session-work", "session.call:mcpToggle": "session-work", "session.call:mcpReconnect": "session-work", "session.call:mcpAuthenticate": "session-work",
   "session.call": null,
   "session.rewind": { page: "rewind", again: true }, "session.rest": "persist",
+  // сейф: запись фичи — «Сейф секретов»
+  "secret.put": "safe", "secret.deny": "safe", "secret.remove": "safe", "secret.list": null,
   // сессия
   "session.open:stopped": "work-list", "session.open:point": "archive", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
   "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },
@@ -83,7 +86,7 @@ export const USES = {
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
   "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
   // проект и записи
-  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.say": "memory-word",
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "board.do": "boards",
   // ресурсы
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
@@ -93,21 +96,21 @@ export const USES = {
   // человек
   "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
   // без запроса
-  "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
+  "screen:work": "work-list", "screen:workshop": "project-map", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
-  "screen:workshop:boards": "boards", "screen:workshop:panel": "roles", "screen:workshop:book": "book", "screen:workshop:setup": "workshop-def",
+  "screen:workshop:deeds": "workshop-screen", "screen:workshop:boards": "boards", "screen:workshop:t": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
   "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
   "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
   "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
   "open:new": "session-open", "open:model": "model-switch", "open:effort": "session-values", "open:persist": "persist", "open:rewind": "rewind",
   "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
   // страница шлёт сама
-  "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
+  "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "book.history": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
   "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.book": null,
   "memory.grep": null, "memory.log": null, "memory.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
-  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
+  "obs.stats": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
-  "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "use.add": null, "use.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
+  "session.unwatch": null, "session.watch": null, "site.db": null, "sites.fresh": null, "site.get": null, "strategy.get": null, "use.add": null, "use.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
 } as const satisfies Record<string, Use>;
 export type UseKey = keyof typeof USES;
 const USE_KEYS = Object.keys(USES) as UseKey[];
@@ -135,16 +138,16 @@ export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(),
 export type UseBy = z.infer<typeof UseBy>;
 /** Фича и люди. sign: stuck — с запинкой прошёл каждый пятый раз или чаще, и таких раз хотя бы два; none — за период никто; ok — пользуются.
  *  stuck — раз с запинкой; по видам: refused — отказ, again — то же действие ещё раз за полминуты, slow — ждал дольше 3 с, left — открыл и
- *  ничего не сделал; stuckAt — последний. page — имя записи фичи. */
+ *  ничего не сделал; stuckAt — последний; words — слова отказов и сколько раз каждое. page — имя записи фичи. */
 export const UseRow = z.object({
   page: z.string(), sign: z.enum(["stuck", "none", "ok"]), people: z.array(UseBy),
-  stuck: z.number(), refused: z.number(), again: z.number(), slow: z.number(), left: z.number(), stuckAt: z.number().optional(),
+  stuck: z.number(), refused: z.number(), again: z.number(), slow: z.number(), left: z.number(), stuckAt: z.number().optional(), words: z.record(z.string(), z.number()).optional(),
 });
 export type UseRow = z.infer<typeof UseRow>;
 /** Чем пользуются люди: строка на каждую запись из таблицы действий; of — за сколько последних дней есть данные, не больше спрошенного.
  *  Админу — все люди, остальным и их сессиям — только свои действия. */
 export const useGet = request("use.get", {
   owner: "analytics", target: "service", reads: true, example: { days: 30 },
-  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ, again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
+  tool: "Чем люди пользуются на странице флота: строка на фичу (page — имя её записи). Бери на вопросы «чем я пользуюсь», «что никто не трогает», «где неудобно». days — за сколько последних дней, до 90, иначе 30. Ответ: of — за сколько дней есть данные; sign — stuck (спотыкаются), none (никто), ok; people — кто, раз, в скольких днях, с телефона, последний раз; stuck — раз с запинкой, по видам: refused — отказ (words — какими словами и сколько раз), again — то же ещё раз за 30 с, slow — ждал дольше 3 с, left — открыл и бросил. Админу — все люди, остальным — только свои действия. «Никто» — не повод убирать: решает человек.",
   input: z.object({ days: z.number().int().min(1).max(90).optional() }), output: z.object({ of: z.number(), rows: z.array(UseRow) }),
 });

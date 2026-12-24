@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -63,8 +63,11 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS pauseterm (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL)",
 ];
 export const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
-/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
-export const paused = async (d: Db): Promise<boolean> => !!(await d.first("SELECT one FROM paused"));
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. Ответ — с какого часа, чья и до какого часа. */
+export async function paused(d: Db): Promise<WsPause | null> {
+  const p = await d.first<{ at: number; by: string; till: number | null; word: string | null }>("SELECT p.at, p.by, t.at AS till, t.text AS word FROM paused p LEFT JOIN pauseterm t ON t.one = p.one");
+  return p && { at: p.at, by: p.by, ...(p.till === null ? {} : { till: p.till, or: p.word! }) };
+}
 
 /** Записи проекта и мир вокруг на одно действие. after — что идёт следом за записью: у запроса — после ответа, у срока и события — сразу. */
 export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string; after: (work: Promise<unknown>) => unknown };
@@ -82,6 +85,9 @@ export type Stored = {
 };
 /** Строка доски и мера похожести читают это: части для машин (machine, links) в чтении многих тикетов нет — она без предела длины. */
 export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since, moved, key, count";
+/** Условия запроса к тикетам. Открытые — перечнем: «не закрыт» база ищет не по индексу, а просмотром всех, и закрытых тоже. Закрытые из
+ *  названных номеров — с плюсом у состояния: он уводит базу от индекса состояния к номерам, иначе она читает всех закрытых. */
+export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed' AND n IN (SELECT value FROM json_each(?))";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
 
@@ -236,34 +242,41 @@ export const questionOf = async (d: Db, n: number): Promise<{ asker?: string; te
 /** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
  *  и проверки, которую человек просил показать. */
 export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {
-  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "links"> & { asker: string | null; term: number | null }>("SELECT t.n, t.board, t.state, t.links, q.asker, x.at AS term FROM tickets t LEFT JOIN questions q ON q.n = t.n LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
+  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "links"> & { asker: string | null; term: number | null }>(`SELECT t.n, t.board, t.state, t.links, q.asker, x.at AS term FROM tickets t LEFT JOIN questions q ON q.n = t.n LEFT JOIN terms x ON x.n = t.n WHERE t.${OPEN}`);
   return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, t) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
 }
 
-/** Ожидания тикета: открытые ссылки и срок. */
-export type Waits = { waits: string[]; term?: WsTerm };
+/** Ожидания тикета: открытые ссылки и срок. till — час, раньше которого не ответит проверка: ожидание → час; ни одна не назвала — поля нет. */
+export type Waits = { waits: string[]; term?: WsTerm; till?: Record<string, number> };
+/** Последний ответ проверки о тикете. */
+type Answer = { n: number; name: string; word: string; text: string };
+/** Час в начале слов «рано» — тем видом, каким службы пишут сроки: «до 2026-12-24 14:50 UTC: прошло 4 ч из 24». */
+const TILL = /(?<=^check:.* — рано: )до \d{4}-\d\d-\d\d \d\d:\d\d UTC(: |$)/;
+/** Слова ожидания без часа — там, где он сказан числом. */
+export const bare = (wait: string): string => wait.replace(TILL, "").replace(/: $/, "");
 /** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
  *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
- *  одно доске, панели, такту и «сделано». */
-export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits>> {
+ *  одно доске, панели, такту и «сделано». answer — последний ответ проверки по её имени. */
+export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits & { answer(name: string): Answer | undefined }>> {
   if (!held.length) return new Map();
   const ns = JSON.stringify(held.map((t) => t.n)), mine = "WHERE n IN (SELECT value FROM json_each(?))";
   const [facts, terms, answers] = await d.batch([
     ["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(held.flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => linkOf(l).name)))], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
   ]);
-  const lastOf = new Map((answers as { n: number; name: string; word: string; text: string }[]).map((a) => [`${a.n} ${a.name}`, a]));
+  const lastOf = new Map((answers as Answer[]).map((a) => [`${a.n} ${a.name}`, a]));
   const termOf = new Map((terms as { n: number; at: number; text: string }[]).map((x) => [x.n, { at: x.at, or: x.text }]));
   const decided = new Set((facts as { link: string }[]).map((f) => f.link));
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ring)
   const alive = held.some((t) => t.links !== "[]") ? await holding(d, project, def) : new Map<string, string[]>();
   return new Map(held.map((t) => {
-    const term = termOf.get(t.n), waits = (JSON.parse(t.links) as string[]).flatMap((l) => {
-      const { kind, name } = linkOf(l), a = kind === "check" ? lastOf.get(`${t.n} ${name}`) : undefined;
+    const term = termOf.get(t.n), answer = (name: string) => lastOf.get(`${t.n} ${name}`), waits = (JSON.parse(t.links) as string[]).flatMap((l) => {
+      const { kind, name } = linkOf(l), a = kind === "check" ? answer(name) : undefined;
       // «нет» и сбой запуска проверки — не ожидание: дело за держателем
       if (kind === "check") return !def.checks[name]?.every || (a && a.word !== "early") ? [] : [a ? `${l} — рано${a.text ? `: ${a.text}` : ""}` : l];
       return (kind === "pr" ? !decided.has(name) : alive.has(l)) ? [l] : [];
     });
-    return [t.n, { waits, ...(term ? { term } : {}) }];
+    const till = Object.fromEntries(waits.flatMap((w) => { const at = utcOf(TILL.exec(w)?.[0] ?? ""); return at === undefined ? [] : [[w, at]]; }));
+    return [t.n, { waits, answer, ...(term ? { term } : {}), ...(Object.keys(till).length ? { till } : {}) }];
   }));
 }
 

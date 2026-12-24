@@ -9,10 +9,10 @@ import {
 import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
-import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
+import { agentSteps, answer, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { fleetTool, personOf } from "@sb/protocol";
+import { fleetTool, nameOfRow, personOf, type SecretRow } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -24,6 +24,7 @@ import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { AskedCard } from "./Ask.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
+import { SecretCard } from "../lib/Secret.tsx";
 
 import { useFleet } from "../store/fleet.ts";
 
@@ -190,10 +191,10 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   const look = toolLook(tool), agent = isAgent(tool), waiting = env.waiting === tool.id;
   const task: Task | undefined = tool.task ? view.tasks[tool.task] : undefined;
   const state = toolState(tool, task, waiting), running = state === "running", bg = state === "bg" || startedInBackground(tool, task);
-  // сам раскрыт: правка, список дел, вопрос; план — пока его не показывает карточка вопроса; шаги идущего субагента — в блоке «Идут сейчас» над полем ввода. Выбор человека главнее
+  // сам раскрыт: правка, список дел; вопрос и ответ целиком показывает карточка вопроса, здесь — чем кончился; план — пока его не показывает карточка вопроса; шаги идущего субагента — в блоке «Идут сейчас» над полем ввода. Выбор человека главнее
   const open = choice ?? (look.body === "agent" ? false : look.body === "plan" ? !waiting : look.open);
   const now = agent && task && !task.end ? (task.summary ?? (task.last ? `сейчас: ${task.last}` : "")) : "";
-  const stat = editStat(tool), steps = agent ? agentSteps(tool, task) : 0, word = !running && stateWord(state, tool);
+  const stat = editStat(tool), steps = agent ? agentSteps(tool, task) : 0, word = tool.kind === "ask" && !tool.result?.error && !tool.cut ? (tool.answer?.slice(0, 400) ?? WAIT_WORD.ask) : !running && stateWord(state, tool);
   return (
     <div>
       <div className="toolrow">
@@ -208,7 +209,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           {now && <span className="muted trunc">{now}</span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}
           {running && !agent && <Running tool={tool} />}
-          {word && <span className="muted">{word}</span>}
+          {word && <span className="muted trunc">{word}</span>}
           {bg && state !== "bg" && <span className="muted">в фоне</span>}
         </button>
         {running && !bg && env.canAct && isShell(tool) && (
@@ -238,7 +239,7 @@ function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const body = (
     <>
       {st ? <StateMark st={st} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s ? nameOfRow(s) : spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
@@ -268,10 +269,20 @@ function Fold({ icon: I, title, body = "think-body", children }: { icon: typeof 
   );
 }
 
+/** Модель думает; число токенов размышления харнес называет оценкой. */
+const Thinking = ({ tokens }: { tokens?: number | null }) => <>Размышляет…{!!tokens && <span className="muted"> {kilo(tokens)} токенов</span>}</>;
 /** Размышление: пока идёт — «Размышляет…»; без текста (модель его не отдала) — строкой без раскрытия. */
-const Think = ({ text, live }: { text: string; live?: boolean }) => (!text.trim() && !live
+const Think = ({ text, live, tokens }: { text: string; live?: boolean; /** оценка харнеса, сколько уже набрано */ tokens?: number | null }) => (!text.trim() && !live
   ? <div className="sysline"><IconBrain size={14} /> Размышлял</div>
-  : <Fold icon={IconBrain} title={live ? "Размышляет…" : text.split("\n")[0]}><Md text={text} /></Fold>);
+  : <Fold icon={IconBrain} title={live ? <Thinking tokens={tokens} /> : text.split("\n")[0]}><Md text={text} /></Fold>);
+
+/** Печать таблицы: строка встаёт целиком, а шапка — вместе с чертой под ней: до черты разметка таблицы не видит, и человек читал бы палки. */
+function typed(text: string): string {
+  const lines = text.split("\n"), row = (i: number) => !!lines[i]?.startsWith("|"), last = lines.length - 1;
+  if (row(last)) lines[last] = "";
+  if (row(last - 1) && !row(last - 2)) lines[last - 1] = "";
+  return lines.join("\n");
+}
 
 function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string; /** ответ кончает ход: до какой записи брать копию разговора */ end?: { upto?: number } }) {
   const env = useContext(Env);
@@ -285,14 +296,15 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
     if (p.k === "tool") {
       // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
       const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
-      const card = sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
+      const asked = call && sent === "secret_ask" ? answer<Partial<SecretRow>>(call) : undefined;
+      const card = asked?.project && asked.name && asked.about ? <SecretCard key={key} project={asked.project} name={asked.name} about={asked.about} asked={asked.ask?.at} /> : sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
       if (card) (flush(), out.push(card));
       else stack.push(p.id);
       continue;
     }
     flush();
-    if (p.k === "text") out.push(<div key={"t" + out.length} className={p.live ? "live" : undefined}><Md text={p.text} /></div>);
-    else out.push(<Think key={"h" + out.length} text={p.text} live={p.live} />);
+    if (p.k === "text") out.push(<div key={"t" + out.length} className={p.live ? "live" : undefined}><Md text={p.live ? typed(p.text) : p.text} /></div>);
+    else out.push(<Think key={"h" + out.length} text={p.text} live={p.live} tokens={view.thinking} />);
   }
   flush();
   // готовый ответ можно скопировать текстом
@@ -336,7 +348,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const button = (word: string, run?: (id: string) => void) => uuid && run && <button type="button" className="linkbtn" onClick={() => run(uuid)}>{word}</button>;
   const acts = note ? [] : fromHere(env, r);
   return (
-    <div className={`me${note ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
+    <div className={`me${note && state !== "sending" ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
       {other && <div className="me-from mono">{other}</div>}
       <Long text={r.text} />
       <Attachments files={r.files} />
@@ -344,7 +356,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
         <div className="me-note">
           {/* сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа */}
           {r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>}
-          {note}{state === "lost" && r.why ? `: ${r.why}` : ""}
+          {state === "sending" ? <span className="late">{note}</span> : note}{state === "lost" && r.why ? `: ${r.why}` : ""}
           {(state === "queued" || state === "waking") && button("Отменить", env.cancel)}
           {state === "lost" && button("Отправить ещё раз", env.resend)}
           {state === "lost" && button("Убрать", env.drop)}
@@ -393,7 +405,7 @@ function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
         {errand && r.ticket && <a className="pcard-from mono" href={`#${ticketPath(r.ticket)}`} data-ticket={r.ticket}>{r.ticket}</a>}
-        {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
+        {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state === "queued" && r.quiet ? "к сведению" : r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && fromHere(env, r, true)}
       </div>
       <Clamp text={r.text}><Md text={r.text} /></Clamp>
@@ -446,7 +458,8 @@ export function Rows({ rows, view }: { rows: Item[]; view: View }) {
 /** Хвост ленты: что сессия делает прямо сейчас, пока в записи этого ещё нет. */
 export function Tail({ view, compacting }: { view: View; compacting?: boolean }) {
   if (compacting || view.compacting) return <div className="sysline"><IconArchive size={14} /> Сжимаю контекст…</div>;
-  // пока модель думает, харнес называет оценку числа токенов размышления
-  if (view.thinking !== null) return <div className="sysline"><IconBrain size={14} /> Размышляет…{view.thinking > 0 && <span className="muted"> {kilo(view.thinking)} токенов</span>}</div>;
+  // слова размышления уже идут — о нём говорит их строка: второй такой же под ней нет
+  const last = view.rows.findLast((r) => r.k === "reply");
+  if (view.thinking !== null && !last?.parts.some((p) => p.k === "think" && p.live)) return <div className="sysline"><IconBrain size={14} /> <span><Thinking tokens={view.thinking} /></span></div>;
   return null;
 }

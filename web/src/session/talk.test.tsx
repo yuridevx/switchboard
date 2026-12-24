@@ -14,7 +14,7 @@ import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
-import { insert, placed, useTalk } from "./talk.ts";
+import { insert, placed, useTalk, useTalks } from "./talk.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -118,7 +118,7 @@ describe("лента страницы по местам записей", () => {
     };
     const { result } = renderHook(() => useTalk(C));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
-    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { to: C, after: 40, limit: 200 }]);
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { talk: expect.any(String), after: 40, limit: 200 }]);
     expect(asked("session.watch")).toEqual([{ to: C, after: 40 }, { to: C, after: 47 }]);
     expect(result.current.error).toBeNull();
   });
@@ -475,6 +475,45 @@ describe("страница раньше", () => {
 
 // чьё: находка соседки 23 дек. (w997) — история отвечает раньше машины, и пустая она у разговора, который уже начался
 describe("разговор, которого в истории ещё нет", () => {
+  // чьё: приёмка code-think 24 дек. — страница прошлого чужого разговора уже шла, когда машина назвала свой: ответ ложился в новую ленту
+  it("прежняя сессия с тем же позывным была копией, и её прошлое ещё читается: в новую ленту оно не ложится", async () => {
+    await grow(20);
+    let named = () => {}, late = () => {};
+    const watch = new Promise<void>((r) => (named = r)), page = new Promise<void>((r) => (late = r));
+    const foreign = (what: string, talk: string) => seated([say(what, 1)], C).map((x) => ({ ...x, talk }));
+    stub = async (name, input, real) => {
+      if (name === "session.watch") await watch;
+      const r = await real();
+      if (name !== "session.history") return r;
+      if (input.talk === "t-src") return await page, { talk: "t-src", cut: true, records: foreign("прошлое чужого", "t-src") };
+      return input.talk ? r : { talk: "t-old", cut: false, records: [{ ...foreign("", "t-old")[0], kind: "mark", what: "open", way: "own", from: "t-src", upto: 1 }] };
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.history").some((i) => i.talk === "t-src")).toBe(true));
+    named();
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    late();
+    await waitFor(() => expect(calls.find((c) => c.input.talk === "t-src")!.done).toBe(true));
+    await act(async () => {});
+    expect(JSON.stringify(result.current.view)).not.toContain("прошлое чужого");
+    expect(result.current.more).toBe(false);
+  });
+
+  // источник: дев-флот 24 дек. — новая сессия под именем убранной: история по позывному отдала разговор прежней, и новый не появлялся вовсе
+  it.each([["длиннее", 60], ["короче", 1]])("прежняя сессия носила тот же позывной, её разговор %s: в ленте только свой, прошлое читается по его номеру", async (_w, n) => {
+    await grow(20);
+    const old = "t-old";
+    stub = async (name, input, real) => {
+      const r = await real();
+      return name === "session.history" && !input.talk ? { talk: old, cut: false, records: seated(Array.from({ length: n }, (_, i) => say(`чужое ${i}`, i + 1)), C).map((x) => ({ ...x, talk: old })) } : r;
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch").length).toBeGreaterThan(1));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    expect(JSON.stringify(result.current.events)).not.toContain("чужое");
+    expect([result.current.loading, result.current.error]).toEqual([false, null]);
+    expect(asked("session.history").at(-1)).toMatchObject({ talk: `talk-${C}` });
+  });
   const talkAt = (callsign: string) => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${callsign}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={callsign} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
@@ -546,6 +585,7 @@ describe("разговор, которого в истории ещё нет", (
   it("ответа не будет — машина не на связи, сессия остановлена, папка: слова сразу, как прочитана история", async () => {
     const name = C.split("@")[1];
     for (const o of [{ state: "stopped" }, { state: "stopped", fresh: true }, null]) {
+      useTalks.setState({}, true);
       silent();
       if (o) row(o);
       else (row({ state: "idle", fresh: undefined }), act(() => useFleet.setState((f) => ({ machines: { ...f.machines, [name]: { ...f.machines[name], online: false } } }))));
@@ -622,7 +662,7 @@ describe("история отказала", () => {
     // прошлое сошлось с живыми записями: подписка та же, и больше страница ничего не просит
     await news(23);
     expect(places(result.current.events)).toEqual(range(1, 23));
-    expect(asked("session.history")).toEqual(Array(3).fill({ to: C, limit: 80 }));
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, ...Array(2).fill({ talk: `talk-${C}`, limit: 80 })]);
     expect(asked("session.watch")).toEqual([{ to: C }]);
   });
 
@@ -654,7 +694,7 @@ describe("история отказала", () => {
     downWhile(() => down);
     const plain = stub;
     // записей 21…23 машина уже не помнит
-    stub = (name, input, real) => (name === "session.watch" && input.after === 20 ? Promise.resolve({ seq: 23, gap: true }) : plain(name, input, real));
+    stub = (name, input, real) => (name === "session.watch" && input.after === 20 ? real().then(() => ({ seq: 23, gap: true })) : plain(name, input, real));
     let cut = false, back = () => {};
     const open = mock.transport.open.bind(mock.transport);
     vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
@@ -696,6 +736,27 @@ describe("история отказала", () => {
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 23)));
   });
 
+  // чьё: условие хозяйки страницы 23 дек. (w1136) — чтение истории висит до полуминуты, и всё это время живая лента не должна молчать
+  it("история молчит, а связь моргнула — подписка идёт сразу, и новые записи встают, не дожидаясь истории", async () => {
+    await grow(20);
+    let first = true, go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    stub = (name, _input, real) => (name !== "session.history" ? real() : first ? ((first = false), Promise.reject(new Error(DOWN))) : held.then(real));
+    const back = reopened();
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await news(21);
+    expect(asked("session.history")).toHaveLength(2);
+    await back();
+    expect(asked("session.watch")).toHaveLength(2);
+    await news(22);
+    expect(places(result.current.events)).toEqual([21, 22]);
+    expect(result.current.error).toMatchObject({ message: DOWN });
+    await act(() => ask(Promise.resolve(go())));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
+    expect(result.current.error).toBeNull();
+  });
+
   it("«Повторить» у слов отказа читает прошлое; пока его нет, «начало разговора» лента не говорит", async () => {
     await grow(12);
     let down = true;
@@ -727,21 +788,62 @@ describe("история отказала", () => {
     expect(result.current.error).toBeNull();
   });
 
+  // источник: w1157, дев-флот 23 дек. — «Копия разговора» вставала первой и уезжала вниз на 380 точек; у копии копии — дважды
+  it("копия копии открывается сразу целиком: пока источники читаются — загрузка, верх показанной ленты больше не меняется", async () => {
+    const copy = async (session: string) => ((await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session } }))) as { callsign: string }).callsign;
+    const callsign = await copy(await copy(C)), tops = new Set<string>();
+    calls.length = 0;
+    const { result } = renderHook(() => { const t = useTalk(callsign); if (!t.loading) tops.add(t.view.rows[0]?.key ?? ""); return t; });
+    await waitFor(() => expect(result.current.more).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.view.rows.length).toBeGreaterThan(3);
+    expect([...tops]).toHaveLength(1);
+    expect(asked("session.history").filter((i) => i.talk)).toHaveLength(2);
+  });
+  it("источник не прочитался — копия видна без него, со словами отказа", async () => {
+    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session: C } }))) as { callsign: string };
+    stub = (name, input, real) => (name === "session.history" && input.talk ? Promise.reject(new Error("история молчит")) : real());
+    const { result } = renderHook(() => useTalk(callsign));
+    await waitFor(() => expect(result.current.older).toEqual({ failed: "история молчит" }));
+    expect([result.current.loading, result.current.view.rows.length]).toEqual([false, 1]);
+  });
+
+  // источник: w1211, коробка 24 дек. — закрыли разговор в одной вкладке, и вторая молча переставала получать записи: зритель у машины один на устройство
+  it("разговор открыт дважды: ушли в одном месте — второе слушает дальше; ушли и там — «не смотрю» сказано один раз", async () => {
+    const two = [renderHook(() => useTalk(C)), renderHook(() => useTalk(C))];
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(2));
+    two[0].unmount();
+    await act(async () => {});
+    expect(asked("session.unwatch")).toEqual([]);
+    two[1].unmount();
+    await waitFor(() => expect(asked("session.unwatch")).toHaveLength(1));
+  });
+
   it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
     const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
-    const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
+    const mine = { local: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
     expect(insert([mine, lost, b, c], [a, b], 0)).toEqual([a, b, lost, c]);
   });
 
+  // чьё: взгляд на дев-флот 23 дек. (w1136) — история вернулась, и под конченным ходом снова «шёл» его же ответ
+  it("отрезок истории уносит и куски ответа, чьи записи заменил; куски после них — идущий ответ — остаются", () => {
+    const [a, b] = seated([say("раз", 1), say("два", 2)], C, 0) as TalkRecord[], piece = (text: string) => ({ t: "delta", part: "text", text }) as Event, run = { t: "run", id: "t1" } as Event;
+    expect(insert([piece("дв"), run, piece("а"), b, piece("тр")], [a, b], 0)).toEqual([a, b, run, piece("тр")]);
+    // отрезок до них не дошёл — ответ ещё идёт
+    expect(insert([piece("дв")], [a], 0)).toEqual([a, piece("дв")]);
+  });
+
   // чьё: факт — чтение w743: второй разрыв во время перечитывания оставил дыру 12…14 без слов. Случай здесь — любой порядок: машина, история и
-  // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно
-  it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; всё починилось — лента целая, свои сообщения по разу", async () => {
+  // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно. История молчит сколько угодно — живой ленты это не держит (w1136)
+  it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; слова стоят — новая запись видна сразу; всё починилось — лента целая, свои сообщения по разу", async () => {
     for (let seed = 1; seed <= 300; seed++) {
+      useTalks.setState({}, true);
       let x = seed;
       const pick = (n: number) => ((x = (x * 48271) % 2147483647), x % n);
-      let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, up = true, on = false;
+      let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, mute = false, up = true, on = false;
       const link: { onFrame?: (f: any) => void; onState?: (s: any) => void } = {};
-      const pend: Array<() => void> = [], steps: string[] = [];
+      let pend: Array<{ from: string; go: () => void }> = [];
+      const steps: string[] = [], wait = (from: string, go: () => void) => void pend.push({ from, go });
       const add = (id = `r${recs.length}`) => {
         const seq = recs.length + 1, r = { ...(seated([say("весть", seq)], C, seq - 1) as TalkRecord[])[0], id } as TalkRecord;
         recs = [...recs, r];
@@ -752,12 +854,12 @@ describe("история отказала", () => {
       vi.spyOn(mock.transport, "open").mockImplementation(((_role: string, o: any) => (Object.assign(link, o), { close() {} })) as never);
       stub = (name, input) => new Promise((ok, no) => {
         const seq = recs.length, all = recs.filter((r) => r.seq <= told && r.seq > (input.after ?? 0));
-        if (name === "session.history") pend.push(down ? () => no(new Error(DOWN)) : () => ok({ talk: "t", records: all, cut: false }));
+        if (name === "session.history") wait(name, down ? () => no(new Error(DOWN)) : () => ok({ talk: "t", records: all, cut: false }));
         else if (name === "session.watch") {
           if (up) on = true;
           const r = input.after === undefined ? { seq } : input.after < kept ? { seq, gap: true } : { seq, events: recs.slice(input.after) };
-          pend.push(up ? () => ok(r) : () => no(new Error("нет связи")));
-        } else if (name === "message") pend.push(() => (ok({ uuid: `m${seq}` }), add(`m${seq}`)));
+          wait(name, up ? () => ok(r) : () => no(new Error("нет связи")));
+        } else if (name === "message") wait(name, () => (ok({ uuid: input.uuid }), add(input.uuid)));
         else ok({});
       });
       const { result, unmount } = renderHook(() => useTalk(C));
@@ -767,10 +869,21 @@ describe("история отказала", () => {
         await act(async () => (go(), void (await vi.advanceTimersByTimeAsync(0))));
         if (!result.current.error) expect(whole(), `зерно ${seed}: ${steps.join(" · ")} → ${places(result.current.events)}`).toBe(true);
       };
-      const answer = () => step("ответ", () => pend.splice(pick(pend.length || 1), 1)[0]?.());
+      const answer = () => step("ответ", () => {
+        const able = pend.filter((x) => !mute || x.from !== "session.history"), one = able[pick(able.length || 1)];
+        pend = pend.filter((x) => x !== one);
+        one?.go();
+      });
+      const news = async () => {
+        await step("запись", () => add());
+        // зритель у машины есть, подписка не идёт, о прошлом сказано словами — запись уже в ленте
+        if (result.current.error && up && on && !pend.some((x) => x.from === "session.watch")) expect(places(result.current.events).at(-1), `зерно ${seed}: ${steps.join(" · ")}`).toBe(recs.length);
+      };
       const back = () => step("связь", () => up || ((up = true), link.onState!("open")));
       const moves = [
-        () => step("запись", () => add()), answer, answer, answer, back,
+        news, answer, answer, answer, back,
+        () => step("история молчит или заговорила", () => void (mute = !mute)),
+        () => step("связь моргнула", () => { if (up) (on = false, link.onState!("closed"), link.onState!("open")); }),
         () => step("обрыв", () => void (up = on = false)),
         () => step("история догнала", () => void (told = Math.min(recs.length, told + 1 + pick(5)))),
         () => step("история лежит или встала", () => void (down = !down)),
@@ -780,17 +893,17 @@ describe("история отказала", () => {
       ];
       await step("открыта", () => link.onState!("open"));
       for (let i = 0; i < 16; i++) await moves[pick(moves.length)]();
-      down = false;
+      down = mute = false;
       await back();
       for (let n = 0; n < 3; n++) {
         while (pend.length) (await answer(), (told = recs.length));
-        await step("запись", () => add());
+        await news();
       }
       while (pend.length) (told = recs.length, await answer());
       const end = `зерно ${seed}: ${steps.join(" · ")}`;
       expect(places(result.current.events), end).toEqual(range(1, recs.length));
       expect(result.current.error, end).toBeNull();
-      expect(result.current.events.filter((e) => "local" in e && recs.some((r) => "id" in r && r.id === e.id)), end).toEqual([]);
+      expect(result.current.events.filter((e) => "local" in e && recs.some((r) => "id" in r && r.id === e.local)), end).toEqual([]);
       unmount();
     }
   });
@@ -875,5 +988,33 @@ describe("история отказала", () => {
     expect(mine()).not.toContain("lost");
     const [first, second, third] = asked("message").map((i) => i.uuid);
     expect([second === third, first === second]).toEqual([true, false]);
+  });
+
+  // чьё: приёмка w940 — письмо ждёт у службы, и машина о снятом не скажет: строку убирает сама страница
+  it("письмо спящему принято без номера, «Отменить» — строки в ленте нет, текст вернулся в поле", async () => {
+    stub = (name, _input, real) => (name === "message" ? Promise.resolve({ queued: true }) : name === "message.cancel" ? Promise.resolve({ cancelled: true }) : real());
+    talkAt(C);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "Разбуди и проверь" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
+    await waitFor(() => expect(box.value).toBe("Разбуди и проверь"));
+    expect([...document.querySelectorAll(".me")].filter((e) => e.textContent.includes("Разбуди"))).toEqual([]);
+    expect(asked("message.cancel").map((i) => i.uuid)).toEqual(asked("message").map((i) => i.uuid));
+  });
+
+  // чьё: приёмка w940 — отправленное стоит в ленте один раз и до ответа машины, и после
+  it("машина сказала о сообщении раньше, чем ответила на отправку: строка одна и до ответа, и после", async () => {
+    await grow(3);
+    let answer!: () => void;
+    stub = async (name, _input, real) => { const r = await real(); if (name === "message") await new Promise<void>((go) => (answer = go)); return r; };
+    const { result } = renderHook(() => useTalk(C)), mine = () => result.current.view.rows.filter((r) => r.k === "me" && r.text === "раз");
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("раз"));
+    expect(mine()).toHaveLength(1);
+    await waitFor(() => expect(result.current.events.some((e) => "kind" in e && e.kind === "in" && e.text === "раз")).toBe(true));
+    expect([answer !== undefined, mine().length]).toEqual([true, 1]);
+    await act(async () => answer());
+    expect(mine()).toHaveLength(1);
   });
 });

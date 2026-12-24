@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { Steps } from "../shell/Page.tsx";
+import { Steps } from "../lib/Page.tsx";
 import { AskCard } from "./Ask.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -188,6 +188,26 @@ describe("шаг отката", () => {
     await screen.findByText(/Из разговора уйдёт ходов/);
     expect(screen.queryByText(wait)).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled).toBe(false);
+  });
+
+  it("7г · откат нажат, сессия поднимается заново — в форме прежний показ, а не отказ: новой пробы у неё не спрашивают", async () => {
+    // источник: факт — дев-флот 23 дек.: после «Откатить» форма 440 мс показывала «session.rewind …: сессия starting», хотя откат шёл
+    let dry = 0, done!: (r: object) => void;
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any) => {
+      if (def !== sessionRewind) return real(def, input);
+      if (!input.dry) return new Promise((r) => (done = r));
+      if (dry++) throw new CallError("stopped", "сессия starting");
+      return { gone: 3 };
+    }) as never);
+    talkAt("docs@laptop");
+    await openRewind();
+    await screen.findByText(/Из разговора уйдёт ходов/);
+    fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
+    await flush(() => mock.setRow("docs@laptop", { state: "starting" }));
+    expect([dry, !!screen.queryByText(/Из разговора уйдёт ходов/), screen.queryByText(/starting/)]).toEqual([1, true, null]);
+    await flush(() => done({ gone: 3 }));
+    await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "Что откатить" })).toBeNull());
   });
 
   it("7в · форму открыли снова — прежнего счёта в ней нет: пока ответ не пришёл, «Откатить» не нажать", async () => {

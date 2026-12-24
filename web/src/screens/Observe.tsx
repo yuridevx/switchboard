@@ -21,7 +21,8 @@ const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : sayWord(r
 /** Путь отказанного запроса: причина первой строкой, отрезки по частям — подписанной полосой; отказ — у последней части. */
 function Path({ r }: { r: ObsRow }) {
   const go = useNavigate();
-  const spans = r.spans ?? [];
+  // отрезки приходят дорогой ответа: первым — кто отказал, дальше — кто ответ пронёс, и его время держит в себе прежние. Показ — дорогой запроса, у каждого своё
+  const spans = (r.spans ?? []).map((s, i, all) => ({ ...s, ms: Math.max(0, s.ms - (all[i - 1]?.ms ?? 0)) })).reverse();
   const total = Math.max(1, spans.reduce((a, s) => a + s.ms, 0));
   const machine = r.to ? machineOf(r.to) : null;
   if (r.type === "report") return <Stack gap={4} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}><Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{r.why}</Text><Text size="xs" className="muted">прислал <span className="mono">{r.from}</span></Text></Stack>;
@@ -179,7 +180,7 @@ function Health() {
       <div className="card" style={{ gap: 4 }}>
         <Group justify="space-between"><Text size="sm" fw={600}>Отказы флота</Text><SegmentedControl size="xs" value={period} onChange={setPeriod} data={PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период отказов" /></Group>
         {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={100} data={bars.map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ domain: [0, top], ticks: [0, top], interval: 0 }} barChartProps={{ margin: { bottom: wide ? 0 : 8 } }} />
+          <BarChart h={100} data={bars.map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "var(--st-failed)" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ domain: [0, top], ticks: [0, top], interval: 0 }} barChartProps={{ margin: { bottom: wide ? 0 : 8 } }} />
         )}
       </div>
       {d?.hosts && d.hosts.length > 0 && (

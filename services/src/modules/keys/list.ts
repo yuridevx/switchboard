@@ -2,15 +2,15 @@
 import { accountLimits, channelRungs, CLAUDE, keysList, keysRemove, orderAccounts } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import { type Op } from "../../records.ts";
-import { seenAll } from "./ladder.ts";
+import { replan, seenAll } from "./ladder.ts";
 import { channelsOf, db, inPools, kindOf, optsOf, OWNED, type Stored, tailOf, told } from "./store.ts";
 
 /** Токен `claude setup-token` действует год. */
 const TOKEN_MS = 365 * 24 * 3_600_000;
 /** Свойства ключа в списке: адрес, настройки и окружение сессии. */
 function extras(s: Stored) {
-  const { settings, env, cache, project } = optsOf(s);
-  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}), ...(project ? { project } : {}) };
+  const { settings, env, cache } = optsOf(s);
+  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}) };
 }
 /** Настройки аккаунта — только в список ключей; прокси — без имени и пароля. */
 const accountOf = (s: Stored) => {
@@ -53,6 +53,7 @@ export const listHandlers: Bound[] = [
     // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
     if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
     await db(ctx.env, ctx.fleet).batch([...OWNED.map((t): Op => [`DELETE FROM ${t} WHERE name = ?`, i.name]), inPools(i.name)]);
+    await replan(ctx, i.name);
     await told(ctx);
     return {};
   }),

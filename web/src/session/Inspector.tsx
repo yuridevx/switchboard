@@ -4,10 +4,10 @@ import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
-import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
+import { CTX_FULL, AfterTurn, Failed, personWord, useAble, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
-import { machineOfCall, openerOf, useFleet } from "../store/fleet.ts";
+import { machineOfCall, openerOf, useFleet, useLink } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
 
@@ -22,7 +22,7 @@ function Field({ label, value, onSave, disabled, mono, placeholder, note }: { la
 function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
-  const off = useFleet((f) => f.machines[machine]?.online === false);
+  const off = !!useLink(s.callsign);
   const os = useFleet((f) => f.machines[machine]?.os);
   const later = s.later ?? [], opener = useFleet((f) => openerOf(f, s)?.callsign) ?? s.by;
   return (
@@ -61,9 +61,9 @@ function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; er
 }
 
 function Context({ s }: { s: SessionRow }) {
-  const to = isUp(s.state) ? s.callsign : null;
+  const link = useLink(s.callsign), able = useAble(s), to = isUp(s.state) && !link ? s.callsign : null;
   const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
-  if (!to) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
+  if (!to) return <Text size="sm" className="muted" p="md">{link === "off" ? "Нет связи с машиной" : link ? "Компьютер спит" : "Сессия не работает"}: контекст виден у работающей</Text>;
   const u = ctx.data;
   const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
@@ -74,7 +74,7 @@ function Context({ s }: { s: SessionRow }) {
           <Progress value={Math.min(100, pct)} color={pct >= CTX_FULL ? "red" : "ink"} aria-label="Занятость контекста" />
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
-            <Button size="xs" variant="default" disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
+            <Button size="xs" variant="default" disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
           </Group>
         </div>
       )}
@@ -87,9 +87,9 @@ function Context({ s }: { s: SessionRow }) {
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
                 <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
-                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
-                {m.status === "failed" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
-                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...unableProps(s, "mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
+                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...able("mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
+                {m.status === "failed" && <Button size="compact-xs" variant="default" {...able("mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
+                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...able("mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
               </Group>
             </Group>
           );
@@ -119,7 +119,7 @@ export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: {
 }
 
 function Points({ s }: { s: SessionRow }) {
-  const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
+  const able = useAble(s)(), own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
   if (own.error) return <Failed error={own.error} retry={own.refetch} />;
   const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
   const head = pointsHead(points, s);
@@ -128,7 +128,7 @@ function Points({ s }: { s: SessionRow }) {
       <Text size="sm">{head.word}</Text>
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
       <Group gap="xs">
-        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
+        <Button size="xs" variant="default" {...able} onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
         {talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(talk)}`}>Открыть в архиве</Button>}
       </Group>
       <div className="timeline">

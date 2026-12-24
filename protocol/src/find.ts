@@ -1,12 +1,19 @@
-// Поиск по списку сессий: одно правило для страницы (экран «Работа») и объекта флота (fleet.list).
+// Имя сессии и поиск словами человека: одно правило слов для обеих страниц, объекта флота (fleet.list), досок и записей памяти.
 
-/** Правило слов: какие слова запроса есть в тексте, без регистра. Одно на поиск сессий и на похожие тикеты мастерской. */
-export function wordsIn(text: string, q: string): string[] {
-  const hay = text.toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter((w) => w && hay.includes(w));
+/** Падежное окончание русского слова; основа — от четырёх букв, у слова в четыре-пять букв — три: «новая» и «новый», «тема» и «темой». */
+const ENDING = /^(?:(.{3})[аеёиоуыюяйь][йяею]?|(.{4,}?)[аеёиоуыюяйь]{1,2}(?:[мх]и?|в|го|му)?)$/;
+/** Слова запроса шаблонами. Русское узнаётся с начала слова текста и без окончания: «письмом» находит «письмо»; «е» и «ё» — одна буква. Остальное — буква в букву и где угодно:
+ *  позывные и имена слитные, «board» находит «Switchboard», запятая — только запятую. Предлог — одна-две русские буквы — рядом с другими словами не ищется. Запрос берётся до двухсот
+ *  знаков: в поле вставляют и абзац, а каждое слово — проход по всем текстам. */
+export function signsOf(q: string): RegExp[] {
+  const all = [...new Set(q.toLowerCase().slice(0, 200).split(/\s+/).flatMap((w) => (/[а-яё]/.test(w) ? w.match(/[\p{L}\p{N}]+/gu)! : w || [])))], said = all.filter((w) => !/^[а-яё]{1,2}$/.test(w));
+  return (said.length ? said : all).map((w) => new RegExp(/^[а-яё]/.test(w) ? `(?<![\\p{L}\\p{N}])${w.replace(ENDING, "$1$2").replace(/[её]/g, "[её]")}` : w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
 }
 /** Правило поиска: каждое слово запроса есть в тексте; пустой запрос подходит всему. */
-export const hasWords = (text: string, q: string): boolean => wordsIn(text, q).length === q.split(/\s+/).filter(Boolean).length;
+export const hasWords = (text: string, q: string): boolean => signsOf(q).every((sign) => sign.test(text));
+
+/** Имя сессии для людей: заголовок строки — его называет машина, — а нет его, имя из позывного. */
+export const nameOfRow = (s: { title?: string; spec: { name: string } }): string => s.title ?? s.spec.name;
 
 /** Поиск по списку сессий: слова запроса — в названии или в позывном. */
 export const found = (s: { title?: string; callsign: string }, q: string): boolean => hasWords(`${s.title ?? ""} ${s.callsign}`, q);

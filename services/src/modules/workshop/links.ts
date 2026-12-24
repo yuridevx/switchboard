@@ -4,8 +4,8 @@ import { type CheckDef, checkOutcome, checkRun, fill, linkOf, prOf, Refusal, WOR
 import type { Ctx, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Db, Op } from "../../records.ts";
-import { prOutcome } from "../github/contract.ts";
-import { checksOf, cut, holding, idOf, numberOf, OUTCOME, ownOf, type Shop, type Stored, waiting } from "./base.ts";
+import { type PrEnd, prOutcome } from "../github/contract.ts";
+import { checksOf, CLOSED_OF, cut, holding, idOf, numberOf, OUTCOME, ownOf, type Shop, type Stored, waiting } from "./base.ts";
 import { loop } from "./standing.ts";
 
 /** Запуск проверки проекта о тикете: команда определения на своей машине, с номером тикета и позывным держателя. Один запуск и «сделано»
@@ -39,7 +39,7 @@ export async function ringless(sh: Pick<Shop, "d" | "project" | "def">, self: nu
 
 /** Исход запроса на слияние — один на все тикеты с этой ссылкой: лёг — запроса они больше не ждут; запрос открыт снова (null) — ждут опять.
  *  Слитый открытым не бывает: «открыт» о нём — прежний ответ GitHub в первые секунды, и исход остаётся. */
-export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, word, Date.now()];
+export const decide = (link: string, end: PrEnd | null): Op => !end ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, end.word, end.at];
 
 /** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; кольца ожиданий ссылка не замыкает. Запрос читается у GitHub в
  *  момент записи; у слитого и закрытого исход — ответом: события о нём уже не будет, и тикет ждал бы вечно. Исход ложится сразу и остаётся,
@@ -51,8 +51,8 @@ export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platfor
     if (l.startsWith("wait:")) throw bad(`ссылка ${l}: такое событие никто не пришлёт. Срок — in и or; чужая работа — её тикет в links; условие снаружи — check:имя с расписанием; слово человека — вопрос на его доску`);
     const n = ownOf(project, l), link = prOf(l), pr = link?.split("#");
     if (n !== undefined && !(await d.first("SELECT n FROM tickets WHERE n = ?", n))) throw bad(`тикета ${l} нет`);
-    const word = pr ? await prOutcome(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); return undefined; }) : undefined;
-    if (word !== undefined) await d.batch([decide(link!, word)]);
+    const end = pr ? await prOutcome(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); return undefined; }) : undefined;
+    if (end !== undefined) await d.batch([decide(link!, end)]);
   }
   if (self !== null) await ringless(sh, self, links, gone);
 }
@@ -63,13 +63,12 @@ export type Lack = { kind: "number" | "wait" | "check"; link: string; text: stri
  *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
 export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
   const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
-  const said = new Map((tickets.length ? await d.all<{ n: number; name: string; word: string; text: string }>("SELECT n, name, word, text FROM answers WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(tickets.map((t) => t.n))) : []).map((a) => [`${a.n} ${a.name}`, a]));
   return new Map(tickets.map((t) => {
-    const held = waits.get(t.n)!.waits.map((text): Lack => ({ kind: "wait", link: text.split(" ")[0]!, text })), of = new Map(held.map((x) => [x.link, x]));
+    const { waits: held, answer } = waits.get(t.n)!, of = new Map(held.map((text) => [text.split(" ")[0]!, text]));
     return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
-      const { kind, name } = linkOf(link), a = said.get(`${t.n} ${name}`), wait = of.get(link);
+      const { kind, name } = linkOf(link), a = answer(name), wait = of.get(link);
       if (met(link, t.n)) return [];
-      if (wait) return [wait];
+      if (wait) return [{ kind: "wait", link, text: wait }];
       if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
       return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];
     })];
@@ -103,7 +102,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
     const pr = prOf(l), at = pr?.split("#");
     // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
     const is = at ? await prOutcome(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return { why: e.why ?? e.word }; throw e; }) : null;
-    if (typeof is === "string") await d.batch([decide(pr!, is)]);
+    if (is && "word" in is) await d.batch([decide(pr!, is)]);
     else waits.push(is ? `${l} (${is.why})` : l);
   }
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
@@ -124,7 +123,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   if (pr) return { fact: `запрос ${pr.link} слит`, way: "pr" };
   const ns = [...new Set(links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n);
   // открытым среди них бывает только вопрос человеку: он не держит и куском не считается
-  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>("SELECT n, outcome FROM tickets WHERE n IN (SELECT value FROM json_each(?)) AND state = 'closed' ORDER BY n", JSON.stringify(ns)) : [];
+  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF} ORDER BY n`, JSON.stringify(ns)) : [];
   if (refs.some((r) => r.outcome === "done")) return { fact: `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`, way: "tickets" };
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }

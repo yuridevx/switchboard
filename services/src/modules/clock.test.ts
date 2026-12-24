@@ -5,7 +5,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Env, Outside, Tick } from "../env.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
-import { drop, ensure, list, on, set, ticks } from "./clock/clock.ts";
+import { drop, ensure, fire as due, list, on, set, ticks } from "./clock/clock.ts";
 
 /** Что сработало: по флоту — имена правил в порядке вызова. */
 const rang = new Map<string, string[]>();
@@ -108,6 +108,15 @@ describe("часы флота", () => {
     expect(await deliver(s, sent)).toBe(true);
     expect(rang.get(s.fleet)).toEqual(['slow:{"n":1}']);
     await drop(s.env, s.fleet, { id: "slow" });
+  });
+
+  // чьё: код — попытка сменить вход ставит себе следующий час первым делом, и получатель очереди бывает быстрее, чем часы отметят прошлый срок
+  it("работа поставила своему правилу новый срок раньше, чем часы отметили прошлый: новый срок остаётся", async () => {
+    const s = stand(), t = Date.now(), next = { id: "again", kind: "test.ring", at: t + 60_000 };
+    await set(s.env, s.fleet, { ...next, at: t });
+    expect(await due(s.env, s.fleet, t, () => set(s.env, s.fleet, next))).toBe(1);
+    expect(await list(s.env, s.fleet)).toEqual([next]);
+    await drop(s.env, s.fleet, { id: "again" });
   });
 
   // эталон 15 — чьё: код

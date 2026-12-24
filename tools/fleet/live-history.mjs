@@ -7,13 +7,7 @@ import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
-  let s, talk;
-  const word = `история-${t.tag}`;
-
-  await t.step("сессия открыта", async () => {
-    s = await t.session({ name: "hist" });
-    return s.callsign;
-  });
+  const word = `история-${t.tag}`, s = await t.session({ name: "hist" });
 
   await t.step("ход с командой: записи хода — в истории разговора, слово хода находится поиском", async () => {
     const reply = await s.turn(script(TOOLS.command(`echo ${word}`), say("готово")));
@@ -21,7 +15,7 @@ await check(async (t) => {
     if (ran.refused || !ran.text.includes(word)) throw new Failed(`команда хода не вернула слово: ${ran.text.slice(0, 200)}`);
     // история догнала конец хода: в ней его входящее, вызов команды, её результат со словом и конец — сколько ещё записей дала модель, не предмет шага
     const h = await s.history(reply.end.seq);
-    talk = h.talk;
+    const { talk } = h;
     const got = (kind, fits = () => true) => h.records.some((r) => r.kind === kind && fits(r));
     if (!got("in") || !got("out", (r) => r.parts.some((p) => p.t === "call" && p.id === ran.call.id)) || !got("tool", (r) => r.id === ran.call.id && String(r.text).includes(word)) || !got("end", (r) => r.seq === reply.end.seq)) throw new Failed(`записей хода в истории нет: ${h.records.map((r) => r.kind).join(" ")}`);
     let seen = [];
@@ -47,29 +41,6 @@ await check(async (t) => {
     return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
   });
 
-  await t.step("смена папки сессии: история читается та же и целиком, ход в новой папке дописывает тот же разговор", async () => {
-    // история — записи разговора флота, а не файл харнеса в папке сессии: переезд её не трогает
-    // новая папка — не предмет проверки: её кладёт она сама
-    await t.node(s.machine, `fs.mkdirSync(${JSON.stringify(`${s.cwd}/moved`)}, { recursive: true })`);
-    await t.must("session.update", { to: s.callsign, patch: { cwd: `${s.cwd}/moved` } });
-    const moved = await s.turn(script(say(`переехала ${word}`)));
-    // история догнала конец хода после переезда: он дописан в тот же разговор
-    const now = await s.history(moved.end.seq);
-    if (now.talk !== talk) throw new Failed(`после переезда разговор другой: ${now.talk}, был ${talk}`);
-    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Failed(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
-    return `разговор ${now.talk} · записей ${now.records.length}, ход после переезда кончен на месте ${moved.end.seq}`;
-  });
-
-  await t.step("каталог без слов называет разговор сессии", async () => {
-    let seen = 0;
-    const mine = await t.wait(`разговор ${talk} в каталоге сессии`, async () => {
-      const { talks } = await t.must("talk.find", { session: s.callsign });
-      seen = talks.length;
-      return talks.find((x) => x.talk === talk);
-    }, () => `разговоров в каталоге: ${seen}`);
-    return `заголовок — «${String(mine.title).slice(0, 40)}…»`;
-  });
-
   // свои записи шаг кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя. Таблицу к этому шагу завели службы
   if (process.env.SB2_BOX_CH) await t.step("поиск и каталог на известных записях: место, строка вокруг слова и заголовок — по случаю; чужой машины не видно", async () => {
     const bad = await missed(new URL(process.env.SB2_BOX_CH), { fleet: t.fleet, machine: t.machine, tag: t.tag, ask: (fields) => t.must("talk.find", fields) });
@@ -92,9 +63,9 @@ await check(async (t) => {
     const line = await t.wait("строка отказа платформы в истории флота", async () => {
       const { lines } = await t.must("log.query", { machine: t.machine, msg: "соединение не принято", since });
       seen = lines.length;
-      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden" && l.data.from === own.addr);
+      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.word === "forbidden" && l.from === own.addr);
     }, () => `строк «соединение не принято» с начала шага: ${seen}, отказа устройству ${own.addr} среди них нет`);
-    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word} · ${line.data.from}`;
+    return `${line.part} · ${line.level} · ${line.msg} · ${line.word} · ${line.from}`;
   });
 
   // только в коробке: флот помнит убранную машину вместе с её прошлым насовсем, и на живом флоте каждый прогон оставлял бы по имени

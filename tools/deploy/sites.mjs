@@ -2,15 +2,15 @@
 // Ставит запись DNS «*.<зона>» (одна на оба флота) и маршрут «*<хвост>/*» на Worker служб этого флота. Повторный запуск ничего не меняет.
 // Хвост и имя Worker'а берёт из services/wrangler.jsonc (SITES_HOST). В настройке выкладки маршрута нет: токену выкладки CI маршруты зоны
 // не даны, а маршрут в настройке wrangler ещё и снимает с Worker'а адрес workers.dev (на нём стоит тестовый флот).
-// Токен — из ~/.switchboard-dev/v2-cloudflare.secret (или файла SB2_CLOUDFLARE_ENV), идёт заголовком, не аргументом.
+// Токен — из окружения или ~/.switchboard-dev/v2-cloudflare.secret (или файла SB2_CLOUDFLARE_ENV), идёт заголовком, не аргументом.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloudflareFile, readEnv } from "../dev.mjs";
+import { cloudflareFile, readSecret } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const prod = process.argv[2] === "prod";
-const env = readEnv(cloudflareFile);
+const env = readSecret(cloudflareFile);
 const conf = JSON.parse(fs.readFileSync(path.join(root, "services/wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
 const tail = (prod ? conf.env.prod : conf).vars.SITES_HOST;
 const script = prod ? `${conf.name}-prod` : conf.name;

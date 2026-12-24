@@ -4,12 +4,12 @@
 // (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN); идёт заголовком, не печатается.
 // Теста нет осознанно: запускают руками, решений по нему никто сам не принимает, а подделка ответов Cloudflare сверяла бы скрипт с самим собой.
 // Сменится API — отказ его словами в первой же строке.
-import { cloudflareFile, readEnv } from "../dev.mjs";
+import { cloudflareFile, readSecret } from "../dev.mjs";
 
 const OURS = "sb2";
 const days = Number(process.argv[2] ?? 7);
 if (!(days > 0)) throw new Error("нужно: [суток > 0]");
-const env = { ...readEnv(cloudflareFile), ...process.env };
+const env = readSecret(cloudflareFile);
 const account = env.CLOUDFLARE_ACCOUNT_ID, token = env.CLOUDFLARE_API_TOKEN;
 if (!account || !token) throw new Error("нет CLOUDFLARE_ACCOUNT_ID или CLOUDFLARE_API_TOKEN: ни в ~/.switchboard-dev/v2-cloudflare.secret, ни в окружении");
 

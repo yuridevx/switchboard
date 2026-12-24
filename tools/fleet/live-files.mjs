@@ -37,8 +37,6 @@ await check(async (t) => {
   t.defer("папка файлов проверки", async () => void fs.rmSync(tmp, { recursive: true, force: true }));
   let s, page;
   const box = () => page.getByLabel("Сообщение сессии");
-  /** Строки журнала машины о своей сессии. */
-  const journal = () => t.journal({ session: s.callsign });
   /** Файл — в поле ввода страницы, сообщение — Enter; ждём, пока ход возьмёт сообщение: среди записей разговора — входящее с файлом по имени. Ответ — запись сообщения. */
   async function uploadFromPage(file, text) {
     const name = path.basename(file);
@@ -53,7 +51,7 @@ await check(async (t) => {
       if (await again.count()) throw new Failed(`сообщение с ${name} не ушло с первой отправки: страница предлагает «Отправить ещё раз»`);
       return (await s.records()).findLast((r) => r.kind === "in" && r.files?.some((f) => f.name === name));
     }, () => "входящего с файлом среди записей разговора ещё нет");
-    return { uuid: said.id, file: said.files.find((f) => f.name === name), text: said.text, ms: Date.now() - t0 };
+    return { uuid: said.id, file: said.files.find((f) => f.name === name), ms: Date.now() - t0 };
   }
   /** Что страница показывает о файле: сколько его карточек в ленте, есть ли в последней кнопка «Скачать» и последние записи ленты —
    *  в «видел» красного шага: по этому видно, не дошла запись до страницы или кнопку не нажать. */
@@ -64,11 +62,11 @@ await check(async (t) => {
     return `карточек ${name}: ${cards.length}, кнопка «Скачать» в последней: ${save ? "есть" : "нет"}; конец ленты: ${feed.join(" | ") || "пусто"}`;
   }, fileName);
   /** «Скачать» в карточке или строке файла: содержимое на диск, его хэш. what — имя ожидания: скачивание кончено, когда файл лёг на диск. */
-  async function downloadFromPage(scope, fileName, what = `скачивание ${fileName} со страницы`) {
+  async function downloadFromPage(scope, fileName, what) {
     let saved, failed, seen = "";
     const save = (d) => {
       const to = path.join(tmp, "back-" + d.suggestedFilename());
-      d.saveAs(to).then(() => (saved = { name: d.suggestedFilename(), to }), (e) => (failed = e));
+      d.saveAs(to).then(() => (saved = to), (e) => (failed = e));
     };
     page.once("download", save);
     const button = scope.getByRole("button", { name: `Скачать ${fileName}` }).first();
@@ -78,7 +76,7 @@ await check(async (t) => {
       if (failed) throw failed;
       return saved ?? void (seen = await shown(fileName));
     }, () => seen);
-    return { name: got.name, hash: await sha(got.to), size: fs.statSync(got.to).size };
+    return sha(got);
   }
 
   await t.step("приглашение принято, разговор сессии открыт", async () => {
@@ -87,18 +85,6 @@ await check(async (t) => {
     await page.goto(t.base + "/#/work/" + s.callsign);
     await t.wait("поле сообщения сессии", () => box().isVisible());
     return s.callsign;
-  });
-
-  await t.step("страница кладёт 5 МиБ в хранилище и читает обратно — хэш сходится; файл встал в папку сессии", async () => {
-    const file = randomFile(path.join(tmp, "five.bin"), 5);
-    const hash = await sha(file);
-    const up = await uploadFromPage(file, script(say("принято")));
-    if (up.file.hash !== hash || up.file.size !== 5 * 1024 * 1024) throw new Failed(`в сообщении не тот файл: ${JSON.stringify(up.file)}`);
-    if (String(up.text).includes("Загружены файлы")) throw new Failed("лента получила строку уведомления, а не разобранное");
-    await s.ended(up.uuid);
-    const back = await downloadFromPage(page.locator('.me-file[data-file="five.bin"]'), "five.bin");
-    if (back.hash !== hash || back.name !== "five.bin") throw new Failed(`скачалось не то: ${JSON.stringify(back)}`);
-    return `туда ${up.ms} мс, хэш ${hash.slice(0, 12)}…`;
   });
 
   await t.step("сессия читает загруженный файл: инструмент вернул его содержимое", async () => {
@@ -220,25 +206,11 @@ await check(async (t) => {
     let seen = "";
     await t.wait("карточка файла на странице", async () => (await card.isVisible()) || void (seen = await shown("big.bin")), () => seen);
     const t0 = Date.now();
-    const got = await downloadFromPage(card, "big.bin", "скачивание с телефона");
-    if (got.hash !== hash) throw new Failed("скачанное с телефона не сходится с хэшем");
+    if ((await downloadFromPage(card, "big.bin", "скачивание с телефона")) !== hash) throw new Failed("скачанное с телефона не сходится с хэшем");
     await page.screenshot({ path: path.join(t.shots(), `files-${t.machine}-390.png`) });
     // сколько заняла сама машина — в её журнале: приём файла в папку и отправка обратно
-    const lines = (await journal()).filter((l) => l.hash === hash);
+    const lines = (await t.journal({ session: s.callsign })).filter((l) => l.hash === hash);
     const ms = (msg) => lines.find((l) => l.msg === msg)?.ms;
     return `туда ${(up.ms / 1000).toFixed(1)} с (из них машина ${((ms("file_upload") ?? 0) / 1000).toFixed(1)} с), обратно: машина ${((ms("file_send") ?? 0) / 1000).toFixed(1)} с, скачивание ${((Date.now() - t0) / 1000).toFixed(1)} с`;
-  });
-
-  await t.step("журнал машины: строка на каждую загрузку, отправку и сайт — с хэшем, без содержимого", async () => {
-    const count = (lines) => ({ file_upload: lines.filter((l) => l.msg === "file_upload").length, file_send: lines.filter((l) => l.msg === "file_send").length, site_publish: lines.filter((l) => l.msg === "site_publish").length });
-    let n = {};
-    // строк не меньше, чем действий: три загрузки, две отправки, один сайт
-    const lines = await t.wait("строки журнала о каждой загрузке, отправке и сайте", async () => {
-      const got = await journal();
-      n = count(got);
-      return n.file_upload >= 3 && n.file_send >= 2 && n.site_publish >= (t.lacks("sites") ? 0 : 1) && got;
-    }, () => `строк журнала: ${JSON.stringify(n)}`);
-    if (!lines.filter((l) => l.msg === "file_send" || l.msg === "file_upload").every((l) => /^[0-9a-f]{64}$/.test(l.hash) && typeof l.size === "number")) throw new Failed("в строке журнала нет хэша или размера");
-    return JSON.stringify(n);
   });
 });

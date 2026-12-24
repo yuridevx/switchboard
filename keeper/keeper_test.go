@@ -51,6 +51,10 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 2 || h.Programs[0].Name != "holder" || h.Programs[1].Path != filepath.Join(s.home, "programs", "node", "1", binName("node")) {
 		t.Fatalf("держатель Host: %+v", h)
 	}
+	// команда sb — у всего, что запускает Keeper: папка bin флота стоит на пути первой, прежний путь — за ней
+	if env["PATH"] != filepath.Join(s.home, "bin")+string(os.PathListSeparator)+os.Getenv("PATH") {
+		t.Fatalf("путь Host: %s", env["PATH"])
+	}
 	if env["SB_BOOT"] != h.Boot {
 		t.Fatalf("метка загрузки: Host получил %q, в записи держателя %q", env["SB_BOOT"], h.Boot)
 	}
@@ -266,6 +270,10 @@ func TestSelfUpdate(t *testing.T) {
 	tn := fast
 	tn.self = func() (string, error) { return target, nil }
 	k := s.startWith(tn)
+	sb := filepath.Join(s.home, "bin", binName("sb"))
+	if b, _ := os.ReadFile(sb); string(b) != "прежний файл" {
+		t.Fatal("второе имя на старте не поставлено")
+	}
 	waitChan(t, "Keeper вышел после подмены", k.Done())
 	if shaFile(target) != sha(next) {
 		t.Fatal("свой файл не подменён")
@@ -281,6 +289,9 @@ func TestSelfUpdate(t *testing.T) {
 	k2 := s.startWith(tn)
 	if olds, _ := filepath.Glob(target + ".*.old"); len(olds) != 0 {
 		t.Fatalf("прежний файл не убран: %v", olds)
+	}
+	if shaFile(sb) != sha(next) {
+		t.Fatal("после подмены второе имя осталось у прежнего файла")
 	}
 	s.until("новый Keeper видит Host", running(k2, 2))
 	s.until("план спрошен", func() bool { return s.f.asksN() == 2 })

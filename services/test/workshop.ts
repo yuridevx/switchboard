@@ -69,6 +69,9 @@ const result = <T>(r: Reply): T => {
   return r.result as T;
 };
 /** Открытые тикеты доски (по умолчанию — событий служб): строки, как их видит читатель доски. */
+/** Пароль базы — секретом проекта: его называет подключение определения. */
+export const basePassword = (s: Stand, name: string, project = "site") =>
+  s.ask("secret.put", { project, name, about: "База проекта: чтение", vars: { DB_PASSWORD: "Пароль" }, values: { DB_PASSWORD: "pa55" } });
 export const board = async (s: Stand, name = "events") => result<{ boards: WsBoard[] }>(await s.ask("board.get", { project: "site", board: name })).boards[0]!.tickets;
 export const ticket = async (s: Stand, id: string) => result<{ ticket: WsTicket }>(await s.ask("board.get", { ticket: id })).ticket;
 /** Строка прохода о стоящем тикете (stand.ts): хозяину доски или держателю. */
@@ -80,7 +83,7 @@ export const wakes = (s: Stand) => {
   return got;
 };
 // То, чего запросом не сделать или что запросами долго, — прямо в записях мастерской. Её таблицы и столбцы из тестов знает только этот файл.
-const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
+export const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
 const numberOf = (id: string) => Number(id.split("-w")[1]);
 /** Рядом с тикетом — такие же, по одному на заголовок: та же доска, тот же держатель, те же ссылки и хронология. Одной записью, а не
  *  парой запросов на тикет. Номера — по порядку заголовков. */
