@@ -17,7 +17,7 @@ import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(), { signal } = await import("../stand/index.ts"); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn((...a: Parameters<typeof git.receive>) => real.receive(...a).finally(signal)), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -76,7 +76,13 @@ const copy = () => join(st!.home, "memory", "copies", session().rec.serial);
 /** Коммит, который сессии дан: до него копия дошла. */
 const givenTo = () => st!.stored("host-memory").sessions[CS]?.at;
 const told = (why: string) => st!.journal().filter((l) => l.msg === "memory" && l.why === why);
-const open = (spec: Record<string, unknown>, tags: string[] = ["ui"]) => st!.open("site", { project: "site", tags, ...spec }, PULT);
+/** Сессия открыта и догнала ветку: раздача, которую зовёт вставший процесс, позади — дальше копию двигает только тест. */
+const opened = async (name: string, spec: Record<string, unknown>) => {
+  const dealt = () => vi.mocked(git.receive).mock.settledResults.filter((r) => r.type !== "incomplete").length, had = dealt(), s = await st!.open(name, { project: "site", ...spec }, PULT);
+  await until(() => dealt() > had, `${name} догнала ветку`);
+  return s;
+};
+const open = (spec: Record<string, unknown>, tags: string[] = ["ui"]) => opened("site", { tags, ...spec });
 const tell = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
 /** Сообщение принято процессом Claude Code: его содержимое блоками. */
 const said = async (text: string): Promise<Array<{ type: string; text: string }>> => {
@@ -332,7 +338,7 @@ describe("после сжатия и когда ветка ушла вперёд
   it("одна правка ветки двум сессиям с разными тегами: ветка сравнена один раз, разница у каждой своя; следующая правка сравнивается заново", async () => {
     await fleet();
     await open(CLAUDE, ["ui"]);
-    await st!.open("base", { project: "site", tags: ["db"], ...CLAUDE }, PULT);
+    await opened("base", { tags: ["db"], ...CLAUDE });
     const texts = async (cs: string) => {
       const n = st!.proc(cs).inputs.length;
       expect((await st!.request("message", { to: cs, text: "что нового?" }, PULT)).ok).toBe(true);
@@ -359,7 +365,7 @@ describe("после сжатия и когда ветка ушла вперёд
   it("раздача правок ветки живым сессиям не держит ни открытия сессии, ни чтения экрана: она стоит на первой копии, а память новой сессии собрана и экрану отвечено; отпущена — дошла до всех", async () => {
     await fleet();
     const names = ["site", "s1"];
-    for (const name of names) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    for (const name of names) await opened(name, { tags: ["ui"], ...CLAUDE });
     const { receive } = await vi.importActual<typeof git>("@memory/git");
     let free = () => {};
     const gate = new Promise<void>((done) => (free = done)), dealing = new Promise<void>((begun) => vi.mocked(git.receive).mockImplementationOnce(async (...a) => (begun(), await gate, receive(...a))));
@@ -396,7 +402,7 @@ describe("после сжатия и когда ветка ушла вперёд
   // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
   it("одинаковые чтения сходятся: идущее и одно ждущее на всех; спросивший после коммита получает его", async () => {
     await fleet();
-    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    await open(CLAUDE);
     vi.mocked(git.history).mockClear();
     const book = () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
     const first = book();
@@ -416,7 +422,7 @@ describe("после сжатия и когда ветка ушла вперёд
     ["раздача правок", async () => void changed()],
   ])("%s: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async (_what, ask) => {
     await fleet();
-    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    await open(CLAUDE);
     const { fetch } = await vi.importActual<typeof git>("@memory/git");
     // без правки очередь встаёт на такте −5; каждый такт — два чтения настоящим git, на Windows сорок тактов идут 13–20 с
     for (let shift = -8; shift < 4; shift++) {
@@ -562,7 +568,6 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("start")).toHaveLength(1);
   });
 
-  // чьё: слепой архитектор дизайна «Направление» 24 дек. — иначе сессия, пережившая выкладку, до сжатия живёт с правилами прежней памяти
   it("подмена Host, а целое собрано прежней сборкой из других разделов: процессу — целое вместо разницы, один раз и без хода", async () => {
     const old = await fleet();
     await open(CLAUDE);
@@ -597,6 +602,10 @@ describe("новый процесс прежнего разговора: пам�
     await between();
     expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
     await until(() => session().state === "idle", "процесс поднят заново");
+  };
+  const to = async (patch: Record<string, string>) => {
+    expect((await st!.request("session.update", { to: CS, patch }, PULT)).ok).toBe(true);
+    await until(() => session().state === "idle", "смена");
   };
   const begun = async () => {
     await fleet();
@@ -646,10 +655,6 @@ describe("новый процесс прежнего разговора: пам�
   // чьё: договор смены, «Память проекта» — вернувшийся на свою память получает разницу от того, что давали ему, а не ушедшему
   it("сменили харнес и вернулись: новому — целиком, вернувшемуся — только правки, пришедшие без него", async () => {
     await begun();
-    const to = async (patch: Record<string, string>) => {
-      expect((await st!.request("session.update", { to: CS, patch }, PULT)).ok).toBe(true);
-      await until(() => session().state === "idle", "смена");
-    };
     await to(GEMINI);
     await until(() => told("start").length === 2, "память целиком у agy");
     push({ "site/memory/new.md": record("new", ["ui"], "новое") });
@@ -804,7 +809,7 @@ describe("ключ, проект и копия", () => {
     const holders = new FakeHolders(), NONE = "none@laptop", silent = () => { throw new Refusal("offline", "службы не ответили"); };
     // папки у проекта пока нет: разговор сессии начат без памяти
     const old = await fleet({ holders }, (h) => { h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] }); });
-    await open(CLAUDE);
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     await st!.open("none", CLAUDE, PULT);
     await said("привет");
     await old.turn(CS);
@@ -1016,6 +1021,43 @@ describe("ключ, проект и копия", () => {
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
     await until(() => told("copy_removed").length === 1, "копия убрана");
     expect(left()).toEqual([]);
+  });
+
+  // чьё: проба 24 дек. 2026
+  it("Host остановлен, пока заводилась копия новой сессии: недоведённой копии на диске нет", async () => {
+    const old = await fleet(), real = await vi.importActual<typeof git>("@memory/git");
+    let stopped: Promise<void> | undefined;
+    vi.mocked(git.addCopy).mockImplementationOnce((c, s, left) => real.addCopy({ ...c, ran: (op) => { c.ran?.(op); stopped ??= old.kernel.shutdown("обновление"); } }, s, left));
+    expect(await old.request("session.open", { to: "@laptop", spec: { name: "site", cwd: old.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT)).toMatchObject({ ok: false });
+    await stopped;
+    expect(readdirSync(join(old.home, "memory", "copies"))).toEqual([]);
+  });
+
+  // чьё: проба 24 дек. 2026 — пустая копия ушла в ветку удалением папок всех проектов
+  it("Host остановлен, пока копия стоявшей сессии заводилась заново: следующий запуск начинает её с начала, и память всех проектов в ветке цела", async () => {
+    const holders = new FakeHolders();
+    await fleet({ holders });
+    await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    const dir = copy(), old = st!, files = () => sh(remote, ["ls-tree", "-r", "--name-only", "main"]).split("\n"), was = files();
+    expect((await old.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    // копии нет: её унёс прежний компьютер
+    sh(join(old.home, "memory/clones/team__kit"), ["worktree", "remove", "--force", dir]);
+    const real = await vi.importActual<typeof git>("@memory/git");
+    vi.mocked(git.addCopy).mockImplementationOnce(async (c, s, left) => real.addCopy({ ...c, ran: (op) => { c.ran?.(op); void old.kernel.shutdown("обновление"); } }, s, left));
+    await old.request("session.start", { to: CS }, PULT).catch(() => {});
+    await old.kernel.shutdown("обновление");
+    await fleet({ home: old.home, holders });
+    st!.services.handlers["memory.pushed"] = () => ({ sites: [] });
+    if (session().state !== "idle") await st!.request("session.start", { to: CS }, PULT);
+    await until(() => session().state === "idle", "поднята");
+    // недособранная копия отдала бы ветке удаление всего, чего в ней нет
+    const tip = push({ "fleet/memory/more.md": record("more", ["ui"], "Ещё.") });
+    changed();
+    await until(() => givenTo() === tip, "правка дошла");
+    expect(told("write")).toEqual([]);
+    expect(files()).toEqual(expect.arrayContaining(was));
   });
 
   // чьё: слово сессии дизайна памяти 10 дек. — «compose(s, signal), гаснет по сроку ядра… по отмене модуль убирает только копию,
