@@ -16,7 +16,6 @@
     "@mantine/charts": "9.9.1",
     "@mantine/core": "9.9.1",
     "@mantine/hooks": "9.9.1",
-    "@mantine/notifications": "9.9.1",
     "@sb/protocol": "*",
     "@tabler/icons-react": "3.59.0",
     "@tanstack/react-query": "5.108.7",

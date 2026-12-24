@@ -4,7 +4,7 @@ import { type InputOf, peopleList, secretDeny, secretList, secretPut, type Secre
 import { IconArrowUpRight, IconCircleCheck, IconEye, IconEyeOff, IconKey, IconKeyOff } from "@tabler/icons-react";
 import { type ReactNode, useState } from "react";
 import { act } from "../api.ts";
-import { later, NONE, useCall, usePending } from "../common.tsx";
+import { NONE, useCall, usePress } from "../common.tsx";
 import { day, hhmm } from "./time.ts";
 import "./secret.css";
 
@@ -14,7 +14,7 @@ export function Seal({ row, go, done, children }: { row: SecretRow; go: string; 
   const send = async () => {
     if (!full || busy) return;
     setBusy(true);
-    const r = await act(secretPut, { project: row.project, name: row.name, values: Object.fromEntries(vars.map(([x]) => [x, v[x].trim()])) } satisfies InputOf<typeof secretPut>, "В сейфе");
+    const r = await act(secretPut, { project: row.project, name: row.name, values: Object.fromEntries(vars.map(([x]) => [x, v[x].trim()])) } satisfies InputOf<typeof secretPut>);
     if (r) (set({}), done?.());
     setBusy(false);
   };
@@ -42,11 +42,9 @@ const Where = ({ to }: { to: string }) => { const u = new URL(to); return <a cla
 const varsOf = (s: SecretRow) => Object.keys(s.vars).sort().join();
 
 export function SecretAsk({ row }: { row: SecretRow }) {
-  const ask = row.ask!, all = useCall(secretList, {}).data?.secrets ?? NONE, names = useCall(peopleList, {}).data?.projects ?? NONE, key = `secret-no:${row.project}/${row.name}`, going = usePending((p) => p.items[key]);
+  const ask = row.ask!, all = useCall(secretList, {}).data?.secrets ?? NONE, names = useCall(peopleList, {}).data?.projects ?? NONE, no = usePress(() => act(secretDeny, { project: row.project, name: row.name }));
   // такой же секрет уже лежит у другого проекта этого человека: второй раз его не вводят. Прежний не подошёл — предлагать нечего
   const same = ask.bad ? [] : all.filter((s) => s.project !== row.project && s.put && !s.same && varsOf(s) === varsOf(row));
-  const deny = () => later({ key, label: `«${row.about}»: не дам`, run: () => act(secretDeny, { project: row.project, name: row.name }) });
-  if (going) return <div className="sec-said no"><IconKeyOff size={18} stroke={1.7} /><span>{row.about} — не дам</span></div>;
   return (
     <section className="sec-ask" data-open data-secret={row.name} aria-label={`Нужен секрет: ${row.about}`}>
       <header className="sec-h">
@@ -55,8 +53,8 @@ export function SecretAsk({ row }: { row: SecretRow }) {
         <p><b>{sessionName(ask.by)}</b>: {ask.why}. Без него — {ask.without}</p>
       </header>
       {row.where && <Where to={row.where} />}
-      {same.map((same) => <button key={same.project + same.name} type="button" className="sec-same" onClick={() => void act(secretPut, { project: row.project, name: row.name, same: { project: same.project, name: same.name } }, "В сейфе")}><IconKey size={16} stroke={1.7} style={{ flex: "none" }} /><span>Дать тот, что уже лежит<small>{same.about} · {names.find((p) => p.id === same.project)?.name ?? same.project}</small></span></button>)}
-      <Seal row={row} go="Положить в сейф"><button type="button" onClick={deny}>Не дам</button></Seal>
+      {same.map((same) => <button key={same.project + same.name} type="button" className="sec-same" onClick={() => void act(secretPut, { project: row.project, name: row.name, same: { project: same.project, name: same.name } })}><IconKey size={16} stroke={1.7} style={{ flex: "none" }} /><span>Дать тот, что уже лежит<small>{same.about} · {names.find((p) => p.id === same.project)?.name ?? same.project}</small></span></button>)}
+      <Seal row={row} go="Положить в сейф"><button type="button" {...no}>Не дам</button></Seal>
     </section>
   );
 }

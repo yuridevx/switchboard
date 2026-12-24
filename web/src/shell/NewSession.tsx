@@ -181,7 +181,7 @@ export function NewForm() {
     setBusy(asked.current = true);
     setRefused(null);
     const no = (words: Refused) => (setRefused(words), onScreen.current);
-    const at = driver ? (await act(hireOrder, { driver: driver.name, ...(size ? { size } : {}), /* репозиторий не из списка флота — доступ к нему даёт заказ, и только словом админа */ ...(admin && Repo.safeParse(code).success && !known.includes(code) ? { repos: [code] } : {}), ...(project ? { project } : {}) }, undefined, (e) => no(unsaid(e) ? { say: "Ответа нет, заказ мог пройти: посмотрите во «Флоте → Машины»" } : refusedWord(e))))?.name : machine;
+    const at = driver ? (await act(hireOrder, { driver: driver.name, ...(size ? { size } : {}), /* репозиторий не из списка флота — доступ к нему даёт заказ, и только словом админа */ ...(admin && Repo.safeParse(code).success && !known.includes(code) ? { repos: [code] } : {}), ...(project ? { project } : {}) }, (e) => no(unsaid(e) ? { say: "Ответа нет, заказ мог пройти: посмотрите во «Флоте → Машины»" } : refusedWord(e))))?.name : machine;
     if (!at) return setBusy(asked.current = false);
     const awake = !!machineRows[at]?.online;
     let silent = false;
@@ -190,7 +190,7 @@ export function NewForm() {
       spec: { name: finalName, cwd: folder, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
       ...(said ? { prompt: said } : {}), ...(missing || driver ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ /* спящий имён не знает */ ...(awake && (number || !name) ? { number: true } : {}),
       ...(top ? { place: { under: top } } : {}),
-    }, undefined, (e) => { silent = unsaid(e); return silent && !awake ? undefined : no(refusedWord(e)); });
+    }, (e) => { silent = unsaid(e); return silent && !awake ? undefined : no(refusedWord(e)); });
     // открыть отказали словом — место заказано зря: сессии на нём не было, и убрать его, кроме нас, некому, а час его оплачен.
     // Ответа не было — сессия могла и открыться: что с ней, покажет её страница, имя спящему компьютеру мы назвали сами
     const callsign = r?.callsign ?? (silent && !awake ? `${finalName}@${at}` : undefined);

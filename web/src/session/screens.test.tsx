@@ -3,7 +3,6 @@ import { ACTION_WORD, answer, type Ask, CallError, type SessionRow } from "@sb/p
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { UNDO_MS, usePending } from "../common.tsx";
 import { GROUP, stIn, waitsYou, wordOf } from "../lib/state.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -14,7 +13,7 @@ import { Composer } from "./Composer.tsx";
 import { Chat, Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { draft, type Talk } from "./talk.ts";
-import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../test-fleet.tsx";
 
 // страница без адреса флота говорит с моком; ?still — мок без своего таймера
 vi.hoisted(() => {
@@ -31,7 +30,8 @@ afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const ask = (a: Partial<Ask>): Ask => ({ id: "q1", kind: "question", text: "Какую ветку?", at: T, ...a });
 const labels = (kind: "permission" | "plan") => Object.values(ACTION_WORD[kind]).map((label) => ({ label }));
-const pending = () => Object.values(usePending.getState().items);
+/** Что ушло сессии: карточка говорит это, пока вопрос стоит. */
+const gone = () => [...document.querySelectorAll(".askcard")].flatMap((x) => /^(.*) — уходит сессии$/.exec(x.textContent)?.[1] ?? []);
 
 describe("вопрос сессии", () => {
   it("несколько вопросов — карточка на каждый, все видны сразу; выбор нескольких — флажками; ответ собран по всем и уходит, когда отвечены все", () => {
@@ -40,23 +40,22 @@ describe("вопрос сессии", () => {
     expect(screen.getByRole("group", { name: "Вопрос 2 из 2" })).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Ответить" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "main" }));
-    expect(pending()).toEqual([]);
+    expect(gone()).toEqual([]);
     expect(screen.getByText("Отвечено 1 из 2")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("тесты"));
     fireEvent.click(screen.getByLabelText("снимки"));
     fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
-    expect(pending()).toEqual(["site@laptop: отвечено «main; тесты, снимки»"]);
+    expect(gone()).toEqual(["отвечено «main; тесты, снимки»"]);
   });
   it("один вопрос с одним выбором уходит нажатием варианта; свой ответ — полем", () => {
     const { unmount } = page(<AskCard callsign="site@laptop" ask={ask({ options: [{ label: "main", about: "зелёный коммит" }, { label: "release" }] })} />);
     fireEvent.click(screen.getByRole("button", { name: "main" }));
-    expect(pending()).toEqual(["site@laptop: отвечено «main»"]);
+    expect(gone()).toEqual(["отвечено «main»"]);
     unmount();
-    usePending.setState({ items: {} });
     page(<AskCard callsign="site@laptop" ask={ask({ id: "q9", options: [{ label: "main" }] })} />);
     fireEvent.change(screen.getByLabelText("Свой ответ"), { target: { value: "hotfix" } });
     fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
-    expect(pending()).toEqual(["site@laptop: отвечено «hotfix»"]);
+    expect(gone()).toEqual(["отвечено «hotfix»"]);
   });
   // чьё: слово code-front 23 дек. — набранное не стирать, пока ответ не принят (w797)
   it("ответ не ушёл — карточка снова на месте с набранным, и об этом сказано; ушёл — набранное забыто", async () => {
@@ -72,8 +71,7 @@ describe("вопрос сессии", () => {
     page(<AskCard callsign="site@laptop" ask={q} />);
     fireEvent.change(field(), { target: { value: "hotfix, вторая ветка" } });
     fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
-    await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 10));
-    expect((await screen.findByText("Ответ не ушёл")).parentElement!.textContent).toContain("Нет связи с флотом");
+    await waitFor(() => expect(refusal()).toMatch(/^Ответ не ушёл: Нет связи с флотом/));
     expect(field().value).toBe("hotfix, вторая ветка");
     // ушли с экрана и вернулись — тоже
     cleanup();
@@ -81,9 +79,10 @@ describe("вопрос сессии", () => {
     page(<AskCard callsign="site@laptop" ask={q} />);
     expect(field().value).toBe("hotfix, вторая ветка");
     fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
-    await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 10));
-    expect(JSON.stringify(got)).toContain("hotfix, вторая ветка");
-    await waitFor(() => expect(field().value).toBe(""));
+    await waitFor(() => expect(JSON.stringify(got)).toContain("hotfix, вторая ветка"));
+    cleanup();
+    page(<AskCard callsign="site@laptop" ask={q} />);
+    expect(field().value).toBe("");
   });
   it("разрешение: слова для человека; отказ — с причиной; «Весь ввод» раскрывает ввод инструмента", () => {
     page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist", timeout: 5 }, options: labels("permission") })} />);
@@ -94,7 +93,7 @@ describe("вопрос сессии", () => {
     fireEvent.click(screen.getByRole("button", { name: "Отклонить" }));
     fireEvent.change(screen.getByLabelText("Причина"), { target: { value: "не трогай dist" } });
     fireEvent.click(screen.getByRole("button", { name: "Отклонить" }));
-    expect(pending()).toEqual(["deploy@server: отвечено «Отклонить: не трогай dist»"]);
+    expect(gone()).toEqual(["отвечено «Отклонить: не трогай dist»"]);
   });
   // чьё: тикет pmx6r0757-w822 — Gemini и GPT разрешения не запоминают, а кнопка обещала
   it("запоминать нечего — «Разрешать всегда» в вопросе нет, остальные действия на месте", () => {
@@ -104,7 +103,7 @@ describe("вопрос сессии", () => {
   it("план: «Одобрить и разрешать правки»", () => {
     page(<AskCard callsign="api@server" ask={ask({ kind: "plan", text: "## План\n\n1. Шаг", options: labels("plan") })} />);
     fireEvent.click(screen.getByRole("button", { name: "Одобрить и разрешать правки" }));
-    expect(pending()).toEqual(["api@server: отвечено «Одобрить и разрешать правки»"]);
+    expect(gone()).toEqual(["отвечено «Одобрить и разрешать правки»"]);
   });
 });
 

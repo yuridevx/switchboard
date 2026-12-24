@@ -70,7 +70,7 @@ export function People() {
                   <Menu.Dropdown>
                     <Menu.Item onClick={() => setName({ person: p.person, name: p.name ?? "" })}>Назвать…</Menu.Item>
                     <Menu.Item onClick={() => setMore({ person: p.person, name: "phone" })}>Пригласить устройство…</Menu.Item>
-                    {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person }, "Человек удалён из флота")) })}>Удалить из флота…</Menu.Item>}
+                    {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person })) })}>Удалить из флота…</Menu.Item>}
                   </Menu.Dropdown>
                 </Menu>
               )}
@@ -85,7 +85,7 @@ export function People() {
           <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !okName(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />
           <Button variant="default" disabled={!project.trim()} /* у проекта всегда есть корневая сессия, и первая становится ею сама: проект создан — сразу форма его первой сессии */
-            onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) void go(newPath({ project: id })); }}>Создать проект</Button>
+            onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() })) void go(newPath({ project: id })); }}>Создать проект</Button>
         </Group>
       )}
       <Page opened={!!made} onClose={() => setMade("")} title="Приглашение" name="link"><InviteLink invite={made} /><Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setMade("")}>Готово</Button></Page>
@@ -101,7 +101,7 @@ export function People() {
         {name && (
           <Stack gap="sm">
             <TextInput aria-label="Имя" value={name.name} onChange={(e) => setName({ ...name, name: e.currentTarget.value })} autoFocus />
-            <Button onClick={async () => { if (await act(peopleSet, { person: name.person, name: name.name.trim() }, "Имя сохранено")) setName(null); }}>Сохранить</Button>
+            <Button onClick={async () => { if (await act(peopleSet, { person: name.person, name: name.name.trim() })) setName(null); }}>Сохранить</Button>
           </Stack>
         )}
       </Page>

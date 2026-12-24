@@ -2,19 +2,17 @@
 // Сценарии плана тестов страницы — разговор: шаг отката, очистка, машина без связи, отложенный ответ на вопрос.
 import { answer, CallError, sessionHistory, sessionRewind } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Steps } from "../lib/Page.tsx";
 import { AskCard } from "./Ask.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { fleetDown, fleetUp } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, refusal } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -264,30 +262,20 @@ describe("карточка вопроса", () => {
     const real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === answer ? Promise.reject(new CallError("already_answered", "на вопрос ответил phone~yuri")) : real(def, input))) as never);
     const ask = mock.state.sessions["site-tests@laptop"].ask!;
-    render(<MantineProvider><Notifications /><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
+    render(<MantineProvider><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
     fireEvent.click(screen.getByRole("button", { name: /^main/ }));
-    await flush(() => vi.advanceTimersByTimeAsync(UNDO_MS + 200));
-    await waitFor(() => expect(screen.getByText(/на вопрос ответил phone~yuri/)).toBeTruthy());
+    await waitFor(() => expect(refusal()).toMatch(/^Ответ не ушёл: .*на вопрос ответил phone~yuri/));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^main/ }).disabled).toBe(false);
   });
 
-  it("10 · ответ уходит не сразу: до срока его отменяют — запрос не ушёл; без отмены уходит по сроку", async () => {
-    // источник: чьё: код (UNDO_MS)
-    const spy = vi.spyOn(apiModule.api, "call");
-    const answers = () => spy.mock.calls.filter(([def]) => (def as { name: string }).name === "answer");
-    const ask = mock.state.sessions["site-tests@laptop"].ask!;
-    const view = render(<MantineProvider><Notifications /><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
+  // чьё: слово владельца 24 дек. (w1467) — нажатие уходит сразу, без пяти секунд и без уведомления с отменой
+  it("10 · ответ уходит сразу и один раз; пока вопрос стоит, второй раз не нажать; следующий вопрос — с кнопками", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), answers = () => spy.mock.calls.filter(([def]) => (def as { name: string }).name === "answer").map(([, input]) => input);
+    const ask = mock.state.sessions["site-tests@laptop"].ask!, card = (id: string) => <MantineProvider><AskCard callsign="site-tests@laptop" ask={{ ...ask, id }} /></MantineProvider>;
+    const view = render(card(ask.id));
     fireEvent.click(screen.getByRole("button", { name: /^main/ }));
-    expect(Object.keys(usePending.getState().items)).toHaveLength(1);
-    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
-    await flush(() => vi.advanceTimersByTimeAsync(UNDO_MS + 100));
-    expect(answers()).toHaveLength(0);
-    expect(Object.keys(usePending.getState().items)).toHaveLength(0);
-    // второй раз — без отмены
-    view.rerender(<MantineProvider><Notifications /><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /^main/ }));
-    await flush(() => vi.advanceTimersByTimeAsync(UNDO_MS - 500));
-    expect(answers()).toHaveLength(0);
-    await flush(() => vi.advanceTimersByTimeAsync(600));
-    expect(answers().map(([, input]) => input)).toMatchObject([{ to: "site-tests@laptop", ask: ask.id }]);
+    expect([answers(), screen.queryByRole("button")]).toEqual([[expect.objectContaining({ to: "site-tests@laptop", ask: ask.id })], null]);
+    view.rerender(card("next"));
+    expect(screen.getByRole("button", { name: /^main/ })).toBeTruthy();
   });
 });

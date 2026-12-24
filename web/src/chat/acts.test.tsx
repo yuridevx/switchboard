@@ -5,7 +5,6 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
 import { setLocal } from "../lib/local.ts";
 import { Work } from "../screens/Work.tsx";
 import { AskCard } from "../session/Ask.tsx";
@@ -86,7 +85,6 @@ it("разрешение: «Разрешить», «Разрешать всег�
     await act(() => vi.runAllTimersAsync());
     expect(sent(answer), name).toEqual([{ to: "deploy@server", ask: "p1", answer: { action } }]);
     cleanup();
-    usePending.setState({ items: {} });
   }
 });
 

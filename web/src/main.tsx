@@ -3,14 +3,12 @@ import { browserLacks } from "./lib/browser.ts";
 import "@fontsource-variable/onest/index.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@mantine/core/styles.css";
-import "@mantine/notifications/styles.css";
 import "@mantine/charts/styles.css";
 import "./styles.css";
 import "./screens/screens.css";
 import "./screens/fleet/fleet.css";
 import "./screens/docs/docs.css";
 import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
@@ -97,7 +95,6 @@ const start = () => createRoot(document.getElementById("root")!, rootErrors(repo
   ) : (
   <MantineProvider {...look}>
     <QueryClientProvider client={reads}>
-        <Notifications position="bottom-right" />
         <Boundary name="Страница"><Gate>{isConsent ? <Consent /> : <RouterProvider router={router} />}</Gate></Boundary>
     </QueryClientProvider>
   </MantineProvider>

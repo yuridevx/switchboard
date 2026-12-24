@@ -1,16 +1,14 @@
 // Ввод в сессию: многострочный, вложения (кнопкой, из буфера, перетаскиванием), «/» команды, «/btw» — вопрос сбоку, «/model» — выбор модели.
 // Микрофон — разговор голосом: слова человека встают в поле и уходят сами, когда он договорил; ответ сессии звучит; речь человека его перебивает.
 // Черновик живёт на каждую сессию. Пока идёт ход, кнопок отправки две: «следующим» (после нынешнего шага) и «сейчас» (прервёт ход); «Прервать» — здесь же.
-import { notifications } from "@mantine/notifications";
 import { svgUrl, upload } from "../lib/files.ts";
-import { sayError } from "../api.ts";
+import { act, sayError, sayRefused } from "../api.ts";
 import { inTurn, takesMessages, answer, memorySkills, sessionCall, type CallReply, type SessionRow } from "@sb/protocol";
 import { getHotkeyHandler } from "@mantine/hooks";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { act } from "../api.ts";
 import { KEY, NONE, useCall, usePress, useSessionCall } from "../common.tsx";
 import { speech } from "../speech/index.ts";
 import { draft, field, type FileOut, type Priority, type Talk, useFields } from "./talk.ts";
@@ -81,7 +79,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const [heard, setHeard] = useState("");
   const voice = useVoice({
     s, view: talk.view, speech: speech(), words: setHeard,
-    failed: (why) => (setHeard(""), void notifications.show({ color: "orange", message: `Голос выключен: ${why}` })),
+    failed: (why) => (setHeard(""), sayRefused(`Голос выключен: ${why}`)),
     send(said, priority, mark) {
       const body = [draft.get(s.callsign).trim(), said].filter(Boolean).join(" ");
       setText("");
@@ -128,7 +126,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         attached = await Promise.all(files.map((f) => upload(f, stop.signal)));
       } catch (e) {
         // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
-        return void (stop.signal.aborted || notifications.show({ color: "red", message: `Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}` }));
+        return void (stop.signal.aborted || sayRefused(`Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}`));
       } finally {
         field.set(s.callsign, { load: undefined });
       }

@@ -1,8 +1,7 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
 import { callSession, hireGet, isReady, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type SdkMethod, type SessionRow } from "@sb/protocol";
-import { Button, Group, Stack, Text } from "@mantine/core";
+import { Button, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { notifications } from "@mantine/notifications";
 import { keepPreviousData, type QueryKey, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
@@ -23,28 +22,6 @@ export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
 export const PART: Record<string, string> = { web: "страница", services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
-
-/** Отложенное действие: уведомление с тем, что сделано, и отменой; по истечении срока действие уходит. */
-type Pending = { items: Record<string, string>; put(key: string, label: string | null): void };
-export const usePending = create<Pending>((set) => ({ items: {}, put: (key, label) => set((s) => { const items = { ...s.items }; if (label === null) delete items[key]; else items[key] = label; return { items }; }) }));
-export const UNDO_MS = 5000;
-export function later(o: { key: string; label: string; run: () => unknown; ms?: number }) {
-  const id = "later:" + o.key;
-  const done = () => (notifications.hide(id), usePending.getState().put(o.key, null));
-  // отменить уже нельзя, а действие ещё идёт: пометка стоит до его конца — второй раз его не нажмут
-  const timer = setTimeout(() => (notifications.hide(id), void Promise.resolve(o.run()).finally(done)), o.ms ?? UNDO_MS);
-  usePending.getState().put(o.key, o.label);
-  notifications.show({ id, autoClose: false, withCloseButton: false, message: <Undo label={o.label} onUndo={() => (clearTimeout(timer), done())} /> });
-}
-/** Уведомление с отменой: что сделано и кнопка. */
-const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
-  <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
-);
-/** Сделано, и шесть секунд это можно вернуть; прежнее уведомление о том же уходит. Возвращать нечего — одни слова. */
-export function undoable(id: string, label: string, back?: () => unknown) {
-  notifications.hide(id);
-  notifications.show({ id, autoClose: 6000, message: back ? <Undo label={label} onUndo={() => (notifications.hide(id), void back())} /> : label });
-}
 
 /** Чья сессия, если не моя: имя человека. */
 export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): string | undefined => {

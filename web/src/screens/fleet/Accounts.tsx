@@ -5,11 +5,10 @@
 import { isAccount, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, KIND_WORD, KINDS, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type FleetLine, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, Loader, Menu, PasswordInput, SegmentedControl, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { confirmDanger, Page } from "../../lib/Page.tsx";
-import { notifications } from "@mantine/notifications";
 import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconUser, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { act, api } from "../../api.ts";
+import { act, api, sayRefused } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { type Column, columns } from "../../lib/accounts.ts";
 import { Resources, useIcon, Who } from "./Resources.tsx";
@@ -47,7 +46,7 @@ function TokenForm({ account, onDone }: { /** ресурс, чей токен м
         {!of.link && <CopyButton value={of.from}>{({ copied, copy }) => <Tooltip label="Копировать команду"><ActionIcon variant="subtle" color="gray" aria-label="Копировать команду" onClick={copy}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</ActionIcon></Tooltip>}</CopyButton>}
       </Group>
       <PasswordInput aria-label="Токен" placeholder={of.starts} className="mono" leftSection={<IconKey size={15} />} autoFocus={!!account} value={token} onChange={(e) => setToken(e.currentTarget.value)} />
-      <Tooltip label={word}><ActionIcon size="lg" variant="filled" aria-label={word} disabled={!ok} onClick={async () => (await act(keysSet, { name: account?.name ?? resourceName(kind, name.trim().toLowerCase()), protocol: kind, value: token.trim() }, account ? "Токен заменён" : "Аккаунт добавлен")) && onDone()}><IconCheck size={18} /></ActionIcon></Tooltip>
+      <Tooltip label={word}><ActionIcon size="lg" variant="filled" aria-label={word} disabled={!ok} onClick={async () => (await act(keysSet, { name: account?.name ?? resourceName(kind, name.trim().toLowerCase()), protocol: kind, value: token.trim() })) && onDone()}><IconCheck size={18} /></ActionIcon></Tooltip>
     </Stack>
   );
 }
@@ -151,7 +150,7 @@ function Providers() {
               <Menu.Target><ActionIcon variant="subtle" aria-label={`Действия: провайдер ${k.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item onClick={() => setF(formOf(k))}>Изменить</Menu.Item>
-                <Menu.Item color="red" onClick={() => void dropKey(k.name, { title: `Удалить провайдера ${k.name}?`, on: "Они не смогут обращаться к модели:", none: "На этом провайдере сейчас нет сессий.", done: "Провайдер удалён" })}>Удалить…</Menu.Item>
+                <Menu.Item color="red" onClick={() => void dropKey(k.name, { title: `Удалить провайдера ${k.name}?`, on: "Они не смогут обращаться к модели:", none: "На этом провайдере сейчас нет сессий." })}>Удалить…</Menu.Item>
               </Menu.Dropdown>
             </Menu>
           )}
@@ -167,7 +166,7 @@ function Providers() {
             <Textarea label="Окружение сессии" placeholder="ИМЯ = значение" autosize minRows={2} className="mono" value={f.env} onChange={(e) => setF({ ...f, env: e.currentTarget.value })} />
             <PasswordInput label={f.isNew ? "Ключ" : "Новый ключ"} value={f.value} onChange={(e) => setF({ ...f, value: e.currentTarget.value })} />
             {made && !made.ok && <Text size="sm" c="red">{made.why}</Text>}
-            <Button disabled={!made?.ok} onClick={async () => { if (made?.ok && (await act(keysSet, made.input, "Провайдер сохранён"))) setF(null); }}>Сохранить</Button>
+            <Button disabled={!made?.ok} onClick={async () => { if (made?.ok && (await act(keysSet, made.input))) setF(null); }}>Сохранить</Button>
           </Stack>
         )}
       </Page>
@@ -176,14 +175,14 @@ function Providers() {
 }
 
 /** Удаление записи ключа: проба называет, что на ней идёт сейчас, и только потом — подтверждение. */
-async function dropKey(name: string, w: { title: string; on: string; none: string; done: string }, refresh?: () => unknown) {
+async function dropKey(name: string, w: { title: string; on: string; none: string }, refresh?: () => unknown) {
   const probe = await act(keysRemove, { name, probe: true });
   if (!probe) return;
   const on = probe.sessions ?? [];
   confirmDanger({
     title: w.title, confirm: "Удалить",
     body: on.length ? <><span>На нём идёт {nSessions(on.length)}. {w.on}</span><span className="mono">{on.join(", ")}</span></> : w.none,
-    onConfirm: async () => (await act(keysRemove, { name }, w.done)) && refresh?.(),
+    onConfirm: async () => (await act(keysRemove, { name })) && refresh?.(),
   });
 }
 
@@ -225,7 +224,7 @@ function ResourcesPage() {
           <Tooltip label="Добавить аккаунт"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>
         </>}
         onRoute={async (route) => (await act(keysRoute, route)) && refresh()} onPool={(p) => void pool(p)} onToken={(c) => setForm({ account: c })}
-        onRemove={(c) => void dropKey(c.name, { title: `Удалить ресурс ${c.name}?`, on: "Они перейдут на другой ресурс со следующего вызова модели:", none: "На этом ресурсе сейчас нет сессий.", done: "Ресурс удалён" }, refresh)} />
+        onRemove={(c) => void dropKey(c.name, { title: `Удалить ресурс ${c.name}?`, on: "Они перейдут на другой ресурс со следующего вызова модели:", none: "На этом ресурсе сейчас нет сессий." }, refresh)} />
       <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.account ? `Токен ${resourceMail(form.account.name)}` : "Новый аккаунт"}>{form && <TokenForm account={form.account} onDone={() => (setForm(null), void refresh())} />}</Page>
     </>
   );
@@ -238,9 +237,9 @@ function Plan() {
   const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 }), strategy = useCall(strategyGet, spanOf(view.scale, view.shift), { keep: true });
   /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
   const bill = async (file: File) => {
-    const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
+    const text = await pdfText(file).catch((e: unknown) => sayRefused(`PDF не прочитан: ${e instanceof Error ? e.message : String(e)}`));
     const r = text === undefined ? undefined : await act(strategyBill, { text });
-    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice ?? ""}: ${resourceLabel(r.bill.account)} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await reread());
+    if (r) await reread();
   };
   return (
     <>

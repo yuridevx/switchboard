@@ -4,9 +4,7 @@ import { ACTION_WORD, answer, type Ask, type AskAction, askActions, formAnswer, 
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 import { useState } from "react";
-import { notifications } from "@mantine/notifications";
 import { act, sayError } from "../api.ts";
-import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
 import type { Row } from "../chat/fold.ts";
@@ -154,16 +152,17 @@ const Permission = ({ ask }: { ask: Ask }) => (
 
 export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
   const [whole, setWhole] = useState(false);
-  const key = "ask:" + ask.id;
-  const sent = usePending((p) => p.items[key]);
+  /** ответ ушёл или идёт: карточка ждёт, пока вопроса не станет; следующему вопросу он не помеха */
+  const [sent, setSent] = useState<{ id: string; said: string }>();
   const me = useFleet((f) => f.you?.person);
   const seen = seenWord(ask, me);
-  const send: Send = (value, said) => later({ key, label: `${callsign}: отвечено «${said}»`, run: async () => {
+  const send: Send = (value, said) => {
+    setSent({ id: ask.id, said });
     // не дошёл — карточка снова на месте вместе с набранным, и человек знает, что ответа не было
-    if (await act(answer, { to: callsign, ask: ask.id, answer: value }, undefined, (e) => !!notifications.show({ title: "Ответ не ушёл", message: sayError(e), color: "red", autoClose: 15_000 }))) forget(ask.id);
-  } });
+    void act(answer, { to: callsign, ask: ask.id, answer: value }, (e) => `Ответ не ушёл: ${sayError(e)}`).then((ok) => (ok ? forget(ask.id) : setSent(undefined)));
+  };
   const head = headOf(ask);
-  if (sent) return <div className="askcard" data-ask={ask.id}><Text size="sm" className="muted">{sent.replace(/^[^:]*: /, "")} — уходит сессии</Text></div>;
+  if (sent?.id === ask.id) return <div className="askcard" data-ask={ask.id}><Text size="sm" className="muted">отвечено «{sent.said}» — уходит сессии</Text></div>;
   if (ask.kind === "question") return <Questions ask={ask} send={send} head={head} seen={seen} />;
   return (
     <div className="askcard" data-ask={ask.id} data-open="" role="group" aria-label={head}>

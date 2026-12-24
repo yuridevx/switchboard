@@ -1,12 +1,11 @@
 /// <reference types="node" />
 // «Работа»: место сессии в дереве — что стоит на экране после броска, меню и папки. Жест подменён: тест зовёт то, что «Работа» делает, когда строка
 // упала (сам жест держат lib/drag и браузерный прогон). Проверяется видимое: строки сверху вниз и их глубина, слова, число просьб к машине.
-import { notifications } from "@mantine/notifications";
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Refusal, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate } from "@sb/protocol";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page, refusal } from "../test-fleet.tsx";
 
 type Drop = { id: string; before: string | null; group: string; into?: string };
 const dragged = vi.hoisted(() => ({ drop: null as null | ((d: Drop) => void) }));
@@ -107,24 +106,6 @@ describe("бросок: место в дереве", () => {
   });
 });
 
-describe("«Отменить»", () => {
-  it("возвращает и верхнюю, и место среди соседей", async () => {
-    await work();
-    const was = tree("site");
-    drop("header-css@laptop", { into: "docs@laptop" });
-    fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
-    await waitFor(() => expect(tree("site")).toEqual(was));
-  });
-  it("за это время сосед ушёл — строка встаёт под прежнюю верхнюю, а не теряется", async () => {
-    await work();
-    drop("header-css@laptop", { into: "docs@laptop" });
-    const undo = await screen.findByRole("button", { name: "Отменить" });
-    flush(() => apiModule.mock!.setRow("header-shots@laptop", null));
-    fireEvent.click(undo);
-    await waitFor(() => expect(tree("site").slice(0, 2)).toEqual(["site", ">header-css"]));
-  });
-});
-
 describe("в другой проект", () => {
   const ask = () => screen.findByRole("button", { name: /^Перенести/ });
   it("спрашивает и называет, сколько сессий переедет; «Отменить» — ни одной просьбы", async () => {
@@ -158,8 +139,7 @@ describe("в другой проект", () => {
     reply((def, input) => (def === sessionUpdate && refuse.has(input.to) ? new Refusal("offline", "машина laptop не на связи") : undefined));
     drop("site@laptop", { group: "infra" });
     fireEvent.click(await ask());
-    expect(await screen.findByText(/машина laptop не на связи/)).toBeTruthy();
-    expect(screen.getAllByText(/^Перенесено \d из 4: .*машина laptop не на связи/)).toHaveLength(1);
+    await waitFor(() => expect(refusal()).toMatch(/^Перенесено \d из 4: .*машина laptop не на связи/));
     const both = [...tree("site"), ...tree("infra")].map((x) => x.replace(/^>+/, ""));
     for (const c of ["site", "header-css", "header-shots", "shots-diff"]) expect(both.filter((x) => x === c)).toHaveLength(1);
     refuse.clear();
@@ -191,12 +171,13 @@ describe("свёрнутая ветка", () => {
     await work("/work/hotfix@laptop");
     expect(tree("site").slice(0, 3)).toEqual(["site", ">header-css", ">header-shots"]);
   });
-  it("положили на свёрнутую — под ней, и видно под какой: слова называют верхнюю", async () => {
+  it("положили на свёрнутую — встаёт под неё", async () => {
     shut();
     await work("/work/hotfix@laptop");
     drop("docs@laptop", { into: "site@laptop" });
     await waitFor(() => expect(tree("site")).not.toContain("docs"));
-    expect(await screen.findByText(/Раздел про выкладку в документации.*Шапка сайта/)).toBeTruthy();
+    const at = useFleet.getState().sessions;
+    expect(at["docs@laptop"].spec.under).toBe(at["site@laptop"].serial);
   });
 });
 
@@ -235,7 +216,7 @@ describe("папка", () => {
     flush(() => useFleet.setState((f) => ({ machines: Object.fromEntries(Object.entries(f.machines).map(([k, m]) => [k, { ...m, online: false }])) })));
     const asked = watch();
     await folder("Разборы");
-    expect(await screen.findByText(/Папку завести негде/)).toBeTruthy();
+    await waitFor(() => expect(refusal()).toMatch(/^Папку завести негде/));
     expect(asked(sessionOpen)).toEqual([]);
     expect(screen.getByLabelText("Название папки")).toHaveProperty("value", "Разборы");
   });
@@ -308,13 +289,12 @@ describe("машина на прежней сборке: место не при�
       return made;
     }) as never);
   };
-  /** Слова на экране, и рядом нет «Отменить»: отменять нечего. */
-  const said = async () => (await screen.findByText(OLD), await waitFor(() => { if (screen.queryByRole("button", { name: "Отменить" })) throw new Error("рядом «Отменить»"); }), true);
+  const said = async () => (await waitFor(() => expect(refusal()).toMatch(OLD)), true);
   const menu = async (item: string | RegExp, of = "header-shots@laptop") => { fireEvent.click(within(document.querySelector<HTMLElement>(`[data-drag-id="${of}"]`)!).getByRole("button", { name: /^Место и действия/ })); fireEvent.click(await screen.findByRole("menuitem", { name: item })); };
   it("бросок", async () => { await work(); const was = tree("site"); old(); drop("docs@laptop", { into: "site@laptop" }); expect(await said()).toBe(true); expect(tree("site")).toEqual(was); });
   it("«Выше» и «Ниже»", async () => {
     await work();
-    for (const [item, of] of [["Выше", "header-shots@laptop"], ["Ниже", "header-css@laptop"]]) { old(); await menu(item, of); expect(await said()).toBe(true); vi.restoreAllMocks(); flush(() => notifications.clean()); await waitFor(() => expect(screen.queryByText(OLD)).toBeNull()); }
+    for (const [item, of] of [["Выше", "header-shots@laptop"], ["Ниже", "header-css@laptop"]]) { old(); await menu(item, of); expect(await said()).toBe(true); vi.restoreAllMocks(); flush(() => apiModule.sayRefused("")); }
   });
   it("«Поставить под…»", async () => {
     await work();
@@ -332,13 +312,5 @@ describe("машина на прежней сборке: место не при�
     fireEvent.click(await screen.findByRole("button", { name: /^Перенести/ }));
     expect(await said()).toBe(true);
     await waitFor(() => expect(tree("infra")).toContain("docs"));
-  });
-  it("«Отменить» на прежней сборке — тоже слова", async () => {
-    await work();
-    drop("docs@laptop", { into: "site@laptop" });
-    const undo = await screen.findByRole("button", { name: "Отменить" });
-    old();
-    fireEvent.click(undo);
-    expect(await said()).toBe(true);
   });
 });
