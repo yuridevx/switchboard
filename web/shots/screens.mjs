@@ -215,7 +215,7 @@ export const SCREENS = [
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],
   ["workshop-board", "/workshop/arena/boards?b=problems"],
-  ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти или завести").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],
+  ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],
   ["workshop-people", "/workshop/arena/people"],
   ["workshop-numbers", "/workshop/arena/numbers"],
   ["workshop-setup", "/workshop/arena/setup"],

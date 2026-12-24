@@ -200,8 +200,8 @@ export function workshopHandlers(c: MockCtx): H {
   const askerOf = (t: WsTicket) => t.asker ?? (t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t) && kindOf(t.by) === "session" ? t.by : undefined);
   /** Строка полного ответа: срок, части дела поимённо; о том, что ждёт человека, — суть и кто спросил. */
   const wide = (t: WsTicket): WsRow => {
-    const all = PARTS[t.id], human = t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t), asker = askerOf(t);
-    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(asker ? { asker } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
+    const all = PARTS[t.id], human = t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t), asker = askerOf(t), asked = t.lines.find((l) => !l.sys && l.by.startsWith("~") && l.at < t.since + MIN);
+    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(asker ? { asker } : {}), ...(asked ? { asked } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
   };
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
@@ -257,9 +257,11 @@ export function workshopHandlers(c: MockCtx): H {
       const now = c.now(), say = (x: WsTicket, text: string, sys?: true) => { x.lines.push({ at: now, by: c.ME, text, ...(sys ? { sys } : {}) }); x.moved = now; };
       if (f.do === "post") {
         shop(f.project);
-        const n = 1 + Math.max(...tickets.map((x) => Number(x.id.split("-w").at(-1)))), id = `${WORKSHOP_PROJECT}-w${n}`;
-        tickets.push({ ...t(n, f.board!, f.title!, "free", 0, 0, { by: c.ME, gist: f.gist ?? "", ready: f.ready ?? "" }), since: now, moved: now });
-        return { id, state: "free", board: f.board! };
+        // доски человек не называет: служба кладёт на доску событий
+        const n = 1 + Math.max(...tickets.map((x) => Number(x.id.split("-w").at(-1)))), id = `${WORKSHOP_PROJECT}-w${n}`, board = f.board ?? "problems", x = { ...t(n, board, f.title!, "free", 0, 0, { by: c.ME, gist: f.gist ?? "", ready: f.ready ?? "", machine: f.machine ?? "" }), since: now, moved: now };
+        tickets.push(x);
+        if (f.line) say(x, f.line);
+        return { id, state: "free", board };
       }
       const x = tickets.find((y) => y.id === f.ticket);
       if (!x) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
