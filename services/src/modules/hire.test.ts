@@ -713,7 +713,7 @@ describe("ничего не теряется и не стоит молча", () 
     await w.tick();
     expect((await w.get()).orders).toMatchObject([{ state: "asleep", why: expect.stringContaining("региона нет") }]);
     let said: Reply | undefined;
-    w.s.state.net = async (url, init) => { if (url === URL && !said && JSON.parse(String(init!.body)).do === "create") said = await boss(w, "ау"); return net(url, init); };
+    w.s.state.net = async (url, init) => { if (url === CLOUD && !said && JSON.parse(String(init!.body)).do === "create") said = await boss(w, "ау"); return net(url, init); };
     await w.order({ name: "box" });
     for (let n = 0; n < 3; n++) await w.tick();
     expect(said).toMatchObject({ ok: true, result: { queued: true } });
