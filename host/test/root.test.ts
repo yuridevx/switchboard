@@ -56,6 +56,64 @@ describe("корневую не снять", () => {
   });
 });
 
+// чьё: совет о сборке prod77 (24 дек. 2026, pmx6r0757-w1267) — отложенное удаление не глядело, что изменилось за время хода
+describe("убрать просили раньше, чем назначили корневой", () => {
+  /** Идёт ход, и сессию попросили убрать после него; кто просил — by. */
+  async function leaving(by: string) {
+    const { st, s } = await up();
+    st.services.handlers["points.put"] = () => ({ upload: {}, done: true });
+    projects(st);
+    const proc = st.proc(CS), told = async (text: string) => {
+      expect(await st.request("message", { to: CS, text }, PULT)).toMatchObject({ ok: true });
+      await until(() => JSON.stringify(proc.inputs).includes(text), `«${text}» у процесса`);
+      proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      await until(() => s.state === "busy", "ход идёт");
+    };
+    await told("дело");
+    expect(await st.request("session.remove", { to: CS, after_turn: true }, by)).toMatchObject({ ok: true, result: { after_turn: true } });
+    return { st, s, told };
+  }
+  const refused = (st: Stand) => st.journal().filter((l) => l.msg === "remove_after");
+
+  it("за ход её назначили корневой — остаётся: причина в журнале, просившей сессии — весть, следующее сообщение берёт, просьбы больше нет", async () => {
+    const { st, s, told } = await leaving("near@server");
+    projects(st, s.rec.serial);
+    const news = () => st.services.of("notice").filter((f) => f.to === "near@server");
+    await st.turn(CS, []);
+    await until(() => refused(st).length === 1, "отказ в журнале");
+    expect(refused(st)[0]).toMatchObject({ callsign: CS, word: "root", why: expect.stringContaining("корневая сессия проекта «Сайт»") });
+    await until(() => news().length === 1, "весть просившей");
+    expect(news()[0]).toMatchObject({ kind: "news", text: expect.stringContaining("убрать после хода не вышло") });
+    expect([st.kernel.sessions.has(CS), s.state, s.rec.after]).toEqual([true, "idle", undefined]);
+    await told("ещё дело");
+    await st.turn(CS, []);
+    expect([st.kernel.sessions.has(CS), s.state, refused(st).length]).toEqual([true, "idle", 1]);
+  });
+
+  it("корневая другая — уходит с концом хода", async () => {
+    const { st } = await leaving(PULT);
+    projects(st, "s-00000000-0000-4000-8000-000000000009");
+    st.proc(CS).send({ type: "result", subtype: "success", result: "", session_id: "s" });
+    st.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => !st.kernel.sessions.has(CS), "сессия убрана");
+    expect(refused(st)).toEqual([]);
+  });
+
+  it("пока флот отвечает, корневая ли она, ей написали: уходит сама — сперва прочитает", async () => {
+    const { st, s } = await leaving(CS);
+    let answer = () => {};
+    const was = st.services.handlers["people.list"]!, wait = new Promise<void>((r) => (answer = r));
+    st.services.handlers["people.list"] = async (f) => (await wait, was(f));
+    const n = asked(st);
+    await st.turn(CS, []);
+    await until(() => asked(st) > n, "флот спрошен");
+    expect(await st.request("message", { to: CS, text: "постой" }, PULT)).toMatchObject({ ok: true });
+    answer();
+    await until(() => JSON.stringify(st.proc(CS).inputs).includes("постой"), "сообщение у процесса");
+    expect([st.kernel.sessions.has(CS), s.rec.after?.remove?.by]).toEqual([true, CS]);
+  });
+});
+
 describe("корневая упала — поднимается снова", () => {
   /** Процесс умер, и новый не дошёл до готовности: второй сбой подряд. */
   async function fall(st: Stand): Promise<void> {

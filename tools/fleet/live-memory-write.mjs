@@ -7,7 +7,7 @@
 // правка описания прежней — нет. Тем же вызовом инструмента пишущая сессия убирает файл прошлого прогона — коммит один, память проверок не растёт.
 // Определение проекта и его память — в репозитории проектов флота, как у проверки «память проекта» (tools/fleet/live-memory-git.mjs).
 import { FOLDER, KIND, PROJECT, TAG } from "../box/docs.mjs";
-import { check, Failed, HARNESS } from "./harness.mjs";
+import { check, Failed, HARNESS, Strayed } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
 /** Пишущая сессия: аккаунты Claude и модель, которой память писать можно. */
@@ -49,6 +49,8 @@ await check(async (t) => {
     const at = `${dir}/${FOLDER}/${PLACE}`, text = Buffer.from(record).toString("base64");
     const put = `const fs=require('fs');const d='${at}';fs.mkdirSync(d,{recursive:true});for(const f of fs.readdirSync(d))if(f.startsWith('${NAME}'))fs.rmSync(d+'/'+f);fs.writeFileSync(d+'/${NAME}-${t.tag}.md',Buffer.from('${text}','base64'))`;
     await writer.turn(script(HARNESS.claude.command(`node -e "${put}"`), say("записано")));
+    const laid = await t.node(writer.machine, `const p=${JSON.stringify(`${at}/${NAME}-${t.tag}.md`)};process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,"utf8"):"")`);
+    if (laid !== record) throw new Strayed(`команда записи не исполнена как просили: в файле ${laid.length} знаков из ${record.length}`);
     // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
     sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
@@ -56,9 +58,10 @@ await check(async (t) => {
   });
 
   await t.step("сессия на другой машине получила запись вложением «память изменилась»; автору своя запись разницей не пришла", async () => {
+    if (!sent) throw new Strayed("записи нет: прошлый шаг её не дал");
     await told(reader, "changed", (l) => l.at === sent.commit);
     const reply = await reader.turn(script(say(`{в контексте ${words}}`)));
-    if (!reply.has(label)) throw new Failed("строки «память изменилась» с новой записью в контексте читающей модели нет");
+    await t.saw(reader, reply, label);
     const own = (await lines(writer)).filter((l) => l.why === "changed" && l.at === sent.commit);
     if (own.length) throw new Failed("автору своя запись пришла разницей «память изменилась»");
     return `${reader.callsign}: запись названа · автору разниц о своём коммите 0`;
@@ -67,6 +70,7 @@ await check(async (t) => {
   // чьё: слово владельца — память пишут семейства списка мастерской; остальные читают, их запись получает отказ словом. Названный читатель
   // (agy на Neon) сам из списка пишущих
   if (!READER.key) await t.step("модель вне списка пишущих правит запись своей копии: отказ словом no_writer, в ветку правка не ушла", async () => {
+    if (!sent) throw new Strayed("записи нет: прошлый шаг её не дал");
     const dir = String((await told(reader, "start")).dir).replaceAll("\\", "/"), row = await reader.row();
     // правку кладёт проверка, а не модель: настоящая слабая модель читает «память не пишешь» и команду не исполняет (дев-флот, 23 дек.).
     // Запись копии судит Host в конце хода — любого
