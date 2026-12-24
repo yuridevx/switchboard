@@ -6,8 +6,8 @@ import { IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { act, api } from "../../api.ts";
-import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { act } from "../../api.ts";
+import { confirmDanger, Failed, readOf, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
@@ -26,7 +26,7 @@ export function bulkPlan(selected: string[], machines: Array<Pick<MachineRow, "n
 
 /** Опрос Keeper машин, где он на связи: пока кто-то обновляется — раз в три секунды, иначе раз в пятнадцать. */
 function useKeepers(machines: MachineRow[], fast: boolean) {
-  const states = useQueries({ queries: machines.map((m) => ({ queryKey: ["keeper.state", { to: ".keeper@" + m.name }], queryFn: () => api.call(keeperState, { to: ".keeper@" + m.name }), enabled: keeperOn(m), refetchInterval: fast ? 3000 : 15_000, retry: false })) });
+  const states = useQueries({ queries: machines.map((m) => ({ ...readOf(keeperState, { to: ".keeper@" + m.name }), enabled: keeperOn(m), refetchInterval: fast ? 3000 : 15_000 })) });
   return Object.fromEntries(machines.map((m, i) => [m.name, states[i]?.data ?? (states[i]?.error ? null : undefined)])) as Record<string, Keeper | null | undefined>;
 }
 
