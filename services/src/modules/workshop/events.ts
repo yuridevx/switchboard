@@ -4,7 +4,7 @@ import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, OPEN, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
@@ -27,7 +27,7 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
  *  source: иначе он узнал бы о закрытии отказом на своём следующем действии. Тикетам, которые ждали закрытых, — строка с исходом и побудка их
  *  держателей. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: (id: string) => string; fact: (id: string) => string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
-  const p = placeOf(env, w, fleet, project), tied = await p.d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", o.link);
+  const p = placeOf(env, w, fleet, project), tied = await p.d.all<Stored>(`SELECT * FROM tickets WHERE ${OPEN} AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n`, o.link);
   if (!tied.length) return [];
   const { def } = await applied(env, fleet, project), sh = shopOf(p, def), closed: string[] = [];
   // дело закрыто, когда больше ничего не хватает: открытый кусок, запрос, проверка без «да», другое число вне цели тикет держат. Срок закрыть не мешает
@@ -69,7 +69,7 @@ export const lined = async (env: Env, w: Outside, fleet: string, project: string
 /** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
 export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: string, project: string, prefix: string): Promise<{ id: string; holder?: string; links: string[] }[]> {
   const rows = await db(env, fleet, project).all<{ n: number; holder: string | null; links: string }>(
-    "SELECT n, holder, links FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY n", prefix);
+    `SELECT n, holder, links FROM tickets WHERE ${OPEN} AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY n`, prefix);
   if (!rows.length) return [];
   const sessions = await sessionsOf(w, fleet);
   return rows.map((r) => ({ id: idOf(project, r.n), ...(r.holder ? { holder: holderName(r.holder, sessions) } : {}), links: JSON.parse(r.links) as string[] }));

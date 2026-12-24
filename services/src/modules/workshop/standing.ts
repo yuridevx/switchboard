@@ -1,7 +1,7 @@
 // На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
 // который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
 import { bySerial, CALL_MS, HUMAN, kindOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
-import { idOf, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
+import { CLOSED_OF, idOf, OPEN, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
@@ -147,7 +147,7 @@ export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open,
 export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: { n: number; links: string }[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
   const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
   if (!ns.length) return new Map();
-  const ended = await d.all<Ended>("SELECT n, outcome FROM tickets WHERE state = 'closed' AND n IN (SELECT value FROM json_each(?))", JSON.stringify(ns));
+  const ended = await d.all<Ended>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns));
   return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, rounds }, project);
 }
 
@@ -155,7 +155,7 @@ export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, aske
 export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], errands: ReadonlyMap<number, { asker: string }>, now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
   const [[open, early], machines] = await Promise.all([
     d.batch([
-      [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
+      [`SELECT ${ROW}, links FROM tickets WHERE ${OPEN} ORDER BY urgent DESC, since, n`],
       ["SELECT n, max(at) AS at FROM answers WHERE word = 'early' GROUP BY n"],
     ]) as unknown as Promise<[(Row & { links: string })[], { n: number; at: number }[]]>,
     within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),
