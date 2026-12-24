@@ -1,7 +1,7 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
 import { aboveOf, asks, bySerial, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
-import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, Chip, Group, Loader, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBarToLeft, IconArrowDown, IconArrowUp, IconCheck, IconCornerDownRight, IconFilter, IconFolderPlus, IconHome, IconMessagePlus, IconPencil, IconSearch, IconTicket, IconTrash, IconX } from "@tabler/icons-react";
@@ -310,6 +310,7 @@ export function Work() {
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
         <div className="scroll dragbox" ref={box} {...watch} onScroll={(e) => (watch.onScroll(), useList.setState({ top: e.currentTarget.scrollTop }))}>
+          {!settled && <div className="hole late" style={{ height: "60%" }}><Loader size="sm" aria-label="Список читается" /></div>}
           {settled && !rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
           {lift.line !== null && <div className="dragline whole" style={{ top: lift.line }} />}

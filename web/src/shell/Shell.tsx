@@ -40,7 +40,7 @@ function useGoKeys() {
   }, [go]);
 }
 
-/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». Обрыв короче секунды говорит одна лампа. */
+/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». Обрыв короче двух с половиной секунд говорит одна лампа. */
 export function offlineLine(o: { seen: number; retryAt?: number; now: number; connecting: boolean }): string {
   const data = o.seen ? `данные на ${hhmm(o.seen)}` : "данных ещё нет";
   const left = o.retryAt ? Math.max(0, Math.ceil((o.retryAt - o.now) / 1000)) : 0;

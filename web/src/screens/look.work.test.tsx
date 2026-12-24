@@ -51,8 +51,11 @@ describe("список стоит", () => {
     page(<Work />, "/work/docs@laptop", "/work/:callsign?");
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(box().textContent).toBe("");
+    // ответ медленный: на месте списка знак загрузки, а не пустота; быстрому класс late его не показывает
+    expect(screen.getByLabelText("Список читается").closest(".late")).toBeTruthy();
     people.go();
     await waitFor(() => expect(row("docs@laptop")).toBeTruthy());
+    expect(screen.queryByLabelText("Список читается")).toBeNull();
   });
   it("ушли в другой раздел и вернулись — поиск и прокрутка те же", async () => {
     await work();
