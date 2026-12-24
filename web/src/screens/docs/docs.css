@@ -66,7 +66,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tphead .tcrumbs button { font-size: 13px; white-space: nowrap; }
 .tphead h2 { margin: 0; font-size: 14.5px; font-weight: 600; flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; }
 .tphead .grow { flex: 1; min-width: 0; }
-.trec { display: flex; flex-direction: column; background: var(--bg); } .trec[hidden] { display: none; } .siteframe { flex: none; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+.trec { display: flex; flex-direction: column; background: var(--bg); } .trec[hidden] { display: none; } .siteframe { flex: none; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); } .siteframe:not([style]) { min-height: 70vh; }
 
 /* место */
 .thub { padding: 20px 26px 44px; display: flex; flex-direction: column; gap: 20px; }
