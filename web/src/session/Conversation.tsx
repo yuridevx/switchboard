@@ -28,6 +28,7 @@ import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, talkHref } from "./addr.ts";
+import { Linked } from "./Linked.tsx";
 import { usePlace } from "./place.ts";
 import { seated, useCrown, useRoots } from "../lib/roots.ts";
 import { dropFolder, Place } from "./TreePlace.tsx";
@@ -268,7 +269,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       <StateMark st={st} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={nameOfRow(s)} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : <Linked text={words} />}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !link && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} {...start}>Запустить</Button>}
       {more}
@@ -349,9 +350,9 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     if (!column) leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
   } : null), [project, s.callsign, leave, go, column]);
-  // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
-  const toTalk = (e: MouseEvent<HTMLElement>) => {
-    const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
+  // ссылка на другой экран — разговор другой сессии, страница тикета: место ленты запоминается так же
+  const away = (e: MouseEvent<HTMLElement>) => {
+    const link = (e.target as Element).closest<HTMLAnchorElement>('a[href^="#/"]');
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
     leave(link);
@@ -387,7 +388,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   return (
     <>
       <div className="feed-wrap">
-        <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
+        <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={away}
           onScroll={scrolled} onPointerDownCapture={loosen} onKeyDownCapture={loosen}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onDragLeave={() => setDrop(false)}

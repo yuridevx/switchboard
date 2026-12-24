@@ -135,6 +135,8 @@ describe("беды Claude — одна таблица на машине", () => 
       expect([s.name, records.filter((r) => r.kind !== "end"), live.filter((l) => l.t !== "status")]).toEqual([s.name, [], []]);
     }
     expect(stepOf(TROUBLE_SAMPLES.find((s) => s.name === "повтор запроса")!.event).live).toMatchObject([{ t: "note", what: "retry" }]);
+    // чьё: слово владельца 24 дек. — о лимите, который только подходит, в разговоре ни слова; об исчерпанном говорит таблица бед
+    expect(stepOf({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day", resetsAt: 1795122000 } })).toMatchObject({ records: [], live: [] });
   });
 
   // чьё: факт — карточка «переводчик Claude» программы «качество по модулям»: шаг на сообщение незнакомого вида был пустым, потеря без следа

@@ -63,7 +63,7 @@ const lit = (project: string) => [...document.querySelectorAll<HTMLElement>(`[ro
 /** экран дорисован: пришли и ключи, и числа — строка негодного входа отмечена */
 const drawn = () => waitFor(() => expect(document.querySelector(".rs-res.bad")).toBeTruthy());
 const all = async () => { fireEvent.click(screen.getByRole("radio", { name: "Все ресурсы" })); await waitFor(() => expect(card().dataset.view).toBe("all")); };
-const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
+const WEEK = WINDOWS.other.long, FABLE = WINDOWS.fable.cap!.name;
 
 // экрану хватает нескольких ресурсов каждого вида, в пулах и вне их: у мока их больше тридцати, и рисуется каждый в пулах и ещё раз списком.
 // Заведённый тестом виден
@@ -80,7 +80,7 @@ beforeEach(async () => {
 });
 
 describe("экран «Ресурсы»: виды и пулы", () => {
-  it("1 · вкладка зовётся «Ресурсы»; первым открыт вид «По пулам»: карточка проектов, карточка на пул, внизу «Вне пулов»; ручного порядка и меню с троеточием нет", async () => {
+  it("1 · вкладка зовётся «Ресурсы»; первым открыт вид «По пулам»: карточка на пул, «Вне пулов», внизу карточка проектов; ручного порядка и меню с троеточием нет", async () => {
     page(<Fleet />, "/fleet/accounts", "/fleet/:tab");
     await drawn();
     expect(screen.getByRole("tab", { name: "Ресурсы" })).toBeTruthy();
@@ -88,8 +88,8 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(card().dataset.view).toBe("pools");
     const { pools } = await waitFor(() => apiModule.api.call(keysList, {}));
     expect([...document.querySelectorAll<HTMLElement>('[data-section="pool"]')].map((x) => x.dataset.pool)).toEqual(pools!.map((p) => p.name));
-    // секции сверху вниз: проекты, пулы, вне пулов
-    expect([...card().querySelectorAll<HTMLElement>(":scope > .card")].map((x) => x.dataset.section)).toEqual(["projects", ...pools!.map(() => "pool"), "free"]);
+    // чьё: слово владельца 24 дек. 2026 — «поменяй местами настройки проектов с лимитами»
+    expect([...card().querySelectorAll<HTMLElement>(":scope > .card")].map((x) => x.dataset.section)).toEqual([...pools!.map(() => "pool"), "free", "projects"]);
     for (const p of pools!) expect(new Set(names(pool(p.name)))).toEqual(new Set(p.accounts));
     // вне пулов — ресурсы, которых нет ни в одном пуле
     const pooled = new Set(pools!.flatMap((p) => p.accounts));
@@ -141,7 +141,7 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(lit("Бот")).toEqual([]);
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(chip("Сайт", "пул ночной"));
-    await waitFor(() => expect(lit("Сайт")).toEqual(["основной", "ночной"]));
+    await waitFor(() => expect(lit("Сайт")).toEqual(["ночной", "основной"]));
     fireEvent.click(chip("Сайт", "все ресурсы"));
     await waitFor(() => expect(lit("Сайт")).toEqual(["Все"]));
     fireEvent.click(chip("Сайт", "пул опыты"));
@@ -242,10 +242,10 @@ describe("общий остаток пула", () => {
     expect(left([twice, twice])).toMatchObject({ left: 0.75, n: 1 });
     expect(poolLeft([col("a", { tier: "10x", ok: false })])).toEqual([]);
     // два ресурса ChatGPT: ёмкость по единице — среднее
-    const gpt = (name: string, used: number) => col(name, { kind: CHATGPT, limits: [{ name: WINDOWS.codex.week, used }] });
-    expect(poolLeft([gpt("x", 0.2), gpt("y", 0.6)])).toEqual([{ name: WINDOWS.codex.week, word: "ChatGPT", channel: "codex", left: expect.closeTo(0.6, 9), n: 2, blind: 0 }]);
+    const gpt = (name: string, used: number) => col(name, { kind: CHATGPT, limits: [{ name: WINDOWS.codex.long, used }] });
+    expect(poolLeft([gpt("x", 0.2), gpt("y", 0.6)])).toEqual([{ name: WINDOWS.codex.long, word: "ChatGPT", channel: "codex", left: expect.closeTo(0.6, 9), n: 2, blind: 0 }]);
     // у вида с неделей на канал полоса зовётся каналом; окно своего потолка — тоже
-    const g = col("g", { kind: GEMINI, limits: GEMINI_CHANNELS.map((ch) => ({ name: WINDOWS[ch].week, used: 0.5 })) });
+    const g = col("g", { kind: GEMINI, limits: GEMINI_CHANNELS.map((ch) => ({ name: WINDOWS[ch].long, used: 0.5 })) });
     expect(poolLeft([g, col("a", { tier: "5x" })]).map((x) => x.word)).toEqual(["Gemini", "Claude и GPT", "Fable", "Claude"]);
   });
 
@@ -260,7 +260,7 @@ describe("общий остаток пула", () => {
     }
     // bot в «ночном» без тарифа: пометка у полос Claude, у ChatGPT её нет
     const blind = [...pool("ночной").querySelectorAll<HTMLElement>(".rs-sum-one")].map((x) => [x.dataset.bar, x.querySelector<HTMLElement>("[data-blind]")?.dataset.blind]);
-    expect(blind).toEqual([[FABLE, "1"], [WEEK, "1"], [WINDOWS.codex.week, undefined], [WINDOWS.gemini.week, undefined], [WINDOWS["3p"].week, undefined]]);
+    expect(blind).toEqual([[FABLE, "1"], [WEEK, "1"], [WINDOWS.codex.long, undefined], [WINDOWS.gemini.long, undefined], [WINDOWS["3p"].long, undefined]]);
     expect(pool("основной").querySelector("[data-blind]")).toBeNull();
   });
 });
@@ -313,7 +313,7 @@ describe("строка ресурса", () => {
     expect(five(E("night")).querySelector(".mt.small")).toBeTruthy();
     expect(five(E("work")).dataset.five).toBe("none");
     expect(five(E("work")).querySelector(".mt")).toBeNull();
-    expect(five(GPT2, WINDOWS.codex.week).dataset.five).toBe("full");
+    expect(five(GPT2, WINDOWS.codex.long).dataset.five).toBe("full");
     // у окна Fable пяти часов нет: на их месте — «беречь»
     expect(bar(res(E("work")), FABLE).querySelector<HTMLElement>(".rs-five")!.dataset.five).toBe("keep");
   });
@@ -515,12 +515,12 @@ describe("строка ресурса", () => {
     page();
     await drawn();
     fireEvent.click(screen.getByRole("button", { name: "Добавить аккаунт" }));
-    await screen.findByRole("heading", { name: "Новый аккаунт Claude" });
+    await screen.findByRole("heading", { name: "Новый аккаунт" });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.change(screen.getByLabelText("Почта аккаунта"), { target: { value: "New@Example.com" } });
     fireEvent.change(screen.getByLabelText("Токен"), { target: { value: "sk-ant-oat01-" + "x".repeat(40) } });
-    const step = screen.getByRole("heading", { name: "Новый аккаунт Claude" }).closest("section") as HTMLElement;
+    const step = screen.getByRole("heading", { name: "Новый аккаунт" }).closest("section") as HTMLElement;
     fireEvent.click(within(step).getByRole("button", { name: "Добавить аккаунт" }));
     await waitFor(() => expect(called(spy, keysSet)).toHaveLength(1));
     expect(called(spy, keysSet)[0]).toMatchObject({ name: "claude/new@example.com", protocol: CLAUDE });
@@ -529,6 +529,22 @@ describe("строка ресурса", () => {
     expect(res("claude/new@example.com").querySelector(".rs-name")!.textContent).toBe(resourceLabel("claude/new@example.com"));
     // мок, как служба, имя-почту у новой записи не принимает
     expect(await waitFor(() => apiModule.api.call(keysSet, { name: "other@example.com", protocol: CLAUDE, value: "sk-ant-oat01-" + "z".repeat(40) }).then(() => "принято", (e: { word?: string }) => e.word))).toBe("bad_input");
+  });
+
+  // чьё: слово владельца 24 дек. 2026 (pmx6r0757-w1339) — ключ Kimi заводится, как аккаунт Claude: имя и значение, адрес флот знает сам
+  it("новый аккаунт Kimi — имя и ключ той же страницей; строка в «Ресурсах» — месяц и пять часов, токен меняется на месте", async () => {
+    page();
+    await drawn();
+    fireEvent.click(screen.getByRole("button", { name: "Добавить аккаунт" }));
+    await screen.findByRole("heading", { name: "Новый аккаунт" });
+    fireEvent.click(screen.getByRole("radio", { name: "Kimi" }));
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.change(screen.getByLabelText("Имя аккаунта"), { target: { value: "work-2" } });
+    fireEvent.change(screen.getByLabelText("Токен"), { target: { value: "sk-kimi-" + "x".repeat(40) } });
+    fireEvent.click(within(screen.getByRole("heading", { name: "Новый аккаунт" }).closest("section") as HTMLElement).getByRole("button", { name: "Добавить аккаунт" }));
+    await waitFor(() => expect(called(spy, keysSet)[0]).toEqual({ name: "kimi/work-2", protocol: "kimi", value: "sk-kimi-" + "x".repeat(40) }));
+    await waitFor(() => expect(labelled("Kimi work-2: заменить токен")).toBeTruthy());
+    expect(res("kimi/work-2").querySelector(".rs-word")!.textContent).toBe("Месяц");
   });
 
   it("20 · «Обновить лимиты» — служба ключей получает вопрос «заново», экран перечитывает числа; машину страница не выбирает", async () => {

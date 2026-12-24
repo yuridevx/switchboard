@@ -114,8 +114,7 @@ describe("наблюдение", () => {
     await note(s.env, s.fleet, row(1, "message", now - 120_000));
     for (let i = 1; i <= 3; i++) await note(s.env, s.fleet, row(i * 10));
     await note(s.env, s.fleet, row(50, "shell.run"));
-    const stats = (await s.ask("obs.stats", { since: now - 60_000, until: now + 1 })).result as { types: Record<string, unknown>[]; buckets: { failed: number }[] };
-    expect(stats.types).toEqual([{ type: "message", failed: 3 }, { type: "shell.run", failed: 1 }]);
+    const stats = (await s.ask("obs.stats", { since: now - 60_000, until: now + 1 })).result as { buckets: { failed: number }[] };
     expect(stats.buckets.reduce((n, b) => n + b.failed, 0)).toBe(4);
     expect(((await s.ask("obs.recent", { of: "t7" })).result as { rows: ObsRow[] }).rows).toHaveLength(0);
     expect(((await s.ask("obs.recent", { of: "t50" })).result as { rows: ObsRow[] }).rows).toMatchObject([{ ms: 50, type: "shell.run", word: "offline" }]);

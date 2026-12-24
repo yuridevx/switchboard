@@ -11,7 +11,6 @@ import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
 import { KEY, alienOf, NONE, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
-import { humanOf } from "../lib/boards.ts";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { type St, stateOf } from "../lib/state.tsx";
@@ -178,7 +177,8 @@ export function Work() {
   const kept = useMemo(() => all.filter((s) => matches({ sessions, machines, you }, s, filter)), [all, sessions, machines, you, filter]);
   // сессию, которую смотрят, перенесли на другую машину: позывной другой, номер тот же
   const seenAs = useRef<SessionRow>(undefined), gone = at && !sessions[at] && seenAs.current?.callsign === at ? bySerial(all, seenAs.current.serial)?.callsign : undefined;
-  const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
+  // корневая стоит заголовком, какой бы фильтр ни был: у проекта на экране её находит и поиск
+  const roots = useRoots(), rows = useMemo(() => { if (!asked) return kept; const on = new Set(kept.map((s) => s.spec.project)); return all.filter((s) => found(s, asked) && (past || kept.includes(s) || (!!s.serial && roots.has(s.serial) && on.has(s.spec.project)))); }, [all, kept, asked, past, roots]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
@@ -190,7 +190,7 @@ export function Work() {
   const groups = useMemo(() => (settled ? groupsOf(rows, projectOrder, names) : NONE), [settled, rows, projectOrder, names]);
   // корневая — сам заголовок проекта: в дереве её строки нет. Найденное стоит под своими проектами, мимо свёрнутого и без отступов: верхней среди
   // найденных может и не быть, а найденная корневая — такая же строка
-  const roots = useRoots(), seats = useMemo(() => seated(all, roots), [all, roots]);
+  const seats = useMemo(() => seated(all, roots), [all, roots]);
   const blocks = useMemo(() => groups.map((g): Block => {
     const shut = !asked && isShut(closed, g.project), root = bySerial(all, people.data?.projects.find((p) => p.id === g.project)?.root), rows = asked ? g.rows : seated(g.rows, roots);
     return { id: g.project, name: g.name, root, rows, shut, nodes: asked ? rows.map((s) => ({ s, kids: [], all: [] })) : shut ? [] : treeOf(rows, bySeat(roots)) };
@@ -291,7 +291,7 @@ export function Work() {
   const head = (b: Block) => {
     const s = b.root, st = s && stOf(s), mine = s && hands.get(s.callsign), shut = b.shut || !!lift.lifted;
     return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
-      asks={humanOf(boards.get(b.id))} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
+      read={boards.get(b.id)} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутой — только открытая сейчас сессия. */
   const branch = (group: string, n: Branch<SessionRow>, depth: number): ReactNode => {

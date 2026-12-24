@@ -20,7 +20,7 @@ export const Peek = memo(function Peek({ s, st, above, crown, tickets = [], owne
   const modelWord = useModelWord(), says = saysOf(s, st), until = st === "limit" ? s.wait : st === "rest" ? s.rest?.until : undefined;
   return (
     <div className="peek" style={{ left: at.x, top: Math.max(8, Math.min(at.y, window.innerHeight - CARD_H)) }}>
-      {(crown || above.length > 0) && <div className="pk-path">{crown ? `корневая · ${crown}` : above.map(nameOfRow).join(" › ")}</div>}
+      {(crown || above.length > 0) && <div className="pk-path">{crown ? `разговор проекта ${crown}` : above.map(nameOfRow).join(" › ")}</div>}
       <div className="pk-name">{nameOfRow(s)}</div>
       <div className="pk-st">{isFolder(s) ? <><IconFolder stroke={1.9} className="st fold" /><span>папка</span></> : <><StateMark st={st} /><span>{ST_WORD[st]}{until ? ` — ${resetWord(until)}` : ""} · {ago(s.last ?? s.since)}</span></>}</div>
       {says && says !== s.now?.text && <div className="pk-says">{says}</div>}

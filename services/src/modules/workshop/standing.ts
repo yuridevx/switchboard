@@ -128,27 +128,31 @@ export type Ended = { n: number; outcome: WsOutcome };
 export type Past = { ended: Ended[]; rounds: ReadonlyMap<number, number> };
 /** Куски тикета (WsPieces договора); all — номера кусков дела, открытого и закрытого. */
 export type Deed = { pieces: WsPieces; all?: number[] };
+/** Тикет и его ссылки; key — ключ машинного поста. */
+type Linking = { n: number; links: string[]; key?: string | null };
 /** Куски — тикеты этого проекта из ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски). Дело — тикет с двумя
- *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». */
-export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open, "n" | "state"> & Waits & { links: string[] })[], { ended, rounds }: Past, project: string): Map<number, Deed> {
+ *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». Тикет с ключом завела служба — это число или событие, а его ссылки — кто чинит: он не дело. */
+export function deeds(asked: Linking[], open: (Pick<Open, "n" | "state"> & Waits & Linking)[], { ended, rounds }: Past, project: string): Map<number, Deed> {
   const of = new Map(open.map((t) => [t.n, t])), out = new Map(ended.map((t) => [t.n, t.outcome]));
-  const partsOf = (t: { n: number; links: string[] }) => [...new Set(t.links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n && (of.has(n) || out.has(n))).sort((a, b) => a - b);
-  const inner = new Set(open.map(partsOf).filter((ns) => ns.length > 1).flat());
+  const partsOf = (t: Linking) => [...new Set(t.links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n && (of.has(n) || out.has(n))).sort((a, b) => a - b);
+  const inner = new Set([...open, ...asked].filter((t) => !t.key).map(partsOf).filter((ns) => ns.length > 1).flat());
   return new Map(asked.flatMap((t): [number, Deed][] => {
     const ns = partsOf(t), pieces: WsPieces = {};
     if (!ns.length) return [];
     for (const n of ns) { const k = out.get(n) ?? pileOf(of.get(n)!); pieces[k] = (pieces[k] ?? 0) + 1; }
     const round = ns.filter((n) => of.has(n) && rounds.get(n)).map((n) => idOf(project, n));
     if (round.length) pieces.round = round;
-    return [[t.n, { pieces, ...(ns.length > 1 && !inner.has(t.n) ? { all: ns } : {}) }]];
+    return [[t.n, { pieces, ...(ns.length > 1 && !t.key && !inner.has(t.n) ? { all: ns } : {}) }]];
   }));
 }
 /** Те же куски у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
-export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: { n: number; links: string }[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
+export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, asked: (Omit<Linking, "links"> & { links: string })[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"]): Promise<Map<number, Deed>> {
   const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
   if (!ns.length) return new Map();
-  const ended = await d.all<Ended>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns));
-  return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, rounds }, project);
+  // тикет себе ждёт чужие тикеты, а не делится на них: ни делом, ни хозяином кусков он не бывает
+  const [ended, own] = await d.batch([[`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF}`, JSON.stringify(ns)], [`SELECT value AS n FROM json_each(?) WHERE value IN (SELECT n FROM errands WHERE passes = 0)`, JSON.stringify([...asked, ...all.open].map((t) => t.n))]]) as unknown as [Ended[], { n: number }[]];
+  const waits = new Set(own.map((x) => x.n)), split = (t: { n: number }) => !waits.has(t.n);
+  return deeds(mine.filter(split), all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)!, ...(split(t) ? {} : { links: [] }) })), { ended, rounds }, project);
 }
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */

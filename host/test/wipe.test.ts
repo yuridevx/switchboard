@@ -198,6 +198,8 @@ describe.each(ALL)("память убранной сессии и архив · 
     for (let i = 0; i < 5; i++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
     expect(existsSync(file)).toBe(true);
     expect(logged(st).filter((l) => l.why.includes(id))).toMatchObject([{ level: "warn", word: "memory_kept", why: expect.stringContaining("503") }]);
+    // чьё: стенд двух сборок 24 дек. — 988df7be читает talks у каждой такой строки и без него после отката не открывала ни одной сессии
+    expect(st.kernel.disk.removedAll()).toMatchObject([{ session: { sessionId: id }, talks: [] }]);
     f.answer = "принимает";
     const next = await f.again(st), copied = file.replace(st.home, next.home);
     if (h === "codex") return void (await pass(next, () => f.saved.at(-1).files.length > 1 && f.text(f.saved.at(-1), pathOf(f.saved.at(-1))[0]).includes("последние слова"), "точка дописана"));

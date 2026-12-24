@@ -8,7 +8,9 @@
 // провайдер компьютеров — двойник (cloud.mjs): заказанный компьютер — папка на этом диске и свои процессы;
 // программы — Node, claude, agy — настоящие и приходят машинам тем же планом, под систему этого компьютера, из кэша сборщика
 // (tools/build/programs.mjs); поддельная модель — ключ провайдера «box». У машин включён порт обращений служб компьютера.
-// Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
+// Наружу коробка не ходит: внешний мир — не вход ворот слияния. Программы харнесов, wrangler и браузер сами зовут своих издателей по https, поэтому
+// прокси им — сервер коробки, который сразу отказывает. Ответ издателя не нужен ни одной проверке, а его молчание держит запуск программ: откат
+// у agy шёл 15 с вместо 3,6 с, и на полном списке три шага вышли за свой предел (опыт 24 дек. 2026).
 // Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки,
 // SB2_SCRIPTS — имя машины для скриптов.
 // Временное за коробкой не остаётся; KEEP=1 — оставить и назвать путь.
@@ -16,6 +18,7 @@
 // после красной остаётся для разбора — до следующего запуска коробки этой рабочей копии: он убирает папки вышедших прогонов.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +27,7 @@ import tmpRoot from "../../protocol/testing/tmp-root.ts";
 import { buildDir, pageDir } from "../build/out.mjs";
 import { buildPage } from "../build/page.mjs";
 import * as docs from "./docs.mjs";
+import { listen } from "./double.mjs";
 import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
 import { AGY_MODELS, GPT_MODELS, MODELS, serve } from "./model.mjs";
@@ -55,6 +59,8 @@ const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
 const state = path.join(root, "dist", "box", String(process.pid));
+const outside = await listen(http.createServer().on("connect", (_req, sock) => sock.on("error", () => {}).end("HTTP/1.1 403 Forbidden\r\n\r\n")), 0);
+Object.assign(process.env, { HTTPS_PROXY: `http://127.0.0.1:${outside.address().port}`, NO_PROXY: "127.0.0.1,localhost" });
 process.env.SB2_OUT = path.join(state, "out"); // собранное — своё у каждой коробки: его читают и её проверки
 // временные папки частей, сессий и проверок — в одной, она уходит с коробкой: части коробка снимает, и убрать за собой они не успевают. Не в
 // папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
@@ -228,6 +234,8 @@ async function up() {
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
+  // два аккаунта Kimi: двойник узнаёт их по началу ключа
+  for (const a of ACCOUNTS) await call("keys.set", { name: `kimi/${a}`, protocol: "kimi", base: `http://127.0.0.1:${pModel}`, value: `sk-kimi-box-${a}-0000000000000000` }, admin);
   // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену

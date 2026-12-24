@@ -35,9 +35,11 @@ export type Row =
 export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> & { key?: string } : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
-/** Модель субагента: из его ответов; до первого ответа — из запроса, если названа. */
-export const agentModel = (t: Tool | undefined): string | undefined => t?.model ?? (typeof t?.input?.model === "string" ? t.input.model : undefined);
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string; /** какая модель его вызвала */ caller?: string };
+/** Субагенты без своей модели: идут на модели того, кто их вызвал. У остальных её называет описание типа, а его страница не видит. */
+const HEIRS = new Set<unknown>([undefined, "general-purpose", "Plan", "fork"]);
+/** Модель субагента: из его ответов; до первого ответа — из запроса, а не названа — модель вызвавшего, если субагент её наследует. */
+export const agentModel = (t: Tool | undefined): string | undefined => t?.model ?? (typeof t?.input?.model === "string" ? t.input.model : HEIRS.has(t?.input?.subagent_type) ? t?.caller : undefined);
 /** Фоновая работа или субагент. started — когда началась на машине, мс: часы страницы началом не бывают. */
 export type Task = { id: string; tool?: string; desc: string; agent?: boolean; bg: boolean; summary?: string; last?: string; steps?: number; started?: number; end?: string };
 export type Todo = { content: string; activeForm?: string; status: string };
@@ -190,7 +192,7 @@ function answer(w: Work, r: Rec<"out">) {
       else parts.push({ k: "think", text: p.text });
     } else {
       const tool = toolOf(v, p.id);
-      Object.assign(tool, { name: p.tool, kind: p.kind, input: p.input });
+      Object.assign(tool, { name: p.tool, kind: p.kind, input: p.input, ...(p.kind === "agent" && r.model ? { caller: r.model } : {}) });
       tool.at ??= r.at;
       if (!tool.result) w.going.set(p.id, r.under);
       if (p.kind === "todos" && main) v.todos = (p.input.todos as Todo[]) ?? [];
@@ -272,7 +274,7 @@ function mark(w: Work, r: Rec<"mark">) {
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Ask | undefined;
-    const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer, via: r.asked?.via });
+    const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer });
     // номер вопроса — номер вызова: итог встаёт и на его карточку
     const asked = v.tools[r.id];
     if (asked) asked.answer = o.text;
@@ -318,10 +320,14 @@ function task(w: Work, e: Chunk<"task">) {
   let t = v.tasks[e.id];
   if (!t) {
     t = v.tasks[e.id] = { id: e.id, desc: e.title ?? "", bg: false };
-    if (e.call) {
-      t.tool = e.call;
-      toolOf(v, e.call).task = e.id;
-    } else if (!e.end) push(w, { k: "task", id: e.id });
+    if (!e.call && !e.end) push(w, { k: "task", id: e.id });
+  }
+  // о работе, начатой сразу в фоне, первый кусок говорит без вызова, вызов называет второй: своя строка в ленте ей больше не нужна
+  if (e.call && !t.tool) {
+    t.tool = e.call;
+    toolOf(v, e.call).task = e.id;
+    const own = v.rows.findIndex((r) => r.k === "task" && r.id === e.id);
+    if (own >= 0) v.rows.splice(own, 1);
   }
   if (t.end) return;
   if (e.title) t.desc = e.title;
@@ -358,7 +364,7 @@ function queue(w: Work, e: Chunk<"queue">) {
   w.queued.set(e.id, message(w, { ...e, text: e.text }, e.status) as Extract<Row, { k: "me" | "in" }>);
 }
 
-/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, лимит на подходе, справка. */
+/** Слова харнеса о ходе работы: повтор запроса, ответ другой моделью, справка. Незнакомое — от машины другой сборки — не рисуется. */
 function note(w: Work, e: Chunk<"note">) {
   if (e.what === "retry") {
     // строка о повторе одна — последняя
@@ -369,8 +375,7 @@ function note(w: Work, e: Chunk<"note">) {
     if (cut) cut.list.splice(cut.list.indexOf(cut.row), 1), w.typing.delete("");
     push(w, { k: "sys", tone: "wait", icon: "refresh-cw", text: e.text, retry: true });
   } else if (e.what === "fallback") ban(w, "wait", e.text, e.body);
-  else if (e.what === "limit") ban(w, "wait", "Лимит подписки скоро кончится", e.text ? `${e.text}${e.at ? `, сброс в ${hhmm(e.at)}` : ""}` : "", "gauge");
-  else push(w, { k: "line", text: e.text, icon: "info" });
+  else if (e.what === "info") push(w, { k: "line", text: e.text, icon: "info" });
 }
 
 /** Беда сессии — строка журнала машины о ней (warn или error): причина словами машины; без причины — имя строки журнала.

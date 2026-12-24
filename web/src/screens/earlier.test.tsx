@@ -78,8 +78,8 @@ it("журнал флота: новое событие встаёт само, д
   fireEvent.click(earlier()!);
   await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(portion * 2));
   const last = screen.getAllByRole("row").at(-1)!.textContent;
-  await act(async () => void apiModule.api.transport.call({ type: "builds.deploy", id: "d", build: 411 }));
+  await act(async () => void apiModule.api.transport.call({ type: "part.restart", id: "d", to: ".keeper@server", part: "host" }));
   await act(async () => void (await vi.advanceTimersByTimeAsync(16_000)));
-  await waitFor(() => expect(screen.getAllByRole("row")[0].textContent).toContain("Сборка 411 назначена флоту"));
+  await waitFor(() => expect(screen.getAllByRole("row")[0].textContent).toContain("Host на server перезапущен"));
   expect(screen.getAllByRole("row").some((r) => r.textContent === last)).toBe(true);
 });

@@ -13,7 +13,7 @@ const one = (h: Headers, name: string): string | undefined => { const v = h[name
 /** Окна ChatGPT — заголовки ответа бэкенда подписки, как их читает открытый Codex CLI: два места (primary, secondary), у каждого — потрачено
  *  в процентах, длина окна в минутах и час сброса, секунды. Имя окна — по его длине, а не по месту: места провайдер меняет. */
 const CODEX_SLOTS = ["primary", "secondary"];
-const CODEX_MINUTES: Record<number, string> = { 300: WINDOWS.codex.five, 10080: WINDOWS.codex.week };
+const CODEX_MINUTES: Record<number, string> = { 300: WINDOWS.codex.five, 10080: WINDOWS.codex.long };
 function codex(h: Headers, at: number): Record<string, LimitWindow> {
   const out: Record<string, LimitWindow> = {};
   for (const slot of CODEX_SLOTS) {
@@ -25,8 +25,8 @@ function codex(h: Headers, at: number): Record<string, LimitWindow> {
   return out;
 }
 
-/** Окна из заголовков ответа аккаунта — по его виду: что названо числом. Antigravity окон в ответе не называет: их отдаёт запрос квоты. */
-const READ: Record<AccountKind, (h: Headers, at: number) => Record<string, LimitWindow>> = { claude, chatgpt: codex, gemini: () => ({}) };
+/** Окна из заголовков ответа аккаунта — по его виду: что названо числом. Antigravity и Kimi окон в ответе не называют: их отдаёт запрос квоты. */
+const READ: Record<AccountKind, (h: Headers, at: number) => Record<string, LimitWindow>> = { claude, chatgpt: codex, gemini: () => ({}), kimi: () => ({}) };
 export const read = (kind: AccountKind, h: Headers, at: number): Record<string, LimitWindow> => READ[kind](h, at);
 
 /** Окна ответа, которые идут службе. У вида с пробой — как названы: запись «выбрано» поправит проба. У вида без пробы (ChatGPT) окно, названное выбранным,

@@ -62,7 +62,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   return {
     /* пропуска и люди */
     invite: (f) => {
-      const person = f.owner ?? (String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME);
+      const person = String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME;
       if (f.fresh && people.some((p) => p.person === person)) throw new Refusal("exists", `${person.slice(1)} уже во флоте`);
       if (!people.some((p) => p.person === person)) people.push({ person, admin: false, projects: [], machines: [], at: now() });
       const kid = "k" + newId().slice(0, 6);
@@ -92,7 +92,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "keys.list": () => {
       const all = c.numbers(), at = (k: KeyRow) => { const i = all.findIndex((a) => a.name === k.name); return i < 0 ? all.length : i; };
       const row = (k: KeyRow): KeyRow => { const { kind: _kind, ...a } = all[at(k)] ?? {}; return { ...k, ...a }; };
-      return { keys: [...keys].sort((x, y) => at(x) - at(y)).map(row), ...(routes.length ? { routes } : {}), pools };
+      return { keys: [...keys].sort((x, y) => at(x) - at(y)).map(row), ...(routes.length ? { routes } : {}), pools: [...pools].sort((x, y) => (x.name < y.name ? -1 : 1)) };
     },
     "keys.fresh": () => ({}),
     // что дано проекту: все ресурсы либо пулы поимённо; ни того ни другого — запись снята
@@ -145,11 +145,10 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
           if (!set) continue;
           // «все сюда»: сессии канала по всему флоту переходят на этот аккаунт сразу
           if (set.pull) {
-            const come = live.filter((s) => chOf(s) === ch && s.account !== f.name && open(f.name, s));
-            for (const s of come) c.setRow(s.callsign, { account: f.name });
-            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: "pull", why: `${short} · ${word[ch]}: все сюда — ${come.length} · ${c.ME}` } as FleetLine);
+            for (const s of live) if (chOf(s) === ch && s.account !== f.name && open(f.name, s)) c.setRow(s.callsign, { account: f.name });
+            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: "pull", why: `${short} · ${word[ch]}: все сюда · ${c.MY_ADDR}` } as FleetLine);
           } else if (set.mode && set.mode !== (was[ch]?.mode ?? "auto")) {
-            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: set.mode, why: `${short} · ${word[ch]}: ${MODE_WORD[set.mode as keyof typeof MODE_WORD]} · ${c.ME}` } as FleetLine);
+            moves.push({ t: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: set.mode, why: `${short} · ${word[ch]}: ${MODE_WORD[set.mode as keyof typeof MODE_WORD]} · ${c.MY_ADDR}` } as FleetLine);
           }
         }
         // канал выключили: вызов оборван, сессия уже на другом аккаунте своей машины
@@ -169,8 +168,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         return {};
       }
       // как у службы: названное пустым снято, не названное — прежнее
-      const kept = (p: "base" | "settings" | "env" | "cache") => { const v = f[p] ?? k?.[p]; return { [p]: v && (typeof v !== "object" || Object.keys(v).length) ? v : undefined }; };
-      const next = { name: f.name, protocol: f.protocol, ...kept("base"), ...kept("settings"), ...kept("env"), ...kept("cache"), at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
+      const kept = (p: "base" | "env") => { const v = f[p] ?? k?.[p]; return { [p]: v && (typeof v !== "object" || Object.keys(v).length) ? v : undefined }; };
+      const next = { name: f.name, protocol: f.protocol, ...kept("base"), ...kept("env"), at: now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, sessions: k?.sessions ?? 0 };
       if (k) Object.assign(k, next);
       else (keys.push(next), (catalogs[f.name] ??= { models: [{ id: f.name + "-large", window: 200_000 }, { id: f.name + "-small", window: 128_000 }] }));
       return {};

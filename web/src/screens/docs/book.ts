@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { getText } from "../../api.ts";
 import { useCall } from "../../common.tsx";
+import { aimsIn } from "../../lib/map.ts";
 import type { DocsCtx } from "./shared.tsx";
 
 type Of = { shared?: boolean };
@@ -23,7 +24,7 @@ export function shownOf(book: OutputOf<typeof memoryBook> | undefined): { rows: 
 export function useBook(project: string | null) {
   const q = useCall(memoryBook, project ? { project } : null);
   const book = useMemo(() => shownOf(q.data), [q.data]);
-  return { ...book, /** куда идут места: строки «Направления» */ aims: q.data?.direction?.to, loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
+  return { ...book, vision: q.data?.vision, aims: aimsIn(q.data), loaded: !!q.data || !!q.error, error: q.error, refetch: () => void q.refetch() };
 }
 
 /** Журнал записи, а не названа — всего проекта; новое сверху. */

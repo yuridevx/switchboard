@@ -49,7 +49,7 @@ export class TalkLog {
       unsent: "select n, day, value from record where n > ? order by n",
       lose: "update record set lost = 1 where n = ?",
       lost: "select seq from record where talk = ? and lost = 1",
-      drop: `delete from record where n in (select n from (select n, day, lost from record order by n limit ${DROP}) where n <= ? and day < ? and lost is null)`,
+      drop: `delete from record where n in (select n from (select n, day from record where lost is null order by n limit ${DROP}) where n <= ? and day < ?)`,
     });
   }
 

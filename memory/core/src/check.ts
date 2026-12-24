@@ -57,6 +57,8 @@ export function check(w: Write): Verdict {
 
   const all = w.now.filter(isRecord).map((e) => layout(e.path) as { place: string; name: string });
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place === dest.slice(3) || r.place.startsWith(`${dest.slice(3)}/`)));
+  // главный рисунок записи — первый на её странице, svg или из блоков, а страницы нет — в тексте
+  const drawn = (path: string) => w.now.some((e) => textOf(e.path) === path && /<svg[\s>]|\sdata-pic[\s=>]/.test(e.text));
   // текст вне раскладки могли принять за запись: автор узнаёт, что читатели его не получат. Данные и скрипты проекта (меры, рубежи) записью не бывают
   const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && /\.(md|html)$/i.test(p) && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
   if (w.shared) notes.push({ sign: "общая", path: w.paths[0]!, text: `правка в общей папке флота (${w.paths.join(", ")}): её получат сессии всех проектов. Знание своего проекта клади в его папку` });
@@ -69,6 +71,10 @@ export function check(w: Write): Verdict {
         ...(w.places && place && !w.places.includes(place) ? [note("место", `места «${place}» в словаре проекта нет: есть ${w.places.join(", ") || "ни одного"} — перенеси запись или добавь место в словарь`)] : []),
         ...(!head.tags.length && !isDirection(r.path) ? [note("тег", "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)")] : []),
         ...(head.news === null ? [note("новое", "строка news в шапке не прочитана, на карте проекта её не будет: нужны день и слова — «news: 2026-12-24 что стало иначе», о совсем новом — «news: 2026-12-24 новое: что это»")] : []),
+        ...(head.aim === null ? [note("схема", "строка aim в шапке не прочитана: схемы не будет ни на карте, ни в памяти сессий. Нужны место или запись, день, кто сказал, его слова и фраза, куда идём, — «aim: page/fork 2026-12-24 владелец «ок» Одно нажатие — и копия», о месте — «aim: at/system/work …»")] : []),
+        // записи по адресу ещё нет, а место, где она встанет, названо — схему одобрили раньше кода
+        ...(head.aim ? [head.aim.place !== undefined ? `at/${head.aim.place}` : `page/${head.aim.page}`].filter((to) => !known(to)).map((to) => note("схема", `строка aim ведёт к ${to}, а ${to.startsWith("page/") ? "такой записи нет. Схема о том, чего ещё нет, называет и место, где оно встанет: «at/место page/имя»" : "такого места нет"}: на карту она не встанет`)) : []),
+        ...(head.aim && !drawn(r.path) ? [note("схема", "в шапке строка aim, а рисунка нет ни на странице записи, ни в тексте: показать на карте нечего. Нарисуй схему первым рисунком или убери строку")] : []),
         ...recordNotes(r.path, { ...rec, head }, { known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [] }),
       ] : [];
     };
