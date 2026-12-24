@@ -12,11 +12,12 @@ export type Pair = {
 };
 
 /** Модели Kimi под именами Claude: так помощники сессии и фоновые вызовы Claude Code называют модели сами — haiku, sonnet, opus, fable. Имён моделей
- *  здесь нет: малые — последняя flash каталога, большие — последняя pro; семейства в каталоге нет — модель сессии. */
-export function namesOf(models: Model[], model: string): Record<string, string> {
-  const last = (word: string) => latestModels(models.filter((m) => modelFits(word, m.id)).map((m) => ({ key: "", model: m.id })))[0]?.model ?? model;
-  const small = last("flash"), big = last("pro");
-  return { ANTHROPIC_DEFAULT_HAIKU_MODEL: small, ANTHROPIC_DEFAULT_SONNET_MODEL: small, ANTHROPIC_DEFAULT_OPUS_MODEL: big, ANTHROPIC_DEFAULT_FABLE_MODEL: big };
+ *  здесь нет: малые — flash каталога, большие — pro. Одной такой в каталоге нет — имя остаётся Claude, и посредник ставит на его место модель сессии. */
+export function namesOf(models: Model[]): Record<string, string> {
+  return Object.fromEntries(([["flash", "HAIKU", "SONNET"], ["pro", "OPUS", "FABLE"]] as const).flatMap(([word, ...names]) => {
+    const last = latestModels(models.filter((m) => modelFits(word, m.id)).map((m) => ({ key: "", model: m.id })));
+    return last.length === 1 ? names.map((n) => [`ANTHROPIC_DEFAULT_${n}_MODEL`, last[0]!.model]) : [];
+  }));
 }
 
 /** Суффикс Claude Code у имени модели в каталоге провайдера: знак широкого окна. */

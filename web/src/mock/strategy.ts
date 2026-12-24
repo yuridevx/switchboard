@@ -3,7 +3,7 @@
 // отрезок. Цикл «платёж и кенсел» — только у Claude: недели 10x до конца 10x, окна 5x до часа следующего 10x и прогноз 10x на месяц; шаги —
 // «5x» в конец 10x и «10x» за 36 часов до сброса недели после той, где 10x кончился. У ChatGPT и Antigravity «оплачено до» — день продления
 // из записи подписки, окна идут без разрыва.
-import { utcWord, barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type FleetLine, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, type Tier } from "@sb/protocol";
+import { utcWord, barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type Every, type FleetLine, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, type Tier } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
@@ -61,12 +61,13 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     let ten: number | undefined;
     if (end && lead) { let reset = next(lead, end) + WEEK; while (reset <= t) reset += WEEK; ten = reset - BURN; }
     const steps: PlanStep[] | undefined = end && ten ? [...(k?.tier === "5x" ? [] : [{ at: end, tier: "5x" as const }]), { at: ten, tier: "10x" }] : undefined;
-    const lane = (r?: number): PlanWindow[] => {
+    const lane = (r?: number, every: Every = "week"): PlanWindow[] => {
       if (!r || to <= from) return [];
+      if (every === "month") return [{ from: subMonth(r), to: r }, { from: r, to: addMonth(r) }].filter((w) => w.to > from && w.from < to);
       const a = next(r, from) - WEEK, b = next(r, to - 1);
       return (!end || !ten ? lay(r, a, b) : [...lay(r, a, Math.min(end, b)), ...lay(r, end, ten, "5x"), ...lay(r, ten, addMonth(ten))]).filter((w) => w.to > from && w.from < to);
     };
-    const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
+    const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name), b.every) }));
     const on = [...past, ...bills.values()].filter((b) => b.account === name && b.start >= day(from) && b.start <= day(to - 1));
     const hours = [...pays].filter(([id, p]) => id === `${name} ${day(p.at)}` && p.at >= from && p.at < to && !on.some((b) => b.start === day(p.at) && b.tier === p.tier)).map(([, p]) => p);
     return { account: name, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}), ...(hours.length ? { pays: hours } : {}) };

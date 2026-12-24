@@ -62,7 +62,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, na
       // ответ о квоте и ответ службы вызов ждёт, как у Claude: следующий аккаунт выбирается по лестнице, где закрытие уже названо, — сессия
       // переходит, а не уходит одним вызовом к соседу
       line("limit");
-      await o.quota(quoted!, name, spentNow.window);
+      await o.quota(quoted, name, spentNow.window);
       return { act: "next" };
     }
     if (r.status === 429) {

@@ -10,8 +10,6 @@ export const GEMINI = "gemini";
 export const CHATGPT = "chatgpt";
 /** Имя провайдера «аккаунты Kimi флота» в документе сессии (key) и в keys.models: подписка Kimi Code. Ключ флота так назвать нельзя. */
 export const KIMI = "kimi";
-/** Адрес подписки Kimi Code. Только .ai: службам Cloudflare .com отвечает 403 — страницей защиты (проба 24 дек. 2026). */
-export const KIMI_BASE = "https://api.kimi.ai/coding";
 /** Закреплённый выпуск agy: версия и номер его сборки (cl). Программу этой версии качает Host; номер сборки называет user-agent выпуска. */
 const AGY_VERSION = "1.6.1", AGY_BUILD = "1048171266";
 /** Служебные запросы Antigravity, которые флот шлёт сам (каталог — служба ключей, квота — машина), — как их шлёт agy: адрес API Cloud Code,
@@ -54,32 +52,38 @@ export type Channel = z.infer<typeof Channel>;
 export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS, kimi: KIMI_CHANNELS };
 /** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. Antigravity — не аккаунт, а харнес его сессий. */
 export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", kimi: "Kimi" };
+/** Адрес провайдера вида — когда запись ключа своего не назвала. Kimi — только .ai: службам Cloudflare .com отвечает 403, страницей защиты
+ *  (проба 24 дек. 2026). */
+export const BASE_OF: Record<AccountKind, string> = { claude: "https://api.anthropic.com", chatgpt: "https://chatgpt.com/backend-api/codex", gemini: ANTIGRAVITY.base, kimi: "https://api.kimi.ai/coding" };
+/** Значение ключа вида — вход, который служба ключей меняет у сервера входа; иначе — сам секрет, и человек вводит его на странице. */
+export const LOGIN = { claude: false, chatgpt: true, gemini: true, kimi: false } as const satisfies Record<AccountKind, boolean>;
 /** Пробует ли посредник машины аккаунт вида сам, не тратя лимит: Claude — разовым запуском, Antigravity и Kimi — запросом квоты. ChatGPT называет окна
  *  только в ответе на вызов модели, а вызов тратит лимит: пробы нет. У вида без пробы запись «окно выбрано» поправить некому — её пишет только
  *  отказ 429 (посредник) и снимает слово человека «лимиты сброшены» (служба ключей). */
 export const PROBED: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true, kimi: true };
-/** Окна канала, имена — как у провайдера: five — пять часов, long — длинное окно, days — сколько дней оно идёт: неделя, у Kimi — месяц подписки;
+/** Окна канала, имена — как у провайдера: five — пять часов, long — длинное окно, every — сколько оно идёт: неделя, у Kimi — месяц подписки;
  *  cap — свой потолок канала в длинном окне: его окно и доля (окно Fable — половина недели: заголовок fallback-percentage Claude). */
-export const WINDOWS: Record<Channel, { five: string; long: string; days: 7 | 30; cap?: { name: string; share: number } }> = {
-  fable: { five: "five_hour", long: "seven_day", days: 7, cap: { name: "seven_day_overage_included", share: 0.5 } },
-  other: { five: "five_hour", long: "seven_day", days: 7 },
-  gemini: { five: "gemini-5h", long: "gemini-weekly", days: 7 },
-  "3p": { five: "3p-5h", long: "3p-weekly", days: 7 },
-  codex: { five: "codex-5h", long: "codex-weekly", days: 7 },
-  kimi: { five: "kimi-5h", long: "kimi-month", days: 30 },
+export const WINDOWS: Record<Channel, { five: string; long: string; every: Every; cap?: { name: string; share: number } }> = {
+  fable: { five: "five_hour", long: "seven_day", every: "week", cap: { name: "seven_day_overage_included", share: 0.5 } },
+  other: { five: "five_hour", long: "seven_day", every: "week" },
+  gemini: { five: "gemini-5h", long: "gemini-weekly", every: "week" },
+  "3p": { five: "3p-5h", long: "3p-weekly", every: "week" },
+  codex: { five: "codex-5h", long: "codex-weekly", every: "week" },
+  kimi: { five: "kimi-5h", long: "kimi-month", every: "month" },
 };
-/** Длинное окно словом. */
-const LONG_WORD = { 7: "неделя", 30: "месяц" } as const;
+/** Длинное окно словом и его длина, мс: месяц — мера давления и темпа, его сбросы идут по числу месяца. */
+export const EVERY = { week: { word: "неделя", ms: 7 * 86_400_000 }, month: { word: "месяц", ms: 30 * 86_400_000 } } as const;
+export type Every = keyof typeof EVERY;
 /** Полоса ресурса — одно окно, которое тратится: name — имя окна; word — подпись; channel — канал, чьи сессии её тратят (его рычаг стоит у полосы);
- *  five — пять часов этой полосы; days — сколько дней идёт окно. Полосы вида — из таблиц каналов и окон: свой потолок канала (окно Fable) — своя
+ *  five — пять часов этой полосы; every — сколько идёт окно. Полосы вида — из таблиц каналов и окон: свой потолок канала (окно Fable) — своя
  *  полоса, длинное окно — своя; у вида, где у каждого канала своя неделя (Antigravity), полоса на канал. Её зовут страница и служба плана. */
-export type Bar = { name: string; word: string; channel: Channel; five?: string; days: 7 | 30 };
+export type Bar = { name: string; word: string; channel: Channel; five?: string; every: Every };
 export function barsOf(kind: AccountKind): Bar[] {
   const chans = KIND_CHANNELS[kind], longs = [...new Set(chans.map((ch) => WINDOWS[ch].long))];
-  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], channel: ch, days: WINDOWS[ch].days }));
+  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], channel: ch, every: WINDOWS[ch].every }));
   return [...caps, ...longs.map((name): Bar => {
-    const mine = chans.filter((ch) => WINDOWS[ch].long === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!, { five, days } = WINDOWS[ch], word = LONG_WORD[days];
-    return { name, word: longs.length === 1 ? word[0]!.toUpperCase() + word.slice(1) : CHANNEL_WORD[ch], channel: ch, five, days };
+    const mine = chans.filter((ch) => WINDOWS[ch].long === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!, { five, every } = WINDOWS[ch], { word } = EVERY[every];
+    return { name, word: longs.length === 1 ? word[0]!.toUpperCase() + word.slice(1) : CHANNEL_WORD[ch], channel: ch, five, every };
   })];
 }
 /** Имя ресурса — «вид/почта» одной строкой (у Kimi — «вид/имя»: почты его ключ не называет): ключ записи аккаунта (почта бывает общей у двух провайдеров). Формат знают только эти три функции;
@@ -97,7 +101,7 @@ export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "�
  *  свой потолок канала и окна каналов Antigravity называют канал. */
 export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatMap((kind) => KIND_CHANNELS[kind].flatMap((ch) => {
   const w = WINDOWS[ch], of = kind === CLAUDE ? "" : ` ${CHANNEL_WORD[ch]}`;
-  return [[w.long, `${LONG_WORD[w.days]}${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
+  return [[w.long, `${EVERY[w.every].word}${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
 })));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>

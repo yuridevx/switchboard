@@ -1,9 +1,9 @@
 // Запись ключа: новое значение, настройки, каналы, прокси и новое имя.
-import { type AccountKind, accountOff, type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIMI, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
+import { type AccountKind, accountOff, BASE_OF, type Channel, CHANNEL_WORD, type ChannelUse, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isProvider, isResourceName, keysSet, KIMI, KIND_CHANNELS, KIND_WORD, MODE_WORD, Refusal, resourceLabel, socksAddress } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { agyLogin, CHATGPT_BASE, exchange, googleExchange, openaiExchange } from "./login.ts";
+import { agyLogin, exchange, googleExchange, openaiExchange } from "./login.ts";
 import { curing, replan } from "./ladder.ts";
 import { type Out } from "./out.ts";
 import { setTier } from "./plan.ts";
@@ -110,7 +110,7 @@ export const setHandlers: Bound[] = [
         ...(set.pull ? [{ file: NAME, msg: "account.use", account: i.name, kind: "pull", text: `${who} · ${CHANNEL_WORD[ch]}: все сюда · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
       ];
     });
-    const to = base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null);
+    const to = base ?? (i.protocol === CHATGPT ? BASE_OF[CHATGPT] : null);
     // значение не названо, а ключ удалили, пока шла правка: править нечего, и ключа без значения не бывает
     const r = await d.batchUnless(["SELECT 1 AS gone WHERE ? AND NOT EXISTS (SELECT 1 FROM keys WHERE name = ?)", i.value === undefined ? 1 : 0, i.name], [
       // значение не названо — в записи остаётся то, что в ней сейчас: пока шла правка, вход мог сменить обмен, а долгий токен ChatGPT одноразовый

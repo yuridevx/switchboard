@@ -1,12 +1,11 @@
 // Каталоги моделей: служба спрашивает провайдера на каждый запрос и копии не держит.
-import { type AccountKind, ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIMI, KIMI_BASE, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
+import { type AccountKind, ANTIGRAVITY, BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIMI, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { catalogBy } from "../workshop/contract.ts";
 import { current, ownGpt } from "./login.ts";
 import { inTime, out, type Out, OUT_MS } from "./out.ts";
 import { db, egress, isOff, keyOf, kindOf, markOf, marksOf, NAME, NOT_MODEL, SELECT, type Stored } from "./store.ts";
 
-const ANTHROPIC = "https://api.anthropic.com";
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
 const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google", [KIMI]: "Kimi" } satisfies Record<AccountKind, string>;
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
@@ -27,7 +26,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
   const login = await current(ctx, s);
   let res: Response;
   try {
-    res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
+    res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? BASE_OF[GEMINI]).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
       method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
     });
   } catch (e) {
@@ -140,7 +139,7 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
     const kind = s && kindOf(s.provider);
     if (!s || kind) throw new Refusal("no_key", kind ? `${name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${name} нет`);
     if (!isAccount(s.provider) && !isProvider(s.provider)) throw new Refusal("no_key", `${name} — ${NOT_MODEL[s.provider]}, а не провайдер модели: моделей у него нет`);
-    const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
+    const r = await catalog(ctx, s.base ?? BASE_OF[CLAUDE], { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
     if ("status" in r) throw new Refusal("catalog_failed", `каталог ${name}: ${r.why}`);
     return r;
   }
@@ -156,7 +155,7 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   let why = "";
   for (const a of alive.length ? alive : accounts) {
     const r = name !== GEMINI
-      ? await catalog(ctx, a.base ?? (name === KIMI ? KIMI_BASE : ANTHROPIC), { authorization: `Bearer ${a.value}`, ...(name === CLAUDE ? { "anthropic-beta": "oauth-2025-04-20" } : {}) }, name, { name: a.name, ...egress(a) })
+      ? await catalog(ctx, a.base ?? BASE_OF[name], { authorization: `Bearer ${a.value}`, ...(name === CLAUDE ? { "anthropic-beta": "oauth-2025-04-20" } : {}) }, name, { name: a.name, ...egress(a) })
       // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
       : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
     if (!("status" in r)) return r;

@@ -515,12 +515,12 @@ describe("строка ресурса", () => {
     page();
     await drawn();
     fireEvent.click(screen.getByRole("button", { name: "Добавить аккаунт" }));
-    await screen.findByRole("heading", { name: "Новый аккаунт Claude" });
+    await screen.findByRole("heading", { name: "Новый аккаунт" });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.change(screen.getByLabelText("Почта аккаунта"), { target: { value: "New@Example.com" } });
     fireEvent.change(screen.getByLabelText("Токен"), { target: { value: "sk-ant-oat01-" + "x".repeat(40) } });
-    const step = screen.getByRole("heading", { name: "Новый аккаунт Claude" }).closest("section") as HTMLElement;
+    const step = screen.getByRole("heading", { name: "Новый аккаунт" }).closest("section") as HTMLElement;
     fireEvent.click(within(step).getByRole("button", { name: "Добавить аккаунт" }));
     await waitFor(() => expect(called(spy, keysSet)).toHaveLength(1));
     expect(called(spy, keysSet)[0]).toMatchObject({ name: "claude/new@example.com", protocol: CLAUDE });
@@ -529,6 +529,22 @@ describe("строка ресурса", () => {
     expect(res("claude/new@example.com").querySelector(".rs-name")!.textContent).toBe(resourceLabel("claude/new@example.com"));
     // мок, как служба, имя-почту у новой записи не принимает
     expect(await waitFor(() => apiModule.api.call(keysSet, { name: "other@example.com", protocol: CLAUDE, value: "sk-ant-oat01-" + "z".repeat(40) }).then(() => "принято", (e: { word?: string }) => e.word))).toBe("bad_input");
+  });
+
+  // чьё: слово владельца 24 дек. 2026 (pmx6r0757-w1339) — ключ Kimi заводится, как аккаунт Claude: имя и значение, адрес флот знает сам
+  it("новый аккаунт Kimi — имя и ключ той же страницей; строка в «Ресурсах» — месяц и пять часов, токен меняется на месте", async () => {
+    page();
+    await drawn();
+    fireEvent.click(screen.getByRole("button", { name: "Добавить аккаунт" }));
+    await screen.findByRole("heading", { name: "Новый аккаунт" });
+    fireEvent.click(screen.getByRole("radio", { name: "Kimi" }));
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.change(screen.getByLabelText("Имя аккаунта"), { target: { value: "work-2" } });
+    fireEvent.change(screen.getByLabelText("Токен"), { target: { value: "sk-kimi-" + "x".repeat(40) } });
+    fireEvent.click(within(screen.getByRole("heading", { name: "Новый аккаунт" }).closest("section") as HTMLElement).getByRole("button", { name: "Добавить аккаунт" }));
+    await waitFor(() => expect(called(spy, keysSet)[0]).toEqual({ name: "kimi/work-2", protocol: "kimi", value: "sk-kimi-" + "x".repeat(40) }));
+    await waitFor(() => expect(labelled("Kimi work-2: заменить токен")).toBeTruthy());
+    expect(res("kimi/work-2").querySelector(".rs-word")!.textContent).toBe("Месяц");
   });
 
   it("20 · «Обновить лимиты» — служба ключей получает вопрос «заново», экран перечитывает числа; машину страница не выбирает", async () => {

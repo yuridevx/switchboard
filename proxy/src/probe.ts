@@ -7,7 +7,7 @@
 // Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
 // его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, clock, KIMI_BASE, KIND_WORD, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
+import { ANTIGRAVITY, BASE_OF, clock, KIND_WORD, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
 import { ORG_BARRED } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
@@ -23,20 +23,20 @@ export const ROUND_MS = 600_000;
 export const RETRY_MS = 3_600_000;
 
 type Quota = {
-  /** куда и чем спрашивают; вход аккаунта в заголовок ставит сам запрос */
-  base: string; path: string; method: string; headers?: Record<string, string>; body?: string;
+  /** что и чем спрашивают; вход аккаунта в заголовок ставит сам запрос */
+  path: string; method: string; headers?: Record<string, string>; body?: string;
   /** ответ → окна: имя, потраченная доля и час сброса, как их назвал провайдер */
   read(j: any): Array<{ name?: unknown; used: number; resets?: string }>;
 };
 /** Запрос квоты по виду аккаунта: у остальных видов окна — в ответах модели. */
 const QUOTA = {
   gemini: {
-    base: ANTIGRAVITY.base, path: "/v1internal:retrieveUserQuotaSummary", method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
+    path: "/v1internal:retrieveUserQuotaSummary", method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
     read: (j) => (j.groups ?? []).flatMap((g: any) => g.buckets ?? []).map((b: any) => ({ name: b.bucketId, used: 1 - b.remainingFraction, resets: b.resetTime })),
   },
   // месяц подписки один на все продукты Kimi: выбран он — стоит и код. Доля кода в нём (limit_month_code) — не свой лимит
   kimi: {
-    base: KIMI_BASE, path: "/v1/usages", method: "GET",
+    path: "/v1/usages", method: "GET",
     read: (j) => Object.entries({ [WINDOWS.kimi.five]: j.usages?.limit_5h, [WINDOWS.kimi.long]: j.usages?.limit_month_total }).map(([name, w]) => ({ name, used: w?.used_ratio, resets: w?.reset_time })),
   },
 } satisfies Partial<Record<AccountKind, Quota>>;
@@ -70,7 +70,7 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
     try {
       const key = await o.keys.take(name), t = o.now();
       // запрос идёт токеном аккаунта — тем же путём, что его вызовы: через прокси аккаунта, если он задан
-      const { status, body } = await once(`${(key.base ?? q.base).replace(/\/+$/, "")}${q.path}`, { method: q.method, headers: { ...q.headers, authorization: `Bearer ${key.value}` }, ...(q.body ? { body: Buffer.from(q.body) } : {}), proxy: key.proxy },
+      const { status, body } = await once(`${(key.base ?? BASE_OF[kind]).replace(/\/+$/, "")}${q.path}`, { method: q.method, headers: { ...q.headers, authorization: `Bearer ${key.value}` }, ...(q.body ? { body: Buffer.from(q.body) } : {}), proxy: key.proxy },
         READ_MS, `${who} не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
       if (status === 401) {
         o.keys.refused(name, key.tail);

@@ -3,7 +3,7 @@ import {
   type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type FleetLine, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, KIMI, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
   changedWhat,
 } from "@sb/protocol";
@@ -380,7 +380,11 @@ export function createMock(o: MockOptions = {}) {
     { name: resourceName(CHATGPT, "yuri@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.58, 2.6, 0.34, 170) },
     { name: resourceName(CHATGPT, "team@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.12, 5.1, 1, 64) },
   ];
-  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
+  /** Аккаунты Kimi: месяц подписки и пять часов; у второго пять часов выбраны. */
+  const kAccounts: Account[] = ([["main", 0.146, 10.5, 0.07, 184], ["reserve", 0.62, 21, 1, 64]] as const).map(([name, month, days, five, min]) => ({
+    name: resourceName(KIMI, name), kind: KIMI, ok: true, limits: [{ name: WINDOWS.kimi.long, used: month, resets: T + days * DAY, at: T - 4 * MIN }, { name: WINDOWS.kimi.five, used: five, resets: T + min * MIN, at: T - 4 * MIN }],
+  }));
+  for (const m of ["laptop", "server"]) accounts[m]!.push(...kAccounts.map((a) => ({ ...a })), ...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
   const GPT = ["low", "medium", "high", "xhigh", "max", "ultra"];
@@ -398,6 +402,8 @@ export function createMock(o: MockOptions = {}) {
       ["gemini-4-hydrogen-low", "Gemini 4 Hydrogen", "low"], ["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen", "medium"], ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen", "high"],
       ["claude-sonnet-5-5-low", "Claude Sonnet 5.5", "low"], ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5", "medium"], ["claude-sonnet-5-5-high", "Claude Sonnet 5.5", "high"],
     ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level, ...(level === "high" ? { main: true } : {}) } })) },
+    // каталог Kimi: уровни — think_efforts модели (живой каталог 24 дек.)
+    [KIMI]: { models: ([["k3.1-pro", "K3.1 Pro", 262_144], ["k3.2-flash", "K3.2 Flash", 1_048_576], ["kimi-for-coding", "K2.8 Preview", 1_048_576]] as const).map(([id, name, window]) => ({ id, name, window, efforts: ["low", "high", "max"], effortDefault: "high" })) },
     // каталог Codex: уровни — supported_reasoning_levels модели
     [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"], effortDefault: "low" }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5), effortDefault: "medium" }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4), effortDefault: "medium" }] },
     // каталог Claude: уровни — capabilities.effort модели (живой каталог 21 дек.)
@@ -486,6 +492,7 @@ export function createMock(o: MockOptions = {}) {
     claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
     ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } }, proxy: PROXY })),
     ...cAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: CHATGPT, at: T - (9 + i * 5) * DAY, tail: "…" + (i ? "tm" : "yu") + "Ox", channels: { codex: { mode: "auto" } }, proxy: PROXY })),
+    ...kAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: KIMI, at: T - (1 + i) * DAY, tail: "…" + a.name.slice(5, 7) + "Kx", channels: { kimi: { mode: "auto" } } })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "xai", protocol: "openai", base: "https://api.xai.example/v1", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -1146,7 +1153,7 @@ export function createMock(o: MockOptions = {}) {
   const numbers = (): Account[] => {
     const all = Object.values(accounts).flat();
     /** канал, по которому мок ставит строки вида в порядок траты */
-    const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini" };
+    const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini", kimi: "kimi" };
     return keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
       const kind = k.protocol as AccountKind;
       const mine = all.find((a) => a.name === k.name)!;

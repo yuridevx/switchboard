@@ -5,14 +5,14 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, KIMI_BASE, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, tooLong } from "./responses/handle.ts";
+import { countTokens, isLong, messages, sendJson, tokensOf, tooLong } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
 import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.ts";
@@ -20,11 +20,6 @@ import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
-const ANTHROPIC = "https://api.anthropic.com";
-/** Адрес провайдера аккаунта, когда запись ключа его не назвала (у ChatGPT называет всегда). */
-const BASES: Partial<Record<AccountKind, string>> = { [GEMINI]: ANTIGRAVITY.base, [KIMI]: KIMI_BASE };
-/** Отказ Kimi разговору длиннее окна модели: этих слов Claude Code не знает. */
-const KIMI_LONG = /exceeded model token limit/i;
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
 const CLAUDE_NAME = `${CLAUDE}-`;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
@@ -67,11 +62,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
   /** Вызов ключом провайдера: значение — у службы ключей, адрес — поле ключа; любой вызов уходит на модель пары. */
   async function keyRoute(pair: ProxyPair): Promise<Route> {
     const v = await o.keys.take(pair.key);
-    return { to: v.base ?? ANTHROPIC, protocol: pair.protocol, key: v.value, name: pair.key, model: pair.model, ...(pair.window ? { window: pair.window } : {}) };
+    return { to: v.base ?? BASE_OF[CLAUDE], protocol: pair.protocol, key: v.value, name: pair.key, model: pair.model, ...(pair.window ? { window: pair.window } : {}) };
   }
   const accountRoute = async (name: string, kind: AccountKind): Promise<Omit<Route, "fly">> => {
     const v = await o.keys.take(name), egress = v.proxy ? { proxy: v.proxy } : {};
-    return { to: v.base ?? BASES[kind] ?? ANTHROPIC, protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
+    return { to: v.base ?? BASE_OF[kind], protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
   };
 
   /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
@@ -214,7 +209,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const line = (status: number, ms: number, why?: string) => ({ path, status, ms, hops: tried.size, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(status >= 400 ? { why: `вызов модели отклонён (${status})${why ? `: ${why}` : ""}` } : {}) });
         const t1 = o.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого, а оценку посредник даёт сам — одну для любого стороннего пути
-        if (route.key && call && path.startsWith("/v1/messages/count_tokens")) {
+        if (route.kind !== CLAUDE && call && path.startsWith("/v1/messages/count_tokens")) {
           countTokens(res, call);
           return called(200);
         }
@@ -243,8 +238,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
         let refused = up.status >= 400 ? await bytesOf(up) : null, why = refused ? refusalText(up.headers, refused) : undefined;
-        if (route.kind === KIMI && up.status === 400 && call && KIMI_LONG.test(why ?? "")) {
-          const said = tooLong(call, s?.pair.window, why!).body;
+        // Claude Code сжимает разговор по словам Anthropic, а Kimi говорит своими
+        if (route.kind === KIMI && call && why && isLong(up.status, why)) {
+          const said = tooLong(tokensOf(call), s?.pair.window, why).body;
           refused = Buffer.from(JSON.stringify(said)), why = said.error.message;
           delete up.headers["content-encoding"];
         }

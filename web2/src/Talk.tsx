@@ -1,5 +1,5 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, askActions, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, haltWord, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, nameOfRow, sessionOpen, sessionRemove, type SessionRow, sessionStart, sessionStop, sessionUpdate, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, askActions, callSession, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, haltWord, inTurn, isUp, keysModels, KIND_WORD, KINDS as PROVIDERS, laterWord, machineOf, nameOfRow, sessionOpen, sessionRemove, type SessionRow, sessionStart, sessionStop, sessionUpdate, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
@@ -50,8 +50,8 @@ function Head({ callsign, s }: { callsign: string; s?: SessionRow }) {
 
 /** Модели аккаунтов флота — одним списком. */
 export function useModels() {
-  const got = useReads(keysModels, [{ name: CLAUDE }, { name: CHATGPT }, { name: GEMINI }]);
-  return ([CLAUDE, CHATGPT, GEMINI] as const).map((key, i) => ({ key, word: KIND_WORD[key], models: got[i]?.data?.models ?? [] }));
+  const got = useReads(keysModels, PROVIDERS.map((name) => ({ name })));
+  return PROVIDERS.map((key, i) => ({ key, word: KIND_WORD[key], models: got[i]?.data?.models ?? [] }));
 }
 export function ModelSelect({ value, onChange }: { value: { key?: string; model?: string }; onChange(key: string, model: string): void }) {
   const shelves = useModels(), own = `${value.key} ${value.model}`;

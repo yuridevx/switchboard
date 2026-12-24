@@ -112,7 +112,7 @@ export function make(): Module {
       throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")}); снять уровень — effort: null`
         : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся: снять уровень — effort: null`);
     }
-    const env = key === KIMI ? namesOf(models, model) : opts?.env;
+    const env = key === KIMI ? namesOf(models) : opts?.env;
     return {
       key, model, protocol: m.protocol ?? (isAccount(key) ? key : ((opts?.protocol as Protocol | undefined) ?? "anthropic")), ...(m.window ? { window: m.window } : {}),
       ...(env ? { env } : {}),

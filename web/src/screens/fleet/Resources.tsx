@@ -1,12 +1,12 @@
-// «Флот → Ресурсы»: ресурс — подписка, которую флот делит между сессиями; вид (Claude, ChatGPT, Gemini) задаёт только набор полос.
+// «Флот → Ресурсы»: ресурс — подписка, которую флот делит между сессиями; вид (Claude, ChatGPT, Gemini, Kimi) задаёт только набор полос.
 // Строка ресурса — имя и его полосы. Полоса — одно окно, которое тратится: слово, индикатор окна, процент, сколько до сброса, пять часов этой полосы
-// и рычаг канала, чьи сессии её тратят. У Claude полос две — окно Fable и неделя; у Gemini — по неделе на канал; у ChatGPT — неделя.
+// и рычаг канала, чьи сессии её тратят. У Claude полос две — окно Fable и неделя; у Gemini — по неделе на канал; у ChatGPT — неделя; у Kimi — месяц.
 // Два вида экрана. «По пулам»: сверху проекты — каждому даны все ресурсы или пулы поимённо; ниже пулы с общим остатком и своими ресурсами
 // (ресурс стоит в любом числе пулов); внизу ресурсы вне пулов — их берут только проекты с отметкой «Все». «Все ресурсы» — списком по видам.
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
-import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KIND_WORD, KINDS, MODE_WORD, MODES, resourceLabel, type AccountKind, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
+import { isUp, CHANNEL_WORD, channelOf, CLAUDE, EVERY, KIND_WORD, KINDS, LOGIN, MODE_WORD, MODES, resourceLabel, type AccountKind, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
-import { IconArrowMerge, IconBoxMultiple, IconBrandClaude, IconBrandGoogleGemini, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
+import { IconArrowMerge, IconBoxMultiple, IconBrandClaude, IconBrandGoogleGemini, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconLetterK, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
 import { barRows, closedWord, isCap, isOff, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
 import { useLocal } from "../../lib/local.ts";
@@ -15,11 +15,11 @@ import { useFleet } from "../../store/fleet.ts";
 import { WindowMeter } from "./WindowMeter.tsx";
 
 const MODE_ICON: Record<ChannelMode, React.ReactNode> = { off: <IconPower size={13} />, auto: <IconScale size={13} />, first: <IconChevronsUp size={13} /> };
-const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={14} />, other: <IconCalendarWeek size={14} />, gemini: <IconDiamond size={14} />, "3p": <IconBoxMultiple size={14} />, codex: <IconBrandOpenai size={14} /> };
+const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={14} />, other: <IconCalendarWeek size={14} />, gemini: <IconDiamond size={14} />, "3p": <IconBoxMultiple size={14} />, codex: <IconBrandOpenai size={14} />, kimi: <IconLetterK size={14} /> };
 const modeWord = (m: ChannelMode) => MODE_WORD[m][0].toUpperCase() + MODE_WORD[m].slice(1);
 /** Значок строки истории о ресурсе: режим канала, «все сюда» или запись подписки. */
 export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
-const KIND_ICON: Record<AccountKind, React.ReactNode> = { claude: <IconBrandClaude size={14} />, chatgpt: <IconBrandOpenai size={14} />, gemini: <IconBrandGoogleGemini size={14} /> };
+const KIND_ICON: Record<AccountKind, React.ReactNode> = { claude: <IconBrandClaude size={14} />, chatgpt: <IconBrandOpenai size={14} />, gemini: <IconBrandGoogleGemini size={14} />, kimi: <IconLetterK size={14} /> };
 /** Значок провайдера у имени ресурса: почта бывает общей у двух видов, различает их он. */
 export const KindIcon = ({ c }: { c: Pick<Column, "kind"> }) => <span className="chan-icon rs-kindicon" data-kind={c.kind} role="img" aria-label={KIND_WORD[c.kind]} title={KIND_WORD[c.kind]}>{KIND_ICON[c.kind]}</span>;
 /** Имя ресурса там, где значка рядом нет: у почты, общей двум видам, — со значком. Одной строкой текста (подпись, уведомление) — labelOf. */
@@ -49,7 +49,7 @@ function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Chan
   );
 }
 
-const FIVE_MS = 5 * 60 * 60_000, WEEK_MS = 7 * 24 * 60 * 60_000;
+const FIVE_MS = 5 * 60 * 60_000;
 /** Сколько окна прошло — геометрия оси времени окна: от его начала до сброса. */
 const passed = (resets: number | undefined, len: number, now: number) => (resets && resets > now ? Math.max(0, Math.min(1, 1 - (resets - now) / len)) : undefined);
 
@@ -58,12 +58,12 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: BarRow; no
   const row = b.row, used = row?.used ?? 0, due = row?.due ?? row?.resets, shut = row?.full || row?.shut;
   const five = b.fiveRow, hot = row?.hotUntil !== undefined && row.hotUntil > now ? row.hotUntil : undefined;
   // у недели отметку и недобор до неё называет служба (черта темпа); у окна со своим потолком отметка — сколько окна прошло, недобора у него нет
-  const mark = row?.pace ?? passed(row?.resets, WEEK_MS, now);
+  const mark = row?.pace ?? passed(row?.resets, EVERY[b.every].ms, now);
   return (
     <div className={`rs-bar${row?.full ? " shut" : ""}`} data-bar={b.name} data-ch={b.channel}>
       <span className="rs-word">{b.word}</span>
       {row
-        ? <WindowMeter used={used} full={row.full} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={isOff(c, b)} days word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
+        ? <WindowMeter used={used} full={row.full} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={isOff(c, b)} days={b.every === "week"} word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
         : <span className="mt none" role="img" aria-label={`${b.word}: замера нет`} />}
       <b className="rs-pct">{row ? Math.round(used * 100) : "—"}<i>%</i></b>
       <span className={`rs-when${shut ? " shut" : ""}`}>{shut ? <>закрыт{row.opens && row.opens > now ? ` ${leftWord(row.opens, now).replace(" ", "\u00a0")}` : ""}{row.shut && <i>{row.shut}</i>}</> : due && due > now ? leftWord(due, now) : ""}</span>
@@ -115,8 +115,8 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   const count = (c: Column, ch: Channel) => live.filter((s) => s.account === c.name && (s.spec.key ?? CLAUDE) === c.kind && channelOf(s.spec.model, c.kind) === ch).length;
   // секция Claude есть всегда — в ней заводят аккаунт; секция другого вида — когда у флота есть его ресурсы
   const kinds = KINDS.filter((k) => k === CLAUDE || cols.some((c) => c.kind === k));
-  // токен на странице вводят только у Claude: вход ChatGPT и Antigravity записывает инструмент флота
-  const typed = (c: Column) => c.kind === CLAUDE;
+  // вход ChatGPT и Antigravity записывает инструмент флота, токен остальных вводят здесь
+  const typed = (c: Column) => !LOGIN[c.kind];
   const routeOf = (p: Project) => routes.find((r) => r.project === p.id);
   // ресурс вне пулов берут только проекты, которым даны все ресурсы
   const free = cols.filter((c) => !pools.some((x) => x.accounts.includes(c.name)));
