@@ -9,8 +9,8 @@ import { channelsOf, db, inPools, kindOf, optsOf, OWNED, type Stored, tailOf, to
 const TOKEN_MS = 365 * 24 * 3_600_000;
 /** Свойства ключа в списке: адрес, настройки и окружение сессии. */
 function extras(s: Stored) {
-  const { settings, env, cache, project } = optsOf(s);
-  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}), ...(project ? { project } : {}) };
+  const { settings, env, cache } = optsOf(s);
+  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}) };
 }
 /** Настройки аккаунта — только в список ключей; прокси — без имени и пароля. */
 const accountOf = (s: Stored) => {

@@ -222,6 +222,11 @@ export const SCREENS = [
   ["workshop-people", "/workshop/arena/people"],
   ["workshop-numbers", "/workshop/arena/numbers"],
   ["workshop-setup", "/workshop/arena/setup"],
+  // «Сейф»: просьбы и список, раскрытый секрет; те же просьбы — на доске вопросов и в ленте просившей
+  ["safe", "path:/?still&safe#/workshop/arena/setup", async (p) => void (await p.locator(".safe-list").waitFor())],
+  ["safe-open", "path:/?still&safe#/workshop/arena/setup", async (p) => { const one = p.locator('[data-secret="cloudflare"]'); await one.locator(".safe-row").click(); await one.getByRole("button", { name: "Сменить" }).click(); await one.locator(".sec-seal").scrollIntoViewIfNeeded(); }],
+  ["safe-asks", "path:/?still&safe#/workshop/arena/boards?b=human", async (p) => void (await p.locator(".sec-ask").first().waitFor())],
+  ["safe-feed", "path:/?still&safe#/work/coder@server", async (p) => void (await p.locator(".sec-ask").waitFor())],
   ["workshop-projects", "/workshop/arena", async (p) => { await p.locator(".sh-proj").click(); await p.locator(".sh-pick").first().waitFor(); }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано

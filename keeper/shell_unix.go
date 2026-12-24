@@ -74,3 +74,6 @@ func shellPath(name string) string {
 	path, _ := exec.LookPath(name)
 	return path
 }
+
+// shellLine — строка команды sb.
+func shellLine(line string, _ []string) []string { return []string{"sh", "-c", line} }

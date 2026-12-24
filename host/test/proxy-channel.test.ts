@@ -255,6 +255,8 @@ describe("секрет сессии", () => {
     for (const text of [JSON.stringify(spawn.args), JSON.stringify(spawn.env ?? {}), JSON.stringify(q.options)]) expect(text).not.toContain(MACHINE_PASS);
     expect(opts.env).toMatchObject({ ANTHROPIC_BASE_URL: st!.proxy.door, CLAUDE_CODE_OAUTH_TOKEN: secret });
     expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st!.proxy.door}/mcp`, headers: { Authorization: `Bearer ${secret}` } });
+    // чьё: дизайн «Сейф секретов» — команда sb ходит в ту же дверь с тем же секретом: адрес с ним — в окружении процесса
+    expect(opts.env.SB_DOOR).toBe(st!.proxy.door.replace("http://", `http://${secret}@`));
     expect(st!.proxy.of("proxy.secret").map((f) => f.who)).toEqual([s.rec.serial]);
   });
 
