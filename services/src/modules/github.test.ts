@@ -49,7 +49,7 @@ describe("GitHub", () => {
     const s = stand();
     await github(s);
     await s.ask("github.setup", { code: "code123" });
-    const net = s.state.net!;
+    const net = s.state.net;
     s.state.net = (url, init) => (new URL(url).pathname === "/app/installations" ? Response.json([]) : net(url, init));
     expect((await s.ask("github.app")).result).toEqual({ installed: false, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new", repos: [] });
   });
