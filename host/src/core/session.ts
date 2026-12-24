@@ -861,8 +861,8 @@ export class Session {
       this.k.log.info("stop", { callsign: this.callsign, ...haltFields(this.rec.halt!) });
     }
     if (this.rec.remove === undefined || !this.listed) return;
-    // и у той, что стояла: очередь ждала запуска, а его уже не будет
-    this.lose(this.messages(), "сессию убрали");
+    // и у той, что стояла: очередь ждала запуска, а его уже не будет. У отпущенной на другую машину очередь уехала, и разговор пишет уже та
+    if (!this.moving) this.lose(this.messages(), "сессию убрали");
     this.k.forget(this);
   }
 

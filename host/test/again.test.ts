@@ -470,6 +470,9 @@ describe("перенос занятой сессии", () => {
     expect(heard(now, MOVED_CS).split("второе из очереди")).toHaveLength(2);
     expect(got()).toEqual(ids);
     expect(was.kernel.sessions.has(CS)).toBe(false);
+    // чьё: красное поезда 72 — уборка у прежней машины клала переехавшее отметкой «сессию убрали» на место отметки переноса: у места в истории одна запись
+    const seqs = [was, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk).map((r) => r.seq));
+    expect([was.talk().filter((r) => r.kind === "mark" && r.what === "dropped"), seqs.length]).toEqual([[], new Set(seqs).size]);
   });
 
   // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется
