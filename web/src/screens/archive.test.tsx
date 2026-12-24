@@ -1,6 +1,6 @@
 // Экран «Архив» и проверка правил прокси на вызове из разговора — в отрисовке, на моке флота.
-// Договор: точка архива разговор не хранит. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
-// точки — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
+// Договор: архив держит память сессии, а не разговор. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
+// память сессии — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
 import { pointsDelete, pointsList, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -86,8 +86,6 @@ const plain = (el: Element) => {
   return copy.outerHTML.replace(/ (id|for|aria-controls|aria-describedby|aria-labelledby)="[^"]*"/g, "");
 };
 const feed = () => document.querySelector(".feed-in")!;
-/** Куски ленты архива: в конце куска — отметка его точки. */
-const parts = () => [...feed().children].filter((el) => el.querySelector(":scope > .pointmark"));
 
 describe("архив: каталог разговоров", () => {
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: каталог архива — разговоры истории флота, поиск слов — тот же запрос
@@ -182,7 +180,7 @@ describe("архив: каталог разговоров", () => {
   });
 });
 
-describe("архив: разговор и точки", () => {
+describe("архив: разговор", () => {
   // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — запись разговора — единственная форма разговора для всех читателей
   it("разговор архива — той же лентой, что у живой сессии: одна и та же запись — одна и та же строка", async () => {
     // сессия остановлена: хода нет, в ленте — только записи разговора
@@ -193,63 +191,34 @@ describe("архив: разговор и точки", () => {
     const live = [...feed().children].map(plain);
     cleanup();
     page("/archive/talk-site@laptop");
-    await waitFor(() => expect(parts().length).toBeGreaterThan(0));
     await waitFor(() => expect(feed().querySelector("table")).toBeTruthy());
-    // строки архива — дети кусков ленты, кроме отметок точек
-    const rows = parts().flatMap((p) => [...p.children]).filter((el) => !el.matches(".pointmark")).map(plain);
+    const rows = [...feed().children].map(plain);
     expect(rows.length).toBeGreaterThan(6);
     for (const row of rows) expect(live).toContain(row);
     // и стоят в том же порядке
     expect(live.filter((row) => rows.includes(row))).toEqual(rows);
   });
 
-  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — точка архива — место в разговоре флота: в ленте она стоит за записью своего места
-  it("лента разрезана по точкам по их месту; выбранная точка приглушает разговор после неё", async () => {
-    const talk = "talk-migrate@server";
-    page(`/archive/${talk}`);
-    await waitFor(() => expect(parts().length).toBe(3));
-    expect(asked("points.list")).toEqual([{ talk }]);
-    const points = (await answer(apiModule.api.call(pointsList, { talk }))).points!;
-    // архив отдаёт точки новыми первыми, лента идёт по времени
-    expect(points.map((p) => p.seq)).toEqual([3, 2, 1]);
-    // три записи — три места: за строкой каждой записи стоит точка этого места
-    expect(parts().map((p) => [/Перенеси журналы старше 30 дней/.test(p.textContent), /Перенесено 1 284 файла/.test(p.textContent)])).toEqual([[true, false], [false, true], [false, false]]);
-    expect(parts().map((p) => p.querySelector(".pointmark button")!.textContent.split(" · ")[0])).toEqual(points.map((p) => p.label).reverse());
-    // последняя точка выбрана сама: после неё разговора нет, приглушать нечего
-    expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, false, false]);
-    fireEvent.click(parts()[0].querySelector(".pointmark button")!);
-    await waitFor(() => expect(at()).toBe(`/archive/${talk}?point=p1`));
-    expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, true, true]);
-    expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
-  });
-
-  // чьё: факт — архив флота отдаёт точки новыми первыми (points.list, 22 дек.), страница считала последней самую старую: удаление получало отказ changed
-  it("последняя точка — новейшая: она без срока и стоит первой строкой; удаление называет архиву её", async () => {
+  // чьё: договор points.delete — expect: память, которую человек видел; сессия сохранилась ещё раз — отказ changed
+  it("удаление называет архиву ту память, что была на экране, и говорит, что останется", async () => {
     await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));
     page(`/archive/${BILLING}`);
-    const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
-    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
-    const { points } = await answer(apiModule.api.call(pointsList, { talk: BILLING }));
-    expect(points![0].at).toBeGreaterThan(points!.at(-1)!.at);
-    fireEvent.click(rows()[0]);
-    expect(rows()[0].nextElementSibling!.textContent).toContain("последняя, хранится без срока");
+    const { sid, point } = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0];
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Удалить/, hidden: true }));
     fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "billing" } });
-    expect(screen.getByText(/будут удалены\. Вернуть нельзя\. Содержимое пока остаётся в хранилище\.$/)).toBeTruthy();
+    expect(screen.getByText(/будет удалена, поднять её станет нельзя\. Разговор останется в истории\.$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
-    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid: expect.any(String), expect: points![0].point }]));
+    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid, expect: point }]));
     await waitFor(() => expect(at()).toBe("/archive"));
   });
 
-  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без точек; поднимают из точки архива — без неё поднимать не из чего
-  it("у разговора с точками — линия точек и подъём; без точек — только чтение, и отказа чтения на экране нет", async () => {
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без архива; поднимают из памяти в архиве — без неё поднимать не из чего
+  it("память в архиве есть — разговор можно поднять; нет — только прочесть, и отказа чтения на экране нет", async () => {
     page(`/archive/${BILLING}`);
     await waitFor(() => expect(screen.getByRole("button", { name: "Поднять…" })).toBeTruthy());
-    expect(document.querySelector('aside[aria-label="Точки"] .pt')).toBeTruthy();
-    expect(feed().querySelector(".pointmark")).toBeTruthy();
     expect(asked("points.list")).toEqual([{ talk: BILLING }]);
-    // точки сессии удалены из архива: её разговор остался в истории
+    // память удалена из архива: разговор остался в истории
     const sid = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0].sid;
     await answer(apiModule.api.call(pointsDelete, { sid }));
     cleanup();
@@ -257,9 +226,7 @@ describe("архив: разговор и точки", () => {
     await waitFor(() => expect(feed().textContent).toContain("Счёт 412 от 4 ноября на 18 400 ₽ проведён"));
     await waitFor(() => expect(reads.getQueryState(["points.list", { talk: BILLING }])?.status).toBe("success"));
     expect(screen.queryByRole("button", { name: "Поднять…" })).toBeNull();
-    expect(document.querySelector('aside[aria-label="Точки"]')).toBeNull();
-    expect(feed().querySelector(".pointmark")).toBeNull();
-    // у разговора без точек архив отвечает пусто: строки отказа чтения нет
+    // у разговора без памяти архив отвечает пусто: строки отказа чтения нет
     expect(failedReads(reads, [])).toEqual([]);
     // из действий осталось чтение
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
@@ -269,15 +236,13 @@ describe("архив: разговор и точки", () => {
 });
 
 describe("архив: сессия идёт", () => {
-  /** Что показано у разговора: пометка, кнопки шапки, действия точки и меню. */
+  /** Что показано у разговора: пометка, кнопки шапки и меню. */
   const shown = async () => {
     await waitFor(() => expect(reads.getQueryState(["points.list", { talk: "talk-site@laptop" }])?.status).toBe("success"));
-    await waitFor(() => expect(document.querySelector('aside[aria-label="Точки"] .pt')).toBeTruthy());
-    fireEvent.click(document.querySelector('aside[aria-label="Точки"] .pt')!);
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
     const menu = (await screen.findAllByRole("menuitem", { hidden: true })).map((x) => x.textContent);
     const has = (name: string) => !!screen.queryByRole("button", { name });
-    return { goes: !!screen.queryByText("идёт"), open: has("Открыть разговор"), raise: has("Поднять…"), back: has("Откатить сюда…"), from: has("Поднять отсюда…"), menu };
+    return { goes: !!screen.queryByText("идёт"), open: has("Открыть разговор"), raise: has("Поднять…"), menu };
   };
 
   // чьё: тикет pmx6r0757-217 — «идёт» страница берёт из поля live строки архива; строку сессии в картине находит по постоянному номеру, не по позывному
@@ -285,14 +250,14 @@ describe("архив: сессия идёт", () => {
     // картина страницы следует за моком по соединению страницы теста: остановка и новая сессия приходят в неё кадром
     const serial = useFleet.getState().sessions["site@laptop"].serial;
     page("/archive/talk-site@laptop");
-    // сессия идёт: пометка, путь в разговор, откат и перенос; поднять и удалить нельзя
-    expect(await shown()).toEqual({ goes: true, open: true, raise: false, back: true, from: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
+    // сессия идёт: пометка, путь в разговор и перенос; поднять и удалить нельзя
+    expect(await shown()).toEqual({ goes: true, open: true, raise: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
     expect((await answer(apiModule.api.call(pointsList, { talk: "talk-site@laptop" }))).sessions[0]).toMatchObject({ live: true, serial });
     // остановлена, но стоит на машине: «идёт» нет, действия с ней остались
     await answer(apiModule.api.call(sessionStop, { to: "site@laptop" }));
     cleanup();
     page("/archive/talk-site@laptop");
-    expect(await shown()).toEqual({ goes: false, open: true, raise: false, back: true, from: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
+    expect(await shown()).toEqual({ goes: false, open: true, raise: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
     // сессия убрана, позывной заняла другая — с другим номером: запись архива не её
     await answer(apiModule.api.call(sessionRemove, { to: "site@laptop" }));
     await answer(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-fable-5-2" } }));
@@ -302,7 +267,7 @@ describe("архив: сессия идёт", () => {
     expect(useFleet.getState().sessions["site@laptop"].state).not.toBe("stopped");
     cleanup();
     page("/archive/talk-site@laptop");
-    expect(await shown()).toEqual({ goes: false, open: false, raise: true, back: false, from: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
+    expect(await shown()).toEqual({ goes: false, open: false, raise: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
   });
 });
 
@@ -372,4 +337,4 @@ describe("вызовы модели и правила прокси", () => {
   });
 });
 
-// чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор сессии архива — записи истории флота, а не содержимое точки
+// чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор сессии архива — записи истории флота, а не память сессии

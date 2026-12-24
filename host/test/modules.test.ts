@@ -119,8 +119,7 @@ describe("points", () => {
     st = await stand({ modules: [points()] });
     await st.open("site");
     st.services.handlers["points.get"] = () => ({
-      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 },
-      point: { point: "p1", at: 1 },
+      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, bytes: 0 },
       files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocks.url}/b/${hash}` }] }],
     });
     const placed = join(memoryDir(st.dir), "sid-old.jsonl");
@@ -144,10 +143,10 @@ describe("points", () => {
       puts.push(f);
       return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false };
     };
-    const r = await st.request("points.save", { to: "site@laptop", label: "перед выкладкой" });
+    const r = await st.request("points.save", { to: "site@laptop" });
     expect(r).toMatchObject({ ok: true, result: { point: expect.stringMatching(/^p/) } });
     expect(puts).toHaveLength(2);
-    expect(puts[0]).toMatchObject({ sid: s.rec.sessionId, callsign: "site@laptop", label: "перед выкладкой", files: [{ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(text) }, { path: "session.json" }] });
+    expect(puts[0]).toMatchObject({ sid: s.rec.sessionId, callsign: "site@laptop", files: [{ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(text) }, { path: "session.json" }] });
     expect(puts[1].commit).toBe(true);
     expect(store.seen).toHaveLength(2);
     expect(store.seen[0]).toMatchObject({ method: "PUT", url: `/b/${puts[0].files[0].blocks[0]}` });
@@ -160,8 +159,7 @@ describe("points", () => {
     const blocksServer = await server(() => ({ body: gzipSync(Buffer.from(text)) }));
     st.services.handlers["points.get"] = () => ({
       // чьё: факт прода 15 нояб. — у точек прежней системы проект записан именем, а не номером; проект точки мог быть и убран
-      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, project: "p1-phoenix", spec: { name: "docs", cwd: st!.dir, human: "~yuri@example.com" } },
-      point: { point: "p1", at: 1 },
+      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, bytes: 0, project: "p1-phoenix", spec: { name: "docs", cwd: st!.dir, human: "~yuri@example.com" } },
       files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocksServer.url}/b/${hash}` }] }],
     });
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [] }] });
@@ -182,8 +180,7 @@ describe("points", () => {
     const wrong = await server(() => ({ body: "не то" }));
     st = await stand({ modules: [points()] });
     st.services.handlers["points.get"] = () => ({
-      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 },
-      point: { point: "p1", at: 1 },
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, bytes: 0 },
       files: [{ path: "sid-x.jsonl", size: 5, blocks: [{ hash: "0".repeat(64), url: `${wrong.url}/b` }] }],
     });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "bad_point" });

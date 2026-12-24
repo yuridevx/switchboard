@@ -195,7 +195,7 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
           {isUp(s.state) && onFork && <Menu.Item {...able} onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item data-use="tap:export" onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           {isFolder(s) ? <Menu.Item color="red" disabled={off} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={off} onClick={() => confirmDanger({
-            title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
+            title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Память останется в архиве." : "Сессия уйдёт с машины. Память останется в архиве.",
             confirm: turn ? "Убрать после хода" : "Убрать",
             // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
             onConfirm: () => act(sessionRemove, { to: s.callsign, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
@@ -277,7 +277,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; /** журнал сессии
       )}
       {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
       {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
-      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
+      {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Сессия не сохранилась в архив</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );
 }

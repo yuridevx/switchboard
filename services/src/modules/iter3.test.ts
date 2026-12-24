@@ -1,74 +1,15 @@
-// Эталоны служб, третья итерация: обзор архива, фильтры каталога, CORS входа,
+// Эталоны служб, третья итерация: CORS входа,
 // числа Host (ряд и сводка здоровья), оповещения о машине без связи и о сессии со сбоем.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { b64url as b64u, type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
+import { b64url as b64u, type HostMetrics, type SessionRow } from "@sb/protocol";
 import { records } from "../records.ts";
-import { blockKey } from "./archive/archive.ts";
 import { drop, list as timers } from "./clock/clock.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
 
-/** Сохранить точку сессии от имени машины: память харнеса одним блоком. */
-async function save(s: Stand, sid: string, point: string, text: { uuid: string; text: string }[], o: { as?: string; callsign?: string } = {}) {
-  const as = o.as ?? "klaptop";
-  const machine = s.whos.get(s.key(as))!.addr.slice(1);
-  const body = text.map((t) => JSON.stringify({ type: "user", uuid: t.uuid, message: { role: "user", content: t.text } })).join("\n") + "\n" + point;
-  const hash = await sha256hex(body);
-  const put = {
-    sid, callsign: o.callsign ?? `site@${machine}`, serial: "s-00000000-0000-4000-8000-000000000001", point, cwd: "~/site",
-    files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
-  };
-  const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
-  if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), new TextEncoder().encode(body));
-  if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
-}
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; cut: boolean };
-/** Время записи задаёт тест: часы стоят на at. */
-const at = (ms: number) => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(ms);
-};
-const T = Date.UTC(2026, 10, 20);
 // шпионы снимаются при любом исходе теста: упавшая проверка не оставит подменённый Date.now следующим
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
-});
-
-describe("архив: каталог и обзор", () => {
-  it("фильтры каталога: машина, не старше, раньше, предел с признаком «есть ещё»", async () => {
-    const s = stand();
-    at(T);
-    await save(s, "s-a", "p1", [{ uuid: "a1", text: "раз" }]);
-    const mid = T + 10;
-    at(T + 20);
-    await save(s, "s-b", "p1", [{ uuid: "b1", text: "два" }]);
-    at(T + 30);
-    await save(s, "s-o", "p1", [{ uuid: "o1", text: "три" }], { as: "kolegm" });
-    expect((await list(s, {})).sessions.map((x) => x.sid)).toEqual(["s-o", "s-b", "s-a"]);
-    expect((await list(s, { machine: "laptop" })).sessions.map((x) => x.sid)).toEqual(["s-b", "s-a"]);
-    expect((await list(s, { since: mid })).sessions.map((x) => x.sid)).toEqual(["s-o", "s-b"]);
-    expect((await list(s, { before: mid })).sessions.map((x) => x.sid)).toEqual(["s-a"]);
-    const one = await list(s, { limit: 1 });
-    expect(one.sessions).toHaveLength(1);
-    expect(one.cut).toBe(true);
-    // Аня не достаёт до машины Олега: его сессии в её каталоге нет, а запрос по его машине — отказ
-    expect((await list(s, {}, "kanya1")).sessions.map((x) => x.sid)).toEqual(["s-b", "s-a"]);
-    expect(await s.ask("points.list", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-  });
-
-  it("обзор архива: сессии, точки и размер — всего и по машинам, только своим", async () => {
-    const s = stand();
-    await save(s, "s-a", "p1", [{ uuid: "a1", text: "раз" }]);
-    await save(s, "s-a", "p2", [{ uuid: "a2", text: "два" }]);
-    await save(s, "s-o", "p1", [{ uuid: "o1", text: "три" }], { as: "kolegm" });
-    const all = (await s.ask("points.stats", {})).result as { sessions: number; points: number; bytes: number; machines: { machine: string; sessions: number; points: number }[] };
-    expect(all).toMatchObject({ sessions: 2, points: 3 });
-    expect(all.bytes).toBeGreaterThan(0);
-    expect(all.machines.map((m) => [m.machine, m.sessions, m.points])).toEqual([["laptop", 1, 2], ["oleg-mac", 1, 1]]);
-    const anya = (await s.ask("points.stats", {}, "kanya1")).result as typeof all;
-    expect(anya).toMatchObject({ sessions: 1, points: 2 });
-    expect(await s.ask("points.stats", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-  });
 });
 
 describe("вход: страница с другого источника", () => {
