@@ -4,13 +4,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { stand } from "../../test/stand.ts";
 
 /** Чего просят страница и рамка в ней и что им ответили; before — скрипт до первого своего, url — что открыто, leads — куда увело нажатие; stuck — браузер не поднимается. */
-let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean, /** рамка листается сама */ turns: boolean;
+let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean, /** рамка листается сама; mute — молчит */ turns: boolean | "mute";
 vi.mock("@cloudflare/puppeteer", () => ({
   launch: async () => {
     if (stuck) { seen.url = "поднимается"; await new Promise(() => {}); }
     return {
       newPage: async () => {
-        const main = { url: () => seen.url, evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluate: async (code: string) => turns && (seen.pressed.push(code), 4), evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
+        const main = { url: () => seen.url, evaluateHandle: async () => ({ asElement: () => null }) }, never = () => new Promise<never>(() => {}), card = { evaluate: never, evaluateHandle: never }, inner = { evaluate: async (code: string) => turns && (seen.pressed.push(code), turns === "mute" ? never() : 4), evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
         let on!: (r: object) => void, at = "";
         const go = async (how: string) => {
           seen.pressed.push(how);
@@ -23,10 +23,10 @@ vi.mock("@cloudflare/puppeteer", () => ({
           on({ url: () => url, method: () => method, frame: () => frame, isNavigationRequest: () => nav, fetchPostData: async () => JSON.stringify(f), respond: end("ответ"), continue: end("ушёл"), abort: end("оборван") });
         });
         return {
-          setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, inner], url: () => seen.url,
+          setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, card, inner, card], $$: async (css: string) => (css === "iframe[name]" ? [inner] : [card, inner, card]).map((f) => ({ contentFrame: async () => f })), url: () => seen.url,
           setViewport: async (v: object) => void (seen.view = v), emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
           goto: async (url: string) => { seen.url = seen.home = at = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
-          evaluate: async () => 3, screenshot: async (o: object) => (Object.assign(seen.view, o), new Uint8Array([137, 80, 78, 71])),
+          evaluate: async () => 3, createCDPSession: async () => ({ send: async (_: string, o: object) => (Object.assign(seen.view, o), { data: "iVBORw==" }) }),
         };
       },
       close: async () => void seen.closed++,
@@ -112,15 +112,27 @@ it("браузер не поднялся за минуту — отказ, а н
     expect(await r).toMatchObject({ ok: false, error: "timeout" });
   } finally { vi.useRealTimers(); }
 });
-// чьё: проба на дев-флоте 24 дек. — при удвоенной плотности лист карты стоял на снимке вполовину места
-it("телефон снят вдвое крупнее, а плотность экрана не тронута: рамка с другого адреса стоит в полный рост", async () => {
+// чьё: пробы на дев-флоте 24 и 25 дек. — при удвоенной плотности лист карты стоял на снимке вполовину места, а при съёмке за краем окна терял свой экран
+it("телефон снят вдвое крупнее, а плотность экрана и размер рамок не тронуты: лист стоит в полный рост и там, где его поставили", async () => {
   await yard().ask("page.look", { project: "arena", phone: true });
-  expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, type: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
+  expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, format: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
 });
 // чьё: проба poe2-act на рабочем флоте 24 дек. — на телефоне лист карты возят, и до правого края и низа снимок не доставал
 it("рамка, которую возят, листается сама и называет, сколько в ней экранов", async () => {
   turns = true;
   expect([(await yard().ask("page.look", { project: "arena", phone: true, screen: 3 })).result, seen.pressed]).toMatchObject([{ screens: 4 }, ["window.sb?.turn?.(3)"]]);
+});
+// чьё: совет о 94-м поезде, 25 дек. — 64 карточки «Документов» на телефоне отказывали через минуту
+it("спящую карточку ни о чём не спрашивают, а лист, который молчит, снят как стоит", async () => {
+  turns = "mute";
+  const s = yard();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const r = s.ask("page.look", { project: "arena", press: "Склад" });
+    await vi.waitFor(() => expect(seen.pressed).toHaveLength(1), { interval: 1 });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect([(await r).result, seen.pressed[1]]).toMatchObject([{ screens: 3 }, "мышью"]);
+  } finally { vi.useRealTimers(); }
 });
 it("нажимает мышью, на телефоне — пальцем", async () => {
   const s = yard();
