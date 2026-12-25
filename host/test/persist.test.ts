@@ -1,6 +1,6 @@
 // Эталоны непрерывного режима (page/d-persistent-mode): номер теста — номер эталона договора. На стенде — настоящее ядро, чат и
 // «модель сессии», поддельные харнесы, службы и часы.
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -429,7 +429,7 @@ describe("непрерывный режим", () => {
   });
 
   // чьё: замечание проверяющего к договору — с отметкой «с человеком» такая ошибка уже была (тикет w501)
-  it("14 · копия режима не наследует: ни срока, ни отдыха, ни сводки; убрали сессию — сводка ушла с диска", async () => {
+  it("14 · копия режима не наследует: ни срока, ни отдыха, ни сводки", async () => {
     await going();
     const sheet = join(st!.home, "persist", `${s().rec.serial}.md`);
     writeFileSync(sheet, "сводка");
@@ -444,8 +444,6 @@ describe("непрерывный режим", () => {
     // режим сняли — написанное читается, пока сессию не убрали
     await st!.request("session.update", { to: CS, patch: { persist: null } }, PULT);
     expect((await st!.request("session.sheet", { to: CS }, PULT)).result).toEqual({ text: "сводка" });
-    await st!.request("session.remove", { to: CS }, PULT);
-    expect(existsSync(sheet)).toBe(false);
   });
 
   it("прошедший час срока — отказ; режим сняли — следующему ходу об этом сказано, будильника нет", async () => {

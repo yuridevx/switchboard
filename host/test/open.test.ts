@@ -550,6 +550,33 @@ describe("открытие из точки архива", () => {
     expect(readFileSync(memory, "utf8")).toBe(whole);
   });
 
+  // чьё: факт — 25 дек. 2026 точки двух убранных непрерывных сессий не снялись: файла сводки уже не было (pmx6r0757-w1508)
+  it("непрерывную сессию со сводкой убрали и подняли: сводка у неё, прежний файл снят с диска, последняя точка легла без ошибки", async () => {
+    const store = await blobs(), till = Date.now() + 8 * 3_600_000;
+    st = await stand({ modules: [chat(), points(), persist()] });
+    const { s } = await st.open("site", { persist: till });
+    await st.request("message", { to: CS, text: "привет" }, PULT);
+    await st.settle(CS);
+    await st.turn(CS, [bot("a1", "ок")]);
+    mkdirSync(memoryDir(s.rec.cwd), { recursive: true });
+    writeFileSync(join(memoryDir(s.rec.cwd), `${s.rec.sessionId}.jsonl`), JSON.stringify(user("u1", "привет")) + "\n");
+    const sheet = (serial: string) => join(st!.home, "persist", `${serial}.md`), was = s.rec.serial;
+    writeFileSync(sheet(was), "осталось проверить выкладку");
+    let put: any;
+    st.services.handlers["points.put"] = (f) => (f.commit ? ((put = f), { upload: {}, done: true }) : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false });
+    st.services.handlers["points.get"] = () => ({
+      session: { sid: put.sid, machine: "laptop", callsign: CS, cwd: put.cwd, serial: put.serial, point: put.point, last: 2, bytes: 0, spec: put.spec },
+      files: (put.files as any[]).map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((h: string) => ({ hash: h, url: `${store.url}/b/${h}` })) })),
+    });
+    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    const raised = st.kernel.sessions.get(CS)!;
+    expect(raised.rec.spec.persist).toBe(till);
+    expect((await st.request("session.sheet", { to: CS }, PULT)).result).toEqual({ text: "осталось проверить выкладку" });
+    expect([was, raised.rec.serial].map((x) => existsSync(sheet(x)))).toEqual([false, true]);
+    expect((st.journal() as any[]).filter((l) => l.word === "memory_broken")).toEqual([]);
+  });
+
   // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»
   it("подъём из точки провайдером другого харнеса: память точки не кладётся, прошлое до места точки — вложением в первый ход; отметка open способом history называет прежний харнес", async () => {
     const text = JSON.stringify(user("u1", "Запомни кодовое слово ГРАНАТ")) + "\n";

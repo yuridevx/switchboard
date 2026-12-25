@@ -922,6 +922,7 @@ export class Kernel {
     }
     this.sessions.set(callsign, s);
     s.save();
+    o.files?.(rec.serial);
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
@@ -1032,6 +1033,11 @@ export class Kernel {
     this.send({ type: "session.state", callsign: s.callsign, row: null });
   }
 
+  /** Файлы сессии у всех модулей — пути от папки данных Host. */
+  files(serial: string): string[] {
+    return this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(serial)) ?? []);
+  }
+
   // ───────────────────────── Host глазами модуля ─────────────────────────
 
   hostFacade(m: Module): HostApi {
@@ -1052,7 +1058,7 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
-      files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
+      files: (serial) => this.files(serial),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,
       emit: (f) => void this.send(f),
