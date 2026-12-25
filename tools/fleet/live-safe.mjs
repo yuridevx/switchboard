@@ -18,16 +18,18 @@ const PROGRAMS = new Set(["programs", "node_modules"]);
 /** Замки: Windows запертое место читать не даёт, а данных в этих файлах нет — у SQLite это -shm, разметка журнала, что лежит рядом. */
 const LOCKS = /(-shm|\.lock|\.run)$/;
 
-/** В каких файлах папки лежит слово. */
-function filesWith(dir, word) {
+/** В каких файлах папки лежит слово. Коробка живая: соседняя проверка убирает свою сессию, пока её папку читают. Ушедшее — не в счёт; EPERM так
+ *  отвечает Windows о файле, который удаляют, — его ждут: исчезнет или прочтётся. Пропустить нельзя: занятым бывает и файл со значением. */
+async function filesWith(t, dir, word) {
   const found = [], want = Buffer.from(word);
-  // коробка живая: файл или папка могли уйти, пока её читали, — соседняя проверка убрала свою сессию
-  const read = (fn, none) => { try { return fn(); } catch (err) { if (err.code !== "ENOENT") throw err; return none; } };
-  for (const e of read(() => fs.readdirSync(dir, { withFileTypes: true }), [])) {
+  const read = async (at, fn, none) => (await t.wait(`${at} прочитан или исчез`, () => {
+    try { return { got: fn() }; } catch (err) { if (err.code !== "ENOENT" && err.code !== "EPERM") throw err; return err.code === "ENOENT" && { got: none }; }
+  })).got;
+  for (const e of await read(dir, () => fs.readdirSync(dir, { withFileTypes: true }), [])) {
     const at = path.join(dir, e.name);
-    if (e.isDirectory()) { if (!PROGRAMS.has(e.name)) found.push(...filesWith(at, word)); continue; }
+    if (e.isDirectory()) { if (!PROGRAMS.has(e.name)) found.push(...await filesWith(t, at, word)); continue; }
     if (!e.isFile() || LOCKS.test(e.name)) continue;
-    if (read(() => fs.readFileSync(at).includes(want), false)) found.push(path.relative(BOX, at).replaceAll("\\", "/"));
+    if (await read(at, () => fs.readFileSync(at).includes(want), false)) found.push(path.relative(BOX, at).replaceAll("\\", "/"));
   }
   return found;
 }
@@ -108,12 +110,13 @@ await check(async (t) => {
   });
 
   if (BOX) await t.step("в папке коробки значение лежит только в записях сейфа: ни разговоров, ни журналов, ни данных машин", async () => {
-    const own = [value, key].flatMap((secret) => {
-      const files = filesWith(BOX, secret), places = new Set(files.map((f) => f.replace(/-wal$/, "")));
+    const own = [];
+    for (const secret of [value, key]) {
+      const files = await filesWith(t, BOX, secret), places = new Set(files.map((f) => f.replace(/-wal$/, "")));
       if (places.size !== 1 || !/^data\/.*Records.*\.sqlite$/.test([...places][0])) throw new Failed(`${secret === key ? "ключ из сообщения найден" : "значение найдено"}: ${files.join(", ") || "нигде — сейф его не хранит?"}`);
-      return files;
-    });
-    const seen = filesWith(BOX, seal);
+      own.push(...files);
+    }
+    const seen = await filesWith(t, BOX, seal);
     if (!seen.some((f) => f.startsWith(`${s.machine}/`))) throw new Failed(`слово той же команды в папке машины не найдено — поиск слеп: ${seen.join(", ")}`);
     return `значение и ключ: 1 база, находок ${own.length} · слово команды рядом: файлов ${seen.length}`;
   });
