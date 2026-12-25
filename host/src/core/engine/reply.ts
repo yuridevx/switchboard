@@ -4,7 +4,7 @@ import type { ToolCall } from "../contract.ts";
 import type { Step } from "./engine.ts";
 
 export class Reply {
-  /** слова модели после последнего вызова: ими кончается ход; said — была ли в ходе её реплика */
+  /** слова модели после последнего вызова: ими кончается ход; said — ответила ли она в ходе: словом или вызовом */
   last = "";
   said = false;
   /** расход: уходит с ближайшей записью ответа */
@@ -69,6 +69,7 @@ export class Reply {
   /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. */
   call(id: string, call: ToolCall): EngineRecord[] {
     this.parts.push({ t: "call", id, ...call });
+    this.said = true;
     this.last = "";
     return this.out();
   }

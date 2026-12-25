@@ -32,10 +32,13 @@ window.WebSocket = class extends EventTarget {
 };
 }`;
 
+/** Рамки с содержимым: у них есть имя (sb-map, sb-doc). Рисунок карточки — без имени и до прокрутки спит: вопроса к нему браузер ждал бы полминуты. */
+const framesOf = async (page: Page) => (await Promise.all((await page.$$("iframe[name]")).map((e) => e.contentFrame()))).filter((f) => !!f);
 /** Экраны страницы: рамка, которая листается по-своему, делает это сама (sb.turn), иначе листается самый большой прокручиваемый блок. Ответ — сколько их. */
 async function turn(page: Page, n: number): Promise<number> {
-  for (const frame of page.frames().slice(1)) {
-    const own = Number(await frame.evaluate(`window.sb?.turn?.(${Math.floor(n)})`).catch(() => 0));
+  for (const frame of await framesOf(page)) {
+    // лист, который молчит, снимается как стоит
+    const own = Number(await within(frame.evaluate(`window.sb?.turn?.(${Math.floor(n)})`), READ_MS).catch(() => 0));
     if (own) return own;
   }
   return (await page.evaluate(turnTo(n))) as number;
@@ -49,7 +52,7 @@ const turnTo = (n: number) => `(() => {
 const named = (word: string) => `[...document.querySelectorAll("*")].filter((e) => (e.getAttribute("aria-label") === ${JSON.stringify(word)} || (!e.children.length && e.textContent.trim() === ${JSON.stringify(word)})) && (e.closest("a, button, [role=button]") || getComputedStyle(e).cursor === "pointer") && e.getBoundingClientRect().width).at(-1)`;
 /** Нажать мышью или пальцем. Содержимое бывает в рамке — в ней ищут раньше, чем вокруг. */
 async function press(page: Page, word: string, finger?: boolean): Promise<void> {
-  for (const frame of page.frames().reverse()) {
+  for (const frame of [...(await framesOf(page)), page.mainFrame()]) {
     const at = (await frame.evaluateHandle(named(word))).asElement() as ElementHandle | null;
     if (at) return finger ? at.tap() : at.click();
   }
@@ -57,7 +60,7 @@ async function press(page: Page, word: string, finger?: boolean): Promise<void> 
 }
 
 type Shot = { /** адрес пульта: дальше него браузер не уходит */ origin: string; url: string; /** страницы этого проекта — и только они */ own: RegExp; before: string; phone?: boolean; dark?: boolean; press?: string; screen: number; reply: (f: Frame) => Promise<unknown> };
-export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; screens: number }> {
+export async function shoot(page: Page, s: Shot): Promise<OutputOf<typeof pageLook>> {
   let pressed = false;
   const answer = async (r: HTTPRequest) => {
     const top = r.frame() === page.mainFrame(), home = (url?: string) => !!url && new URL(url).origin === s.origin;
@@ -83,8 +86,10 @@ export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; scr
   // нажатие увело к другому проекту, в чужой разговор или на весь флот
   const { origin, hash } = new URL(page.url());
   if (origin !== s.origin || !s.own.test(hash)) throw new Refusal("forbidden", "нажатие увело со страниц твоего проекта");
-  // телефон снимается вдвое крупнее. Плотностью экрана нельзя: рамку с другого адреса Chrome тогда рисует вполовину места
-  return { png: await page.screenshot({ type: "png", ...(s.phone && { clip: { x: 0, y: 0, ...size, scale: 2 } }) }), screens };
+  // Команда — самому браузеру: puppeteer снимает и за краем окна, а Chrome ради этого на миг сжимает рамки в точку, и лист теряет место, на котором стоял.
+  // Телефон снимается вдвое крупнее. Плотностью экрана нельзя: рамку с другого адреса Chrome тогда рисует вполовину места
+  const { data: base64 } = await (await page.createCDPSession()).send("Page.captureScreenshot", { format: "png", ...(s.phone && { clip: { x: 0, y: 0, ...size, scale: 2 } }) });
+  return { files: [{ name: "page.png", base64 }], screens };
 }
 
 /** Адрес страницы проекта: документы живут под своим корнем, прочее — разделы мастерской. */
@@ -104,8 +109,7 @@ export const look: Module = {
       // не закрытый браузер стоит и считается ещё минуту
       const shot = browser.then(async (b) => shoot(await b.newPage(), { ...view, screen, origin: ctx.origin, url: `${ctx.origin}/#${pathOf(id, path)}`, own: new RegExp(`^#/(workshop|docs)/${id}([/?]|$)`), before: before(ctx.origin, ctx.fleet, roster), reply: (f) => replyTo(f, ctx) }));
       try {
-        const { png, screens } = await within(shot, LOOK_MS, "страница не открылась за минуту");
-        return { files: [{ name: "page.png", base64: Buffer.from(png).toString("base64") }], screens };
+        return await within(shot, LOOK_MS, "страница не открылась за минуту");
       } finally {
         ctx.after(within(browser.then((b) => b.close()), READ_MS, "браузер не закрылся"));
       }

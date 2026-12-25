@@ -123,9 +123,17 @@ describe("меры страницы сайта", () => {
       "- текст · файлов 4: a.html, b.html, c.html и ещё 1. В a.html: блок «a»: лишних 40",
     ]);
     expect(tellNotes(texts.slice(0, 3)).split("\n")).toEqual(["a", "b", "c"].map((x) => `- текст · sbdev/memory/${x}.html · ${x}: страница memory/${x}.html, блок «${x}»: лишних 40`));
-    const undone = ["a", "b", "c", "d"].map((x) => n("отмена", `${x}.md`, `стёрта правка ${x}`));
-    expect(tellNotes(undone).split("\n")).toEqual(undone.map((x) => `- отмена · ${x.path}: ${x.text}`));
     expect(tellNotes([])).toBe("");
+  });
+
+  // чьё: совет prod94 (w1496) — из пяти стёртых правок письмо называло файлы трёх, а у страниц — автора одной
+  test("письмо: «отмена» — чужие правки, каждая своей строкой: и с одинаковым текстом, и у страниц", () => {
+    const told = (ext: string, text: (x: string) => string) => {
+      const undone = ["a", "b", "c", "d", "e"].map((x): Note => ({ sign: "отмена", path: `sbdev/memory/${x}.${ext}`, text: text(x) }));
+      expect(tellNotes(undone).split("\n")).toEqual(undone.map((x) => `- отмена · ${x.path}: ${x.text}`));
+    };
+    told("md", () => "стёрта правка docs@laptop");
+    told("html", (x) => `стёрта правка ${x}@laptop`);
   });
 
   // чьё: факт — слово в 512 КБ (предел страницы у службы сайтов) разбиралось 5 минут, цикл Host и службы стоял
