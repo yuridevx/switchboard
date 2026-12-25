@@ -447,7 +447,7 @@ describe("перенос занятой сессии", () => {
       if (!r.ok) throw { word: r.error, message: r.why };
       return r.result;
     };
-    const move = () => now.request("session.open", { to: "@server", spec: {}, source: { session: CS, move: true } }, PULT);
+    const move = (prompt?: string) => now.request("session.open", { to: "@server", spec: {}, source: { session: CS, move: true }, ...(prompt ? { prompt } : {}) }, PULT);
     return { c, was, now, s, ids, move };
   }
 
@@ -480,6 +480,24 @@ describe("перенос занятой сессии", () => {
     expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
     expect(await was.request("session.open", { to: "@laptop", spec: {}, source: { ...(by === "разговором" ? { talk } : { session: MOVED_CS }), move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
     expect([was, now].flatMap((st) => [...st.kernel.sessions.values()].filter((x) => x.rec.talk === talk || x.callsign.startsWith("site")).map((x) => [x.callsign, x.rec.serial]))).toEqual([[CS, serial]]);
+  });
+
+  // чьё: совет о выкладке 25 дек. (Astra) — перенос ждал точку до задачи: сессия успевала уйти, и задачу получала другая под её позывным
+  it.each(["никто", "другая"])("пока пишется первая точка, перенесённая сессия взяла задачу и ушла, позывной занял: %s — перенос удался, задача дошла до неё одной", async (next) => {
+    const { now, s, move } = await busy([]), put = now.services.handlers["points.put"]!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    now.services.handlers["points.put"] = async (f: any) => (f.serial === s.rec.serial && (await gate), put(f));
+    const moved = move("только переехавшей");
+    try {
+      await until(() => heard(now, MOVED_CS).includes("только переехавшей"), "задача дошла раньше точки");
+      expect((await now.request("session.remove", { to: MOVED_CS }, PULT)).ok).toBe(true);
+      if (next === "другая") await now.open("site");
+    } finally {
+      open();
+    }
+    expect(await moved).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
+    if (next === "другая") expect(heard(now, MOVED_CS)).not.toContain("только переехавшей");
   });
 
   // чьё: совет о выкладке 24 дек. (Neon, место 2) — что сессию отпустили, помнил только процесс Host, а её запись это знает

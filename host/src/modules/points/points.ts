@@ -354,7 +354,7 @@ export function make(): Module {
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
    *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
-  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string } | undefined> {
+  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string; saved: Promise<unknown> } | undefined> {
     const say = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin);
     let s: SessionApi | undefined, freed = false;
     try {
@@ -385,8 +385,7 @@ export function make(): Module {
     // отказ — в журнале, сессию там уберёт человек
     await host.call(sessionRemove, { to: origin }, { from: ctx.from }).catch(say("raise_release"));
     // до первой точки отсюда архив знает сессию на прежней машине: перенос, начатый следом, поднял бы оттуда вторую. Причину сбоя пишет сама точка
-    await within(save(s!), FIRST_MS).catch(() => {});
-    return { callsign: s!.callsign };
+    return { callsign: s!.callsign, saved: within(save(s!), FIRST_MS).catch(() => {}) };
   }
 
   /** Провайдер, названный при открытии, ведёт другой харнес, чем тот, что снял точку. */

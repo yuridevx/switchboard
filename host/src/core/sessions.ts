@@ -389,7 +389,7 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
-      let opened: { callsign: string };
+      let opened: { callsign: string; saved?: Promise<unknown> };
       try {
         opened = source
           ? await openFrom(source, child, { mkdir, number, title, ...(place ? { placed: true } : {}), ...ask }, ctx)
@@ -415,6 +415,8 @@ export function coreModule(k: Kernel): CoreModule {
         return undefined;
       };
       const ticket = prompt ? await give(prompt).catch((e: unknown) => /* важнее сорванного запуска: его ядро повторит само, а слова повторит только человек */ void (failed = UNDELIVERED + say(e))) : undefined;
+      // после задачи: пока точка пишется, сессия может уйти, а позывной — занять другая
+      await opened.saved;
       return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
 
