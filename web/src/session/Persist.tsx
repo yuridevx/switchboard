@@ -1,14 +1,12 @@
-// Непрерывный режим на странице: знак ∞ со сроком под полем ввода, строка со сводкой над ним, отдых в ленте. Режим одинаков у любой модели:
+// Непрерывный режим на странице: знак ∞ со сроком под полем ввода, строка со сводкой над ним. Режим одинаков у любой модели:
 // срок стоит в документе сессии, отдых и счёт токенов ведёт её машина, сводку пишет сама сессия.
-import { sessionRest, sessionSheet, termMs, type InputOf, type SessionRow } from "@sb/protocol";
+import { sessionSheet, termMs, type SessionRow } from "@sb/protocol";
 import { IconInfinity } from "@tabler/icons-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api.ts";
 import { Failed } from "../common.tsx";
-import type { Tool } from "../chat/fold.ts";
-import { answer } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
-import { ago, daysTo, dueDay, duration, hhmm, kilo, resetWord } from "../lib/time.ts";
+import { ago, daysTo, dueDay, hhmm, kilo, resetWord } from "../lib/time.ts";
 import { stateOf, wordOf } from "../lib/state.tsx";
 import { askWord } from "../lib/work.ts";
 import { patchDoc } from "./doc.ts";
@@ -66,11 +64,4 @@ export function Persisting({ s }: { s: SessionRow }) {
       {open && <div className="run-steps">{sheet.error ? <Failed error={sheet.error} retry={sheet.refetch} /> : sheet.data && <Md text={sheet.data.text || "Сводки ещё нет"} />}</div>}
     </div>
   );
-}
-
-/** Отдых в ленте: вызов, которым сессия его назвала. Отказ и вызов без ответа — обычной строкой вызова. */
-export function restOf(call: Tool | undefined) {
-  if (!call || !answer<{ until?: number }>(call)?.until) return null;
-  const { in: term, text } = call.input as InputOf<typeof sessionRest>;
-  return <div className="sysline"><IconInfinity size={14} /> <span>отдых {duration(termMs(term))} · <Linked text={text} /></span></div>;
 }

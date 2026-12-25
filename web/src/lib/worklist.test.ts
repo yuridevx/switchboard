@@ -46,7 +46,7 @@ describe("что видно из дерева", () => {
     expect(branchId(moved[0])).toBe("s-top");
   });
   it("занятость, вопрос и непрочитанное строку не двигают", () => {
-    const states: Array<Partial<SessionRow>> = [{ state: "busy" }, { state: "waiting", ask }, { state: "failed" }, { unread: [ME] }, { background: true }, { rest: { until: 9, text: "x" } }, { last: 99 }];
+    const states: Array<Partial<SessionRow>> = [{ state: "busy" }, { state: "waiting", ask }, { state: "failed" }, { unread: [ME] }, { background: true }, { rest: { until: 9 } }, { last: 99 }];
     const all = ["+s-top", "+s-mid"];
     for (const o of states) for (const c of ["solo", "mid", "leaf"]) expect(seenOf(treeOf(rows.map((s) => (s.spec.name === c ? { ...s, ...o } : s))), all).map((s) => s.spec.name)).toEqual(seen(all));
   });

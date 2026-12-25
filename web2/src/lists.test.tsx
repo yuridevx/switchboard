@@ -70,12 +70,12 @@ test("открытая законченная сессия стоит на св�
   await to("");
 });
 
-test("отдыхающая — своей строкой после работающих, с часом и делом, а не под «Свободны»", async () => {
+test("отдыхающая — своей строкой после работающих, с часом, а не под «Свободны»", async () => {
   const until = new Date(new Date().setHours(23, 59, 0, 0)).getTime(), one = seat("rest", "rest");
-  await show("rest", [{ ...one, s: { ...one.s, result: "прошлый итог", rest: { until, text: "сверю числа" } } }, seat("busy", "busy"), seat("free", "idle")]);
+  await show("rest", [{ ...one, s: { ...one.s, result: "прошлый итог", rest: { until } } }, seat("busy", "busy"), seat("free", "idle")]);
   expect(rows()).toEqual(["busy", "rest"]);
   expect(document.querySelector(".sum")!.textContent).toContain("отдыхают 1");
-  expect(screen.getByText("отдыхает до 23:59: сверю числа")).toBeTruthy();
+  expect(screen.getByText("отдыхает до 23:59")).toBeTruthy();
 });
 
 // чьё: слово code-front 22 дек. — итоги «Сделано за сутки» одной строкой без разметки; первые два — живые итоги дев-флота

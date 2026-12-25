@@ -384,7 +384,6 @@ describe("новый компьютер под прежним именем", () 
     await was.settle(CS);
     remember(was, CS, "убери дубли");
     writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Задача** — убери дубли\n");
-    expect((await was.request("session.rest", { to: CS, in: "3h", text: "проверить сборку" }, CS)).ok).toBe(true);
     await was.turn(CS);
     const rest = was.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest;
     await snapshot(c, was);

@@ -34,7 +34,7 @@ export const Ago = ({ at }: { at?: number }) => {
 /** До какого часа: сегодня — час, иначе с днём. */
 const until = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : day(at));
 /** Чего сессия ждёт сама, без человека: сброса лимита аккаунта или своего часа. */
-export const pauseOf = (s: SessionRow): string | undefined => (s.wait ? `ждёт сброса лимита до ${until(s.wait)}` : !works(s) && s.rest ? `отдыхает до ${until(s.rest.until)}${s.rest.text && `: ${s.rest.text}`}` : undefined);
+export const pauseOf = (s: SessionRow): string | undefined => (s.wait ? `ждёт сброса лимита до ${until(s.wait)}` : !works(s) && s.rest ? `отдыхает до ${until(s.rest.until)}` : undefined);
 export const day = (at: number) => new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Итог сессии одной строкой без разметки. Машина шлёт его началом ответа в одну строку: заголовки и списки стоят посреди неё, таблица — до конца. */

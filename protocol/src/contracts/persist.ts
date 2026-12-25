@@ -1,23 +1,5 @@
 // Непрерывный режим: сессия с ключом persist работает до своего срока, ход сменяется отдыхом. Ключ документа, отдых и счёт строки — в session.ts.
 import { Callsign, request, z } from "../define.ts";
-import { CheckDef, Term } from "./workshop.ts";
-
-/** Самый долгий отдых, мс. */
-export const REST_MAX = 12 * 3_600_000;
-
-/** Что разбудит раньше часа: команда на машине сессии, в её папке, — код 0 будит, 75 — «рано», спросят снова через every, иначе проверка сломана и
- *  тоже будит; либо число книги проекта, когда оно перейдёт цель — в любую сторону. */
-export const RestWhen = z.union([CheckDef.omit({ at: true, cwd: true }).extend({ every: Term }), z.strictObject({ number: z.string().min(1) })]);
-export type RestWhen = z.infer<typeof RestWhen>;
-
-export const sessionRest = request("session.rest", {
-  owner: "host-persist", target: "session", hidden: ["to"],
-  tool: "Уходит: ждёшь — положи тикет себе, board_do {do: \"post\", to: свой позывной, title, in, or, when}, и бери следующую цель. Пока работает по-прежнему: in, text, when.",
-  example: { to: "site@laptop", in: "2h", text: "слить следующий кусок", when: { run: "gh pr view 412 --json state -q .state | grep -q MERGED || exit 75", for: "30s", every: "5m", title: "запрос #412 слит" } },
-  input: z.object({ to: Callsign, in: Term, text: z.string().trim().min(1), when: RestWhen.optional() }),
-  /** until — час, когда машина разбудит, мс; дольше срока режима не бывает */
-  output: z.object({ until: z.number() }),
-});
 
 /** Сводка непрерывного режима — файл, который ведёт сама сессия: читают страница и другие сессии. Сводки ещё нет — пустая строка. Живёт, пока сессию не убрали,
  *  и после снятия режима. */
