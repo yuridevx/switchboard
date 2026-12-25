@@ -39,7 +39,7 @@ async function cloud() {
     "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f as Put).files.flatMap((x) => x.blocks).map((h) => [h, url(h)])), done: false }),
     "points.list": (f: any) => ({ sessions: saved.filter((p) => p.serial === f.serial).reverse().map(card), cut: false }),
     "points.get": (f: any) => {
-      const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session);
+      const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session || (f.talk && x.talk === f.talk));
       if (!p) throw { word: "not_found", message: "точек нет" };
       return { session: card(p), files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
     },
@@ -442,8 +442,8 @@ describe("перенос занятой сессии", () => {
     const ids: string[] = [];
     for (const text of queue) ids.push(await send(was, text));
     const now = await c.computer({ machine: "server" });
-    for (const type of ["points.save", "session.start", "session.remove"]) now.services.handlers[type] = async (f: any) => {
-      const r = await was.request(type, { to: f.to, ...(f.move ? { move: true } : {}) }, PULT);
+    for (const [st, far] of [[now, was], [was, now]] as const) for (const type of ["points.save", "session.start", "session.remove"]) st.services.handlers[type] = async (f: any) => {
+      const r = await far.request(type, { to: f.to, ...(f.move ? { move: true } : {}) }, PULT);
       if (!r.ok) throw { word: r.error, message: r.why };
       return r.result;
     };
@@ -472,6 +472,14 @@ describe("перенос занятой сессии", () => {
     // чьё: красное поезда 72 — уборка у прежней машины клала переехавшее отметкой «сессию убрали» на место отметки переноса: у места в истории одна запись
     const seqs = [was, now].flatMap((st) => st.talk().filter((r) => r.talk === s.rec.talk).map((r) => r.seq));
     expect([was.talk().filter((r) => r.kind === "mark" && r.what === "dropped"), seqs.length]).toEqual([[], new Set(seqs).size]);
+  });
+
+  // чьё: тикет pmx6r0757-w1518 — до первой точки новой машины архив знал сессию на прежней: по разговору рядом вставала вторая, по позывному был отказ
+  it.each(["позывным", "разговором"])("перенесли и сразу переносят обратно, назвав %s: сессия одна, на последней названной машине, номер прежний", async (by) => {
+    const { was, now, s, move } = await busy([]), { serial, talk } = s.rec;
+    expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
+    expect(await was.request("session.open", { to: "@laptop", spec: {}, source: { ...(by === "разговором" ? { talk } : { session: MOVED_CS }), move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    expect([was, now].flatMap((st) => [...st.kernel.sessions.values()].filter((x) => x.rec.talk === talk || x.callsign.startsWith("site")).map((x) => [x.callsign, x.rec.serial]))).toEqual([[CS, serial]]);
   });
 
   // чьё: совет о выкладке 24 дек. (Neon, место 2) — что сессию отпустили, помнил только процесс Host, а её запись это знает
