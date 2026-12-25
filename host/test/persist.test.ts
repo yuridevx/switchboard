@@ -25,7 +25,7 @@ const row = () => st!.link.rows(CS).at(-1)!.row as { state: string; rest?: { unt
 const now = () => st!.clock.now();
 
 /** Харнес глазами теста: ввод каждого взятого хода строкой, ответ модели с концом хода и начало разговора заново без ответа модели. */
-type Harness = { spec: { key: string; model: string }; inputs(): string[]; settle(): Promise<void>; /** ход кончился без единого слова модели */ silent(): Promise<void>; /** ход взял ввод: процесс Claude Code говорит об этом сам, остальные берут его запросом */ took?(): void; answer(text: string): Promise<void>; anew(): Promise<void> };
+type Harness = { spec: { key: string; model: string }; inputs(): string[]; settle(): Promise<void>; /** ход из одного вызова, без единого слова модели */ silent(): Promise<void>; /** ход взял ввод: процесс Claude Code говорит об этом сам, остальные берут его запросом */ took?(): void; answer(text: string): Promise<void>; anew(): Promise<void> };
 const over = async (n: number) => until(() => st!.talk().filter((r) => r.kind === "end").length > n && s().state === "idle", "ход кончился");
 const ends = () => st!.talk().filter((r) => r.kind === "end").length;
 const marked = (what: string) => until(() => st!.talk().some((r) => r.kind === "mark" && r.what === what) && s().state === "idle", `отметка ${what}`);
@@ -44,8 +44,10 @@ const HARNESS: Record<string, Harness> = {
     inputs: () => st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)),
     settle: () => st!.agy(CS).settle(),
     async silent() {
-      const n = ends();
-      st!.agy(CS).end();
+      const n = ends(), agy = st!.agy(CS);
+      agy.call(`tu${n}`, "board_do", "other", {});
+      agy.result(`tu${n}`, "ок");
+      agy.end();
       await over(n);
     },
     async answer(text) {
@@ -61,8 +63,9 @@ const HARNESS: Record<string, Harness> = {
     inputs: () => st!.codex(CS).turns.map((t) => JSON.stringify(t.input)),
     settle: () => st!.codex(CS).settle(),
     async silent() {
-      const n = ends();
-      st!.codex(CS).end();
+      const n = ends(), cx = st!.codex(CS);
+      cx.mcp(`tu${n}`, "fleet", "board_do", {}, "ок");
+      cx.end();
       await over(n);
     },
     async answer(text) {
@@ -176,6 +179,17 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
     expect(row().rest).toEqual({ until: now() + REST_MS });
     await quiet(h, REST_MS - 1000);
     st!.clock.advance(1000);
+    await taken(h, 3);
+  });
+
+  // чьё: совет prod94 (w1495) — у GPT и Gemini такой ход ответом не считался, и машина молчала до срока режима
+  it("срочное письмо прервало ход, следующий прошёл одними вызовами: побудка — через 55 минут", async () => {
+    await going(h);
+    expect((await st!.request("message", { to: CS, text: "стой", priority: "now" }, "docs@laptop")).ok).toBe(true);
+    await taken(h, 2);
+    await h.silent();
+    expect(row().rest).toEqual({ until: now() + REST_MS });
+    st!.clock.advance(REST_MS);
     await taken(h, 3);
   });
 
