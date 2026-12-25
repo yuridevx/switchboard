@@ -1,7 +1,7 @@
 // Живая проверка ленты сессии: node tools/fleet/live-older.mjs [флот] [устройство] [машина]
 // Длинный разговор на выложенной странице в браузере, 1280 мышью и 390 пальцем: прокрутка к верху сама читает страницу истории раньше — одним
 // запросом за раз, с индикатором; после вставки строка, что была на экране, стоит на том же месте (±2 px); у начала разговора — метка, запросов
-// больше нет; «К последнему» возвращает прилипание к низу. Ответ истории проверка держит сама: «пока страница идёт» — её вход, а не гонка со службой.
+// больше нет; «К последнему» возвращает прилипание к низу; колесо у конца ленту не растит. Ответ истории проверка держит сама: «пока страница идёт» — её вход, а не гонка со службой.
 // Длина разговора — SB2_FEED_TURNS ходов (30: одна страница раньше); снимки — dist/live/older.
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
@@ -119,4 +119,23 @@ await check(async (t) => {
     });
     await page.context().close();
   }
+
+  // чьё: запись владельца 25 дек. — при масштабе 150 % пустота под последней строкой росла с каждым щелчком колеса. Масштаб — настоящий:
+  // с масштабом из эмуляции окна дробей у высоты ленты нет, и прежний код проходил
+  await t.step("масштаб 150 % · колесо у конца ленты не добавляет под последней строкой пустоты", async () => {
+    const page = await t.page({ profile: true, viewport: null, args: ["--force-device-scale-factor=1.5", "--window-size=1240,900"] });
+    await page.goto(`${t.base}/#/work/${cs}`);
+    await t.wait("лента сессии открыта", () => page.evaluate(() => document.querySelectorAll(".feed-in > .reply").length > 5));
+    const box = await page.locator(".feed").first().boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    let worst = 0;
+    // высота окна ленты с разной дробью: её округление и давало ленте запас
+    for (const part of [0, 0.2, 0.4, 0.6, 0.8]) {
+      await page.evaluate((v) => (document.querySelector(".dock").style.paddingBottom = `${10 + v}px`), part);
+      for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 100), await page.evaluate(() => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go))));
+      worst = Math.max(worst, await page.evaluate(() => { const rows = document.querySelector(".feed-in"); return rows.getBoundingClientRect().bottom - rows.lastElementChild.getBoundingClientRect().bottom; }));
+    }
+    if (worst > 1) throw new Failed(`под последней строкой ${worst.toFixed(0)} px пустоты`);
+    return `пустоты ${worst.toFixed(2)} px`;
+  });
 });

@@ -32,20 +32,6 @@ export function hold(box: HTMLElement, a: Anchor): void {
   if (Math.abs(moved) >= 1) box.scrollTop += moved;
 }
 
-/** Столбец не ниже того, что видно в окне: ушла строка «Размышляет…», карточка вопроса, блок над полем ввода — место внизу остаётся пустым, и его
- *  займёт следующее, а прочитанное вниз не едет. by — на сколько строки ниже своих мест. Содержимое выросло — высота ничего не значит. */
-export function floor(box: HTMLElement, rows: HTMLElement, by = 0): void {
-  const top = (el: Element) => el.getBoundingClientRect().top;
-  rows.style.minHeight = `${top(box) - top(rows) + box.clientHeight - (parseFloat(getComputedStyle(box).paddingBottom) || 0) + by}px`;
-}
-
-/** Лента — в конец; строка-якорь ниже, чем стояла, не встаёт. Якоря нет — лента встаёт заново, столбец по содержимому. */
-export function toEnd(box: HTMLElement, rows: HTMLElement, a: Anchor | null): void {
-  if (a?.el.isConnected) floor(box, rows, a.el.getBoundingClientRect().top - a.y);
-  else rows.style.minHeight = "";
-  box.scrollTop = box.scrollHeight;
-}
-
 /** Строка с ключом, по которой место находится заново: сам якорь либо ближайшая к нему ниже, а нет — выше. */
 export function keyed(a: Anchor | null): HTMLElement | null {
   const from = (step: "nextElementSibling" | "previousElementSibling") => { let el = a?.el ?? null; while (el && !el.hasAttribute("data-row")) el = el[step]; return el as HTMLElement | null; };

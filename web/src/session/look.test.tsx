@@ -9,7 +9,6 @@ import { fold, type View } from "../chat/fold.ts";
 import { type Ev, reply, say, seated, text } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
-import { type Anchor, mark, toEnd } from "./anchor.ts";
 import { Conversation } from "./Conversation.tsx";
 import { Rows, Tail } from "./Feed.tsx";
 import { Md } from "./Md.tsx";
@@ -30,42 +29,6 @@ it("разметка уже здесь — первый же показ разм
   render(<MantineProvider env="test"><Md text="**готово**" /></MantineProvider>);
   expect(document.querySelector("strong")?.textContent).toBe("готово");
   cleanup();
-});
-
-describe("низ ленты", () => {
-  // чьё: замер 23 дек. — у низа лента съезжала вниз на высоту каждой ушедшей строки: «Сжимаю», карточка вопроса, блок «Идут сейчас», «уходит…»
-  it("внизу что-то ушло — прочитанное не едет вниз; место занимает следующее; без якоря столбец по содержимому", () => {
-    const VIEW = 600, TOP = 100, box = document.createElement("div"), rows = document.createElement("div"), h = new Map<Element, number>();
-    const add = (height: number) => { const el = document.createElement("div"); h.set(el, height); rows.append(el); return el; };
-    const tall = () => Math.max([...rows.children].reduce((n, el) => n + h.get(el)!, 0), parseFloat(rows.style.minHeight) || 0);
-    let scroll = 0;
-    const at = () => (scroll = Math.max(0, Math.min(scroll, tall() - VIEW)));
-    Object.defineProperties(box, { scrollTop: { get: at, set: (v: number) => void ((scroll = v), at()) }, scrollHeight: { get: tall }, clientHeight: { get: () => VIEW } });
-    document.body.append(box);
-    box.append(rows);
-    box.getBoundingClientRect = () => ({ top: TOP }) as DOMRect;
-    rows.getBoundingClientRect = () => ({ top: TOP - at() }) as DOMRect;
-    const top = (el: Element) => [...rows.children].slice(0, [...rows.children].indexOf(el)).reduce((n, x) => n + h.get(x)!, TOP - at());
-    for (let i = 0; i < 20; i++) { const el = add(100); el.getBoundingClientRect = () => ({ top: top(el), bottom: top(el) + h.get(el)! }) as DOMRect; }
-    const card = add(230), seen = rows.children[17];
-    toEnd(box, rows, null);
-    let a: Anchor = mark(box, rows)!;
-    const was = top(seen);
-    card.remove();
-    toEnd(box, rows, a);
-    expect(top(seen)).toBe(was);
-    a = mark(box, rows)!;
-    // следующее встаёт на пустое место: пока оно не занято, никто не двигается
-    add(130);
-    toEnd(box, rows, a);
-    expect(top(seen)).toBe(was);
-    a = mark(box, rows)!;
-    add(150);
-    toEnd(box, rows, a);
-    expect(top(seen)).toBe(was - 50);
-    toEnd(box, rows, null);
-    expect(rows.style.minHeight).toBe("");
-  });
 });
 
 describe("размышление и печать", () => {
