@@ -26,7 +26,7 @@ vi.mock("@cloudflare/puppeteer", () => ({
           setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, card, inner, card], $$: async (css: string) => (css === "iframe[name]" ? [inner] : [card, inner, card]).map((f) => ({ contentFrame: async () => f })), url: () => seen.url,
           setViewport: async (v: object) => void (seen.view = v), emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
           goto: async (url: string) => { seen.url = seen.home = at = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
-          evaluate: async () => 3, screenshot: async (o: object) => (Object.assign(seen.view, o), new Uint8Array([137, 80, 78, 71])),
+          evaluate: async () => 3, createCDPSession: async () => ({ send: async (_: string, o: object) => (Object.assign(seen.view, o), { data: "iVBORw==" }) }),
         };
       },
       close: async () => void seen.closed++,
@@ -112,10 +112,10 @@ it("браузер не поднялся за минуту — отказ, а н
     expect(await r).toMatchObject({ ok: false, error: "timeout" });
   } finally { vi.useRealTimers(); }
 });
-// чьё: проба на дев-флоте 24 дек. — при удвоенной плотности лист карты стоял на снимке вполовину места
-it("телефон снят вдвое крупнее, а плотность экрана не тронута: рамка с другого адреса стоит в полный рост", async () => {
+// чьё: пробы на дев-флоте 24 и 25 дек. — при удвоенной плотности лист карты стоял на снимке вполовину места, а при съёмке за краем окна терял свой экран
+it("телефон снят вдвое крупнее, а плотность экрана и размер рамок не тронуты: лист стоит в полный рост и там, где его поставили", async () => {
   await yard().ask("page.look", { project: "arena", phone: true });
-  expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, type: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
+  expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, format: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
 });
 // чьё: проба poe2-act на рабочем флоте 24 дек. — на телефоне лист карты возят, и до правого края и низа снимок не доставал
 it("рамка, которую возят, листается сама и называет, сколько в ней экранов", async () => {
