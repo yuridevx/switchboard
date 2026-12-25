@@ -8,13 +8,13 @@ import { linksOf, type Head, type MemoryRecord, type Section } from "./record.ts
 export type Note = { sign: string; text: string; path: string; section?: string };
 
 /** Замечания строками письма автору. Одно и то же о разных файлах — одной строкой: правило, сколько файлов, первые три; разное —
- *  каждое своей. Страниц с одним правилом больше трёх — тоже одной: рисует их один приём, правят его, и хватает первого примером. О записях так
- *  нельзя: «отмена» называет чужие правки, и каждую надо видеть. */
+ *  каждое своей. Страниц с одним правилом больше трёх — тоже одной: рисует их один приём, правят его, и хватает первого примером. «Отмена» — всегда
+ *  своей строкой: она называет чужую правку, и видеть надо каждую. */
 export function tellNotes(notes: Note[]): string {
   const name = (path: string) => path.slice(path.lastIndexOf("/") + 1), bare = (n: Note) => n.text.replace(/^страница [^\s:,]+[:,] /, "");
   return [...new Set(notes.map((n) => n.sign))].flatMap((sign) => {
     const all = notes.filter((n) => n.sign === sign), files = [...new Set(all.map((n) => n.path))], same = new Set(all.map(bare)).size === 1, many = files.length > 3 && files.every((p) => p.endsWith(".html"));
-    if (files.length < 2 || !(same || many)) return all.map((n) => `- ${sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`);
+    if (sign === "отмена" || files.length < 2 || !(same || many)) return all.map((n) => `- ${sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`);
     return `- ${sign} · файлов ${files.length}: ${files.slice(0, 3).map(name).join(", ")}${files.length > 3 ? ` и ещё ${files.length - 3}` : ""}. ${same ? "" : `В ${name(all[0]!.path)}: `}${bare(all[0]!)}`;
   }).join("\n");
 }
