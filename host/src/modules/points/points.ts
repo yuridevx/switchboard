@@ -28,8 +28,8 @@ type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
 /** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — отпечаток одной памяти в ней, без строк сессии;
  *  error — причина сбоя последней точки. */
 type Mark = { point?: string; digest?: string; seq?: number; error?: string; saved?: string };
-/** Отпечаток памяти точки: пути, размеры и блоки её файлов. */
-const memoOf = (files: PointFile[]) => sha256(Buffer.from(JSON.stringify(files.filter(isMemory).map((f) => [f.path, f.size, f.blocks]).sort())));
+/** Отпечаток памяти точки: пути, размеры и блоки её файлов — харнеса и модулей. */
+const memoOf = (files: PointFile[]) => sha256(Buffer.from(JSON.stringify(files.filter((f) => f.path !== SESSION_FILE).map((f) => [f.path, f.size, f.blocks]).sort())));
 /** Что из записи убранной сессии нужно её последней точке. */
 type CoreRow = { sessionId: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number };
 type SaveOpts = { move?: boolean };
@@ -291,6 +291,8 @@ export function make(): Module {
   async function landing(got: Got, spec: Partial<Spec> = {}, moved?: boolean): Promise<Landing> {
     const rows = (await rowsOf(got))!;
     const cwd = folder(spec.cwd ?? got.session.cwd), files = await ownOf(got), memory = await lay(got, cwd, spec.key ?? got.session.spec?.key);
+    // прежняя её запись здесь могла ждать архива: файлы модулей у них под одним номером, и снять их надо раньше, чем лягут новые
+    await host.memory.settled({ back: got.session.serial });
     files(got.session.serial);
     return { rows, cwd, memory, at: got.session.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
   }

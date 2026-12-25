@@ -913,6 +913,7 @@ export class Kernel {
       // остановленной части запуска не нужны: их соберёт её первый запуск
       if (!o.stopped) parts = await this.parts(s, READ_MS);
       if (parts?.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
+      o.files?.(rec.serial);
     } catch (e) {
       this.gone(rec, () => this.disk.dropSession(rec.serial));
       throw e;
@@ -922,7 +923,6 @@ export class Kernel {
     }
     this.sessions.set(callsign, s);
     s.save();
-    o.files?.(rec.serial);
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии

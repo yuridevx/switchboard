@@ -1,6 +1,6 @@
 // Открыть разговор: session.open с source — один вход копии, переноса и подъёма из точки архива.
 // Дизайн «Gemini во флоте: один разговор, любые харнесы», флоу «открыть разговор тем же харнесом» (cross-open-same-harness).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -569,7 +569,15 @@ describe("открытие из точки архива", () => {
       files: (put.files as any[]).map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((h: string) => ({ hash: h, url: `${store.url}/b/${h}` })) })),
     });
     expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
-    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    const raise = () => st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT), dir = join(st.home, "persist");
+    // сводку положить некуда: отказ, и имя свободно (чьё: совет prod97, Opus, 25 дек. — pmx6r0757-w1511)
+    await st.kernel.removed.settled({ session: CS });
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, "");
+    expect((await raise()).ok).toBe(false);
+    expect(st.kernel.sessions.has(CS)).toBe(false);
+    rmSync(dir);
+    expect(await raise()).toMatchObject({ ok: true, result: { callsign: CS } });
     const raised = st.kernel.sessions.get(CS)!;
     expect(raised.rec.spec.persist).toBe(till);
     expect((await st.request("session.sheet", { to: CS }, PULT)).result).toEqual({ text: "осталось проверить выкладку" });
