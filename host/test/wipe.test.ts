@@ -2,18 +2,19 @@
 // последняя точка дописывается потом: следующим проходом или подъёмом этой сессии.
 // чьё: слово пользователя 22 дек. — «Удалять с диска»; проба совета прода 66, 23 дек. — архив отказал последней точке, а память стёрта, и поднять
 // сессию нечем; условие vizmem-lead — архив отказал, файлы на месте, сессия поднимается со всем прошлым.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Refusal, visible } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
+import { make as persist } from "../src/modules/persist/persist.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { CODEX_BIN, crashed, memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
@@ -135,6 +136,12 @@ class Fleet {
     // команду delete программы codex изображает Node: пока на разговор ссылается другой, она отказывает
     put(join(st.home, "codex", "delete.js"), `const fs = require("fs"), id = process.argv[3]; if (fs.readdirSync("sessions", { recursive: true }).some((f) => f.endsWith(".jsonl") && !f.includes(id) && fs.readFileSync("sessions/" + f, "utf8").split("\\n")[0].includes('"history_base":{"thread_id":"' + id))) throw new Error("на разговор ссылаются"); for (const f of fs.readdirSync("sessions", { recursive: true })) if (f.endsWith(".jsonl") && (f.includes(id) || fs.readFileSync("sessions/" + f, "utf8").split("\\n")[0].includes('"parent_thread_id":"' + id))) fs.rmSync("sessions/" + f)`);
     return st;
+  }
+  /** Блок с этим текстом — в хранилище. */
+  block(text: string): string {
+    const hash = createHash("sha256").update(text).digest("hex");
+    this.blocks.set(`/${hash}`, gzipSync(text));
+    return hash;
   }
   /** Текст файла точки: из её блоков. */
   text(p: any, path: string): string {
@@ -492,6 +499,71 @@ it("пока обход снимал память, её положили зан�
   await removed.clean();
   engine.memory.drop = drop;
   expect(disk.dead(now)).toEqual([{ id, key, at: now }]);
+});
+
+/** Непрерывная сессия со сводкой V1 в архиве; пишет V2, и её убирают, пока архив отказывает: последняя точка ждёт. more — дальше точки
+ *  ушёл и разговор. */
+const owing = async (f: Fleet, st: Stand, more = false) => {
+  const M = HARNESS.claude, { s } = await st.open("site", { ...M.doc, persist: st.clock.now() + 8 * 3_600_000 }), { serial, sessionId: id } = s.rec, sheet = join(st.home, "persist", `${serial}.md`);
+  const file = M.talk(st, id, "начало");
+  writeFileSync(sheet, "V1");
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  writeFileSync(sheet, "V2");
+  if (more) M.add(file, "дальше");
+  f.answer = "отказывает";
+  await remove(f, st);
+  await pass(st, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)), "архив отказал последней точке");
+  return { serial, id, sheet, path: `host/persist/${serial}.md` };
+};
+
+// чьё: совет prod97 (Astra), 25 дек. — изменилась одна сводка, и архив счёл прежнюю точку последней (pmx6r0757-w1511)
+it("с прошлой точки изменилась одна сводка: в архиве — новая, и только потом файл снят", async () => {
+  const f = new Fleet(), st = await f.up(persist()), { sheet, path } = await owing(f, st);
+  expect(readFileSync(sheet, "utf8")).toBe("V2");
+  f.answer = "принимает";
+  await pass(st, () => !st.kernel.disk.removedAll().length, "последняя точка принята");
+  expect(f.text(f.saved.at(-1), path)).toBe("V2");
+  expect(existsSync(sheet)).toBe(false);
+});
+
+// чьё: совет prod97 (Astra), 25 дек. — сессию перенесли и вернули, а прежняя её запись здесь ещё ждала архива (pmx6r0757-w1511)
+it.each(["на другой машине у неё начат новый разговор харнеса", "проход по убранным уже шёл"])("уборка прежней записи не трогает сводку вернувшейся сессии · %s", async (how) => {
+  const f = new Fleet(), st = await f.up(persist()), { disk, removed } = st.kernel, passing = how.startsWith("проход");
+  if (passing) {
+    // её запись — раньше: проход стоит на ней, пока возвращается другая
+    const { s } = await st.open("early", HARNESS.claude.doc);
+    HARNESS.claude.talk(st, s.rec.sessionId, "начало");
+    f.refused.add(s.rec.sessionId);
+    await remove(f, st, "early@laptop");
+    f.bin = CODEX_BIN;
+  }
+  const { serial, id, sheet, path } = await owing(f, st, true), there = "site@server";
+  await until(() => !(removed as any).cleaning, "проход кончился");
+  // точка, которую сняла другая машина: сводка в ней уже третья
+  f.answer = "принимает";
+  const last = f.saved.findLast((x) => x.serial === serial), sid = passing ? id : randomUUID();
+  const back = { ...last, callsign: there, sid, point: "p-there", files: last.files.map((x: any) => (x.path === path ? { ...x, size: 2, blocks: [f.block("V3")] } : x)) };
+  f.saved.push(back);
+  st.services.handlers["points.save"] = () => ({ point: back.point });
+  st.services.handlers["session.remove"] = () => ({});
+  let release = () => {}, held: Promise<void> | undefined;
+  if (passing) {
+    const kept = (st.kernel as any).sole("kept"), was = kept.kept, gate = new Promise<void>((r) => (release = r));
+    kept.kept = async (left: any) => {
+      if (left.serial !== serial) await gate;
+      return was(left);
+    };
+    (removed as any).refused.clear();
+    (removed as any).owing = true;
+    held = removed.clean();
+  }
+  expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: there, move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+  expect(st.kernel.sessions.get(CS)!.rec.serial).toBe(serial);
+  release();
+  aged(st);
+  await (held ?? removed.clean());
+  expect(disk.removedAll().map((r) => r.session.serial)).not.toContain(serial);
+  expect(readFileSync(sheet, "utf8")).toBe("V3");
 });
 
 // чьё: случай code-3, 23 дек. — сессия сама запустила программу модели: разговор флот не вёл, в архиве и истории его нет

@@ -49,10 +49,12 @@ export class Removed {
     return { get, set, update: (fn) => (set(fn(get())), get()) };
   }
 
-  /** Последняя точка — в архив, строки убранной — из базы. Архив не принял — отказ, строки ждут. */
-  private last(r: RemovedRow): Promise<void> {
-    const { serial, sessionId, talk, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
-    if (going) return going;
+  /** Последняя точка — в архив, строки убранной — из базы. Архив не принял — отказ, строки ждут. Строк уже нет — делать
+   *  нечего: их закрыл другой, и под этим номером могла вернуться живая. */
+  private last(serial: string): Promise<void> {
+    const r = this.k.disk.removed(serial).get(), going = this.paying.get(serial);
+    if (going || !r) return going ?? Promise.resolve();
+    const { sessionId, talk, spec: { key }, old = [], base } = r.session;
     const work = (async () => {
       const m = this.k.sole("kept");
       if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
@@ -80,13 +82,14 @@ export class Removed {
   }
 
   /** Подъём: последняя точка того, кого поднимают, — в архиве раньше, чем его спросят и чем на диск лягут файлы точки. Называют разговором флота,
-   *  позывным (имена повторяются: это тот, кто носил его последним; живая с этим именем — позже любой убранной) или номером памяти. */
-  async settled({ talk, session, id }: { talk?: string; session?: string; id?: string }): Promise<void> {
+   *  позывным (имена повторяются: это тот, кто носил его последним; живая с этим именем — позже любой убранной), номером памяти
+   *  или постоянным номером: под ним вернулась сама сессия, и её файлы модулей лягут на место прежних. */
+  async settled({ talk, session, id, back }: { talk?: string; session?: string; id?: string; back?: string }): Promise<void> {
     if (session && this.k.sessions.has(session)) return;
     for (const r of this.k.disk.removedAll()) {
       const { serial, callsign, sessionId } = r.session;
-      if (id ? sessionId !== id : talk ? r.session.talk !== talk : callsign !== session || r.later) continue;
-      await this.last(r).catch((e: unknown) => {
+      if (back ? serial !== back : id ? sessionId !== id : talk ? r.session.talk !== talk : callsign !== session || r.later) continue;
+      await this.last(serial).catch((e: unknown) => {
         // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
         if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
         this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${sessionId} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
@@ -108,7 +111,7 @@ export class Removed {
         if (this.k.shutting) return;
         const { serial, callsign, sessionId } = r.session;
         try {
-          await this.last(r);
+          await this.last(serial);
         } catch (e) {
           this.no(serial, () => `последняя точка разговора ${sessionId} в архив не ушла: ${say(e)}`, callsign);
           if (at(r)) break;
