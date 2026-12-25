@@ -4,7 +4,7 @@ import { type Bound, handle } from "../../env.ts";
 import { catalogBy } from "../workshop/contract.ts";
 import { granted, visible } from "./ladder.ts";
 import { current, ownGpt } from "./login.ts";
-import { inTime, out, type Out, OUT_MS } from "./out.ts";
+import { type Ask, inTime, out, type Out, OUT_MS } from "./out.ts";
 import { db, egress, isOff, keyOf, kindOf, markOf, marksOf, NAME, NOT_MODEL, SELECT, type Stored } from "./store.ts";
 
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
@@ -22,25 +22,32 @@ function lineOf(lines: Record<string, AgyLine>, id: string, ids: string[]): Mode
   }
   return undefined;
 }
-/** Отказ каталога словами. Страницей отвечает чужая защита по дороге, а не каталог: её разметка причины не называет. */
-const refusedBy = (who: string, status: number, body: string) => `${who} ответил ${status}${/^\s*</.test(body) ? " страницей, а не каталогом" : `: ${body.slice(0, 200)}`}`;
-/** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
-async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
-  const login = await current(ctx, s);
+/** Каталог провайдера или отказ. status — статус отказа, 0 — не ответил: по нему каталог Claude идёт к следующему аккаунту. */
+type Got = { models: Model[] } | { status: number; why: string };
+/** Один вопрос о каталоге; who и whose — кто отвечает, read — модели из ответа либо чего в нём нет. Страницей отвечает чужая защита по дороге, а не каталог: её разметка причины не называет. */
+async function ask(ctx: Out, from: { account?: string; proxy?: string }, url: string, init: Ask, who: string, whose: string, read: (json: unknown) => Model[] | string): Promise<Got> {
   let res: Response;
   try {
-    res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? BASE_OF[GEMINI]).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
-      method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
-    });
+    res = await out(ctx, { ...(from.account ? { account: from.account } : {}), what: "catalog" }, from.proxy, url, init);
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
-  const text = await res.text();
-  if (!res.ok) return { status: res.status, why: refusedBy(KIND_WORD[GEMINI], res.status, text) };
+  const { status } = res, text = await res.text();
+  if (!res.ok) return { status, why: `${who} ответил ${status}${/^\s*</.test(text) ? " страницей, а не каталогом" : `: ${text.slice(0, 200)}`}` };
   try {
-    const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
+    const got = read(JSON.parse(text));
+    return typeof got === "string" ? { status, why: got } : { models: got };
+  } catch {
+    return { status, why: `ответ ${whose} — не JSON` };
+  }
+}
+/** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
+async function agyCatalog(ctx: Out, s: Stored): Promise<Got> {
+  const login = await current(ctx, s), init = { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) };
+  return ask(ctx, { account: s.name, ...egress(s) }, `${(s.base ?? BASE_OF[GEMINI]).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, init, KIND_WORD[GEMINI], KIND_WORD[GEMINI], (json) => {
+    const j = json as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
-    if (!ids?.length || !j.models) return { status: res.status, why: `в ответе ${KIND_WORD[GEMINI]} нет списка моделей агента` };
+    if (!ids?.length || !j.models) return `в ответе ${KIND_WORD[GEMINI]} нет списка моделей агента`;
     // модели линии — подряд в порядке уровней линии (supportedThinkingLevels), на месте её первой модели в списке агента: так их показывает «Усилие»
     const listed = new Set(ids.filter((id) => j.models![id]));
     const levelsOf = (id: string) => Object.entries(j.groupedModels ?? {}).map(([key, l]) => (l.supportedThinkingLevels ?? []).map((t) => `${key}-${t.thinkingSuffix}`)).find((line) => line.includes(id));
@@ -57,10 +64,8 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
         if (!models.some((m) => m.id === id)) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `уровень ${t.thinkingSuffix} линии ${l.displayName ?? key}: модели ${id} в списке ${KIND_WORD[GEMINI]} нет` });
       }
     }
-    return { models };
-  } catch {
-    return { status: res.status, why: `ответ ${KIND_WORD[GEMINI]} — не JSON` };
-  }
+    return models;
+  });
 }
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }>; default_reasoning_level?: string };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
@@ -114,25 +119,13 @@ function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
   const window = m.max_input_tokens ?? m.context_length ?? m.context_window;
   return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol, ...efforts(claudeEfforts(m) ?? m.think_efforts?.valid_efforts, m.think_efforts?.default_effort) };
 }
-/** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
- *  Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
-export async function catalog(ctx: Out, base: string, headers: Record<string, string>, key: Protocol, account?: { name: string; proxy?: string }): Promise<{ models: Model[] } | { status: number; why: string }> {
-  let res: Response;
-  try {
-    res = await out(ctx, { ...(account ? { account: account.name } : {}), what: "catalog" }, account?.proxy, `${versioned(base)}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } });
-  } catch (e) {
-    return { status: 0, why: e instanceof Error ? e.message : String(e) };
-  }
-  const text = await res.text();
-  if (!res.ok) return { status: res.status, why: refusedBy("провайдер", res.status, text) };
-  try {
-    const list = (JSON.parse(text) as { data?: Listed[] }).data;
-    if (!Array.isArray(list)) return { status: res.status, why: "в ответе провайдера нет списка моделей" };
-    return { models: list.filter((m) => typeof m.id === "string" && m.id).flatMap((m) => { const p = protocolOf(m, key); return p ? [modelOf(m, key, p)] : []; }) };
-  } catch {
-    return { status: res.status, why: "ответ провайдера — не JSON" };
-  }
-}
+/** Каталог Messages или Responses API. Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
+export const catalog = (ctx: Out, base: string, headers: Record<string, string>, key: Protocol, account?: { name: string; proxy?: string }): Promise<Got> =>
+  ask(ctx, { account: account?.name, proxy: account?.proxy }, `${versioned(base)}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } }, "провайдер", "провайдера", (json) => {
+    const list = (json as { data?: Listed[] }).data;
+    if (!Array.isArray(list)) return "в ответе провайдера нет списка моделей";
+    return list.filter((m) => typeof m.id === "string" && m.id).flatMap((m) => { const p = protocolOf(m, key); return p ? [modelOf(m, key, p)] : []; });
+  });
 /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude, Antigravity и Kimi — токеном первого включённого аккаунта этого вида, который провайдер принял;
  *  каталог аккаунтов ChatGPT — файл открытого репо, токен ему не нужен. Спросившему — из данного его проектам: отказ называет аккаунт. */
 async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {

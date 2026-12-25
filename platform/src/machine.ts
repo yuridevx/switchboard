@@ -2,7 +2,7 @@
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
 import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, newId, ok, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
-import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, type RowsChange, send, shut, spanned } from "./env.ts";
+import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, entry, log, type RowsChange, send, shut, spanned } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
 /** Части машины, которые держат соединение: по одному на часть. */
@@ -186,14 +186,8 @@ export class MachineObject extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    // без подъёма до WebSocket объект называет отпечаток своего кода: так выкладка видит, что он уже отвечает новым
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(this.env);
     const { pathname, searchParams } = new URL(request.url), [, , fleet, machine] = pathname.split("/");
-    const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ role: "new", fleet, machine, to: searchParams.get("to") ?? undefined } satisfies Card);
-    helloLimit(pair[1], this.env);
-    return new Response(null, { status: 101, webSocket: pair[0] });
+    return entry(this.ctx, this.env, request, { fleet, machine, to: searchParams.get("to") ?? undefined });
   }
 
   /** Первое сообщение соединения: кто это и можно ли ему сюда. */
