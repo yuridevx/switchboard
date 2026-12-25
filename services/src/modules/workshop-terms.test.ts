@@ -110,7 +110,7 @@ describe("ожидания тикета", () => {
 
     await act(s, "coder@laptop", { do: "take", ticket: id });
     expect(await act(s, "move-owner@laptop", term)).toMatchObject({ ok: false, error: "not_yours" });
-    expect(await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: id, text: "снять замер" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("board_do") });
+    expect(await as(s, "coder@laptop", "role.knock", { ticket: id, text: "снять замер" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("board_do") });
   });
 
   it("эталон 5 · ссылка на слитый запрос — исход сразу: тикет его не ждёт и закрывается; закрытый без слияния не ждёт, открытый — ждёт", async () => {
