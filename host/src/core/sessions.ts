@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -13,6 +13,8 @@ type Move = NonNullable<After["move"]>;
 const ASIDE = new Set(["title", "human", "under", "at", "cwd"]);
 /** Сколько правка ждёт поднимающуюся сессию: дольше предела готовности процесса и короче предела запроса. */
 const RISE_MS = 90_000;
+/** Дольше этого от начала вызова открытие первой точки не ждёт: ответ должен успеть раньше предела вызова. */
+const ANSWER_MS = CALL_MS - 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
@@ -366,7 +368,7 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия, открытая сессией, — её дочь. Чего дочери не назвали, ставят хозяева ключей по документу открывшей:
       // проект — ядро, теги — память; выдумывать проект модели не приходится
       if (spec.ram !== undefined) countsRam();
-      const bySession = kindOf(ctx.from) === "session";
+      const bySession = kindOf(ctx.from) === "session", t0 = k.clock.now();
       let row: Promise<SessionRow | undefined> | undefined;
       const mother = () => (row ??= rowOf(ctx.from)), ask = bySession ? { opener: mother } : {};
       if (stopped && (prompt !== undefined || source)) throw new Refusal("bad_input", "stopped — сессия без процесса: задачу (prompt) ей не взять, а прошлого (source) у неё нет");
@@ -415,8 +417,8 @@ export function coreModule(k: Kernel): CoreModule {
         return undefined;
       };
       const ticket = prompt ? await give(prompt).catch((e: unknown) => /* важнее сорванного запуска: его ядро повторит само, а слова повторит только человек */ void (failed = UNDELIVERED + say(e))) : undefined;
-      // после задачи: пока точка пишется, сессия может уйти, а позывной — занять другая
-      await opened.saved;
+      // после задачи: пока точка пишется, сессия может уйти, а позывной — занять другая. Перенос уже удался: большая память допишется и после ответа
+      if (opened.saved) await within(opened.saved, t0 + ANSWER_MS - k.clock.now(), "", k.clock).catch(() => {});
       return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
 

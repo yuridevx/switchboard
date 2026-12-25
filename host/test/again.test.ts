@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Halt, HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { CALL_MS, type Halt, HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
 import { cutLater, goes } from "../src/core/broken.ts";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -487,7 +487,10 @@ describe("перенос занятой сессии", () => {
     const { now, s, move } = await busy([]), put = now.services.handlers["points.put"]!;
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
-    now.services.handlers["points.put"] = async (f: any) => (f.serial === s.rec.serial && (await gate), put(f));
+    now.services.handlers["points.put"] = async (f: any) => {
+      if (f.serial === s.rec.serial) await gate;
+      return put(f);
+    };
     const moved = move("только переехавшей");
     try {
       await until(() => heard(now, MOVED_CS).includes("только переехавшей"), "задача дошла раньше точки");
@@ -498,6 +501,28 @@ describe("перенос занятой сессии", () => {
     }
     expect(await moved).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
     if (next === "другая") expect(heard(now, MOVED_CS)).not.toContain("только переехавшей");
+  });
+
+  // чьё: совет о выкладке 25 дек. (Opus) — ожидание точки прибавлялось к общему пределу вызова: перенос удался, а человек видел «машина не ответила»
+  it("первая точка пишется дольше предела: перенос отвечает раньше, чем оборвётся вызов, — срок идёт от его начала", async () => {
+    const { now, s, move } = await busy([]), { "points.put": put, "points.save": save } = now.services.handlers, spent = 40_000;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    now.services.handlers["points.save"] = async (f: any) => {
+      now.clock.advance(spent);
+      return save!(f);
+    };
+    now.services.handlers["points.put"] = async (f: any) => {
+      if (f.serial === s.rec.serial) await gate;
+      return put!(f);
+    };
+    try {
+      const moved = move();
+      await now.clock.due(CALL_MS - 30_000 - spent);
+      expect(await moved).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
+    } finally {
+      open();
+    }
   });
 
   // чьё: совет о выкладке 24 дек. (Neon, место 2) — что сессию отпустили, помнил только процесс Host, а её запись это знает
