@@ -1,9 +1,9 @@
 // Часы мастерской: такт роли, проход по стоящим и срокам, проверки по расписанию, отложенный стук.
-import { bySerial, checkLink, errFields, HUMAN, kindOf, machineOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP, type WorkshopDef, type WsWhen } from "@sb/protocol";
+import { bySerial, checkLink, errFields, HUMAN, kindOf, machineOf, Refusal, roleKnock, termMs, utcWord, WORKSHOP, type WorkshopDef, type WsWhen } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
-import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, ours, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
+import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
 import { own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { about, lacks, ran, told } from "./links.ts";
@@ -14,7 +14,7 @@ import { awoke, type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } fro
 
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
-/** Вид правила часов: отложенный стук. Имя вида в хранилище часов прежнее: под ним стоят ждущие таймеры. */
+/** Вид правила часов: отложенный стук прежней сборки. Новых не ставят — ждать кладут тикет себе; стоящие в часах доходят. Снять через выкладку. */
 const KNOCK = "workshop.kick";
 /** Правила часов тактов проекта: по правилу на роль с расписанием. */
 const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
@@ -161,23 +161,11 @@ export const knockHandlers: Bound[] = [
   handle(roleKnock, async (said, ctx) => {
     const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
     const { def } = await applied(ctx.env, ctx.fleet, project);
-    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh, row = (await sh.sessions()).find((s) => s.callsign === me);
-    // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
-    const role = i.role ?? roleOf(def.roles, me);
-    if (!role && (i.in === undefined || !ours(project, row)))
-      throw new Refusal("bad_input", "назовите роль: role; без неё стук идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
-    if (role && !def.roles[role]) throw new Refusal("no_role", `роли ${role} нет в определении мастерской; есть: ${Object.keys(def.roles).join(", ") || "ролей нет"}`);
+    const sh = shopOf(placeIn(ctx, project), def), { d } = sh;
     if (i.ticket !== undefined) {
       const t = parse(i.ticket);
       if (t.project !== project || !(await d.first("SELECT n FROM tickets WHERE n = ?", t.n))) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
     }
-    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me, ...(row?.serial ? { serial: row.serial } : {}) } : {}) };
-    if (i.in !== undefined) {
-      if (i.ticket !== undefined && i.role === undefined) throw new Refusal("bad_input", `срок тикета — в самом тикете: board_do {do: "add", ticket: "${i.ticket}", in, or}`);
-      const at = Date.now() + termMs(i.in), k = newId("k");
-      await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${k}`, kind: KNOCK, at, input: knock });
-      return { at };
-    }
-    return { to: await knocked(sh, knock) };
+    return { to: await knocked(sh, { project, role: i.role, by: kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}) }) };
   }),
 ];

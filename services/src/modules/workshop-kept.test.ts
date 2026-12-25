@@ -176,7 +176,7 @@ describe("мастерская: сводка и держатель", () => {
     wakes(s);
     const ids: string[] = [];
     for (let n = 1; n <= 23; n++) ids.push(await post(s, "move-owner@laptop", `Беда ${n}`));
-    await as(s, "coder@laptop", "role.knock", { text: "что нового" });
+    await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "что нового" });
     const lines = wakes(s).flatMap((w) => w.lines);
     expect(ids.filter((id) => lines.some((l) => l.includes(`${id} «`)))).toEqual(ids.slice(0, 20));
     expect(lines.at(-1)).toContain("ещё");
@@ -300,10 +300,10 @@ describe("мастерская: событие роли", () => {
     const was = s.state.answer;
     let once = true;
     s.state.answer = (async (f: Parameters<NonNullable<Answer>>[0]) => {
-      if (once && f.type === "role.wake") (once = false, await as(s, "coder-2@laptop", "role.knock", { text: "проверь замер" }));
+      if (once && f.type === "role.wake") (once = false, await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "проверь замер" }));
       return was ? was(f) : ok(f.id!, {});
     }) as unknown as Answer;
-    await as(s, "coder@laptop", "role.knock", { text: "проверь выкладку" });
+    await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "проверь выкладку" });
     expect(wakes(s).flatMap((w) => w.lines).filter((l) => l.includes("упала ночная сборка"))).toHaveLength(1);
   });
 

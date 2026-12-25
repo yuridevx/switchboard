@@ -333,7 +333,7 @@ describe("мастерская: будильники роли", () => {
     busy(s, "coder-2@laptop", "stopped");
     wakes(s);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
-    expect((await as(s, "coder@laptop", "role.knock", { role: "coder", to: "coder@laptop", text: "проверь замер" })).ok).toBe(true);
+    expect((await as(s, "coder@laptop", "role.knock", { role: "coder", text: "проверь замер" })).ok).toBe(true);
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
     await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
@@ -422,7 +422,7 @@ describe("мастерская: будильники роли", () => {
   it("пауза: отложенный стук себе от работника, чью сессию убрали, никого не будит и не открывает; снятие говорит его роли один раз", async () => {
     const { s } = await shop();
     await apply(s);
-    expect((await as(s, "coder@laptop", "role.knock", { text: "проверь замер", in: "20m" })).ok).toBe(true);
+    await storedKnock(s, Date.now() + 20 * MIN, { role: "coder", by: "coder@laptop", to: "coder@laptop", text: "проверь замер" });
     // работника убрали: в картине флота его сессии нет; срок стука приходит на паузе
     s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
     wakes(s);
@@ -587,22 +587,17 @@ describe("мастерская: будильники роли", () => {
     expect(got.map((w) => w.to)).toEqual(Array(10).fill("coder@laptop"));
     expect(got.flatMap((w) => w.lines)).toEqual(Array.from({ length: 10 }, (_, n) => `— стук от move-owner@laptop: событие ${n + 1}`));
 
-    // «разбуди через 20 минут»: до срока тихо, в срок — побудка тому, кто просил
+    // чьё: w1338 — отложенный стук ставила прежняя сборка: стоящий в часах не теряется, срабатывает и будит
     const t0 = Date.now();
-    const r = await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь выкладку" });
-    expect(r).toMatchObject({ ok: true });
-    expect((r.result as { at: number }).at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
-    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
-    expect(wakes(s)).toEqual([]);
-    await fire(s.env, s.fleet, outside(s), (r.result as { at: number }).at + 1);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: проверь выкладку"] }]);
-    // чьё: слово владельца 11 дек. о новом имени стука — таймер, поставленный до переименования, лежит в часах
-    // под прежним видом и прежним номером; он не теряется: срабатывает и будит
     await storedKnock(s, t0 + 30 * MIN, { role: "coder", by: "coder@laptop", text: "старый таймер", to: "coder@laptop" });
     await fire(s.env, s.fleet, outside(s), t0 + 31 * MIN);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: старый таймер"] }]);
-    // стук себе без роли даёт только работник роли
-    expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
+    // чьё: приёмка w1338 — сессии с прежним описанием зовут роль «через два часа»: срок не теряется молча, а названная замена принимается
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", in: "2h", text: "проверь" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикетом: board_do") });
+    expect(await act(s, "coder@laptop", { do: "post", to: "coder@laptop", title: "Постучать хозяину доски", in: "2h", or: "постучать" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
+    // стука себе нет: отказ называет, чем его заменить
+    expect(await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикетом: board_do") });
   });
 
   // чьё: переезд проекта 23 дек. — первая побудка на новой машине пересказала сессиям все прежние строки их тикетов, а стук себе ушёл другой
@@ -655,7 +650,7 @@ describe("мастерская: будильники роли", () => {
 
     it("отложенный стук себе приходит ей, а не соседу по роли", async () => {
       const { s, seat } = await heard();
-      expect((await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь выкладку" })).ok).toBe(true);
+      await storedKnock(s, Date.now() + 20 * MIN, { role: "coder", by: "coder@laptop", to: "coder@laptop", serial: MOVED.serial, text: "проверь выкладку" });
       seat(MOVED);
       await fire(s.env, s.fleet, outside(s), Date.now() + 21 * MIN);
       expect(wakes(s).filter((w) => w.lines.some((l) => l.includes("проверь выкладку"))).map((w) => [w.to, w.lines.filter((l) => l.includes("проверь"))])).toEqual([[MOVED.callsign, ["— ты просила разбудить: проверь выкладку"]]]);

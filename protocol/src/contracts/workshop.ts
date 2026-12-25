@@ -350,13 +350,16 @@ export const panelGet = request("panel.get", {
 
 /* ===== Будильники роли ===== */
 
+const LATER = 'Разбудить себя или постучать позже — тикетом: board_do {do: "post", to: свой позывной, title, in, or}';
 export const roleKnock = request("role.knock", {
   owner: "workshop", target: "service",
-  tool: "Стук роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода. role — роль; text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит стук сам. in — отложить (20m, 2h). Без role — себе: {in, text}. Срочно ждёшь — стук роли-хозяину доски.",
+  tool: "Стук роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода. role — роль; text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит стук сам. Срочно ждёшь — стук роли-хозяину доски; разбудить себя — тикет себе: board_do.",
   example: { role: "coder", text: "site-w12 срочный: бот стоит", ticket: "site-w12" },
-  input: z.object({ project: z.string().optional(), role: Name.optional(), text: z.string().min(1), ticket: z.string().optional(), in: Term.optional() }),
-  /** to — кого разбудили; at — когда придёт отложенный стук, мс */
-  output: z.object({ to: Callsign.optional(), at: z.number().optional() }),
+  // лишнее поле — отказ: стук со сроком, который отбросили молча, разбудил бы роль сразу
+  input: z.strictObject({ project: z.string().optional(), role: z.string({ error: `кого зовёшь: имя роли. ${LATER}` }), text: z.string().min(1), ticket: z.string().optional() },
+    { error: (i) => (i.code === "unrecognized_keys" ? `лишнее: ${i.keys.join(", ")}. Стук будит сейчас. ${LATER}` : undefined) }),
+  /** to — кого разбудили */
+  output: z.object({ to: Callsign }),
 });
 
 /** Побудка работника роли и сессии проекта вне ролей — держателя тикета. Работника будят с документом роли spec: сессии с таким именем нет —
