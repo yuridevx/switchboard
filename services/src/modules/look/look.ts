@@ -32,10 +32,13 @@ window.WebSocket = class extends EventTarget {
 };
 }`;
 
+/** Рамки с содержимым: у них есть имя (sb-map, sb-doc). Рисунок карточки — без имени и до прокрутки спит: вопроса к нему браузер ждал бы полминуты. */
+const framesOf = async (page: Page) => (await Promise.all((await page.$$("iframe[name]")).map((e) => e.contentFrame()))).filter((f) => !!f);
 /** Экраны страницы: рамка, которая листается по-своему, делает это сама (sb.turn), иначе листается самый большой прокручиваемый блок. Ответ — сколько их. */
 async function turn(page: Page, n: number): Promise<number> {
-  for (const frame of page.frames().slice(1)) {
-    const own = Number(await frame.evaluate(`window.sb?.turn?.(${Math.floor(n)})`).catch(() => 0));
+  for (const frame of await framesOf(page)) {
+    // лист, который молчит, снимается как стоит
+    const own = Number(await within(frame.evaluate(`window.sb?.turn?.(${Math.floor(n)})`), READ_MS).catch(() => 0));
     if (own) return own;
   }
   return (await page.evaluate(turnTo(n))) as number;
@@ -49,7 +52,7 @@ const turnTo = (n: number) => `(() => {
 const named = (word: string) => `[...document.querySelectorAll("*")].filter((e) => (e.getAttribute("aria-label") === ${JSON.stringify(word)} || (!e.children.length && e.textContent.trim() === ${JSON.stringify(word)})) && (e.closest("a, button, [role=button]") || getComputedStyle(e).cursor === "pointer") && e.getBoundingClientRect().width).at(-1)`;
 /** Нажать мышью или пальцем. Содержимое бывает в рамке — в ней ищут раньше, чем вокруг. */
 async function press(page: Page, word: string, finger?: boolean): Promise<void> {
-  for (const frame of page.frames().reverse()) {
+  for (const frame of [...(await framesOf(page)), page.mainFrame()]) {
     const at = (await frame.evaluateHandle(named(word))).asElement() as ElementHandle | null;
     if (at) return finger ? at.tap() : at.click();
   }
