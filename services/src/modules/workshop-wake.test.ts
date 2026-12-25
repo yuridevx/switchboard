@@ -333,7 +333,7 @@ describe("мастерская: будильники роли", () => {
     busy(s, "coder-2@laptop", "stopped");
     wakes(s);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
-    expect((await as(s, "coder@laptop", "role.knock", { role: "coder", to: "coder@laptop", text: "проверь замер" })).ok).toBe(true);
+    expect((await as(s, "coder@laptop", "role.knock", { role: "coder", text: "проверь замер" })).ok).toBe(true);
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
     await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
@@ -592,6 +592,10 @@ describe("мастерская: будильники роли", () => {
     await storedKnock(s, t0 + 30 * MIN, { role: "coder", by: "coder@laptop", text: "старый таймер", to: "coder@laptop" });
     await fire(s.env, s.fleet, outside(s), t0 + 31 * MIN);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: старый таймер"] }]);
+    // чьё: приёмка w1338 — сессии с прежним описанием зовут роль «через два часа»: срок не теряется молча, а названная замена принимается
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", in: "2h", text: "проверь" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикетом: board_do") });
+    expect(await act(s, "coder@laptop", { do: "post", to: "coder@laptop", title: "Постучать хозяину доски", in: "2h", or: "постучать" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
     // стука себе нет: отказ называет, чем его заменить
     expect(await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикетом: board_do") });
   });
