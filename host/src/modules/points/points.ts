@@ -148,6 +148,9 @@ export function make(): Module {
   /** Файлы памяти разговора с диска — в точку. */
   const memoryIn = (root: string, files: MemoryFile[]) => files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size }));
 
+  /** Файлы сессии у модулей Host — туда же. */
+  const ownIn = (serial: string) => memoryIn(host.dataDir, host.files(serial).map((path) => ({ path }))).map((f) => ({ ...f, path: HOST_DIR + f.path }));
+
   /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. Перенос везёт и
    *  субагентов: иначе прежняя машина дописывала бы их своей точкой, когда сессия уже идёт на новой. */
   function shoot(s: SessionApi, moving = false) {
@@ -157,7 +160,7 @@ export function make(): Module {
     return {
       files: [
         ...memoryIn(root, files),
-        ...host.files(s).map((path) => ({ path: HOST_DIR + path, copy: undefined, file: join(host.dataDir, path), size: statSync(join(host.dataDir, path)).size })),
+        ...ownIn(s.serial),
       ],
       rows: Buffer.from(JSON.stringify({ ...rows, section })),
       head: headOf({ sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: s.info.cwd, talk: s.info.talk, seq: s.info.seq }),
@@ -246,7 +249,7 @@ export function make(): Module {
     const session = rows.session as CoreRow, store = host.memory.left<Mark>(serial), tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
     try {
       const { [NAME]: _own, ...section } = rows.section;
-      const shot: Shot = { files: memoryIn(root, files), rows: Buffer.from(JSON.stringify({ session, section, input: rows.input })), head: headOf({ ...session, sid: session.sessionId }), seq: session.seq ?? 0 };
+      const shot: Shot = { files: [...memoryIn(root, files), ...ownIn(serial)], rows: Buffer.from(JSON.stringify({ session, section, input: rows.input })), head: headOf({ ...session, sid: session.sessionId }), seq: session.seq ?? 0 };
       const r = await put(shot, store.get(), tmp, (fn) => void store.update(fn), true);
       if (!r.same) host.log.info("point", { callsign: session.callsign, point: r.point, why: "последняя точка убранной сессии дописана" });
     } finally {
@@ -277,13 +280,19 @@ export function make(): Module {
     return file && (JSON.parse((await download([file])).get(SESSION_FILE)!.toString("utf8")) as Rows);
   }
 
+  /** Файлы модулей из точки; ответ кладёт их на диск под постоянным номером сессии: у поднятой он новый. */
+  async function ownOf(got: Got): Promise<(serial: string) => void> {
+    const files = [...(await download(got.files.filter((f) => f.path.startsWith(HOST_DIR))))];
+    return (serial) => writeFiles(host.dataDir, new Map(files.map(([path, data]) => [path.slice(HOST_DIR.length).replace(got.session.serial, serial), data])));
+  }
+
   /** Сессия из точки — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке. Строки в точке есть: на новый компьютер идут
    *  только точки с ними, при переносе точка — только что снятая. */
   async function landing(got: Got, spec: Partial<Spec> = {}, moved?: boolean): Promise<Landing> {
     const rows = (await rowsOf(got))!;
-    const cwd = folder(spec.cwd ?? got.session.cwd), files = await download(got.files.filter((f) => f.path.startsWith(HOST_DIR)));
-    writeFiles(host.dataDir, new Map([...files].map(([path, data]) => [path.slice(HOST_DIR.length), data])));
-    return { rows, cwd, memory: await lay(got, cwd, spec.key ?? got.session.spec?.key), at: got.session.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
+    const cwd = folder(spec.cwd ?? got.session.cwd), files = await ownOf(got), memory = await lay(got, cwd, spec.key ?? got.session.spec?.key);
+    files(got.session.serial);
+    return { rows, cwd, memory, at: got.session.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
   }
 
   /** Сессия встала на другом компьютере: её точка — та, из которой она встала; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
@@ -388,6 +397,7 @@ export function make(): Module {
     const foreign = other(got, given), rows = await rowsOf(got), upto = rows?.session.upto, bare = !!there || foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory);
     if (bare && !talk) throw new Refusal("no_history", `${got.session.callsign}: памяти точки не взять, а места в разговоре флота у неё нет`);
     const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
+    const files = same ? await ownOf(got) : undefined;
     const place: { from?: string; upto?: number; text?: string } = { ...(talk ? { from: talk, ...(seq !== undefined ? { upto: seq } : {}) } : {}), ...(raised ? { text: RAISED } : {}) };
     // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт, у той же сессии — и место.
     const whole: Partial<Spec> = got.session.spec ?? {}, kept = same ? whole : shared(whole);
@@ -396,7 +406,7 @@ export function make(): Module {
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
     // Такая сессия поднимается без проекта, и это названо в журнале; проект назвал сам просивший — отказ, как и прочие отказы открытия
     const open = (doc: Spec) => host.open(doc, {
-      by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}),
+      by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}), ...(files ? { files } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
         : { memory: { id: memory!, copy: !same, upto }, opened: { way: "memory" as const, ...place } }),
