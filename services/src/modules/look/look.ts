@@ -32,7 +32,14 @@ window.WebSocket = class extends EventTarget {
 };
 }`;
 
-/** Экраны страницы: листается самый большой прокручиваемый блок. Ответ — сколько их. */
+/** Экраны страницы: рамка, которая листается по-своему, делает это сама (sb.turn), иначе листается самый большой прокручиваемый блок. Ответ — сколько их. */
+async function turn(page: Page, n: number): Promise<number> {
+  for (const frame of page.frames().slice(1)) {
+    const own = Number(await frame.evaluate(`window.sb?.turn?.(${Math.floor(n)})`).catch(() => 0));
+    if (own) return own;
+  }
+  return (await page.evaluate(turnTo(n))) as number;
+}
 const turnTo = (n: number) => `(() => {
   const box = [...document.querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 40 && e.clientWidth > innerWidth / 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)).sort((a, b) => b.clientHeight - a.clientHeight)[0];
   if (!box) return 1;
@@ -70,7 +77,7 @@ export async function shoot(page: Page, s: Shot): Promise<{ png: Uint8Array; scr
   await page.goto(s.url, { waitUntil: "load", timeout: LOOK_MS });
   const quiet = () => page.waitForNetworkIdle({ timeout: READS_MS }).catch(() => {});
   await quiet();
-  const screens = (await page.evaluate(turnTo(s.screen))) as number;
+  const screens = await turn(page, s.screen);
   if (s.press) { pressed = true; await press(page, s.press, s.phone); await quiet(); }
   await new Promise((go) => setTimeout(go, SETTLE_MS));
   // нажатие увело к другому проекту, в чужой разговор или на весь флот

@@ -9,24 +9,26 @@ const some = (l: string[]) => l.slice(0, 3).map((c) => `«${cut(c)}»`).join(", 
 
 /** Замечания к странице сайта: path — её путь. Блок страницы — элемент с data-block; свёрнутое (details) — доказательства,
  *  их человек открывает сам, в счёт они не идут; пояснение узла (data-tip) — тоже. Рисунок — svg либо элемент с data-pic: кусочек экрана,
- *  полоска, дорога, собранные из блоков стиля; его ставит сама страница, и пояснение в нём — где есть что пояснить. */
+ *  полоска, дорога, собранные из блоков стиля; его ставит сама страница, и пояснение в нём — где есть что пояснить. Лист карты
+ *  (svg с data-sheet) сверяет тот, кто его рисует: у широкого и узкого листа id общие нарочно, а пояснение стоит, где есть подробности. */
 export function siteNotes(html: string, path: string): Note[] {
   type Block = { id: string; pic: string; out: string; long: string };
-  type El = { hidden: boolean; svg: boolean; pic: boolean; tip: boolean; text: boolean; block: Block | null };
+  type El = { hidden: boolean; svg: boolean; sheet: boolean; pic: boolean; tip: boolean; text: boolean; block: Block | null };
   const ids = new Set<string>(), twice = new Set<string>();
   const blocks: Block[] = [], inBlock: Block[] = [], loose: string[] = [], lines: string[] = [], open: El[] = [];
-  // счётчики вложенности: скрытое (style, script, свёрнутое) в счёт не идёт; pic — внутри рисунка из блоков; tip — внутри узла с пояснением
-  let skip = 0, svg = 0, pic = 0, tip = 0, tables = 0, label = "", line = "";
+  // счётчики вложенности: скрытое (style, script, свёрнутое) в счёт не идёт; pic — внутри рисунка из блоков; tip — внутри узла с пояснением; sheet — внутри листа карты
+  let skip = 0, svg = 0, sheet = 0, pic = 0, tip = 0, tables = 0, label = "", line = "";
   // long — самый длинный абзац блока вне рисунка: его начало замечание «текст» называет автору
   const end = () => { const t = flat(line); line = ""; if (!t) return; lines.push(t); if (!pic) for (const b of inBlock) if (t.length > b.long.length) b.long = t; };
   walk(html, 0, {
     open(tag) {
       const el: El = {
-        hidden: ["style", "script", "details", "title", "desc"].includes(tag.name), svg: tag.name === "svg", pic: tag.attrs.has("data-pic"),
+        hidden: ["style", "script", "details", "title", "desc"].includes(tag.name), svg: tag.name === "svg", sheet: tag.name === "svg" && tag.attrs.has("data-sheet"), pic: tag.attrs.has("data-pic"),
         tip: tag.attrs.has("data-tip"), text: tag.name === "text" && svg > 0, block: null,
       };
+      if (el.sheet) sheet++;
       const named = tag.attrs.get("id");
-      if (named) (ids.has(named) ? twice : ids).add(named);
+      if (named && !sheet) (ids.has(named) ? twice : ids).add(named);
       const id = tag.attrs.has("data-block") ? tag.attrs.get("id") ?? "" : null;
       if (tag.name === "table" && !skip) tables++;
       if (!svg) end();
@@ -40,10 +42,11 @@ export function siteNotes(html: string, path: string): Note[] {
     },
     close() {
       const el = open.pop()!;
-      if (el.text && !skip && !tip && !pic && flat(label)) loose.push(flat(label));
+      if (el.text && !skip && !tip && !pic && !sheet && flat(label)) loose.push(flat(label));
       if (!svg || el.svg) end();
       if (el.hidden) skip--;
       if (el.svg) svg--;
+      if (el.sheet) sheet--;
       if (el.pic) pic--;
       if (el.tip) tip--;
       if (el.block) inBlock.splice(inBlock.indexOf(el.block), 1);

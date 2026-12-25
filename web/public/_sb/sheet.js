@@ -271,5 +271,13 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
     else if (m.sb === "live") { live = m; if (now && now.key === asked) fill(); }
     else if (m.sb === "dark") root.style.colorScheme = m.on ? "dark" : "light";
   });
+  /** Для снимка страницы (page.look): лист возят, а не листают. Экран 1 — как открылся; не вошёл целиком — дальше его куски слева направо и сверху вниз.
+   *  Ответ — сколько экранов. */
+  window.sb.turn = (n) => {
+    if (!now) return 1;
+    const { W, H } = size(), { k } = now.view, parts = (len, box) => Math.max(1, Math.ceil(len / box - 0.05)), cols = parts(now.w * k, W), all = cols * parts(now.h * k, H);
+    if (n > 1 && all > 1) { set(now, hold(now, { x: -((n - 2) % cols) * W, y: -Math.floor((n - 2) / cols) * H, k })); moving(); }
+    return all > 1 ? all + 1 : 1;
+  };
   tell({ sb: "ready" });
 })();

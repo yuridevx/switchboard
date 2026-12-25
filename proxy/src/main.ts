@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger, Ready } from "@sb/protocol";
+import { stopOn, trapped } from "@sb/protocol/process";
 import { journal, PART } from "./journal.ts";
 import { ROOT_FILE, start } from "./proxy.ts";
 import { checkRoot, StartError } from "./secret.ts";
@@ -30,14 +31,7 @@ if (process.argv.includes("--check")) {
   process.exit(why ? 1 : 0);
 }
 let log: Logger | undefined;
-const trap = (e: unknown) => {
-  // ошибка вне вызова: строка журнала, посредник работает дальше — чинит агент по журналу
-  if (log) return void log.error("uncaught", { word: "module_failed", why: e instanceof Error ? e.message : String(e), stack: e instanceof Error ? e.stack : undefined });
-  console.error(e);
-  process.exit(1);
-};
-process.on("uncaughtException", trap);
-process.on("unhandledRejection", trap);
+trapped(() => log);
 
 try {
   if (!home || !base) throw new StartError("нет SB_HOME или SB_BASE — посредника запускает служба машины");
@@ -49,16 +43,11 @@ try {
   });
   log = journalLog;
   let stopping = false;
-  const stop = (why: string) => {
+  stopOn((why) => {
     if (stopping) return;
     stopping = true;
     void proxy.stop(why).then(() => process.exit(0));
-  };
-  process.on("SIGTERM", () => stop("SIGTERM"));
-  process.on("SIGINT", () => stop("SIGINT"));
-  process.stdin.on("end", () => stop("ввод закрыт"));
-  process.stdin.on("error", () => stop("ввод закрыт"));
-  process.stdin.resume();
+  });
   process.stdout.write(JSON.stringify({ type: "ready", part: PART, build: Number(env.SB_BUILD ?? 0), pid: process.pid } satisfies Ready) + "\n");
 } catch (e) {
   console.error(`proxy: ${e instanceof StartError ? `не стартует: ${e.message}` : e instanceof Error ? e.message : String(e)}`);

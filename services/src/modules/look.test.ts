@@ -4,13 +4,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { stand } from "../../test/stand.ts";
 
 /** Чего просят страница и рамка в ней и что им ответили; before — скрипт до первого своего, url — что открыто, leads — куда увело нажатие; stuck — браузер не поднимается. */
-let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean;
+let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean, /** рамка листается сама */ turns: boolean;
 vi.mock("@cloudflare/puppeteer", () => ({
   launch: async () => {
     if (stuck) { seen.url = "поднимается"; await new Promise(() => {}); }
     return {
       newPage: async () => {
-        const main = { url: () => seen.url, evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
+        const main = { url: () => seen.url, evaluateHandle: async () => ({ asElement: () => null }) }, inner = { evaluate: async (code: string) => turns && (seen.pressed.push(code), 4), evaluateHandle: async () => ({ asElement: () => (found ? { click: async () => go("мышью"), tap: async () => go("пальцем") } : null) }) };
         let on!: (r: object) => void, at = "";
         const go = async (how: string) => {
           seen.pressed.push(how);
@@ -33,7 +33,7 @@ vi.mock("@cloudflare/puppeteer", () => ({
     };
   },
 }));
-beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = false; seen = { url: "", home: "", before: "", closed: 0, view: {}, pressed: [], past: [] }; });
+beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = turns = false; seen = { url: "", home: "", before: "", closed: 0, view: {}, pressed: [], past: [] }; });
 
 const row = (callsign: string, project?: string) => ({ callsign, state: "idle", since: 1, spec: { name: callsign.split("@")[0], cwd: "~", ...(project ? { project } : {}) } }) as unknown as SessionRow;
 const yard = (env: object = { BROWSER: {} }) => {
@@ -116,6 +116,11 @@ it("браузер не поднялся за минуту — отказ, а н
 it("телефон снят вдвое крупнее, а плотность экрана не тронута: рамка с другого адреса стоит в полный рост", async () => {
   await yard().ask("page.look", { project: "arena", phone: true });
   expect(seen.view).toEqual({ width: 390, height: 844, isMobile: true, hasTouch: true, type: "png", clip: { x: 0, y: 0, width: 390, height: 844, scale: 2 } });
+});
+// чьё: проба poe2-act на рабочем флоте 24 дек. — на телефоне лист карты возят, и до правого края и низа снимок не доставал
+it("рамка, которую возят, листается сама и называет, сколько в ней экранов", async () => {
+  turns = true;
+  expect([(await yard().ask("page.look", { project: "arena", phone: true, screen: 3 })).result, seen.pressed]).toMatchObject([{ screens: 4 }, ["window.sb?.turn?.(3)"]]);
 });
 it("нажимает мышью, на телефоне — пальцем", async () => {
   const s = yard();

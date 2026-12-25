@@ -5,5 +5,5 @@ export { FLEET, home, inRoot, isDirection, layout, placed, type Place } from "./
 export { check, MARKS, type Write, type Verdict, type Refusal, type Note } from "./check.ts";
 export { aimsOf, visionOf } from "./direction.ts";
 export { page, type Page } from "./page.ts";
-export { LINE_MAX, SERVICE, TEXT_MAX, undoes } from "./notes.ts";
+export { LINE_MAX, SERVICE, tellNotes, TEXT_MAX, undoes } from "./notes.ts";
 export { siteNotes } from "./site.ts";

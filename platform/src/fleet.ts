@@ -5,7 +5,7 @@ import {
   contract, fail, type fleetList, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, type OutputOf, overOf, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, treeOf, takesMessages, type Who,
 } from "@sb/protocol";
-import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
+import { type Card, cardOf, closeBack, type Drop, type Env, entry, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -597,14 +597,8 @@ export class FleetObject extends DurableObject<Env> {
   /* ===== Соединения страниц ===== */
 
   override async fetch(request: Request): Promise<Response> {
-    // без подъёма до WebSocket объект называет отпечаток своего кода: так выкладка видит, что он уже отвечает новым
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(this.env);
-    const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1]);
     // имя флота — из адреса входа: своего имени объект не знает, а отказ во входе пишется в журнал этого флота
-    pair[1].serializeAttachment({ role: "new", fleet: new URL(request.url).pathname.split("/")[2] } satisfies Card);
-    helloLimit(pair[1], this.env);
-    return new Response(null, { status: 101, webSocket: pair[0] });
+    return entry(this.ctx, this.env, request, { fleet: new URL(request.url).pathname.split("/")[2] });
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
