@@ -10,7 +10,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec, HOST_DIR, isMemory, SESSION_FILE, within } from "@sb/protocol";
+import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec, HOST_DIR, isMemory, SESSION_FILE } from "@sb/protocol";
 import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
@@ -21,8 +21,6 @@ const RAISED = "Сессия поднята из архива";
 const BLOCK = 1 << 20;
 /** Сессия изменилась — снимок не позже этого времени; не удался — следующий через него же. */
 export const SAVE_MS = 2 * 60_000;
-/** Столько перенос ждёт первую точку на новой машине: он уже удался, и большая память его ответа не держит — допишется следом. */
-const FIRST_MS = 30_000;
 const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
@@ -354,7 +352,7 @@ export function make(): Module {
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
    *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
-  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string } | undefined> {
+  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string; saved: Promise<unknown> } | undefined> {
     const say = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin);
     let s: SessionApi | undefined, freed = false;
     try {
@@ -385,8 +383,7 @@ export function make(): Module {
     // отказ — в журнале, сессию там уберёт человек
     await host.call(sessionRemove, { to: origin }, { from: ctx.from }).catch(say("raise_release"));
     // до первой точки отсюда архив знает сессию на прежней машине: перенос, начатый следом, поднял бы оттуда вторую. Причину сбоя пишет сама точка
-    await within(save(s!), FIRST_MS).catch(() => {});
-    return { callsign: s!.callsign };
+    return { callsign: s!.callsign, saved: save(s!).catch(() => {}) };
   }
 
   /** Провайдер, названный при открытии, ведёт другой харнес, чем тот, что снял точку. */
