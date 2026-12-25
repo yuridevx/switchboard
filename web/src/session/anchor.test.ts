@@ -8,6 +8,7 @@ const VIEW = 600;
 function feed(heights: number[], view = VIEW) {
   const box = document.createElement("div"), rows = document.createElement("div");
   box.append(rows);
+  document.body.append(box); // строка-якорь — в документе: вне его hold считает её ушедшей
   let scroll = 0;
   const h = new Map<Element, number>();
   const total = () => [...rows.children].reduce((n, el) => n + h.get(el)!, 0);
@@ -66,6 +67,18 @@ describe("якорь ленты", () => {
       hold(f.box, a);
       expect(Math.abs(f.top(a.el) - was)).toBeLessThanOrEqual(2);
     }
+  });
+
+  // чьё: проба совета 25 дек. — телефон повернули, и вместо строки 66 у верха окна встала 53
+  it("телефон повернули, и содержимое стало короче места окна: обрезка прокрутки браузером — не ход человека, строка стоит", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = f.box.scrollHeight - VIEW - 200;
+    const a = mark(f.box, f.rows)!, was = f.top(a.el), before = f.box.scrollTop;
+    for (const el of [...f.rows.children].slice(0, 40)) f.resize(el, 20);
+    f.box.scrollTop = before;
+    expect(f.box.scrollTop).toBeLessThan(before);
+    hold(f.box, a);
+    expect(Math.abs(f.top(a.el) - was)).toBeLessThanOrEqual(2);
   });
 
   it("у самого верха якорь — первая строка, а не индикатор над ней: страница встаёт между ними, строка стоит", () => {
