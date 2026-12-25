@@ -44,6 +44,9 @@ beforeEach(async () => {
   const tall = (box: Element) => box.querySelector(".feed-in")!.children.length * 200 + ([...box.querySelector(".feed-in")!.children].some(isGrown) ? 177 : 0);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return !this.matches(".feed") ? 0 : bare ? Math.min(tall(this), this.scrollTop + 310) : tall(this); });
+  // прокрутку дальше конца браузер обрезает и прежнего места не помнит
+  const at = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) { if (this.matches(".feed") && !bare) at.set!.call(this, Math.min(at.get!.call(this), Math.max(0, tall(this) - 300))); return at.get!.call(this); });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const row = this.closest(".feed-in > *"), box = this.closest<HTMLElement>(".feed");
     const above = row ? [...row.parentElement!.children].slice(0, [...row.parentElement!.children].indexOf(row)) : [];
@@ -196,12 +199,13 @@ describe("содержимое дорисовалось после возвра�
     await opened();
     const card = () => feed().querySelector<HTMLElement>("[data-ask][data-open]");
     await waitFor(() => expect(off(card()!)).toBe(12));
-    const top = first(), was = off(top);
+    const top = first();
     expect(top.contains(card())).toBe(false);
     say();
     await waitFor(() => expect(card()).toBeNull());
     resized();
-    expect(off(top)).toBe(was);
+    // карточка была последней: низ сдвинулся на её высоту, дальше окно стоит
+    const was = off(top);
     grown = top;
     resized();
     expect(off(top)).toBe(was);

@@ -24,10 +24,11 @@ export function mark(box: HTMLElement, rows: Element): Anchor | null {
 }
 
 /** Вернуть якорь на его место. Где строке быть, известно и после прокрутки: прежнее место минус пройденное окном; что сверх того — выросло
- *  над ней, на это окно и сдвигается. Строки уже нет — на сколько выросло содержимое. Меньше пикселя — дробь прокрутки, а не сдвиг. */
+ *  над ней, на это окно и сдвигается. Строки уже нет — на сколько выросло содержимое. Меньше пикселя — дробь прокрутки, а не сдвиг.
+ *  Содержимое стало короче (телефон повернули) — прокрутку до нового конца обрезал браузер: пройденное окном считается от конца, а не от прежнего места. */
 export function hold(box: HTMLElement, a: Anchor): void {
   const moved = a.el.isConnected
-    ? a.el.getBoundingClientRect().top - (a.y - (box.scrollTop - a.scroll))
+    ? a.el.getBoundingClientRect().top - (a.y - (box.scrollTop - Math.min(a.scroll, box.scrollHeight - box.clientHeight)))
     : box.scrollHeight - a.height;
   if (Math.abs(moved) >= 1) box.scrollTop += moved;
 }
