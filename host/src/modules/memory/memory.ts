@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { aimsOf, check, FLEET, home, inRoot, isDirection, layout, linksOf, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, type Verdict, undoes, visionOf, wordsOf } from "@memory/core";
+import { aimsOf, check, FLEET, home, inRoot, isDirection, layout, linksOf, memoryChanged, memoryMessage, type Note, parse, PARTS, placed, skillsOf, tellNotes, type Verdict, undoes, visionOf, wordsOf } from "@memory/core";
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
 import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryAim, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, replyLevel, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
@@ -547,7 +547,7 @@ export function make(o: { /** адрес репозитория для git; те
       .then((got) => got.sites, (e: unknown) => (warn(s, "служба не узнала о новом коммите памяти")(e), []));
     // после отправки: ни сбой, ни время этого счёта записи не держат
     const all = [...(r.verdict as Passed).notes, ...(await undone(c, wrote).catch((e: unknown) => (warn(s, "отменённые правки не сосчитаны")(e), [])))];
-    const notes = all.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${all.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
+    const notes = all.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${tellNotes(all)}` : "";
     void given.then((got) => {
       if (!notes && !got.some((x) => x.fresh || x.why)) return;
       answer(s, [notes || `Запись памяти принята (${r.commit.slice(0, 8)}).`, ...got.map((x) => (x.url ? `сайт ${x.name}: ${x.url}` : `сайт ${x.name}: адреса нет — ${x.why}`))].join("\n"));
