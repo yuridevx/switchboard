@@ -1,6 +1,6 @@
 // Место ленты: у низа она едет за новым, иначе стоит на строке, на которую смотрит человек; ушёл по ссылке и вернулся — на той же строке.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Anchor, atEnd, floor, hold, keyed, mark, rowAt, stuckAfter, toEnd, wantsOlder } from "./anchor.ts";
+import { type Anchor, atEnd, hold, keyed, mark, rowAt, stuckAfter, wantsOlder } from "./anchor.ts";
 import type { Talk } from "./talk.ts";
 
 /** Место ленты, с которого человек ушёл к документу или в разговор другой сессии: вид (focus — только итоги ходов), строка ленты с нажатой ссылкой
@@ -36,9 +36,8 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     const el = box.current;
     back.current = undefined;
     loosen();
-    if (el) toEnd(el, rows.current!, null);
+    if (el) el.scrollTop = el.scrollHeight;
     pin(true);
-    anchor.current = null;
   };
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
@@ -46,8 +45,6 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
   const wants = more && older === "idle" && !loading;
   /** куда лента встала сама: по этому месту её прокрутка отличается от прокрутки человека */
   const put = useRef(NaN);
-  /** высота страницы: повернули телефон или встала клавиатура — строки у низа едут вместе с ним */
-  const tall = useRef(0);
   const settle = useRef((_scrolled?: boolean) => {});
   settle.current = (scrolled) => {
     const el = box.current;
@@ -55,10 +52,8 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     // прокрутку дала сама лента, встав у низа, а до её события содержимое успело вырасти (догрузились картинки, страница прошлого
     // копии): человек ленту не крутил — она остаётся у низа и встаёт на него снова
     const own = !!scrolled && Math.abs(el.scrollTop - put.current) < 1, was = el.scrollTop;
-    if (scrolled && !own) (back.current = undefined), loosen(), (put.current = NaN), pin(stuckAfter(el, stick.current)), floor(el, rows.current!);
-    if (tall.current !== innerHeight && stick.current) anchor.current = null;
-    tall.current = innerHeight;
-    if (stick.current) { if (!scrolled || own) toEnd(el, rows.current!, anchor.current), (put.current = el.scrollTop); }
+    if (scrolled && !own) (back.current = undefined), loosen(), (put.current = NaN), pin(stuckAfter(el, stick.current));
+    if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
     else {
       // держать больше нечего — на вопрос ответили, вид сменили: дальше стоит верхняя строка окна
       if (!kept.current?.el.isConnected) loosen();
