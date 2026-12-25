@@ -3,7 +3,7 @@
 // Текст режима и сводка — одним вложением во ввод: режим включён, срок изменён, контекст модели начат заново. Точкой fresh они не идут:
 // у Codex и Antigravity её после сжатия нет. Сводку — файл рядом с данными Host — ведёт сама сессия; модуль её только читает.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { errFields, fill, isReady, Refusal, sessionUpdate, TIMER_MAX, type TalkRecord, type Usage } from "@sb/protocol";
 import { anew, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
@@ -157,7 +157,7 @@ export function make(): Module {
       },
     },
     // сводка — память сессии о деле: переезжает вместе с ней
-    files: (s) => (existsSync(sheetOf(s.serial)) ? [`persist/${s.serial}.md`] : []),
+    files: (serial) => (existsSync(sheetOf(serial)) ? [`persist/${serial}.md`] : []),
     // текст режима — к запуску: вложение встанет раньше первого сообщения. Продолженному разговору он уже дан
     async compose(s) {
       if (s.spec.persist !== undefined && anew(s, part(s)?.gave ?? [])) texts.set(s.callsign, await modeOf(s));
@@ -204,10 +204,9 @@ export function make(): Module {
         if (wiped(r)) void give(s);
         if (r.kind === "end" && !r.under) ended(s, r);
       },
-      removed(cs, serial) {
+      removed(cs) {
         disarm(cs);
         texts.delete(cs);
-        rmSync(sheetOf(serial), { force: true });
       },
     },
   };

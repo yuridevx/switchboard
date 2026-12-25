@@ -2,6 +2,8 @@
 // ушедших, и через сутки обход снимает их память с диска. Разговор, который снова ведёт живая сессия или на котором стоит её копия, он минует:
 // открытию из архива ждать его незачем, а сессия, чьей памяти на диске не оказалось, встаёт на истории флота. Чужого — разговоров, которых флот
 // не вёл, — в списке нет.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { Refusal, say, within } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
@@ -62,13 +64,19 @@ export class Removed {
       }
       await within(m.kept!({ serial, ...memory, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
-        this.k.disk.removed(serial).set(undefined);
+        this.drop(serial);
         this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
       });
       this.refused.delete(serial);
     })().finally(() => this.paying.delete(serial));
     this.paying.set(serial, work);
     return work;
+  }
+
+  /** Дописывать нечего: строки уходят из базы, файлы модулей — с диска. */
+  private drop(serial: string): void {
+    this.k.disk.removed(serial).set(undefined);
+    for (const f of this.k.files(serial)) rmSync(join(this.k.o.home, f));
   }
 
   /** Подъём: последняя точка того, кого поднимают, — в архиве раньше, чем его спросят и чем на диск лягут файлы точки. Называют разговором флота,
@@ -82,7 +90,7 @@ export class Removed {
         // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
         if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
         this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${sessionId} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
-        this.k.disk.removed(serial).set(undefined);
+        this.drop(serial);
       });
     }
   }
