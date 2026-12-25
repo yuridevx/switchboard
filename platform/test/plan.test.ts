@@ -219,7 +219,8 @@ describe("соединение машины", () => {
     const h = await host(fleet, "laptop", laptop);
     h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
     const p = await page(fleet, yuri);
-    await p.next((f) => f.type === "roster" || (f.type === "roster.delta" && !!f.sessions));
+    // картина, собранная раньше машины, пуста: счёт — с кадра, в котором строка уже есть
+    await p.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("site@laptop"));
     const q = { id: "q-1", kind: "question", text: "Какую ветку?", at: 5 };
     // три изменения подряд, без ожидания между ними
     h.send({ type: "session.state", callsign: "site@laptop", row: { ...row("site@laptop"), state: "busy" } });
