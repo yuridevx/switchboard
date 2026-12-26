@@ -4,11 +4,9 @@ import { Name, request, z } from "../define.ts";
 import { MEMORY_WRITERS } from "./models.ts";
 
 /** Вид документа — слово устава проекта: имя, слово для людей (title — много, one — один), что это за вид (about) .
- *  Срезы и правила мест — такие же виды: платформа не знает ни одного вида по имени.
- *  states и many никто не читает: стоят в схеме, пока их несут определения проектов. */
+ *  Срезы и правила мест — такие же виды: платформа не знает ни одного вида по имени. */
 export const KindDef = z.strictObject({
   name: Name, title: z.string().min(1), one: z.string().optional(), about: z.string().optional(),
-  states: z.record(z.string(), z.string()).optional(), many: z.boolean().optional(),
 });
 export type KindDef = z.infer<typeof KindDef>;
 /** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы. owner — роль, которая за место отвечает:
