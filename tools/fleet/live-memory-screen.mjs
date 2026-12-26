@@ -90,10 +90,14 @@ await check(async (t) => {
     await frame.locator(".sb-pop textarea").press("Enter");
     const got = await t.wait("сообщение с комментарием у сессии", async () => (await writer.records()).find((r) => r.kind === "in" && String(r.text).includes(words)));
     if (!String(got.text).includes(`page/${RECORD}`) || !String(got.text).includes(`«${title}»`)) throw new Failed(`комментарий без записи или места: ${String(got.text).slice(0, 300)}`);
-    // метка на странице — у любого отправленного; у своего в базе стоит имя сессии, которой он ушёл
-    await t.wait("комментарий на странице отправлен", () => frame.locator(".sb-pin.sb-sent").first().isVisible());
-    const [{ ticket }] = (await inBase(t.must, "SELECT ticket")).rows;
+    // страница сперва шлёт сообщение, потом пишет в базу имя сессии, которой оно ушло
+    const ticket = await t.wait("в базе сайта у комментария — имя сессии", async () => (await inBase(t.must, "SELECT ticket")).rows[0]?.ticket);
     if (ticket !== writer.callsign) throw new Failed(`комментарий помечен именем ${ticket}, а выбрана ${writer.callsign}`);
+    // на странице стоят метки и прошлых прогонов: своя — последняя, и под ней свои слова
+    const pin = frame.locator(".sb-pin:last-child.sb-sent");
+    await t.wait("последняя метка на странице — отправленная", () => pin.isVisible());
+    await pin.click();
+    await t.wait("под меткой — свои слова и кому они ушли", () => frame.locator(".sb-pop", { hasText: words }).filter({ hasText: `Ушло: ${writer.callsign.split("@")[0]}` }).isVisible());
     if ((await other.records()).some((r) => String(r.text).includes(words))) throw new Failed(`комментарий отправила и соседняя страница — своей сессии ${other.callsign}`);
     await shot("3-comment");
     await t.must("session.stop", { to: writer.callsign });
