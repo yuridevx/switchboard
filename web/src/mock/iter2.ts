@@ -23,14 +23,13 @@ export function iter2Handlers(c: MockCtx, base: H): H {
       const row = c.need(machines[m], "такой машины нет");
       if (!(row.keeper ?? row.online)) throw new Refusal("offline", `машина ${m} не на связи`);
       // машина для скриптов: Host нет — Keeper называет его без процесса, себя — частью с отпечатком кода из плана
-      if (row.kind === "scripts") return { build: 412, os: row.os, host: { build: 0, state: "stopped" }, parts: [{ name: "keeper", state: "ready", build: 412, print: "k412", since: row.since }, { name: "host", state: "none", build: 0, since: row.since }] };
+      if (row.kind === "scripts") return { build: 412, os: row.os, parts: [{ name: "keeper", state: "ready", build: 412, print: "k412", since: row.since }, { name: "host", state: "none", build: 0, since: row.since }] };
       const until = restarting.get(m) ?? 0;
       const up = until > now();
       const built = row.build ?? 412, since = up ? now() : until || row.since;
       return {
         parts: ["keeper", "host", "proxy"].map((name) => ({ name, state: up && name === "host" ? "started" : "ready", build: built, print: name[0] + built, since: name === "host" ? since : row.since })),
         build: built, os: row.os,
-        host: { build: built, state: up ? "updating" : "running", since },
       };
     },
     "builds.keeper": (f) => {

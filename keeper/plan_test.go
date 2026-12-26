@@ -19,14 +19,14 @@ func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 	s.f.locked(func() { s.f.fileCode["host-2.tgz"] = 403 })
 	k := s.start()
 	s.until("сбой установки в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "403") })
-	if v := stateOf(k); v.Host.State != "failed" || v.Host.Build != 0 {
-		t.Fatalf("состояние после сбоя установки: %+v", v.Host)
+	if v := stateOf(k); hostIn(v).State != "failed" || hostIn(v).Build != 0 {
+		t.Fatalf("состояние после сбоя установки: %+v", hostIn(v))
 	}
 	s.f.locked(func() { delete(s.f.fileCode, "host-2.tgz") })
 	s.planned() // тот же план
 	s.planned() // барьер: план выше исполнен
 	if !running(k, 2)() || s.n("host_start") != 1 {
-		t.Fatalf("тот же план не поставил сборку: запусков %d, состояние %+v", s.n("host_start"), stateOf(k).Host)
+		t.Fatalf("тот же план не поставил сборку: запусков %d, состояние %+v", s.n("host_start"), hostPart(k))
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
 	var saved wire.WirePlan
@@ -48,7 +48,7 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("сбой установки сборки 2", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
 	res := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})["result"].(map[string]any)
-	h := res["host"].(map[string]any)
+	h := hostRow(res)
 	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "Host 2") {
 		t.Fatalf("состояние после несостоявшейся установки: %v", res)
 	}
@@ -101,8 +101,8 @@ func TestPlanWithoutHashIsRefused(t *testing.T) {
 	s.f.setPlan(p)
 	k2 := s.start()
 	s.until("план без хэша разобран", func() bool { return s.n("host_start") == 2 || s.f.ledgerHas("host.failed", "") })
-	if v := stateOf(k2); !s.f.ledgerHas("host.failed", "download_failed") || s.n("host_start") != 1 || v.Host.State != "failed" {
-		t.Fatalf("план без sha256 исполнен с диска: запусков %d, состояние %+v", s.n("host_start"), v.Host)
+	if v := stateOf(k2); !s.f.ledgerHas("host.failed", "download_failed") || s.n("host_start") != 1 || hostIn(v).State != "failed" {
+		t.Fatalf("план без sha256 исполнен с диска: запусков %d, состояние %+v", s.n("host_start"), hostIn(v))
 	}
 }
 
@@ -132,12 +132,12 @@ func TestPlanIsAskedOneAtATime(t *testing.T) {
 	json.Unmarshal(b, &saved)
 	if !running(k, 2)() || saved.Build != 2 || s.n("host_start", "build", 1) != 0 || s.f.got("host-1.tgz") != 0 || s.n("plan_stale", "trace", trace) != 1 {
 		t.Fatalf("исполнен не ответ на последний вопрос: состояние %+v, plan.json сборки %d, строк plan_stale %d: %s",
-			stateOf(k).Host, saved.Build, s.n("plan_stale", "trace", trace), journalText(s.home))
+			hostPart(k), saved.Build, s.n("plan_stale", "trace", trace), journalText(s.home))
 	}
 	// перезапуск по запросу к отброшенному ответу не возвращает
 	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q2"})
 	s.until("Host перезапущен по запросу", func() bool { return s.n("host_restart") > 0 })
 	if p := partsOf(s.home)["host"]; !running(k, 2)() || p.Build != 2 {
-		t.Fatalf("после перезапуска Host не сборки 2: состояние %+v, parts.json %+v", stateOf(k).Host, p)
+		t.Fatalf("после перезапуска Host не сборки 2: состояние %+v, parts.json %+v", hostPart(k), p)
 	}
 }

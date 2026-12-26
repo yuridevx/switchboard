@@ -14,53 +14,40 @@ import (
 	"testing"
 )
 
-// hostWords — слова ответа keeper.state о Host: прежнее поле host и состояние части.
-func (s *stand) hostWords() string {
-	s.t.Helper()
-	res := s.f.ask(map[string]any{"type": "keeper.state", "id": testID()})["result"].(map[string]any)
-	for _, p := range res["parts"].([]any) {
-		if m := p.(map[string]any); m["name"] == "host" {
-			return fmt.Sprintf("%v %v", res["host"].(map[string]any)["state"], m["state"])
-		}
-	}
-	s.t.Fatalf("в ответе о состоянии нет части host: %v", res)
-	return ""
-}
-
-// Состояние части — слово договора на каждом шаге цепочки, прежнее поле host — слово, выведенное из него: его читают страницы и выкладка.
+// Состояние части — слово договора на каждом шаге цепочки: его читают страницы и выкладка.
 func TestStateWordsOnEveryStep(t *testing.T) {
 	s := newStand(t)
 	file, ready := s.f.holdFile("host-1.tgz"), s.f.gate("late")
 	k := s.start()
 	want := func(step, words string) {
 		t.Helper()
-		if got := s.hostWords(); got != words {
+		if got := hostRow(s.f.ask(map[string]any{"type": "keeper.state", "id": testID()})["result"].(map[string]any))["state"]; got != words {
 			t.Fatalf("%s: в ответе «%s», ждали «%s»", step, got, words)
 		}
 	}
 	s.until("плана нет", func() bool { return s.n("plan_none") > 0 })
-	want("плана нет", "stopped none")
+	want("плана нет", "none")
 	s.f.setPlan(s.f.hostPlan(1, "late", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("Keeper пришёл за архивом", func() bool { return s.f.got("host-1.tgz") == 1 })
-	want("сборка качается", "updating installing")
+	want("сборка качается", "installing")
 	file()
 	s.until("Host запущен и молчит", func() bool { return s.f.saidHas("late") && hostPart(k).State != "installing" })
-	want("запущен, «готов» не сказал", "updating started")
+	want("запущен, «готов» не сказал", "started")
 	ready()
 	s.until("Host готов", partIs(k, "ready"))
-	want("готов", "running ready")
+	want("готов", "ready")
 	s.f.setPlan(s.f.hostPlan(2, "deaf", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("Host сборки 2 готов", running(k, 2))
 	s.f.setPlan(s.f.hostPlan(3, "crash", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("глухой Host останавливается", partIs(k, "stopping"))
-	want("прежний останавливается", "updating stopping")
+	want("прежний останавливается", "stopping")
 	h, _ := heldOf(s.home, "host")
 	killPid(h.Pid)
 	s.until("Host сборки 3 упал дважды", func() bool { return s.n("host_failed") > 0 })
-	want("упал дважды", "failed failed")
+	want("упал дважды", "failed")
 }
 
 // Архив сборки с путём наружу или с символьной ссылкой не ставится: причина — в журнале флота, вне папки сборки ничего, папки сборки нет.

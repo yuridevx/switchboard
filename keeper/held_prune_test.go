@@ -56,7 +56,7 @@ func TestLateReadyNamesRevision(t *testing.T) {
 	if s.f.asksN() != asks {
 		t.Fatalf("после позднего «готов» вопросов о плане %d → %d", asks, s.f.asksN())
 	}
-	if p := hostPart(k); p.Pid != h.Pid || !alive(h.Pid) || p.Why != "" || stateOf(k).Host.State != "running" || s.n("host_start") != 1 {
+	if p := hostPart(k); p.Pid != h.Pid || !alive(h.Pid) || p.Why != "" || hostPart(k).State != "ready" || s.n("host_start") != 1 {
 		t.Fatalf("после позднего «готов» — не тот же процесс или осталась причина: %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
 }
@@ -72,8 +72,8 @@ func TestPartsPlanFromDiskWithoutFleetWaits(t *testing.T) {
 	k := s.start()
 	s.until("план с диска разобран", func() bool { return s.n("plan_waits", "build", 5) > 0 || s.n("host_failed") > 0 })
 	k.Stop()
-	if v := stateOf(k); v.Host.State != "stopped" || v.Rev != 0 || s.n("host_failed")+s.n("keeper_failed")+s.n("ledger") != 0 {
-		t.Fatalf("план с частями без связи записан сбоем: состояние %+v: %s", v.Host, journalText(s.home))
+	if v := stateOf(k); hostIn(v).State != "none" || v.Rev != 0 || s.n("host_failed")+s.n("keeper_failed")+s.n("ledger") != 0 {
+		t.Fatalf("план с частями без связи записан сбоем: состояние %+v: %s", hostIn(v), journalText(s.home))
 	}
 }
 

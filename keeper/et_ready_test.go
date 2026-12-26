@@ -24,7 +24,7 @@ func TestBadCheckKeepsOldHost(t *testing.T) {
 	now, _ := heldOf(s.home, "host")
 	v := stateOf(k)
 	p := hostPart(k)
-	if now.Pid != old.Pid || !alive(old.Pid) || p.State != "ready" || p.Build != 1 || p.Pid != old.Pid || v.Host.State != "running" ||
+	if now.Pid != old.Pid || !alive(old.Pid) || p.State != "ready" || p.Build != 1 || p.Pid != old.Pid || hostIn(v).State != "ready" ||
 		!strings.Contains(p.Why, "Host 2") || hostEnv(s.home)["SB_BUILD"] != "1" {
 		t.Fatalf("после негодной сборки: был pid %d, стал %d; состояние %+v", old.Pid, now.Pid, v)
 	}
@@ -55,7 +55,7 @@ func TestReadyDoesNotResetFallCount(t *testing.T) {
 	s.until("failed после второго падения", partIs(k, "failed"))
 	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "второе падение") })
 	s.planned() // барьер: актор взял всё, что ждало
-	if s.n("host_start") != 2 || s.f.saidHas("fall 3") || stateOf(k).Host.State != "failed" {
+	if s.n("host_start") != 2 || s.f.saidHas("fall 3") || hostPart(k).State != "failed" {
 		t.Fatalf("третий запуск после второго падения: запусков %d, состояние %+v", s.n("host_start"), stateOf(k))
 	}
 	// запуск по запросу — счёт заново: падение даёт один перезапуск, следующее — failed
@@ -107,7 +107,7 @@ func TestNoReadyInLimitFailsAndProcessLives(t *testing.T) {
 	s.until("failed без «готов»", partIs(k, "failed"))
 	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "готов") })
 	h, ok := heldOf(s.home, "host")
-	if p := hostPart(k); !ok || !alive(h.Pid) || !alive(h.Holder) || p.Pid != h.Pid || p.Build != 1 || stateOf(k).Host.State != "failed" || s.n("host_start") != 1 {
+	if p := hostPart(k); !ok || !alive(h.Pid) || !alive(h.Holder) || p.Pid != h.Pid || p.Build != 1 || hostPart(k).State != "failed" || s.n("host_start") != 1 {
 		t.Fatalf("после предела: запись %+v, состояние %+v, запусков %d", h, stateOf(k), s.n("host_start"))
 	}
 }

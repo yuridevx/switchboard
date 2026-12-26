@@ -158,7 +158,6 @@ type WireMachinePartStatus struct {
 
 type WireKeeperState struct {
 	Build int64                   `json:"build"`
-	Host  WireKeeperStateHost     `json:"host"`
 	Os    string                  `json:"os"`
 	Parts []WireMachinePartStatus `json:"parts"`
 	Rev   int64                   `json:"rev,omitempty"`
@@ -236,14 +235,6 @@ type WireShellRunRef struct {
 type WirePlanPartNeedsItem struct {
 	Name    WireProgramName `json:"name"`
 	Version string          `json:"version"`
-}
-
-type WireKeeperStateHost struct {
-	Build int64  `json:"build"`
-	State string `json:"state"`
-	Why   string `json:"why,omitempty"`
-	Since int64  `json:"since,omitempty"`
-	Pid   int64  `json:"pid,omitempty"`
 }
 
 type WireProcRecordProgramsItem struct {

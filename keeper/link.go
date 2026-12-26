@@ -319,7 +319,7 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	defer cancel()
 	var r reply
 	trace := "t" + newID()
-	err := k.post(pctx, map[string]any{"type": "builds.plan", "trace": trace, "os": planOS(), "arch": runtime.GOARCH, "parts": true}, &r)
+	err := k.post(pctx, map[string]any{"type": "builds.plan", "trace": trace, "os": planOS(), "arch": runtime.GOARCH}, &r)
 	k.mu.Lock()
 	again := k.missed
 	k.missed = false
