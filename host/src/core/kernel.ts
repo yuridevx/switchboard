@@ -620,8 +620,7 @@ export class Kernel {
         if (this.dozing === "saved") this.link?.close();
       });
       // ответ тоже уходит до stop модулей
-      this.inflight.add(work);
-      void work.finally(() => this.inflight.delete(work));
+      void this.begin(work);
       return;
     }
     const owner = this.own.frames.get(f.type);
@@ -672,7 +671,11 @@ export class Kernel {
 
   /** Начатый запрос — из соединения и от модуля: остановка ждёт его раньше stop модулей. */
   private begun(f: Frame, fresh = false): Promise<Reply> {
-    const work = this.serve(f, fresh);
+    return this.begin(this.serve(f, fresh));
+  }
+
+  /** Начатое: остановка и сон ждут его конца. Отказом оно не кончается. */
+  begin<T>(work: Promise<T>): Promise<T> {
     this.inflight.add(work);
     void work.finally(() => this.inflight.delete(work));
     return work;
@@ -1063,7 +1066,7 @@ export class Kernel {
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
       // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.settled({ id }), this.disk.bury([{ id, key }], this.clock.now()), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.lay(id, key), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
       talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
@@ -1086,7 +1089,7 @@ export class Kernel {
     this.roots.stop();
     this.log.info("shutdown", { stop: true, by: `.keeper@${this.machine}`, why: `остановка: ${why}` });
     this.abort.abort();
-    let waits = "начатые запросы";
+    let waits = "начатое";
     const work = async () => {
       await Promise.allSettled(this.inflight);
       for (const m of [...this.mods].reverse()) {
