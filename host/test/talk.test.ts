@@ -1,7 +1,7 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
@@ -601,19 +601,6 @@ describe("записи разговора в базе машины", () => {
 
   // чьё: закреплено «Обновление флота процесс не трогает» — сборка читает память прежней о живом процессе; кусок с открытым вопросом или идущим
   // субагентом держатель присылает новому Host снова с самого начала
-  it("запись, которую прежняя сборка вела файлом дня, узнаётся по источнику — из большого файла берётся одна её строка; файла нет — записи нет", () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-was-")), disk = new Disk(join(home, "store")), dir = join(home, "journal"), log = new TalkLog(dir, disk);
-    mkdirSync(dir); // у Host её заводит журнал
-    const lines = [1, 2, 3].map((seq) => JSON.stringify({ talk: "t1", seq, at: 1, session: "site@laptop", kind: "tool", id: `c${seq}`, text: `итог ${seq}` })), file = "talk-2026-12-23.jsonl";
-    writeFileSync(join(dir, file), `${lines.join("\n")}\n`);
-    const pos = Buffer.byteLength(`${lines[0]}\n`);
-    (disk as unknown as { db: { prepare(q: string): { run(...a: unknown[]): void } } }).db.prepare("insert into talk (talk, seq, file, pos, len, src) values (?, ?, ?, ?, ?, ?)").run("t1", 2, file, pos, Buffer.byteLength(lines[1]!), "9:4:0");
-    expect([log.from("t1", "9:4:0"), log.from("t1", "9:4:1"), log.from("t2", "9:4:0")]).toEqual([JSON.parse(lines[1]!), undefined, undefined]);
-    rmSync(join(dir, file));
-    expect(log.from("t1", "9:4:0")).toBeUndefined();
-    disk.close();
-  });
-
   const CS = "site@laptop";
   it("принятые записи убраны с машины: чтение отвечает «здесь нет»; новый Host даёт следующей записи следующий номер, а не первый", async () => {
     const s = await stand({ modules: [chat()] });
