@@ -201,7 +201,7 @@ export function workshopHandlers(c: MockCtx): H {
   /** Строка полного ответа: срок, части дела поимённо; о том, что ждёт человека, — суть и кто спросил. */
   const wide = (t: WsTicket): WsRow => {
     const all = PARTS[t.id], human = t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t), asker = askerOf(t), asked = t.lines.find((l) => !l.sys && l.by.startsWith("~") && l.at < t.since + MIN);
-    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(asker ? { asker } : {}), ...(asked ? { asked } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
+    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(asker ? { asker } : {}), ...(asked ? { asked: { at: asked.at, by: asked.by } } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
   };
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
