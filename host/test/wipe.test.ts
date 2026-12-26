@@ -171,6 +171,12 @@ const remove = async (f: Fleet, st: Stand, cs = CS) => {
   expect((await st.request("session.remove", { to: cs }, PULT)).ok).toBe(true);
   f.bin = process.execPath;
 };
+/** Команда codex delete начата и стоит, пока её не отпустят. */
+const held = (st: Stand) => {
+  const dir = join(st.home, "codex"), script = join(dir, "delete.js"), at = (name: string) => join(dir, name);
+  put(script, `require("fs").writeFileSync("entered", ""); while (!require("fs").existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); ${readFileSync(script, "utf8")}`);
+  return { entered: async () => { while (!existsSync(at("entered"))) await new Promise((r) => setImmediate(r)); }, release: () => void put(at("release"), "") };
+};
 const pathOf = (p: any) => p.files.map((x: any) => x.path as string);
 
 describe.each(ALL)("память убранной сессии и архив · %s", (h: H) => {
@@ -201,8 +207,7 @@ describe.each(ALL)("память убранной сессии и архив · 
     for (let i = 0; i < 5; i++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
     expect(existsSync(file)).toBe(true);
     expect(logged(st).filter((l) => l.why.includes(id))).toMatchObject([{ level: "warn", word: "memory_kept", why: expect.stringContaining("503") }]);
-    // чьё: стенд двух сборок 24 дек. — 988df7be читает talks у каждой такой строки и без него после отката не открывала ни одной сессии
-    expect(st.kernel.disk.removedAll()).toMatchObject([{ session: { sessionId: id }, talks: [] }]);
+    expect(st.kernel.disk.removedAll()).toMatchObject([{ session: { sessionId: id } }]);
     f.answer = "принимает";
     const next = await f.again(st), copied = file.replace(st.home, next.home);
     if (h === "codex") return void (await pass(next, () => f.saved.at(-1).files.length > 1 && f.text(f.saved.at(-1), pathOf(f.saved.at(-1))[0]).includes("последние слова"), "точка дописана"));
@@ -918,4 +923,89 @@ describe.each(ALL)("убранная и её тёзка · %s", (h) => {
     const kept = f.saved.filter((x) => x.sid === old).some((x) => pathOf(x).some((p: string) => p.includes(old) && f.text(x, p).includes("последнее")));
     expect(words(file).includes("давняя: последнее") || kept).toBe(true);
   });
+});
+
+// чьё: факт, 26 дек. 2026 — пробы совета перед выкладкой: обход снимал с диска память, которую в это время поднимали
+describe("обход и подъём того же разговора", () => {
+  const back = (st: Stand) => st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT);
+  /** Сессия Codex убрана, и обход уже снимает её память: команда стоит. */
+  const dropping = async (...more: Module[]) => {
+    const f = new Fleet(), st = await f.up(...more), { s } = await st.open("site", HARNESS.codex.doc), id = s.rec.sessionId, file = HARNESS.codex.talk(st, id, "начало");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    await remove(f, st);
+    await st.kernel.removed.settled({ id });
+    const hold = held(st);
+    aged(st);
+    const sweep = st.kernel.removed.clean();
+    await hold.entered();
+    return { f, st, id, file, hold, sweep };
+  };
+
+  it("пока снимали соседа, разговор подняли и снова убрали: его сутки начались заново, память на месте", async () => {
+    const f = new Fleet(), st = await f.up(), { s: near } = await st.open("near", HARNESS.codex.doc), { s } = await st.open("site"), id = s.rec.sessionId;
+    HARNESS.codex.talk(st, near.rec.sessionId, "сосед");
+    const file = HARNESS.claude.talk(st, id, "начало"), { disk, removed } = st.kernel;
+    await remove(f, st, near.callsign);
+    await removed.settled({ id: near.rec.sessionId });
+    st.clock.advance(1);
+    await remove(f, st);
+    await removed.settled({ id });
+    const hold = held(st);
+    // сосед — раньше: обход идёт от давних
+    (disk as any).db.exec("update dead set at = at - (select min(at) from dead)");
+    (removed as any).next = 0;
+    const sweep = removed.clean();
+    await hold.entered();
+    expect((await back(st)).ok).toBe(true);
+    await remove(f, st);
+    await removed.settled({ id });
+    hold.release();
+    await sweep;
+    expect([near.rec.sessionId, id].map((x) => logged(st).some((l) => l.why.includes(x)))).toEqual([true, false]);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("память снимают, а её сессию поднимают: подъём ждёт конца; не дождался за 30 с — отказ, а не разговор на полустёртом", async () => {
+    const { f, st, id, file, hold, sweep } = await dropping(), late = back(st);
+    await st.clock.due(30_000);
+    expect(await late).toMatchObject({ ok: false, error: "timeout" });
+    const next = back(st);
+    await until(() => st.clock.pending().includes(30_000), "подъём ждёт");
+    hold.release();
+    await sweep;
+    f.bin = CODEX_BIN;
+    expect((await next).ok).toBe(true);
+    expect([words(file).includes("начало"), st.kernel.sessions.get(CS)!.rec.sessionId]).toEqual([true, id]);
+  });
+
+  it("память снимают, а Host останавливают: он ждёт конца, работающей команды за ним не остаётся", async () => {
+    let there: boolean | undefined, path = "";
+    // до остановки модулей доходит, когда начатое кончено
+    const { st, file, hold } = await dropping({ name: "witness", stop: () => void (there = existsSync(path)) });
+    path = file;
+    const stop = st.kernel.shutdown("SIGTERM");
+    await until(() => st.clock.pending().includes(30_000), "остановка ждёт");
+    hold.release();
+    await stop;
+    expect([there, st.exits]).toEqual([false, [0]]);
+  });
+});
+
+// чьё: факт, 26 дек. 2026 — проба совета: копия, уйдя, снимала с прежнего разговора слово о том, в каком разговоре флота он записан
+it("прежний разговор в истории не весь, и на нём стояла копия: ушла и она — его память на месте", async () => {
+  const f = new Fleet();
+  f.batch = 16_000;
+  const st = await f.up(), { s } = await st.open("site"), id = s.rec.sessionId, file = HARNESS.claude.talk(st, id, "начало"), fresh = randomUUID();
+  expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+  s.record({ kind: "in", from: PULT, text: "ы".repeat(20_000) });
+  s.record({ kind: "end", stop: "done" });
+  st.proc(CS).send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+  await until(() => s.rec.sessionId === fresh, "новый разговор");
+  HARNESS.claude.talk(st, fresh, "дальше");
+  s.record({ kind: "in", from: PULT, text: "дальше" });
+  await remove(f, st);
+  await gone(st, fresh);
+  await remove(f, st, "copy@laptop");
+  await stayed(st, id);
+  expect(existsSync(file)).toBe(true);
 });

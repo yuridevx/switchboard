@@ -36,6 +36,8 @@ export type CodexOpts = { bin: () => string | undefined; dir: string; /** две
 
 /** Срок ответа Codex на запрос действия над разговором: не ответил — отказ словами. */
 const RPC_MS = 60_000;
+/** Предел команды delete: короче остановки Host — работающей она за ним не остаётся. */
+const DELETE_MS = 20_000;
 /** Сколько ход ждёт серверы инструментов, мс. Своя отсрочка Codex — секунда: сервер поднялся позже — модель без его инструментов до конца хода
  *  (опыт 23 дек. 2026, Codex 0.179.0: сервер за 1,5 и 3 с первый ход не видел). Кто отказал сразу, хода не держит. */
 const SERVERS_MS = 10_000;
@@ -228,8 +230,6 @@ export function codexEngine(a: CodexOpts): Engine {
       /** сообщение, которым начат идущий ход */
       let head = kept.head;
       reply.start(kept.last, kept.said);
-      /** ход подхвачен у прежней сборки, которая вызовов без итога не называла: их записи уже в разговоре. Уходит со следующей сборкой */
-      let joined = busy && !kept.called;
       /** занятость контекста по последнему вызову модели и окно модели — как их называет Codex */
       let { filled } = kept;
       const limit = { ms: RPC_MS, timer: a.clock };
@@ -249,7 +249,7 @@ export function codexEngine(a: CodexOpts): Engine {
         return reply.chunk(t, text);
       };
       /** вызовы без итога, уже ставшие записью */
-      const called = new Set(kept.called ?? kept.runs);
+      const called = new Set(kept.called);
       /** идущие команды по номеру элемента хода — он же номер вызова и номер работы флота: хвост вывода (cut — начала в нём нет), весь
        *  вывод в байтах, bg — в фоне; answer — которым ответом модели начата. У подхваченных от прежнего Host вывода до подмены нет */
       const running = new Map<string, { text: string; total: number; cut: boolean; bg: boolean; answer: number }>();
@@ -353,8 +353,7 @@ export function codexEngine(a: CodexOpts): Engine {
         if (!call || typeof it.id !== "string") return records;
         if (!called.has(it.id)) {
           called.add(it.id);
-          // в подхваченном ходе о вызове, начатом до подмены Host, приходит только конец: его запись прежний Host уже сделал
-          if (!(joined && done)) records.push(...reply.call(it.id, call));
+          records.push(...reply.call(it.id, call));
         }
         // картинку, которую модель посмотрела, Codex в элементе не отдаёт — только путь: её содержимое движок берёт с диска сам
         if (done) called.delete(it.id), records.push(reply.result(it.id, outputOf(it), failed(it), it.type === "imageView" && !failed(it) ? readPic(it.path, o.cwd) : []));
@@ -390,7 +389,6 @@ export function codexEngine(a: CodexOpts): Engine {
         conn.emit(step);
         interrupted = false;
         busy = false;
-        joined = false;
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of called) if (!running.has(id)) called.delete(id);
         streamed.clear();
@@ -716,7 +714,7 @@ export function codexEngine(a: CodexOpts): Engine {
         const bin = a.bin();
         if (!talks.has(id)) return;
         if (!bin) throw new Error("программы codex на машине нет");
-        await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: RPC_MS, windowsHide: true });
+        await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: DELETE_MS, killSignal: "SIGKILL", windowsHide: true });
       },
     },
     ask: () => undefined,

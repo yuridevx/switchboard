@@ -8,7 +8,6 @@ import { changedWhat, DOCS_SITE, docsSite, machineOf, memoryPushed, memoryUnsent
 import { changed, type Env, handle, type Module, outside } from "../../env.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
-import { drop, on } from "../clock/contract.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
 import { serviceEvent, worked } from "../workshop/contract.ts";
 
@@ -22,9 +21,6 @@ const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 const short = (commit: string) => commit.slice(0, 8);
-
-// правила прежней сборки — раз в сутки на проект: сработавшее снимает себя. Уйдёт вместе с последними полями закрепа
-on("memory.queue", (env, fleet, _input, { id }) => drop(env, fleet, { id }));
 
 export const memory: Module = {
   name: NAME,

@@ -24,8 +24,8 @@ func TestSecondHostOnSameDataFolderRefusedLocked(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	k := s.start()
 	s.until("Host failed", func() bool { return s.n("host_failed") > 0 })
-	if v := stateOf(k); v.Host.State != "failed" || !strings.Contains(v.Host.Why, "locked") || s.n("host_start") != 0 || isFile(filepath.Join(data, "env.json")) {
-		t.Fatalf("второй Host на занятой папке данных: состояние %+v, запусков %d: %s", v.Host, s.n("host_start"), journalText(s.home))
+	if v := stateOf(k); hostIn(v).State != "failed" || !strings.Contains(hostIn(v).Why, "locked") || s.n("host_start") != 0 || isFile(filepath.Join(data, "env.json")) {
+		t.Fatalf("второй Host на занятой папке данных: состояние %+v, запусков %d: %s", hostIn(v), s.n("host_start"), journalText(s.home))
 	}
 	o, _ := attachHeld(t, first)
 	writeFrame(o.c, 'c', nil)
@@ -37,7 +37,7 @@ func TestSecondHostOnSameDataFolderRefusedLocked(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
 	if !running(k, 2)() || s.n("host_start") != 1 {
-		t.Fatalf("замок свободен, а Host сборки 2 не встал: %+v: %s", stateOf(k).Host, journalText(s.home))
+		t.Fatalf("замок свободен, а Host сборки 2 не встал: %+v: %s", hostPart(k), journalText(s.home))
 	}
 }
 

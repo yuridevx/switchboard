@@ -10,7 +10,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { CURSOR, PART, type Cursor, type Kept } from "../src/core/store.ts";
 import type { Held2 } from "../stand/held2.ts";
-import { callEnd, crashed, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { callEnd, crashed, results, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 const CS = "site@laptop";
 const PULT = "pult~yuri@example.com";
@@ -33,24 +33,25 @@ async function opened(spec: Record<string, unknown> = {}): Promise<{ st: Stand; 
 }
 
 describe("эталон: кусок вывода — ровно один раз", () => {
-  it("кусок «ход взял два сообщения», Host упал после записи первого: в истории оба по одному разу, очередь ввода пуста", async () => {
+  it.each([
+    ["ход взял сообщение", 1, (p: FakeProc) => p.start(String(p.inputs[0]!.uuid)), [["in", "первое"]]],
+    ["три результата инструментов", 2, (p: FakeProc) => p.send(results(["раз", "два", "три"])), [["tool", "раз"], ["tool", "два"], ["tool", "три"]]],
+  ] as const)("кусок «%s», Host упал после его записи номер %i: у нового Host все записи куска по одному разу, взятое из очереди ввода снято", async (_name, at, say, want) => {
     const { st, proc } = await opened();
-    const ids = [] as string[];
-    for (const text of ["первое", "второе"]) ids.push(((await st.request("message", { to: CS, text }, PULT)).result as { uuid: string }).uuid);
-    await until(() => proc.inputs.length === 2, "оба сообщения у процесса");
+    const { uuid } = (await st.request("message", { to: CS, text: "первое" }, PULT)).result as { uuid: string };
+    await until(() => proc.inputs.length === 1, "сообщение у процесса");
     await acked(proc, "вывод до куска подтверждён");
     const before = st.talk().length;
-    // обрыв — сразу после первой записи куска: операция базы с нею и курсором не закрыта
-    const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === before + 1 });
-    proc.told(ids);
-    proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: ids });
+    // обрыв — посреди куска: операция базы с его записями и курсором не закрыта
+    const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === before + at });
+    say(proc);
     const next = keep(await crash);
     expect(next.talk().slice(before)).toEqual([]);
     await next.kernel.start();
     await acked(proc, "кусок обработан новым Host и подтверждён");
-    expect(next.talk().slice(before).map((r) => [r.kind, r.kind === "in" ? r.text : ""])).toEqual([["in", "первое"], ["in", "второе"], ["end", ""]]);
+    expect(next.talk().slice(before).map((r) => [r.kind, (r as { text?: string }).text])).toEqual(want);
     expect(new Set(next.talk().map((r) => r.seq)).size).toBe(next.talk().length);
-    expect(next.kernel.disk.inputs(serial(next))).toEqual([]);
+    expect(next.kernel.disk.inputs(serial(next)).map(([id]) => id)).toEqual(want[0][0] === "in" ? [] : [uuid]);
   });
 
   it("память движка между кусками: Host сменился до конца вызова модели — слова уже в разговоре и записаны один раз, счёт один, итоговый", async () => {

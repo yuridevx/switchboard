@@ -34,7 +34,7 @@ func TestStopBySignalLeavesHostAndNextKeeperAdopts(t *testing.T) {
 	s.until("план спрошен", func() bool { return s.f.asksN() > asks })
 	s.planned() // барьер: сохранённый план и план флота исполнены
 	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) || !running(k, 1)() {
-		t.Fatalf("Host перезапущен: был pid %d, стал %d; состояние %+v", h.Pid, now.Pid, stateOf(k).Host)
+		t.Fatalf("Host перезапущен: был pid %d, стал %d; состояние %+v", h.Pid, now.Pid, hostPart(k))
 	}
 }
 

@@ -18,8 +18,9 @@ await check(async (t) => {
     return `точка ${r.point}${r.same ? " (та же)" : ""}`;
   });
   await t.step("копия открыта на другой машине из архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
-    const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;
-    const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, source: { session: source.callsign } });
+    const far = t.far();
+    const cwd = `${await t.tmp(far)}/raised-${t.tag}`;
+    const r = await t.must("session.open", { to: "@" + far, spec: { name: "raised" + t.tag, cwd }, source: { session: source.callsign } });
     if (!r.callsign) throw new Failed("копия не открыта: " + JSON.stringify(r));
     // копия своя, проверочная: уборка — обвязки
     const copy = t.own(r.callsign, cwd);
@@ -32,6 +33,7 @@ await check(async (t) => {
   // дизайн «Gemini во флоте», эталон 8: тот же харнес на другой машине — родной памятью из точки; разговор флота тот же, пишет в него одна машина
   // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: ход после переноса принят и кончен, записи и отметка на месте
   await t.step("перенос на другую машину: тот же разговор флота продолжается с места, ход после переноса принят и кончен, прежняя машина её убрала", async () => {
+    const far = t.far();
     const word = "moved-" + t.tag;
     const top = await t.session({ name: "mv-top" });
     const mover = await t.session({ name: "mv", place: { under: top.callsign }, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
@@ -41,8 +43,8 @@ await check(async (t) => {
     const last = (await mover.records()).at(-1)!;
     // перенос идёт через архив: сессию он знает с первой точки — её машина снимает при открытии
     await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).sessions.length > 0);
-    const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
-    const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
+    const cwd = `${await t.tmp(far)}/moved-${t.tag}`;
+    const r = await t.must("session.open", { to: "@" + far, spec: { cwd }, source: { session: mover.callsign, move: true } });
     if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));
     const moved = t.own(r.callsign, cwd);
     await moved.idle();
@@ -71,14 +73,15 @@ await check(async (t) => {
   });
   // сколько раз сообщение принято, видно по истории разговоров: без неё (коробка Windows) шага нет, свойство держат тесты Host
   if (!t.lacks("clickhouse")) await t.step("перенос посреди хода: сообщение из очереди принято один раз и отвечено, на прежней машине или на новой", async () => {
+    const far = t.far();
     const mover = await t.session({ name: "mvq" }), word = "queued-" + t.tag;
     // перенос идёт через архив: первую точку машина снимает при открытии, и под нагрузкой она приходит позже хода
     const { serial } = (await mover.row())!;
     await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).sessions.length > 0);
     await mover.hold();
     const queued = await mover.send(turn(say(word)));
-    const cwd = `${await t.tmp(t.second)}/moved-queue-${t.tag}`;
-    const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
+    const cwd = `${await t.tmp(far)}/moved-queue-${t.tag}`;
+    const r = await t.must("session.open", { to: "@" + far, spec: { cwd }, source: { session: mover.callsign, move: true } });
     const moved = t.own(r.callsign, cwd);
     // судим по целому разговору: записи прежней машины идут в историю своей отправкой, и пока их нет, принятое ею не видно
     let seen = "";

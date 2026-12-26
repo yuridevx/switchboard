@@ -163,7 +163,7 @@ func countGroups(places string) error {
 		return fmt.Errorf("группы мест %s нет", places)
 	}
 	p, parts := filepath.Join(places, "p"), filepath.Join(places, hold.PartsGroup)
-	if err := errors.Join(os.MkdirAll(filepath.Join(p, scriptsGroup), 0o755), os.MkdirAll(parts, 0o755)); err != nil {
+	if err := errors.Join(os.MkdirAll(p, 0o755), os.MkdirAll(parts, 0o755)); err != nil {
 		return err
 	}
 	for _, c := range []string{"+memory", "+cpu"} {

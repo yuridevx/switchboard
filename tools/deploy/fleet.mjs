@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
 import { fleetEnv, local } from "../dev.mjs";
-import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standAgain, standWait, Unmet } from "./machines.mjs";
+import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait, Unmet } from "./machines.mjs";
 import { probeCheck, probeStart } from "./probe.mjs";
 import { plan, unproven } from "./plan.mjs";
 import { ensureQueues, queuesOf, wranglerConf } from "./queues.mjs";
@@ -83,10 +83,9 @@ const standing = async () => {
   if (bad) throw new Error(bad);
   // прошедшую сборку прогон с одними службами не сверяет
   if (!probe && todo.length) return;
-  // машина могла сборку ещё не исполнить: закрепление сняли или прежний прогон упал на её сбое. Не исполнила — назначение повторяется
+  // машина могла сборку ещё не исполнить: закрепление только что сняли или сеть ещё не отдала ей файл
   const started = probe && (await probeStart(fleet, device, build.at));
-  const r = await standAgain(call, ask);
-  if (r.again) console.log(`машины отстали от сборки флота: она назначена снова, ревизия ${r.again}`);
+  const r = await standWait(call, ask);
   console.log(`машины на сборке флота: ${r.on.join(", ") || "ни одной"}`);
   if (started) console.log("✓ " + (await proven(started)));
 };

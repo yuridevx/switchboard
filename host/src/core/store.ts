@@ -136,9 +136,8 @@ export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Часть памяти движка — строкой с этим началом имени. */
 export const PART = `${KEEP}/`;
 /** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
- *  сессию с тем же именем: по имени поднимают ту. talks — на одну сборку: прежняя читает его при каждом открытии, и без поля после отката на машине
- *  не открылась бы ни одна сессия. */
-export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: never[] };
+ *  сессию с тем же именем: по имени поднимают ту. */
+export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
@@ -153,7 +152,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "putDead" | "delDead" | "allDead" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "putDead" | "getDead" | "delDead" | "allDead" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -190,7 +189,8 @@ export class Disk {
       putGone: this.db.prepare("insert into removed (serial, n, value) values (?, (select coalesce(max(n), 0) + 1 from removed), ?) on conflict do update set value = excluded.value"),
       delGone: this.db.prepare("delete from removed where serial = ?"),
       allGone: this.db.prepare("select value from removed order by n"),
-      putDead: this.db.prepare("insert into dead (id, key, talk, at) values (?, ?, ?, ?) on conflict do update set key = excluded.key, talk = excluded.talk, at = excluded.at"),
+      putDead: this.db.prepare("insert into dead (id, key, talk, at) values (?, ?, ?, ?) on conflict do update set key = excluded.key, talk = coalesce(excluded.talk, talk), at = excluded.at"),
+      getDead: this.db.prepare("select at from dead where id = ?"),
       delDead: this.db.prepare("delete from dead where id = ? and at = ?"),
       allDead: this.db.prepare("select id, key, talk, at from dead where at <= ? order by at"),
       recs: this.db.prepare("select rec from session order by callsign"),
@@ -236,6 +236,11 @@ export class Disk {
   /** Ушедшие не позже часа at, давние первыми. */
   dead(at: number): Array<Dead & { at: number }> {
     return (this.q.allDead.all(at) as Array<{ id: string; key: string | null; talk: string | null; at: number }>).map((r) => ({ id: r.id, at: r.at, ...(r.key ? { key: r.key } : {}), ...(r.talk ? { talk: r.talk } : {}) }));
+  }
+
+  /** Час, с которым номер стоит в списке сейчас. */
+  deadAt(id: string): number | undefined {
+    return (this.q.getDead.get(id) as { at: number } | undefined)?.at;
   }
 
   /** Память снята. at — час, с которым номер прочли: пока её снимали, на диск могли лечь файлы нового подъёма, и у них час свой. */

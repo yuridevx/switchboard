@@ -25,7 +25,7 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 	s.f.mu.Lock()
 	ask, auth, hello := s.f.asks[0], s.f.auth[0], s.f.hellos[0]
 	s.f.mu.Unlock()
-	if ask["os"] != runtime.GOOS || ask["arch"] != runtime.GOARCH || ask["parts"] != true || ask["id"] == "" || ask["trace"] == "" {
+	if ask["os"] != runtime.GOOS || ask["arch"] != runtime.GOARCH || ask["id"] == "" || ask["trace"] == "" {
 		t.Fatalf("кадр builds.plan: %v", ask)
 	}
 	if auth != "Bearer "+testKey {
@@ -93,7 +93,7 @@ func TestPlanChangedLeadsToPlanRequest(t *testing.T) {
 	old, _ := heldOf(s.home, "host")
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	// план у флота другой, а вопрос о плане был один — при подключении
-	if stateOf(k).Host.Build != 1 || s.f.asksN() != 1 {
+	if hostPart(k).Build != 1 || s.f.asksN() != 1 {
 		t.Fatal("Keeper узнал о плане без кадра plan.changed")
 	}
 	s.f.push(map[string]any{"type": "plan.changed", "from": ".builds"})
@@ -118,7 +118,7 @@ func TestNullPlanDoesNothing(t *testing.T) {
 	s := newStand(t)
 	k := s.start()
 	s.until("строка plan_none", func() bool { return s.n("plan_none") > 0 })
-	if v := stateOf(k); v.Host.State != "stopped" || v.Host.Build != 0 {
+	if v := stateOf(k); hostIn(v).State != "none" || hostIn(v).Build != 0 {
 		t.Fatalf("состояние: %+v", v)
 	}
 }
@@ -129,7 +129,7 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
 	k := s.start()
 	s.until("Host failed", func() bool { return s.n("host_failed") > 0 })
-	if n := s.n("host_start"); n != 2 || stateOf(k).Host.State != "failed" {
+	if n := s.n("host_start"); n != 2 || hostPart(k).State != "failed" {
 		t.Fatalf("запусков Host %d, ждали 2; состояние %+v", n, stateOf(k))
 	}
 	s.until("host.failed в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "второе падение") })
@@ -145,7 +145,7 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 		t.Fatalf("отрезок пути: %v", r["spans"])
 	}
 	res := r["result"].(map[string]any)
-	h := res["host"].(map[string]any)
+	h := hostRow(res)
 	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "второе падение: код 1: упал нарочно") || res["os"] != runtime.GOOS+" "+runtime.GOARCH || res["build"] != float64(0) {
 		t.Fatalf("состояние: %v", res)
 	}
@@ -156,7 +156,7 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	// тот же план ещё раз — failed остаётся: решает новая сборка
 	s.planned() // тот же план
 	s.planned() // барьер: план выше исполнен
-	if stateOf(k).Host.State != "failed" || s.n("host_start") != 2 {
+	if hostPart(k).State != "failed" || s.n("host_start") != 2 {
 		t.Fatal("тот же план поднял упавший Host")
 	}
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
@@ -171,7 +171,7 @@ func TestHostRestartOnRequest(t *testing.T) {
 	k := s.start()
 	s.until("Host работает", running(k, 1))
 	st := s.f.ask(map[string]any{"type": "keeper.state", "id": "q0"})["result"].(map[string]any)
-	pid := st["host"].(map[string]any)["pid"]
+	pid := hostRow(st)["pid"]
 	if pid == nil || pid == float64(0) {
 		t.Fatalf("в состоянии нет pid Host: %v", st)
 	}
@@ -183,7 +183,7 @@ func TestHostRestartOnRequest(t *testing.T) {
 		t.Fatalf("после перезапуска: запусков %d, состояние %+v", s.n("host_start"), stateOf(k))
 	}
 	st = s.f.ask(map[string]any{"type": "keeper.state", "id": "q2"})["result"].(map[string]any)
-	if st["host"].(map[string]any)["pid"] == pid {
+	if hostRow(st)["pid"] == pid {
 		t.Fatal("процесс Host тот же после перезапуска")
 	}
 	s.until("host.restarted в журнале флота", func() bool { return s.f.ledgerHas("host.restarted", "перезапущен") })
@@ -336,7 +336,7 @@ func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	}
 	// остальные части Keeper, файл которого не встал, не трогает: Host не запущен, и это названо
 	s.until("host.failed в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "Host не поднят") })
-	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || stateOf(k).Host.State == "running" || stateOf(k).Rev != 0 || !s.line("host_down", "check_failed") {
+	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || hostPart(k).State == "ready" || stateOf(k).Rev != 0 || !s.line("host_down", "check_failed") {
 		t.Fatal("Host запущен Keeper, файл которого не встал, или это не названо: " + journalText(s.home))
 	}
 }
@@ -430,7 +430,7 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("сбой записан", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
 	v := stateOf(k)
-	if v.Host.State != "running" || v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") {
+	if hostIn(v).State != "ready" || hostIn(v).Build != 1 || !strings.Contains(hostIn(v).Why, "download_failed") {
 		t.Fatalf("состояние: %+v", v)
 	}
 	if isFile(filepath.Join(s.home, "host", "2")) {
@@ -453,7 +453,7 @@ func TestFailedDownloadSamePlanAgain(t *testing.T) {
 	s.f.setPlan(p)
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("сбой записан", func() bool { return s.f.ledgerHas("host.failed", "download_failed") })
-	if v := stateOf(k); v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") {
+	if v := stateOf(k); hostIn(v).Build != 1 || !strings.Contains(hostIn(v).Why, "download_failed") {
 		t.Fatalf("после сбоя: %+v", v)
 	}
 	s.f.locked(func() { s.f.files[part["sha256"].(string)] = good })
@@ -485,7 +485,7 @@ func TestJournalLineForm(t *testing.T) {
 	// журнал никто не пишет: каждая его строка дописана, и строка, которая не разбирается, — дефект журнала, а не чтение посреди записи
 	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
 	k := s.start()
-	s.until("Host failed", func() bool { return stateOf(k).Host.State == "failed" })
+	s.until("Host failed", func() bool { return hostPart(k).State == "failed" })
 	k.Stop()
 	mods, out := map[string]bool{}, false
 	for _, r := range records(s.home) {

@@ -29,8 +29,8 @@ import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
-/** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
-export const MACHINES = ["dev-win", "dev-lin"];
+/** Машина дев-флота (флот test) — умолчание живых проверок. CI называет машины переменной SB2_MACHINES: вторая — через пробел. */
+export const MACHINE = "dev-lin";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { chromium } = createRequire(path.join(root, "package.json"))("playwright-core");
@@ -846,6 +846,8 @@ export function kit(o) {
 
   const t = {
     title: o.title, tag, lane, fleet: o.fleet, device: o.device, machine: o.machine, second: o.second,
+    /** Вторая машина для шага, который без неё не проверить: у флота одна — шаг «не проверен». Зовут первой строкой шага. */
+    far() { if (!o.second) throw new Unproven("шагу нужна вторая машина", "машины: у флота одна"); return o.second; },
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
@@ -881,7 +883,7 @@ export function kit(o) {
 /** Вход проверки: node tools/fleet/live-x.mjs <флот> <устройство> <машина> [вторая машина].
  *  Название, дорожку, метку и файл журнала шагов называет список (live.mjs): SB2_CHECK, SB2_LANE, SB2_TAG, SB2_STEPS. */
 export async function check(body, more = {}) {
-  const [named = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2), fleet = fleetName(named);
+  const [named = "test", device = "cli", machine = MACHINE, second = ""] = process.argv.slice(2), fleet = fleetName(named);
   const key = pass(fleet, device);
   const file = path.basename(process.argv[1] ?? "check").replace(/^live-|\.(mjs|ts)$/g, "");
   const steps = process.env.SB2_STEPS;
