@@ -52,20 +52,19 @@ describe("что осталось у дела", () => {
 
 // чьё: 61 из 273 вопросов владельца за 10–23 дек. — «готово ли», «что с моей просьбой»; свежий взгляд 24 дек. — ответа на экране не было вовсе
 describe("вы просили", () => {
-  const ask = (n: number, title: string, text: string, more: object = {}) => t(n, { title, asked: { at: Date.now() - n * 60_000, by: ME, text }, ...more });
+  const ask = (n: number, title: string, more: object = {}) => t(n, { title, asked: { at: Date.now() - n * 60_000, by: ME }, ...more });
   const asks = () => all(".asks .deed").map((x) => [x.querySelector("b")!.textContent, x.querySelector("small")!.textContent, x.querySelector(":scope > span")!.textContent]);
-  it("просьба — именем тикета, и что из неё вышло; его слов на экране нет; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
+  it("просьба — именем тикета, и что из неё вышло; ещё не готовое первым; чужие просьбы здесь не стоят", async () => {
     boards([
-      ask(20, "Дизайн «Щит»: держит удар", "сделай щит", { pieces: { all: [id(7), id(9)] } }), t(9), ask(21, "Чужое", "и мне", { asked: { at: Date.now(), by: "~other@example.com", text: "и мне" } }),
-    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", "наточи меч", { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
+      ask(20, "Дизайн «Щит»: держит удар", { pieces: { all: [id(7), id(9)] } }), t(9), ask(21, "Чужое", { asked: { at: Date.now(), by: "~other@example.com" } }),
+    ], [done(7), ask(10, "Дизайн «Меч»: точится сам", { state: "closed", outcome: "done", holder: undefined, merged: Date.now() - 30 * HOUR, said: { at: Date.now(), by: "coder@server", text: "Меч точится сам" } })]);
     open("/workshop/arena/deeds");
     await seen(".asks .deed");
     expect(text(".asks h2")).toEqual(["Вы просили · 1 из 2 ещё не готово"]);
     expect(asks()).toEqual([["Дизайн «Щит»: держит удар", "в работе: Кусок 9", "в работе"], ["Дизайн «Меч»: точится сам", "Меч точится сам", "в проде"]]);
-    expect(document.querySelector(".asks")!.outerHTML).not.toMatch(/сделай щит|наточи меч/);
   });
   it("просьб много — пять, на своём списке все; ничего не просил — раздела нет", async () => {
-    boards([...Array.from({ length: 9 }, (_, i) => ask(30 + i, `Просьба ${i}`, `слова ${i}`))], []);
+    boards([...Array.from({ length: 9 }, (_, i) => ask(30 + i, `Просьба ${i}`))], []);
     const first = open("/workshop/arena/deeds");
     await seen(".asks .deed");
     expect([asks().length, text(".asks .deed-more")]).toEqual([5, ["ещё 4"]]);
