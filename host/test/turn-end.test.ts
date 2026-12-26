@@ -1,6 +1,8 @@
 // Ход кончается последним вызовом (дизайн «Конец хода — вместе с последним вызовом», 23 дек. 2026): сессия зовёт turn_end рядом с записями во флот, и лишнего
-// обращения к модели ради «отправлено» нет. Формы сообщений и хука — из пробы настоящей программы 2.1.353 с поддельным API того же дня: отказ вызова в
-// пачке — строка, ответ инструмента флота — блоки; итог такого хода без слов, причина hook_stopped; вложение, взятое после конца, даёт второй итог.
+// обращения к модели ради «отправлено» нет. Команда и правка файла рядом ход тоже кончают: замер 26 дек. 2026 — 98 лишних обращений из 279 таких шагов
+// (pmx6r0757-w1523). Формы сообщений и хука — из проб настоящей программы 2.1.353 с поддельным API: отказ вызова в пачке — строка, ответ инструмента
+// флота — блоки, а у своих инструментов программы строка и успех; итог такого хода без слов, причина hook_stopped; вложение, взятое после конца, даёт
+// второй итог.
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { probe, stand, until, type Stand } from "../stand/index.ts";
@@ -37,12 +39,13 @@ async function turn(text?: string): Promise<void> {
 const free = async () => (idle(), until(() => st!.kernel.sessions.get(CS)!.state === "idle", "свободна"));
 
 describe("Claude Code: шаг с turn_end кончает ход", () => {
-  it("рядом только записи во флот, и ни одна не отказала — ход кончен; чтение, свой инструмент, отказ, пачка субагента и шаг без turn_end его продолжают", async () => {
+  it("рядом записи во флот, команды и правки, и ни одна не отказала — ход кончен; чтение, отказ, пачка субагента и шаг без turn_end его продолжают", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    for (const calls of [[END], [fleet("message"), END], [fleet("board_do"), fleet("session_now"), END]]) expect(await batch(calls)).toEqual(STOP);
+    for (const calls of [[END], [fleet("message"), END], [fleet("board_do"), fleet("session_now"), END], [call("Bash", "(Bash completed with no output)"), fleet("message"), END], [call("Write", "File created successfully at: a.txt"), END]]) expect(await batch(calls)).toEqual(STOP);
     const goes: Record<string, unknown[]> = {
-      "без turn_end": [fleet("message")], чтение: [fleet("board_get"), END], "свой инструмент": [call("Bash", { stdout: "" }), END], "чужой сервер": [call("mcp__other__message"), END],
+      "без turn_end": [fleet("message")], чтение: [fleet("board_get"), END], "чтение файла": [call("Read", "1\tраз"), END], "команда отказала": [call("Bash", "Exit code 1\nбеда"), END],
+      "правка отказала": [call("Edit", "<tool_use_error>String to replace not found in file.</tool_use_error>"), END], "команду запретили": [call("Bash", "PreToolUse:Bash hook error: нельзя"), END], "чужой сервер": [call("mcp__other__message"), END],
       "вызов отказал": [fleet("message", "not_found: нет такой"), END], "turn_end отказал": [fleet("message"), fleet("turn_end", "human_waits: ответь")],
     };
     for (const [why, calls] of Object.entries(goes)) expect(await batch(calls), why).toEqual({});
