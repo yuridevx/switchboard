@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { Refusal, say, within } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
-import type { CoreRecord, RemovedRow } from "./store.ts";
+import type { CoreRecord, Disk, RemovedRow } from "./store.ts";
 
 /** Сколько ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
 const KEPT_MS = 10 * 60_000;
-/** Сколько подъём ждёт, пока с диска снимут прежнюю память того же разговора. */
+/** Сколько подъём ждёт, пока с диска снимут начатое. */
 const DROP_MS = 30_000;
 /** Сколько ушедший разговор ещё лежит на диске; как часто идёт обход. */
 export const IDLE_MS = 24 * 3_600_000, SWEEP_MS = 3_600_000;
@@ -25,8 +25,8 @@ export class Removed {
   private refused = new Set<string>();
   /** последняя точка пишется: постоянный номер → чем кончится */
   private readonly paying = new Map<string, Promise<void>>();
-  /** чью память снимают сейчас: по одной; done — снята или нет, номер из списка уже ушёл */
-  private dropping?: { id: string; done: Promise<void> };
+  /** снимают память с диска и кладут её по одному, в порядке просьб: разговор стоит и на чужих файлах — копия Codex на исходном */
+  private turn: Promise<unknown> = Promise.resolve();
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -100,11 +100,22 @@ export class Removed {
     }
   }
 
-  /** Место под память из точки: прежнюю уже не снимают, а положенную обход не тронет сутки. Не дождались — отказ: на полустёртое не кладут. */
-  async lay(id: string, key?: string): Promise<void> {
+  private alone<T>(work: () => T | Promise<T>): Promise<T> {
+    const mine = this.turn.then(work);
+    this.turn = mine.catch(() => {});
+    return mine;
+  }
+
+  /** Память из точки — на диск: начатое удаление кончилось, следующее ждёт её, и обход не тронет её сутки. Не дождались — отказ, и ничего не ляжет. */
+  async lay<T>(id: string, key: string | undefined, put: () => T): Promise<T> {
     await this.settled({ id });
-    if (this.dropping?.id === id) await within(this.dropping.done, DROP_MS, `память разговора ${id} ещё снимается с диска`, this.k.clock);
-    this.k.disk.bury([{ id, key }], this.k.clock.now());
+    let late = false;
+    const laid = this.alone(() => {
+      if (late) throw new Error("отказ уже отдан");
+      this.k.disk.bury([{ id, key }], this.k.clock.now());
+      return put();
+    });
+    return within(laid, DROP_MS, () => ((late = true), new Refusal("timeout", `память разговора ${id} не легла: с диска ещё снимают другую`)), this.k.clock);
   }
 
   /** Долги и обход: зовут, когда журнал машины ушёл в историю целиком, — всё, что в стираемых разговорах сказано, она уже приняла. */
@@ -140,30 +151,24 @@ export class Removed {
   }
 
   private async sweep(now: number): Promise<void> {
-    const { disk, log } = this.k;
-    for (const { id, key, talk, at } of disk.dead(now - IDLE_MS)) {
+    for (const row of this.k.disk.dead(now - IDLE_MS)) {
       if (this.k.shutting) return;
-      // пока снимали соседей, разговор могли поднять: у номера другой час. Отсюда до начала удаления ожиданий нет
-      if (disk.deadAt(id) !== at) continue;
-      if ([...disk.records(), ...disk.removedAll().map((r) => r.session)].some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id))) continue;
-      // прежний разговор сессии хранит одна история: запись длиннее пачки она не приняла и не примет — память остаётся
-      const lost = talk && this.k.talk.lost(talk);
-      if (lost) {
-        this.no(id, () => `память разговора ${id} осталась на диске: в истории флота нет записи ${lost} — она длиннее пачки`);
-        continue;
-      }
-      try {
-        const work = this.k.engine({ key }).memory.drop(id).then(() => disk.undead(id, at));
-        this.dropping = { id, done: this.k.begin(work.catch(() => {})) };
-        await work;
-        this.refused.delete(id);
-        log.info("memory_drop", { why: `память разговора ${id} убрана с диска` });
-      } catch (e) {
-        // на нём стоит чужой разговор или программы нет: номер ждёт следующего обхода
-        this.no(id, () => `память разговора ${id} осталась на диске: ${say(e)}`);
-      } finally {
-        this.dropping = undefined;
-      }
+      // отказ: на нём стоит чужой разговор или программы нет — номер ждёт следующего обхода
+      await this.k.begin(this.alone(() => this.forget(row)).catch((e: unknown) => this.no(row.id, () => `память разговора ${row.id} осталась на диске: ${say(e)}`)));
     }
+  }
+
+  private async forget({ id, key, talk, at }: ReturnType<Disk["dead"]>[number]): Promise<void> {
+    const { disk, log } = this.k;
+    // пока снимали соседей, разговор могли поднять: у номера другой час. Отсюда до начала удаления ожиданий нет
+    if (disk.deadAt(id) !== at) return;
+    if ([...disk.records(), ...disk.removedAll().map((r) => r.session)].some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id))) return;
+    // прежний разговор сессии хранит одна история: запись длиннее пачки она не приняла и не примет — память остаётся
+    const lost = talk && this.k.talk.lost(talk);
+    if (lost) return this.no(id, () => `память разговора ${id} осталась на диске: в истории флота нет записи ${lost} — она длиннее пачки`);
+    await this.k.engine({ key }).memory.drop(id);
+    disk.undead(id, at);
+    this.refused.delete(id);
+    log.info("memory_drop", { why: `память разговора ${id} убрана с диска` });
   }
 }
