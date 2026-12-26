@@ -125,9 +125,6 @@ const (
 	stFailed     = wire.WireMachinePartStateFailed
 )
 
-// hostWord — слово прежнего поля host ответа keeper.state по состоянию части: его читает страница сборки 134.
-var hostWord = map[string]string{stNone: "stopped", stInstalling: "updating", stStarted: "updating", stReady: "running", stStopping: "updating", stFailed: "failed"}
-
 // part — часть машины глазами Keeper: Host, посредник, любая другая часть плана. Имя части — имя её папки в папке флота, номер её держателя,
 // начало её строк журнала (host_start, proxy_start) и слов журнала флота (host.failed, proxy.failed).
 type part struct {
@@ -952,8 +949,5 @@ func (k *Keeper) State() wire.WireKeeperState {
 		}
 		parts = append(parts, st)
 	}
-	host := parts[1]
-	return wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(),
-		Host:  wire.WireKeeperStateHost{Build: host.Build, State: hostWord[host.State], Why: host.Why, Since: host.Since, Pid: host.Pid},
-		Parts: parts, Rev: k.rev, Runs: k.sh.running()}
+	return wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(), Parts: parts, Rev: k.rev, Runs: k.sh.running()}
 }

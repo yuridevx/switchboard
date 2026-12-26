@@ -1115,7 +1115,7 @@ func (s *stand) run(prep ...func(*exec.Cmd)) *ranKeeper {
 	// Host сказал своё слово раньше, чем Keeper подключился к его держателю: готовность — ответ Keeper о состоянии
 	for {
 		res, _ := s.f.ask(map[string]any{"type": "keeper.state", "id": "ready"})["result"].(map[string]any)
-		if h, _ := res["host"].(map[string]any); h["state"] == "running" {
+		if hostRow(res)["state"] == "ready" {
 			return r
 		}
 	}
@@ -1351,13 +1351,29 @@ type partView struct {
 func hostPart(k keeperHandle) partView { return partOf(k, "host") }
 
 // partOf — часть ответа о состоянии по имени.
-func partOf(k keeperHandle, name string) partView {
-	for _, p := range stateOf(k).Parts {
+func partOf(k keeperHandle, name string) partView { return partIn(stateOf(k), name) }
+
+func partIn(v stateView, name string) partView {
+	for _, p := range v.Parts {
 		if p.Name == name {
 			return p
 		}
 	}
 	return partView{}
+}
+
+// hostIn — часть host снятого ответа о состоянии.
+func hostIn(v stateView) partView { return partIn(v, "host") }
+
+// hostRow — часть host в ответе keeper.state, каким он пришёл по связи; части нет — пусто.
+func hostRow(res map[string]any) map[string]any {
+	parts, _ := res["parts"].([]any)
+	for _, p := range parts {
+		if m := p.(map[string]any); m["name"] == "host" {
+			return m
+		}
+	}
+	return nil
 }
 
 // partIs — часть host в этом состоянии.
@@ -1372,7 +1388,7 @@ func stateOf(k keeperHandle) stateView {
 }
 
 func running(k keeperHandle, build int) func() bool {
-	return func() bool { v := stateOf(k); return v.Host.State == "running" && v.Host.Build == build }
+	return func() bool { v := stateOf(k); return hostIn(v).State == "ready" && hostIn(v).Build == build }
 }
 
 // records — строки журнала машины. Строка, которая не разбирается как JSON, не пропускается: она идёт записью с одним полем broken —

@@ -20,7 +20,7 @@ func TestStartedPartWaitsForReadyAfterKeeperChange(t *testing.T) {
 	}
 	k = s.start()
 	s.until("новый Keeper подключился к держателю Host", func() bool { return hostPart(k).Pid == h.Pid })
-	if p := hostPart(k); p.State != "started" || stateOf(k).Host.State != "updating" {
+	if p := hostPart(k); p.State != "started" || hostPart(k).State != "started" {
 		t.Fatalf("после подключения: %+v", stateOf(k))
 	}
 	release()

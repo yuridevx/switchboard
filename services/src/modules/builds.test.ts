@@ -68,7 +68,7 @@ describe("выпуски", () => {
 
   it("план машины: её закрепление важнее сборки флота; снятие закрепления возвращает сборку флота; файл Keeper — по ОС", async () => {
     const s = stand();
-    const plan = async (os: string, key = "klaptop") => (await s.ask("builds.plan", { os, parts: true }, key)).result as PlanView | null;
+    const plan = async (os: string, key = "klaptop") => (await s.ask("builds.plan", { os }, key)).result as PlanView | null;
     expect(await plan("linux")).toBeNull();
     await put(s, { build: 412, files: FILES, programs: PROGRAMS });
     await put(s, { build: 409, files: FILES });
@@ -81,9 +81,9 @@ describe("выпуски", () => {
     await s.ask("builds.deploy", { build: null, machine: "laptop" });
     expect((await plan("linux"))!.build).toBe(412);
     // план спрашивает только машина
-    expect(await s.ask("builds.plan", { os: "linux", parts: true }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("builds.plan", { os: "linux" }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     // файла под эту ОС в сборке нет — отказ словом
-    expect(await s.ask("builds.plan", { os: "linux", arch: "arm64", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
+    expect(await s.ask("builds.plan", { os: "linux", arch: "arm64" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
 });
 
@@ -177,12 +177,12 @@ describe("выпуски: части и программы", () => {
     // сборка до того, как каталог стал класть посредника в план: его архив программ не называет — запустить не на чем
     await put(s, { build: 500, files: [...base, proxy], programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
-    const before = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
+    const before = (await s.ask("builds.plan", { os: "linux" }, "klaptop")).result as PlanView;
     expect(before.parts.map((p) => p.name)).toEqual(["keeper", "host"]);
     // посредник называет программы — часть плана: в порядке сборщика, со своими программами; программы плана — всех частей, без повторов
     await put(s, { build: 501, files: [...base, { ...proxy, needs: [NEEDS[0]] }] });
     await s.ask("builds.deploy", { build: 501 });
-    const plan = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
+    const plan = (await s.ask("builds.plan", { os: "linux" }, "klaptop")).result as PlanView;
     expect(plan.parts.map((p) => [p.name, p.print, p.build, p.sha256, p.needs])).toEqual([["keeper", "k1", 500, sha("2"), []], ["host", "h1", 500, sha("1"), NEEDS], ["proxy", "p1", 500, sha("b"), [NEEDS[0]]]]);
     expect(plan.programs.map((p) => p.name)).toEqual(["node", "claude"]);
   });
@@ -196,7 +196,7 @@ describe("выпуски: части и программы", () => {
     expect((await s.ask("builds.keeper", { os: "darwin" }, "kanya1")).result).toMatchObject({ build: 500, file: "keeper-darwin-arm64", sha256: sha("d") });
     const laptop = s.machines.find((m) => m.name === "laptop")!;
     laptop.kind = "scripts";
-    const plan = async (os: string, arch: string) => (await s.ask("builds.plan", { os, arch, parts: true }, "klaptop")).result as PlanView;
+    const plan = async (os: string, arch: string) => (await s.ask("builds.plan", { os, arch }, "klaptop")).result as PlanView;
     const darwin = await plan("darwin", "arm64");
     expect(darwin.parts.map((p) => [p.name, p.sha256])).toEqual([["keeper", sha("d")]]);
     expect(darwin.programs).toEqual([]);
@@ -213,14 +213,14 @@ describe("выпуски: части и программы", () => {
     const mac = { name: "keeper-darwin-arm64", sha256: sha("d"), size: 25, print: "k1", build: 500 };
     await put(s, { build: 500, files: [...parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), mac], programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
-    expect(await s.ask("builds.plan", { os: "darwin", arch: "arm64", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("под darwin arm64 нет в каталоге") });
+    expect(await s.ask("builds.plan", { os: "darwin", arch: "arm64" }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("под darwin arm64 нет в каталоге") });
   });
 
   it("план: части по отпечатку, программы под его ОС, ревизия растёт с каждым назначением", async () => {
     const s = stand();
     await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
-    const plan = (await s.ask("builds.plan", { os: "windows", parts: true }, "klaptop")).result as PlanView;
+    const plan = (await s.ask("builds.plan", { os: "windows" }, "klaptop")).result as PlanView;
     expect(plan).toMatchObject({ build: 500, rev: 1 });
     expect(plan.parts).toEqual([
       { name: "keeper", print: "k1", build: 500, file: "keeper-windows-amd64.exe", sha256: sha("3"), size: 30, needs: [] },
@@ -230,25 +230,16 @@ describe("выпуски: части и программы", () => {
     // тот же отпечаток Keeper в следующей сборке — прежний файл и прежний номер; Host — новый
     await put(s, { build: 501, files: parts({ print: "h2", build: 501, c: "8" }, { print: "k1", build: 500, c: "2" }) });
     await s.ask("builds.deploy", { build: 501 });
-    const next = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
+    const next = (await s.ask("builds.plan", { os: "linux" }, "klaptop")).result as PlanView;
     expect(next).toMatchObject({ build: 501, rev: 2 });
     expect(next.parts.map((p) => [p.name, p.print, p.build, p.sha256])).toEqual([["keeper", "k1", 500, sha("2")], ["host", "h2", 501, sha("8")]]);
     // закрепление машины — тоже назначение
     await s.ask("builds.deploy", { build: 500, machine: "laptop" });
-    expect((await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result).toMatchObject({ build: 500, rev: 3 });
+    expect((await s.ask("builds.plan", { os: "linux" }, "klaptop")).result).toMatchObject({ build: 500, rev: 3 });
     // программы части под эту систему в каталоге нет — отказ словом
     await put(s, { build: 502, files: parts({ print: "h3", build: 502, c: "a" }, { print: "k1", build: 500, c: "2" }).map((f) => (f.needs ? { ...f, needs: [{ name: "agy", version: "1.0.0" }] } : f)) });
     await s.ask("builds.deploy", { build: 502, machine: "laptop" });
-    expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
-  });
-
-  it("вопрос о плане без поля parts — тот же план: службу машины, которая поле уже не шлёт, прежние службы не запрут", async () => {
-    const s = stand();
-    await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
-    await s.ask("builds.deploy", { build: 500 });
-    const [bare, named] = [await s.ask("builds.plan", { os: "linux" }, "klaptop"), await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")];
-    expect(bare).toMatchObject({ ok: true, result: { build: 500 } });
-    expect((bare as { result: unknown }).result).toEqual((named as { result: unknown }).result);
+    expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
 
   it("Host в сборке частью не назван — нет архива или архив не называет программ: отказ словом, а не план, который снял бы Host с машины", async () => {
@@ -258,7 +249,7 @@ describe("выпуски: части и программы", () => {
     await put(s, { build: 501, files: [bare, ...keepers] });
     for (const build of [500, 501]) {
       await s.ask("builds.deploy", { build });
-      expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("Host") });
+      expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("Host") });
     }
   });
 
