@@ -116,16 +116,16 @@ await check(async (t) => {
     return `${b.name} → ${a.name}`;
   });
 
-  // чьё: находка о переносе — список рабочих папок Antigravity лежит в её разговоре и едет со снимком. Второй машины нет — шага нет: в списке она у шумной дорожки
+  // чьё: находка о переносе — список рабочих папок Antigravity лежит в её разговоре и едет со снимком. У остальных харнесов шага нет: вторая машина — у шумной дорожки
   // начало разговора осталось на прежней машине: новая отдаёт его из истории флота, без базы истории читать его нечем
-  if (t.second && !t.lacks("clickhouse")) await t.step("переезд на другую машину в другую папку: разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
-    const c = await folder("far", t.second), r = await t.must("session.open", { to: "@" + t.second, spec: { cwd: c.at }, source: { session: s.callsign, move: true } });
+  if (process.env.SB2_HARNESS === "agy" && !t.lacks("clickhouse")) await t.step("переезд на другую машину в другую папку: разговор помнит, правила и скилы — новой папки, прежних нет", async () => {
+    const far = t.far(), c = await folder("far", far), r = await t.must("session.open", { to: "@" + far, spec: { cwd: c.at }, source: { session: s.callsign, move: true } });
     s = t.own(r.callsign, c.at);
     if (!inDoc(await s.row(), c)) throw new Failed(`в документе папка ${(await s.row()).spec.cwd}`);
     const odd = await lives(s, c, a);
     await stands(s, c);
     await recalled();
     strayed(odd);
-    return `${a.name}@${machine} → ${c.name}@${t.second}`;
+    return `${a.name}@${machine} → ${c.name}@${far}`;
   });
 });

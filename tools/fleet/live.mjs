@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
-import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
+import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINE, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
 import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped, WAITING } from "./list.mjs";
 import { watchLoad } from "./load.mjs";
@@ -26,7 +26,7 @@ import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UN
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
-const [fleet = "test", device = "cli", machine = MACHINES[0], second = MACHINES[1]] = process.argv.slice(2);
+const [fleet = "test", device = "cli", machine = MACHINE, second = ""] = process.argv.slice(2);
 // одна проверка списка — по названию: SB2_ONLY="смена модели"
 const only = process.env.SB2_ONLY ?? "";
 const prod = process.env.SB2_ENV === "prod";

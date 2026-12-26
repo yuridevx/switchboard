@@ -53,6 +53,12 @@ test("у каждой строки поле «где идёт» — из изв�
   assert.equal(new Set(names(list)).size, list.length);
 });
 
+// чьё: факт 26 дек. 2026 — у дев-флота осталась одна машина (pmx6r0757-w1528)
+test("флот из одной машины: полный список идёт на ней, пустого имени машины ни одна проверка не получает", () => {
+  const one = select(rows({ fleet: "test", device: "ci", machine: "первая", second: "" }), { place: FLEET, all: true });
+  assert.deepEqual(names(one.filter((r) => r[2][2] === "")), []);
+});
+
 // чьё: дизайн «Тесты без случайности», шаг 6 — тихие идут разом на первой машине; вторая отдана шумной дорожке
 test("тихая строка не называет вторую машину", () => {
   for (const r of list.filter((x) => [QUIET, HEAVY, WAITING].includes(x[5]))) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
