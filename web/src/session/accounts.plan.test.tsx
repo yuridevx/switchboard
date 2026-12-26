@@ -172,17 +172,17 @@ describe("эталоны страницы «Аккаунты и модели»",
     await waitFor(() => expect(clock().getAttribute("data-cache")).toBe("cold"));
   });
 
-  it("8 · провайдер срока кэша не называет: кольцо показывает долю последнего запроса, прочитанную из кэша; прочитано ноль — кэш холодный", async () => {
+  it("8 · провайдер срока кэша не называет: кольцо показывает долю, прочитанную из кэша с последним ответом; прочитано ноль — кэш холодный", async () => {
     // чьё: слово пользователя 17 нояб. — «на всех моделях должен работать горячий кэш-индикатор»; факт опыта — сторонние называют чтения из кэша, срок — нет
     page(<Conversation callsign="lead@laptop" />, "/work/lead@laptop");
     const clock = () => document.querySelector<HTMLElement>("[data-cache]")!;
     await waitFor(() => expect(clock()).toBeTruthy());
-    setRow("lead@laptop", { cache: { size: 40_000, read: 38_000 } });
+    setRow("lead@laptop", { cache: { size: 40_000, share: 0.95 } });
     await waitFor(() => expect(clock().getAttribute("data-cache")).toBe("read"));
-    expect(clock().getAttribute("aria-label")).toBe("Последний запрос прочитал из кэша 95 %");
+    expect(clock().getAttribute("aria-label")).toBe("С последним ответом из кэша прочитано 95 %");
     expect(clock().textContent).toBe("95%");
     expect(clock().querySelector(".arc")).toBeTruthy();
-    setRow("lead@laptop", { cache: { size: 40_000, read: 0 } });
+    setRow("lead@laptop", { cache: { size: 40_000, share: 0 } });
     await waitFor(() => expect(clock().textContent).toBe("0%"));
     expect(clock().className).toContain("cold");
     expect(clock().querySelector(".arc")).toBeNull();

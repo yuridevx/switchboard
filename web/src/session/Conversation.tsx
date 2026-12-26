@@ -142,19 +142,19 @@ function CtxRing({ s }: { s: SessionRow }) {
 const CACHE_HOUR = 60 * 60_000;
 
 /** Кэш разговора из строки сессии. Срок известен — дуга показывает, сколько кэшу осталось быть тёплым; засечка на дуге — когда машина сожмёт разговор сама:
- *  оба часа называет машина, страница их не считает. Срока нет (провайдер его не называет, и на ключе он не задан) — дуга показывает, какую долю
- *  последнего запроса модель прочитала из кэша. Кэша нет (срок вышел, модель сменили, разговор ещё не начат) — пустое кольцо. */
+ *  оба часа называет машина, страница их не считает. Срока нет (провайдер его не называет, и на ключе он не задан) — дуга показывает, какая доля
+ *  отправленного с последним ответом прочитана из кэша: у Gemini это весь ход, у остальных — один вызов модели. Кэша нет (срок вышел, модель сменили, разговор ещё не начат) — пустое кольцо. */
 function CacheClock({ s }: { s: SessionRow }) {
   const now = useNow(true, 20_000);
   const until = s.cache?.until;
   const left = until ? until - now : 0;
   const timed = left > 0;
   // доля прочитанного из кэша — когда срока нет
-  const share = s.cache && !until && s.cache.size ? Math.round(((s.cache.read ?? 0) / s.cache.size) * 100) : undefined;
+  const share = !until && s.cache?.share !== undefined ? Math.round(s.cache.share * 100) : undefined;
   const warm = timed || !!share;
   const compact = timed ? s.cache!.compact : undefined;
   const word = timed ? `Кэш разговора тёплый до ${hhmm(until)}${compact ? ` · в ${hhmm(compact)} разговор сожмётся сам` : ""}`
-    : share !== undefined ? `Последний запрос прочитал из кэша ${share} %`
+    : share !== undefined ? `С последним ответом из кэша прочитано ${share} %`
     : "Кэш разговора холодный: следующий ход запишет его заново";
   const arc = timed ? Math.min(1, left / CACHE_HOUR) : (share ?? 0) / 100;
   return (

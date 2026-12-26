@@ -222,7 +222,7 @@ export function make(): Module {
     }
   }
 
-  /** Размер запроса и прочитанное из кэша — в запись кэша. Запись ответа без счёта её не трогает. */
+  /** Размер разговора и доля из кэша — в запись кэша. Запись ответа без счёта её не трогает. */
   function used(s: SessionApi, model: string, pair: Pair, usage: Parameters<typeof cacheOf>[0] | undefined): void {
     if (!usage) return;
     const c = cacheOf(usage, model, pair.key, cacheOfSession(s), now());
@@ -426,7 +426,7 @@ export function make(): Module {
       return {
         ...(onAccount(s) && st?.seat ? { account: st.seat.account } : {}), ...(onAccount(s) && st?.wait ? { wait: st.wait } : {}),
         // итог, а не правило: часы кэша считает хозяин пары, страница их только показывает
-        ...(c ? { cache: { ...(hours(c).until ? { until: hours(c).until } : {}), ...(armed ? { compact: armed.at } : {}), size: c.size, read: c.read } } : {}),
+        ...(c ? { cache: { ...(hours(c).until ? { until: hours(c).until } : {}), ...(armed ? { compact: armed.at } : {}), size: c.size, share: c.share } } : {}),
         ...(st?.answers ? { answers: st.answers } : {}),
       };
     },
