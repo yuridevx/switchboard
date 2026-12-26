@@ -36,6 +36,8 @@ export type CodexOpts = { bin: () => string | undefined; dir: string; /** две
 
 /** Срок ответа Codex на запрос действия над разговором: не ответил — отказ словами. */
 const RPC_MS = 60_000;
+/** Предел команды delete: короче остановки Host — работающей она за ним не остаётся. */
+const DELETE_MS = 20_000;
 /** Сколько ход ждёт серверы инструментов, мс. Своя отсрочка Codex — секунда: сервер поднялся позже — модель без его инструментов до конца хода
  *  (опыт 23 дек. 2026, Codex 0.179.0: сервер за 1,5 и 3 с первый ход не видел). Кто отказал сразу, хода не держит. */
 const SERVERS_MS = 10_000;
@@ -712,7 +714,7 @@ export function codexEngine(a: CodexOpts): Engine {
         const bin = a.bin();
         if (!talks.has(id)) return;
         if (!bin) throw new Error("программы codex на машине нет");
-        await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: RPC_MS, windowsHide: true });
+        await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: DELETE_MS, killSignal: "SIGKILL", windowsHide: true });
       },
     },
     ask: () => undefined,
