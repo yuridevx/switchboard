@@ -176,11 +176,14 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
-/** Последний ли это шаг хода: в нём turn_end, а ответы остальных вызовов модели не нужны — это записи во флот, и ни одна не отказала. Отказ Claude Code
- *  отдаёт строкой, ответ инструмента флота — блоками. */
-function lastStep(calls: Array<{ tool_name?: unknown; tool_response?: unknown }>): boolean {
+/** С чего начинается отказ своего инструмента Claude Code: код команды, отказ программы, запрет точки before. Другого знака у ответа в пачке нет. */
+const REFUSED = /^(Exit code \d|<tool_use_error>|PreToolUse:)/;
+/** Последний ли это шаг хода: в нём turn_end, а ответы остальных вызовов модели не нужны — это записи во флот, команды и правки файлов, и ни одна не
+ *  отказала. Ответ инструмента флота — блоки, а его отказ — строка; у своих инструментов Claude Code строка и то и другое. */
+function lastStep(calls: Array<ToolHook & { tool_response?: unknown }>): boolean {
   const defs = calls.map((c) => toolDef(fleetTool(String(c.tool_name))));
-  return defs.includes(turnEnd) && defs.every((d, n) => d && !d.reads && Array.isArray(calls[n]!.tool_response));
+  const done = ({ tool_response: r, ...c }: (typeof calls)[number], n: number) => (typeof r === "string" ? ["command", "edit"].includes(callOf(c).kind) && !REFUSED.test(r) : defs[n] && !defs[n].reads);
+  return defs.includes(turnEnd) && calls.every(done);
 }
 
 /** Точки хода — хуками Claude Code: PreToolUse — before, Stop — end. Точки нет — нет и хука. Предел точки —
@@ -212,7 +215,7 @@ export const compactHooks = (compacted: (summary: string) => void): Record<strin
 
 /** Шаг с turn_end кончает ход. Stop Claude Code тогда не зовёт, и точку end с её пределом спрашивает этот же хук: есть слова — ход идёт дальше. */
 const batchHook = (p: ModulePoints): Record<string, unknown[]> => {
-  const batch = async (i: { tool_calls?: Array<{ tool_name?: unknown; tool_response?: unknown }>; agent_id?: unknown }) => {
+  const batch = async (i: { tool_calls?: Parameters<typeof lastStep>[0]; agent_id?: unknown }) => {
     if (i.agent_id || !lastStep(i.tool_calls ?? [])) return {};
     const words = await p.end?.();
     return words ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: words } } : { continue: false, stopReason: toolName(turnEnd.name) };
