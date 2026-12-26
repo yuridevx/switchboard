@@ -22,6 +22,8 @@ func startProc(argv []string, dir string, env []string, stdin, out *os.File, gro
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, env, stdin, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if group != "" {
+		// группа пуста между скриптами, и убрать её может кто угодно: рождается она с каждым скриптом, как группа программы у держателя
+		os.MkdirAll(group, 0o755)
 		fd, err := os.Open(group)
 		if err != nil {
 			return nil, err
