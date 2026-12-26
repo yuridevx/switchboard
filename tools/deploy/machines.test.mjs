@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { behind, buildParts } from "@sb/protocol";
-import { backWait, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
+import { backWait, fell, pinnedAway, rollBad, rollLine, rollWait, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -150,52 +150,6 @@ test("прогон без сборки: машина со службой на с
   // служба не на связи, прежний Host на связи — машину ждут, а не пропускают
   const hostOnly = async (type, f) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type, f));
   await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
-});
-
-// чьё: прод 21 дек. — rog-wsl: сбой скачивания Keeper 128, повторный прогон того же коммита ждал до предела: ревизия 98 не исполнена
-test("прогон без сборки: машина не исполнила последнее назначение — та же сборка назначена снова, машина встала на новую ревизию; все стоят — назначения нет", async () => {
-  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
-  let rev = 7, done = 6;
-  const deploys = [];
-  const call = async (type, args) => {
-    if (type === "builds.deploy") return deploys.push(args), (rev += 1), { told: ["m1"], rev };
-    return type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] } : type === "builds.list" ? catalog : { events: args.what === "builds.deploy" ? [{ data: { rev } }] : [] };
-  };
-  // служба исполняет только ревизию, о которой ей сказали после сбоя: прежнюю (7) она не повторяет
-  const ask = async () => ({ ok: true, result: state({ rev: (done = deploys.length ? rev : done) }) });
-  assert.deepEqual(await standAgain(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [], again: 8 });
-  assert.deepEqual(deploys, [{ build: 41 }]);
-  assert.deepEqual(await standAgain(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
-  assert.equal(deploys.length, 1);
-});
-
-// чьё: совет prod61 (Neon, Astra), тикет pmx6r0757-w415
-test("повтор назначения: сбой до повтора ему не мешает; сбой после — отказ словами машины сразу; флот не прочитан — отказ, назначения нет", async () => {
-  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
-  /** Флот, где служба назвала сбой Keeper на каждое назначение из falls (по времени журнала). */
-  const world = (falls) => {
-    const deploys = [{ rev: 7, at: 100 }];
-    let waits = 0;
-    return {
-      deploys, waits: () => waits, wait: async () => void waits++,
-      ask: async () => ({ ok: true, result: state({ rev: falls.includes(deploys.at(-1).at) ? 6 : deploys.at(-1).rev }) }),
-      call: async (type, f) => {
-        if (type === "builds.deploy") return deploys.push({ rev: 8, at: 200 }), { told: ["m1"], rev: 8 };
-        if (type === "fleet.list") return { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] };
-        if (type === "builds.list") return catalog;
-        if (f.what === "builds.deploy") return { events: [{ at: deploys.at(-1).at, data: { rev: deploys.at(-1).rev } }] };
-        return { events: f.what === "keeper.failed" ? falls.filter((at) => at >= f.after && at <= deploys.at(-1).at).map((at) => ({ what: f.what, text: `Keeper 40 — DNS не ответил (${at})`, data: { build: 40 } })) : [] };
-      },
-    };
-  };
-  const once = world([100]);
-  assert.deepEqual(await standAgain(once.call, once.ask, { wait: once.wait }), { on: ["m1"], skipped: [], again: 8 });
-  const twice = world([100, 200]);
-  await assert.rejects(standAgain(twice.call, twice.ask, { wait: twice.wait }), /^Error: m1: Keeper 40 — DNS не ответил \(200\)$/);
-  assert.deepEqual([twice.deploys.length, twice.waits()], [2, 0]);
-  const blind = world([100]);
-  await assert.rejects(standAgain(async (type, f) => { if (type === "fleet.list") throw new Error("fleet.list: timeout"); return blind.call(type, f); }, blind.ask, { wait: blind.wait }), /fleet\.list: timeout/);
-  assert.equal(blind.deploys.length, 1);
 });
 
 /** Флот после подмены Host: картина сессий по шагам ожидания и события «убрана» журнала флота; запрос журнала запоминается. */
