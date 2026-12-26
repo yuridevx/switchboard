@@ -13,7 +13,7 @@ import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts,
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
-import { clientPath, realDir } from "./paths.ts";
+import { clientPath, realDir, writeFiles } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
 import { AGY, CODEX, fleetList, HALT_WORD, harnessOf, hiddenBy, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
@@ -1066,7 +1066,7 @@ export class Kernel {
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
       // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.lay(id, key), this.engine({ key }).memory.place(id, cwd, files)), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: (id, cwd, files, key) => this.removed.lay(id, key, () => { const to = this.engine({ key }).memory.place(id, cwd, files); writeFiles(to.root, to.files); return to.id; }), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
       talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },

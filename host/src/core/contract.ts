@@ -241,8 +241,6 @@ export type Landing = { rows: ReturnType<SessionApi["rows"]>; cwd: string; memor
 export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
 /** Убранная сессия, чью последнюю точку архив ещё не принял: files — её память с субагентами. */
 export type Left = { serial: string; root: string; files: MemoryFile[]; rows: ReturnType<SessionApi["rows"]> };
-/** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
-export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
 /** Host глазами модуля. */
 export interface HostApi {
@@ -279,9 +277,9 @@ export interface HostApi {
   /** модуль этого Host по имени: договор между модулями — его publicApi */
   module<T = unknown>(name: string): T | undefined;
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
-   *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
+   *  place — положить файлы снимка, чтобы разговор id встал в рабочей папке cwd; ответ — номер, под которым он встал; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
+  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<string>;
     /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
     settled(named: { talk?: string; session?: string; /** постоянный номер вернувшейся */ back?: string }): Promise<void>;
     /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
