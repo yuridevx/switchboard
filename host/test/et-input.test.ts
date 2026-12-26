@@ -98,21 +98,6 @@ describe("очередь ввода — строки базы", () => {
     expect(st.talk().filter((r) => r.kind === "mark" && r.what === "dropped")).toEqual([]);
   });
 
-  // на одну сборку: прежняя события «взято» не читала и узнавала о взятом из списка на кадрах хода
-  it("сборка сменилась посреди хода: вставленное, о котором процесс сказал ещё прежней, встаёт в разговор по списку", async () => {
-    const { st, proc, rows, said } = await opened();
-    const first = await said("задача");
-    await until(() => proc.inputs.length === 1, "задача у процесса");
-    proc.send(running);
-    proc.start(first);
-    const id = await said("слово");
-    await until(() => proc.inputs.length === 2, "слово у процесса");
-    proc.told([id]);
-    await st.turn(CS);
-    expect(st.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []))).toEqual(["задача", "слово"]);
-    expect(rows()).toEqual([]);
-  });
-
   // плитка «после хода ждёт в базе до „свободна“»
   it("срочность «после хода»: занятому процессу сообщение не отдаётся и ждёт в базе; процесс упал — оно ушло новому, свободному", async () => {
     const { st, proc, rows } = await opened();

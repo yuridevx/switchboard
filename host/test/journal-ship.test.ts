@@ -1,11 +1,9 @@
 // Эталоны отправки журнала машины в историю флота (ClickHouse): пачками с места остановки, место сдвигается только после ответа службы.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse», «observability first».
 import { appendFileSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_BLOBS, TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
+import { TALK_FILE, type Frame, type LogLine, type TalkRecord } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
@@ -194,39 +192,13 @@ describe("журнал машины → история флота", () => {
     expect(st.talk()).toEqual([long]);
   });
 
-  // чьё: слово code-chief, 23 дек. 2026 — «ни одна запись, не дошедшая до истории, не должна пропасть»: прежняя сборка вела разговоры файлами дня
-  it("хвост разговоров прежней сборки уходит вместе с вложением записи, и вложение с диска убрано", async () => {
-    const st = await start(), ch = history(), journal = join(st.home, "journal");
-    const stored: string[] = [], store = createServer((q, r) => void q.resume().on("end", () => (stored.push(q.url!), r.end("{}"))));
-    await new Promise<void>((done) => store.listen(0, "127.0.0.1", done));
-    const url = `http://127.0.0.1:${(store.address() as AddressInfo).port}/`;
-    st.services.handlers["log.write"] = ch.take;
-    st.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).map((x) => [x.hash, url + x.hash])) });
-    const pic = st.kernel.talk.blob(Buffer.from("картинка")), blob = join(journal, TALK_BLOBS, pic.hash);
-    const old = { talk: "t1", seq: 7, at: Date.UTC(2026, 11, 23), session: "site@laptop", kind: "tool", id: "x", text: "", pics: [{ name: "image.png", ...pic }], src: { start: 1, seq: 4, i: 0 } };
-    appendFileSync(join(journal, "talk-2026-12-23.jsonl"), `${JSON.stringify(old)}\n`);
-    await tickShip(st, SHIP_MS);
-    await until(() => ch.rows.has("talk-2026-12-23.jsonl|t1|7"), "запись прежней сборки в истории");
-    store.close();
-    expect([stored, existsSync(blob)]).toEqual([[`/${pic.hash}`], false]);
-  });
-
   // чьё: совет prod78 (Neon), 24 дек. 2026 — одна битая строка с вложением останавливала отправку истории с машины навсегда
-  it("недописанная строка со словом о вложении — в журнале и в хвосте разговоров: отправку не держит, следующие строки в истории", async () => {
+  it("недописанная строка журнала со словом о вложении отправку не держит: следующие строки в истории", async () => {
     const st = await start(), journal = join(st.home, "journal"), lines: string[] = [];
     st.services.handlers["log.write"] = (f) => (lines.push(...partsOf(f).flatMap((p) => p.lines)), {});
-    for (const f of ["keeper-2026-12-23.jsonl", "talk-2026-12-23.jsonl"]) appendFileSync(join(journal, f), `{"kind":"tool","more":{"ha\n${JSON.stringify({ talk: "t1", seq: 8, msg: `за битой в ${f}` })}\n`);
+    appendFileSync(join(journal, "keeper-2026-12-23.jsonl"), `{"kind":"tool","more":{"ha\n${JSON.stringify({ msg: "за битой" })}\n`);
     await tickShip(st, SHIP_MS);
-    await until(() => ["keeper", "talk"].every((f) => lines.some((l) => l.includes(`за битой в ${f}`))), "строки за битой в истории");
-  });
-
-  // чьё: совет prod78 (Neon, Opus), 24 дек. 2026 — вкладка «Журнал» 10 с вместо 0,2: читались файлы разговоров прежней сборки, сотни мегабайт
-  it("журнал машины берёт строки Host и Keeper, а файла разговоров прежней сборки не касается", async () => {
-    const st = await start(), journal = join(st.home, "journal"), line = (msg: string) => `${JSON.stringify({ t: Date.UTC(2026, 11, 23), level: "info", part: "keeper", msg })}\n`;
-    writeFileSync(join(journal, "keeper-2026-12-23.jsonl"), line("своя"));
-    writeFileSync(join(journal, "talk-2026-12-23.jsonl"), line("чужая"));
-    const { lines } = (await st.request("machine.journal", { to: "@laptop", limit: 1000 })).result as { lines: LogLine[] };
-    expect(lines.map((l) => l.msg).filter((m) => m === "своя" || m === "чужая")).toEqual(["своя"]);
+    await until(() => lines.some((l) => l.includes("за битой")), "строки за битой в истории");
   });
 
   // чьё: совет prod78 (Neon), 24 дек. 2026 — длинные записи остаются на машине и занимали всё, что уборка смотрит за вызов

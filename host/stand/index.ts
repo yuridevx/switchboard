@@ -1,5 +1,6 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
+import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +32,8 @@ const EMPTY_PRINT = launchPrint({});
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
 export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });
+/** Сообщение SDK с результатами инструментов: один кусок вывода, записей в нём — по числу результатов. */
+export const results = (texts: string[]) => ({ type: "user", uuid: randomUUID(), message: { role: "user", content: texts.map((content, i) => ({ type: "tool_result", tool_use_id: `toolu_${i}`, content })) } });
 
 // ожидание без своего предела кончается пределом теста: после теста ошибка называет, чего ждали
 afterEach(() => {

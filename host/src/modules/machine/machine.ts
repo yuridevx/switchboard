@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { type FileHandle, open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, TALK_FILE, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within, wordOf } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within, wordOf } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -21,8 +21,7 @@ const RANK = { info: 0, warn: 1, error: 2 };
 async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; cut: boolean }> {
   const limit = q.limit ?? 200;
   const before = q.before ?? Number.MAX_SAFE_INTEGER;
-  // файлы разговоров прежней сборки — не журнал: в них сотни мегабайт
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => !TALK_FILE.test(n));
+  const names = await readdir(dir).catch(() => [] as string[]);
   const dayOf = (name: string) => FILE.exec(name)?.[1];
   const lastDay = q.before === undefined ? "9999" : new Date(before).toISOString().slice(0, 10);
   const days = [...new Set(names.map(dayOf))].filter((d): d is string => !!d && d <= lastDay).sort().reverse();
@@ -187,13 +186,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     const hashes = new Set<string>();
     for (const l of lines) {
       if (!l.includes('"pics"') && !l.includes('"more"')) continue;
-      let r: TalkRecord;
-      try {
-        r = JSON.parse(l) as TalkRecord;
-      } catch {
-        // недописанная строка вложений не называет, и отправку она не держит
-        continue;
-      }
+      const r = JSON.parse(l) as TalkRecord;
       if (r.kind !== "tool") continue;
       for (const p of r.pics ?? []) if (p.hash) hashes.add(p.hash);
       if (r.more?.hash) hashes.add(r.more.hash);
@@ -222,8 +215,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (stopped) break;
         if (talks.last || b.parts.length) {
           const full = b.parts.filter((p) => p.lines.length), long = b.parts.filter((p) => !p.lines.length);
-          // хвост разговоров прежней сборки, talk-*.jsonl, уходит журналом, и вложения у его строк тоже бывают
-          for (const lines of [...talks.days.values(), ...full.filter((p) => TALK_FILE.test(p.file)).map((p) => p.lines)]) await attach(lines);
+          for (const lines of talks.days.values()) await attach(lines);
           const files = [...[...talks.days].map(([day, lines]) => ({ file: `talk-${day}.jsonl`, pos: 0, lines })), ...full.map(({ file, pos, lines }) => ({ file, pos, lines }))];
           if (files.length) await asked(within(host.call(logWrite, { files }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
           for (const p of long) host.log.error("log_ship", { word: "line_too_long", why: `${p.file}: строка с места ${p.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });

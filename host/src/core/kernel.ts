@@ -22,7 +22,7 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
-import { current, cutLater, cutOf } from "./broken.ts";
+import { cutLater, cutOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
@@ -463,11 +463,9 @@ export class Kernel {
     this.ownEnv();
     this.refuseStart(this.own.why);
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
-    // протокола (Host вернули на прежнюю сборку) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего
-    // не запускается
+    // протокола (Host вернули на прежнюю сборку) — процесс может быть жив, но подключаться нельзя: второй рядом не пускает замок держателя
     const seen = this.holders.records();
     const files = seen.flatMap((r) => r.file ?? []);
-    const foreign = new Map(seen.flatMap((r) => (r.off?.word === "foreign" ? [[r.id, r.off.why] as const] : [])));
     for (const r of seen) if (r.off) this.log.warn("holder_skipped", { serial: r.id, word: r.off.word, why: `${r.off.why} — к держателю не подключаюсь` });
     const recs = this.disk.records();
     // сессий в базе нет, а живы процессы, которых она не знает: стёртая или неперенесённая база — Host принял бы их за чужие и снял. Процесс
@@ -529,8 +527,6 @@ export class Kernel {
     // (Host стартует раньше него на каждом холодном старте машины) — запуск ждёт его сам
     const work = live.map(async (s) => {
       const held = files.find((f) => f.id === s.rec.serial);
-      const why = held ? undefined : foreign.get(s.rec.serial);
-      if (why) return s.fail(`${why}: процесс её держателя не тронут, новый рядом не запущен — машину переводит агент`);
       // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
       // он снимается, новый харнес начинает свой разговор
       const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
@@ -951,7 +947,7 @@ export class Kernel {
   async seat(list: Landing[]): Promise<Session[]> {
     const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
-      const old = current(rows.session as CoreRecord, this.machine);
+      const old = rows.session as CoreRecord;
       const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = old;
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
