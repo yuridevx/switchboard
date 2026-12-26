@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { TALK_BLOBS, TEXT_MAX } from "@sb/protocol";
 import { claudeDir } from "../src/core/paths.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { callEnd, crashed, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, stand, until, type Stand } from "../stand/index.ts";
 
 const CS = "site@laptop", PULT = "pult~yuri@example.com";
 let stands: Stand[] = [];
@@ -85,35 +85,7 @@ describe("десятки субагентов читают картинки", ()
     expect(Object.keys(next.kernel.disk.sections(next.kernel.sessions.get(CS)!.rec.serial)).filter((x) => x.startsWith("core.keep"))).toEqual([]);
   });
 
-  // чьё: слово пользователя 11 дек. — о живом процессе новая сборка читает память прежней: та держала слова вызова до его счёта, а сжатие — до сводки
-  it("Host прежней сборки сменился новым: слова и результаты, которые она держала, встают в разговор сразу, по порядку ответов, а счёт — концом вызова", async () => {
-    const { st, proc } = await busy();
-    proc.send({ type: "system", subtype: "status", status: "requesting", session_id: "s" });
-    await proc.settle();
-    const { disk } = st.kernel, { serial } = st.kernel.sessions.get(CS)!.rec, start = proc.wire.start;
-    const usage = { input_tokens: 10, output_tokens: 1 }, out = (text: string, under?: string) => ({ kind: "out", harness: "claude", model: "claude-opus-5-6", parts: [{ t: "text", text }], ...(under ? { under } : {}) });
-    const flows: Record<string, object> = {
-      "": { id: "msg_main", first: usage, rec: out("жду"), after: [], n: 1 },
-      toolu_agent_0: { id: "msg_0_0", first: usage, rec: out("нулевой", "toolu_agent_0"), after: [], n: 2, agent: "agent_0" },
-      toolu_agent_1: { id: "msg_1_0", first: usage, rec: out("первый", "toolu_agent_1"), after: [{ kind: "tool", id: "toolu_1_0", text: "итог", under: "toolu_agent_1" }], n: 0, agent: "agent_1" },
-    };
-    for (const [name, keep] of Object.entries(flows)) disk.section(`core.keep/${name}`, serial).set({ start, keep });
-    disk.section("core.keep", serial).set({ start, keep: { v: 1, t: { v: 1, kinds: [["toolu_run", "command"]], compacted: { size: 9_000 }, refused: null }, denied: [], summary: "говорили о шапке" } });
-    const said = (from: Stand) => from.talk().map((r) => (r.kind === "out" ? (r.usage?.out ?? (r.parts[0] as { text: string }).text) : r.kind === "tool" ? r.text : r.kind === "mark" ? (r as { text?: string }).text : r.kind));
-    const next = keep(await crashed(st, { modules: [chat()] })), held = ["первый", "итог", "жду", "нулевой", "говорили о шапке"];
-    await proc.settle();
-    expect(said(next)).toEqual(held);
-    expect(JSON.stringify(next.kernel.disk.sections(serial))).not.toMatch(/нулевой|говорили/);
-    // ещё одна смена Host: второй раз прежнее не пишется
-    const last = keep(await crashed(next, { modules: [chat()] }));
-    proc.send(callEnd({ output_tokens: 42 }));
-    // команда шла в миг подмены: её вывод — не чтение файла, номера строк в нём свои
-    proc.send({ type: "user", uuid: "u-run", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_run", content: "     1\tстрока" }] } });
-    await proc.settle();
-    expect(said(last)).toEqual([...held, 42, "     1\tстрока"]);
-  });
-
-  // чьё: то же слово 11 дек. и приёмка pmx6r0757-w1004 — после смены Host последние ответы субагентов вставали в ленту по имени потока, а не по порядку
+  // чьё: слово пользователя 11 дек. и приёмка pmx6r0757-w1004 — после смены Host последние ответы субагентов вставали в ленту по имени потока, а не по порядку
   it("смена Host на любом месте хода: записи те же и в том же порядке", async () => {
     const main = (n: number, block: object) => ({ type: "assistant", uuid: `m-${n}`, session_id: "s", message: { id: "msg_main", model: "claude-opus-5-6", usage: { input_tokens: 1, output_tokens: 1 }, content: [block] } });
     const text = (agent: number, words: string) => ({ ...call(agent, 9), message: { ...call(agent, 9).message, content: [{ type: "text", text: words }] } });

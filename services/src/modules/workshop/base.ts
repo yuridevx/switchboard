@@ -90,8 +90,6 @@ export type Stored = {
 export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since, moved, key, count";
 /** Условия запроса к тикетам. Открытые — перечнем: «не закрыт» база ищет не по индексу, а просмотром всех, и закрытых тоже. Закрытые из
  *  названных номеров — с плюсом у состояния: он уводит базу от индекса состояния к номерам, иначе она читает всех закрытых. */
-/** Где человек это сказал — хвост его строки в тикете (action.ts, spokenIn): самому человеку он не нужен. */
-export const CITED = / \(сообщение \S+ в разговоре [^)]+\)$/;
 export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed' AND n IN (SELECT value FROM json_each(?))";
 /** Тикет себе — ожидание своей сессии (own правил поручения): остальным он не дело. Запись остаётся и у закрытого: ни в счёт, ни в чтение досок он не идёт. */
 export const AWAITS = "n IN (SELECT n FROM errands WHERE passes = 0)";

@@ -29,13 +29,13 @@ func TestHostStuckAfterKillFailsAndKeeperAnswers(t *testing.T) {
 	s.until("Host сборки 1 работает, потомок назвал себя", func() bool { return running(k, 1)() && len(s.f.kids()) == 1 })
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("Host failed", func() bool { return stateOf(k).Host.State == "failed" })
-	if v := stateOf(k); v.Host.Build != 1 || v.Host.Why == "" {
-		t.Fatalf("состояние: %+v", v.Host)
+	s.until("Host failed", func() bool { return hostPart(k).State == "failed" })
+	if v := stateOf(k); hostIn(v).Build != 1 || hostIn(v).Why == "" {
+		t.Fatalf("состояние: %+v", hostIn(v))
 	}
 	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
 	res, _ := r["result"].(map[string]any)
-	h, _ := res["host"].(map[string]any)
+	h := hostRow(res)
 	if r["ok"] != true || h["state"] != "failed" || h["build"] != float64(1) {
 		t.Fatalf("ответ Keeper о состоянии: %v", r)
 	}
@@ -70,7 +70,7 @@ func TestPlanWaitingIsReplacedByLater(t *testing.T) {
 	s.planned() // барьер: план 4 исполнен, ждущих нет
 	if !running(k, 4)() || s.f.got("host-3.tgz") != 0 || s.f.got("host-4.tgz") != 1 {
 		t.Fatalf("исполнен не последний план: состояние %+v, за файлом сборки 3 приходили %d раз, сборки 4 — %d",
-			stateOf(k).Host, s.f.got("host-3.tgz"), s.f.got("host-4.tgz"))
+			hostPart(k), s.f.got("host-3.tgz"), s.f.got("host-4.tgz"))
 	}
 }
 
@@ -154,8 +154,8 @@ func TestLostDownloadIsTriedAgainWhileLinkLives(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("за файлом пришли снова или назван сбой", func() bool { return s.f.got("host-2.tgz") > 3 || s.f.ledgerHas("host.failed", "") })
-	if v := stateOf(k); s.f.ledgerHas("host.failed", "") || v.Host.State != "running" || v.Host.Build != 1 || v.Host.Why == "" {
-		t.Fatalf("обрыв сети назван сбоем части или причины не видно: %+v: %s", v.Host, journalText(s.home))
+	if v := stateOf(k); s.f.ledgerHas("host.failed", "") || hostIn(v).State != "ready" || hostIn(v).Build != 1 || hostIn(v).Why == "" {
+		t.Fatalf("обрыв сети назван сбоем части или причины не видно: %+v: %s", hostIn(v), journalText(s.home))
 	}
 	s.f.locked(func() { delete(s.f.fileCode, "host-2.tgz") })
 	s.until("Host сборки 2 работает", running(k, 2))
@@ -196,8 +196,8 @@ func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {
 	// запись журнала флота — последний шаг сбоя: состояние Host к ней уже записано
 	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "") })
 	v := stateOf(k)
-	if v.Host.State != "running" || v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") || !strings.Contains(v.Host.Why, "403") {
-		t.Fatalf("состояние: %+v", v.Host)
+	if hostIn(v).State != "ready" || hostIn(v).Build != 1 || !strings.Contains(hostIn(v).Why, "download_failed") || !strings.Contains(hostIn(v).Why, "403") {
+		t.Fatalf("состояние: %+v", hostIn(v))
 	}
 	if now, _ := heldOf(s.home, "host"); now.Pid != old.Pid || !alive(old.Pid) {
 		t.Fatalf("Host прежней сборки не тот: был pid %d, стал %d", old.Pid, now.Pid)
@@ -208,7 +208,7 @@ func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {
 	if !s.f.ledgerHas("host.failed", "download_failed") {
 		t.Fatalf("в журнале флота нет слова download_failed: %s", ledger)
 	}
-	for where, text := range map[string]string{"причина": v.Host.Why, "журнал флота": string(ledger), "журнал машины": journalText(s.home)} {
+	for where, text := range map[string]string{"причина": hostIn(v).Why, "журнал флота": string(ledger), "журнал машины": journalText(s.home)} {
 		if strings.Contains(text, "Signature") || strings.Contains(text, "/files/") {
 			t.Fatalf("ссылка плана попала в %s: %s", where, text)
 		}

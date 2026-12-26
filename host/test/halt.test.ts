@@ -3,7 +3,7 @@
 // чьё: слово владельца 23 дек. 2026 — «часто у сессий появляется стоп и не понятно почему - все стопы в логи долны быть с причинами чо именно стопнуло»;
 // замер того дня: 78 прерванных ходов, 85 остановок и 66 удалений за сутки, автора и причины нет ни у одной
 import { afterEach, describe, expect, it } from "vitest";
-import { type Halt, haltWord, TalkRecord } from "@sb/protocol";
+import { type Halt, haltWord } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { KILLED } from "../src/core/broken.ts";
 import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
@@ -121,19 +121,6 @@ describe("прерванный ход", () => {
     await until(() => st!.proc(CS) !== was && st!.proc(CS)?.inputs.length === 1, "весть у нового процесса");
     const news = JSON.stringify(st!.proc(CS).inputs[0]);
     expect([news.includes(text), news.includes("память")]).toEqual([true, false]);
-  });
-
-  // чьё: приёмка code-triage 23 дек. — такую запись конца договор не принимал, и история её теряла; совместимость — только о живом процессе (page/d-nonstop-fleet)
-  it("ход велели прервать при прежней сборке, она писала «да» без автора: новая называет просьбу прервать и пишет конец по договору", async () => {
-    await busy();
-    const { home, holders } = st!, s = session();
-    s.edit(() => (s.rec.turn!.stopped = true as unknown as Halt));
-    await st!.kernel.shutdown("подмена");
-    st = await stand({ modules: [chat()], home, holders });
-    await until(() => session()?.launched === "attach" && session().state !== "starting", "ход подхвачен");
-    aborted(st.proc(CS));
-    expect(await said()).toEqual(both({ why: "asked", by: ME }));
-    expect(TalkRecord.safeParse(await ended()).success).toBe(true);
   });
 
   // чьё: приёмка code-triage 23 дек.

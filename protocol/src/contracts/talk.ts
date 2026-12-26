@@ -164,10 +164,9 @@ export function forModel(v: Record<string, unknown>): Record<string, unknown> {
 
 /** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
 type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
-/** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер;
- *  запись, которую держала прежняя сборка, несёт уже их. */
+/** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер. */
 export type EnginePic = { name: string; data: string };
-export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics"> & { pics?: Array<EnginePic | NonNullable<ToolRecord["pics"]>[number]> });
+export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics"> & { pics?: EnginePic[] });
 
 /** Текст результата инструмента в записи — не длиннее, знаков: строка записи обязана войти в пачку отправки журнала (восьмая часть кадра)
  *  с запасом на UTF-8 и экранирование JSON. Длиннее — текст целиком идёт вложением, в записи его начало. */

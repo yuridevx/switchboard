@@ -64,7 +64,7 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 }
 
 // Места со счётом: Host рождается вне p, под потолком которого идут сессии; у его группы считается память и есть доля ядер, скрипт машины
-// рождается в общей группе скриптов. Потолок p — три четверти предела над местами. Keeper сменился в той же
+// рождается в общей группе скриптов, и когда её убрали (sbdev-1, 26 дек. 2026) — тоже. Потолок p — три четверти предела над местами. Keeper сменился в той же
 // подгруппе main — Host и его процесс те же, строк group_bare нет. У службы ОС места — в своём юните: это проверяет живой шаг «служба
 // сменилась при живой сессии» (tools/fleet/live-install.mjs).
 // чьё: договор «Машины и места», раздел 3, эталон 13; потолок — факт: обрыв связи 23 дек. 2026 и опыт w1209.
@@ -110,9 +110,14 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 			t.Fatalf("%s у группы Host: %q, %v", f, b, err)
 		}
 	}
-	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "cat /proc/self/cgroup", "wait": 600}))
-	if _, rel, _ := strings.Cut(strings.TrimSpace(fmt.Sprint(r["out"])), "0::"); filepath.Join("/sys/fs/cgroup", rel) != scripts {
-		t.Fatalf("скрипт машины в группе %v", r["out"])
+	for range 2 {
+		r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "cat /proc/self/cgroup", "wait": 600}))
+		if _, rel, _ := strings.Cut(strings.TrimSpace(fmt.Sprint(r["out"])), "0::"); filepath.Join("/sys/fs/cgroup", rel) != scripts {
+			t.Fatalf("скрипт машины в группе %v", r["out"])
+		}
+		if err := os.Remove(scripts); err != nil {
+			t.Fatal(err)
+		}
 	}
 	k.cmd.Process.Kill()
 	<-k.exited

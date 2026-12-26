@@ -114,11 +114,6 @@
   "KeeperState": [
    {
     "build": 104,
-    "host": {
-     "build": 104,
-     "state": "failed",
-     "why": "не «готов» за предел"
-    },
     "os": "windows",
     "parts": [
      {
@@ -132,21 +127,11 @@
    },
    {
     "build": 104,
-    "host": {
-     "build": 104,
-     "state": "stopped"
-    },
     "os": "linux",
     "parts": []
    },
    {
     "build": 105,
-    "host": {
-     "build": 104,
-     "state": "running",
-     "since": 1796300000000,
-     "pid": 4101
-    },
     "os": "linux",
     "parts": [
      {
