@@ -23,8 +23,6 @@ export class Removed {
   private refused = new Set<string>();
   /** последняя точка пишется: постоянный номер → чем кончится */
   private readonly paying = new Map<string, Promise<void>>();
-  /** Удалять ли файлы: выключено на первую выкладку (решение code-chief, 23 дек. 2026). */
-  erasing = false;
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -117,7 +115,7 @@ export class Removed {
           if (at(r)) break;
         }
       }
-      if (due && this.erasing) await this.sweep(now);
+      if (due) await this.sweep(now);
     } finally {
       if (due) this.next = now + SWEEP_MS;
       this.cleaning = false;
