@@ -143,8 +143,7 @@ export const rollBad = (r) => [r.lost.length ? `пропали ${r.lost.join(", 
 
 /** Ждать, пока машины на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
  *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
- *  каталога. Сборка без частей — сверять нечем, ждать некого. Не вставшая машина, назвавшая сбой этого назначения, ожидание кончает: сама
- *  служба тот же план не повторит. Итог и отказ — как у rollWait. */
+ *  каталога. Сборка без частей — сверять нечем, ждать некого. Не вставшая машина, назвавшая сбой этого назначения, ожидание кончает. Итог и отказ — как у rollWait. */
 export async function standWait(call, ask, opts = {}) {
   const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list", { full: true }), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
   const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
@@ -161,20 +160,6 @@ export async function standWait(call, ask, opts = {}) {
       return why;
     },
   });
-}
-
-/** Как standWait, но назначение, которое машина не исполнила, повторяется: та же сборка назначается флоту снова — новая ревизия и весть
- *  о плане службам машин. Сама служба тот же план не повторяет: после сбоя (DNS не ответил при скачивании) она ждёт следующего назначения
- *  (прод 21 дек., сборки 126 и 128). Повтор один: сбой после него — отказ её словами. Флот не прочитан — отказ, назначения нет.
- *  Итог — как у standWait; again — ревизия повтора. */
-export async function standAgain(call, ask, opts = {}) {
-  const now = await standWait(call, ask, { ...opts, limit: -1 }).catch((e) => {
-    if (!(e instanceof Unmet)) throw e;
-  });
-  if (now) return now;
-  const { stable } = await call("builds.list");
-  const { rev } = await call("builds.deploy", { build: stable });
-  return { ...(await standWait(call, ask, opts)), again: rev };
 }
 
 /** Машины на связи, закреплённые на другой сборке, чем назначена флоту: на выложенный коммит они не встали — их называет итог прогона.
