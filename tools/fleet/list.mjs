@@ -106,7 +106,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // описание клиента флот читает по публичному адресу https — клиент настоящий: Claude Code. Чужой сайт — не вход ворот слияния: в коробке
   // не идёт, там путь держат тесты платформы, служб и страницы входа
   ["вход внешнего клиента", "live-oauth.mjs", [fleet, device], {}, "руками", QUIET],
-  ["подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap" }, "коробка руками", ALONE, ["keeper"]],
+  ["подмена Host посреди хода", "live-comms.ts", [fleet, device, second || machine], { SB2_PART: "swap" }, "коробка руками", ALONE, ["keeper"]],
   // Ф21 сьюта движка на харнесе agy: та же подмена посреди хода сессии agy
   ["движок agy: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...AGY }, "коробка", ALONE, ["keeper", "agy"]],
   // шов с платформой: кадр «изменилось» хозяина записи доходит до второй открытой страницы
