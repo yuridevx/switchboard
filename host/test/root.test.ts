@@ -1,5 +1,6 @@
 // Эталоны корневой сессии проекта на машине: её не останавливают, не убирают и не уводят в другой проект, а упавшую Host поднимает снова.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HIDDEN } from "../src/core/broken.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { crashed, stand, until, type Stand } from "../stand/index.ts";
@@ -170,7 +171,7 @@ describe("корневая упала — поднимается снова", ()
     expect([s.state, st.holders.spawns.length, asked(st)]).toEqual(["failed", n, was + 1]);
   });
 
-  it("флот не ответил — спросит через час и поднимет; процесс жив у чужого держателя — не запускает", async () => {
+  it("флот не ответил — спросит через час и поднимет; процесс жив, а записи о нём нет — второй рядом не встал, через час снова", async () => {
     const { st, s } = await up(), root = s.rec.serial;
     await fall(st);
     const n = st.holders.spawns.length;
@@ -178,11 +179,10 @@ describe("корневая упала — поднимается снова", ()
     st.clock.advance(MIN);
     await until(() => tries(st).length === 1, "причина в журнале");
     projects(st, root);
-    const real = st.kernel.holders.records.bind(st.kernel.holders);
-    const held = vi.spyOn(st.kernel.holders, "records").mockImplementation(() => [...real(), { id: root, off: { word: "foreign", why: "запись держателя протокола 9" } }]);
+    const held = vi.spyOn(st.holders, "spawn").mockRejectedValue(Object.assign(new Error("держатель вышел с кодом 1: hold: locked"), { word: "locked" }));
     st.clock.advance(HOUR);
-    await until(() => tries(st).length === 2, "чужой держатель назван");
-    expect([s.state, st.holders.spawns.length]).toEqual(["failed", n]);
+    await until(() => held.mock.calls.length === 1 && s.state === "failed", "держатель отказал");
+    expect([s.rec.error, st.holders.spawns.length]).toEqual([HIDDEN, n]);
     held.mockRestore();
     st.clock.advance(HOUR);
     await until(() => s.state === "idle", "поднята");

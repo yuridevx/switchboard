@@ -21,12 +21,6 @@ function matesOf(rows: SessionRow[], s: SessionRow): SessionRow[] {
 /** Все под сессией, на любую глубину: верхние раньше нижних. */
 export const belowOf = (rows: SessionRow[], s: SessionRow): SessionRow[] => branchOf(rows, s.callsign)?.all ?? [];
 
-/** Просьба о месте. Машина называет применённое: слова place в ответе нет — она на прежней сборке и поле молча отбросила. */
-async function put(to: string, place: Spot, patch: SpecEdit = {}, failed?: (e: unknown) => string): Promise<boolean> {
-  const r = await act(sessionUpdate, { to, patch, place }, failed);
-  if (r && !r.now.includes("place")) sayRefused(`Место не принято: ${machineOf(to)} на прежней сборке`, `${sessionUpdate.name} `);
-  return !!r?.now.includes("place");
-}
 /** Поставить сессию на место. */
 export async function putAt(c: string, place: Spot): Promise<void> {
   const rows = rowsNow(), s = rowNow(c), next = place.before ? rowNow(place.before) : undefined;
@@ -36,7 +30,7 @@ export async function putAt(c: string, place: Spot): Promise<void> {
   if (top === was.top && next === was.next) return;
   // строка стоит на новом месте сразу, число места — то же, что поставит машина; отказала — на прежнем
   const peers = peersOf(rows.filter((x) => x.spec.project === s.spec.project), top).filter((x) => x !== s), restore = useFleet.getState().seat(c, { under: top?.serial, at: next ? atBefore(peers, next) : atLast(peers, Date.now()) });
-  if (!(await put(c, place))) restore();
+  if (!(await act(sessionUpdate, { to: c, patch: {}, place }))) restore();
 }
 /** На строку выше или ниже среди соседей, которых видно: спрятанный фильтром шагом не считается. */
 export function shift(c: string, d: -1 | 1, seen: (s: SessionRow) => boolean = () => true): void {
@@ -55,7 +49,7 @@ export async function moveBranch(c: string, project: string, place: Spot): Promi
   const way = [...belowOf(rowsNow(), s)].reverse(), patch: SpecEdit = { project: project || null };
   const stopped = (n: number) => (e: unknown) => `Перенесено ${n} из ${way.length + 1}: ${sayError(e)}`;
   for (const [n, x] of way.entries()) if (!(await act(sessionUpdate, { to: x.callsign, patch }, stopped(n)))) return;
-  await put(c, place, patch, stopped(way.length));
+  await act(sessionUpdate, { to: c, patch, place }, stopped(way.length));
 }
 
 /** Новая папка: сессия, открытая остановленной, — имя и место есть, процесса не было. Встаёт на машину верхней, а туда нельзя — где у проекта уже есть

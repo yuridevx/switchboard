@@ -33,7 +33,7 @@ export class Removed {
 
   /** Сессию убрали: её строки — в запись убранной. Прежние с тем же именем по нему больше не поднимают. */
   add(rec: CoreRecord): void {
-    const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial), talks: [] };
+    const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial) };
     disk.tx(() => {
       disk.dropSession(serial);
       disk.removed(serial).set(rows);

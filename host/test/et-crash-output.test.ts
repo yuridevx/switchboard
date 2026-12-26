@@ -3,11 +3,11 @@
 // значения сценария, на служебной строке (records: 0) поток не застрял.
 // чьё: договор protocol/src/wire.ts, комментарий «Держатель»; вход — сценарии crash из protocol/golden/wire.json.
 // Единица сценария — строка процесса, которая порождает столько записей разговора, сколько в её поле records: 0 — служебная строка,
-// n — итог хода, взявшего n − 1 сообщение (записи «вход» и «конец хода»).
+// n — сообщение с n результатами инструментов.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { crashed, FakeHolders, results, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 const golden = JSON.parse(readFileSync(new URL("../../protocol/golden/wire.json", import.meta.url), "utf8"));
 type Unit = { seq: number; records: number };
@@ -32,21 +32,13 @@ describe("эталон перехода: обрыв Host до подтвержд
       expect(await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }), "сессия открыта на держателе по договору").toMatchObject({ ok: true });
       const proc: FakeProc = st.proc(CS);
       const w = proc.wire;
-      // сообщения, которые возьмут ходы сценария, — у процесса до первой единицы
-      const need = units.reduce((n, u) => n + Math.max(0, u.records - 1), 0);
-      for (let i = 0; i < need; i++) await st.request("message", { to: CS, text: `сообщение ${i + 1}` });
-      await until(() => proc.inputs.length === need, "сообщения у процесса");
       await until(() => w.acked === w.last, "всё, что процесс сказал до сценария, подтверждено");
       // номера сценария идут от base: до него — строки запуска сессии
       const base = w.last;
-      let taken = 0;
       const say = (seq: number): void => {
         const n = units[seq - 1]!.records;
         if (n === 0) return proc.send({ type: "system", subtype: "status", status: "requesting" });
-        const uuids = proc.inputs.slice(taken, (taken += n - 1)).map((i) => i.uuid as string);
-        // единица из нескольких записей: взятое называет один итог хода
-        proc.told(uuids);
-        proc.play("tool", (m) => m.type === "result", { result: `единица ${seq}`, ...(uuids.length ? { user_message_uuids: uuids } : {}) });
+        proc.send(results(Array.from({ length: n }, (_, i) => `единица ${seq}, итог ${i + 1}`)));
       };
 
       // прежний Host: подтверждения дошли до ackSent, дальше держатель его не слышит

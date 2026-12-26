@@ -56,11 +56,6 @@ export class Roots {
       return this.wait(s, AGAIN_MS);
     }
     if (!root || !down()) return;
-    const held = this.k.holders.records().find((r) => r.id === serial)?.off;
-    if (held?.word === "foreign") {
-      this.k.log.warn("root_raise", { callsign, word: "foreign", why: `корневую не поднимаю: ${held.why} — её процесс может быть жив, второй рядом не встанет` });
-      return this.wait(s, AGAIN_MS);
-    }
     const n = (this.raised.get(serial)?.n ?? 0) + 1;
     this.raised.set(serial, { at: this.k.clock.now(), n });
     this.k.log.warn("root_raise", { callsign, n, why: `корневая проекта «${root}» упала: ${s.rec.error ?? "причина не названа"} — поднимаю, попытка ${n}; не выйдет — следующая через час` });

@@ -228,8 +228,6 @@ export function codexEngine(a: CodexOpts): Engine {
       /** сообщение, которым начат идущий ход */
       let head = kept.head;
       reply.start(kept.last, kept.said);
-      /** ход подхвачен у прежней сборки, которая вызовов без итога не называла: их записи уже в разговоре. Уходит со следующей сборкой */
-      let joined = busy && !kept.called;
       /** занятость контекста по последнему вызову модели и окно модели — как их называет Codex */
       let { filled } = kept;
       const limit = { ms: RPC_MS, timer: a.clock };
@@ -249,7 +247,7 @@ export function codexEngine(a: CodexOpts): Engine {
         return reply.chunk(t, text);
       };
       /** вызовы без итога, уже ставшие записью */
-      const called = new Set(kept.called ?? kept.runs);
+      const called = new Set(kept.called);
       /** идущие команды по номеру элемента хода — он же номер вызова и номер работы флота: хвост вывода (cut — начала в нём нет), весь
        *  вывод в байтах, bg — в фоне; answer — которым ответом модели начата. У подхваченных от прежнего Host вывода до подмены нет */
       const running = new Map<string, { text: string; total: number; cut: boolean; bg: boolean; answer: number }>();
@@ -353,8 +351,7 @@ export function codexEngine(a: CodexOpts): Engine {
         if (!call || typeof it.id !== "string") return records;
         if (!called.has(it.id)) {
           called.add(it.id);
-          // в подхваченном ходе о вызове, начатом до подмены Host, приходит только конец: его запись прежний Host уже сделал
-          if (!(joined && done)) records.push(...reply.call(it.id, call));
+          records.push(...reply.call(it.id, call));
         }
         // картинку, которую модель посмотрела, Codex в элементе не отдаёт — только путь: её содержимое движок берёт с диска сам
         if (done) called.delete(it.id), records.push(reply.result(it.id, outputOf(it), failed(it), it.type === "imageView" && !failed(it) ? readPic(it.path, o.cwd) : []));
@@ -390,7 +387,6 @@ export function codexEngine(a: CodexOpts): Engine {
         conn.emit(step);
         interrupted = false;
         busy = false;
-        joined = false;
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of called) if (!running.has(id)) called.delete(id);
         streamed.clear();

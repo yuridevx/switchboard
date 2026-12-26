@@ -59,16 +59,6 @@ it("слова и шаги агента идут потоком: зритель 
   expect((await seen(st)).at(-1)).toMatchObject({ id: "ag-1", title: "разбор", text: "шаг 100", steps: 100 });
 });
 
-it("запись прежней сборки держит одни номера работ: новый Host их читает, конец работы её снимает", async () => {
-  const was = await working();
-  S(was).rec.tasks = ["bg-1"] as never;
-  S(was).save();
-  const st = await swapped(was);
-  expect(S(st).rec.tasks).toEqual([{ t: "task", id: "bg-1" }]);
-  st.proc(CS).send(task("task_notification", "bg-1", { status: "completed" }));
-  await until(() => !S(st).rec.tasks, "работ нет");
-});
-
 // чьё: факт — pmx6r0757-w1417, 24 дек. 2026: открывший разговор посреди ответа видел его с середины.
 it("ответ ещё печатается: новый зритель получает его с начала; записанное и начатое заново — не печать", async () => {
   const st = await working(), proc = st.proc(CS);

@@ -197,8 +197,8 @@ describe("новый компьютер под прежним именем", () 
     expect(heard(now, "calm@laptop").split(NOTICE)).toHaveLength(2);
   });
 
-  // чьё: совет по выкладке 23 дек. (GPT Astra) — точку мог снять Host сборки 136: о прерванном ходе он писал «да» без причины
-  it.each([["нынешняя запись", { why: "asked", by: PULT }], ["запись сборки 136", true]])("компьютер погиб, а ход человек велел прервать (%s): сессия сама его не продолжает, весть едет с его следующим сообщением", async (_form, stopped) => {
+  // чьё: совет по выкладке 23 дек. (GPT Astra)
+  it("компьютер погиб, а ход человек велел прервать: сессия сама его не продолжает, весть едет с его следующим сообщением", async () => {
     const c = await cloud(), was = await c.computer();
     const { proc, s } = await opened(c, was, "site");
     await opened(c, was, "calm");
@@ -209,7 +209,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { since: 1, stopped: stopped as never }));
+    s.edit(() => (s.rec.turn = { since: 1, stopped: { why: "asked", by: PULT } }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await shipped(c, was, "начни");

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { current, cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
+import { cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -235,7 +235,7 @@ export class Session {
 
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
-    this.rec = rec = current(rec, k.machine);
+    this.rec = rec;
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
     // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать
@@ -1688,10 +1688,10 @@ export class Session {
   }
 
   /** Вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста. */
-  private filed(r: EngineRecord): EngineRecord {
+  private filed(r: EngineRecord) {
     if (r.kind !== "tool") return r;
     return {
-      ...r, pics: undefined, ...(r.pics?.length ? { pics: r.pics.map((p) => ("data" in p ? { name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) } : p)) } : {}),
+      ...r, pics: undefined, ...(r.pics?.length ? { pics: r.pics.map(({ name, data }) => ({ name, ...this.k.talk.blob(Buffer.from(data, "base64")) })) } : {}),
       ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
     };
   }
