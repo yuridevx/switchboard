@@ -1,7 +1,8 @@
-// Папки глазами клиента и папка Claude этого Host.
-import { realpathSync } from "node:fs";
+// Папки глазами клиента, папка Claude этого Host и запись файлов снимка.
+import { mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { Refusal } from "@sb/protocol";
 
 const win = process.platform === "win32";
 const slashed = (p: string) => (win ? p.replaceAll("\\", "/") : p).replace(/\/+$/, "");
@@ -31,4 +32,15 @@ export function claudeDir(): string {
   const dir = process.env.CLAUDE_CONFIG_DIR;
   if (!dir) throw new Error("CLAUDE_CONFIG_DIR не назначен: Host не стартовал");
   return dir;
+}
+
+/** Файлы точки в папку: путь из архива не выходит из неё, файл появляется целиком. */
+export function writeFiles(target: string, files: Map<string, Buffer>): void {
+  const paths = [...files.keys()].map((p) => [p, resolve(target, p)] as const);
+  for (const [p, file] of paths) if (!file.startsWith(resolve(target) + sep)) throw new Refusal("bad_point", `путь файла точки вне папки: ${p}`);
+  for (const [p, file] of paths) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.tmp`, files.get(p)!);
+    renameSync(`${file}.tmp`, file);
+  }
 }

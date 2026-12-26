@@ -12,8 +12,8 @@ import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec, HOST_DIR, isMemory, SESSION_FILE } from "@sb/protocol";
 import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
-import { clientPath, realDir, tildePath } from "../../core/paths.ts";
-import { download, writeFiles } from "./files.ts";
+import { clientPath, realDir, tildePath, writeFiles } from "../../core/paths.ts";
+import { download } from "./files.ts";
 
 const NAME = "host-points";
 /** Чем начинается лента поднятой сессии: у копии своих слов нет — её называет страница. */
@@ -269,9 +269,7 @@ export function make(): Module {
   }
   /** Память харнеса из точки — на диск; ответ — номер разговора, под которым она встала. */
   async function lay(got: Got, dir: string, key: string | undefined): Promise<string> {
-    const memory = await host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
-    writeFiles(memory.root, memory.files);
-    return memory.id;
+    return host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
   }
   type Rows = ReturnType<SessionApi["rows"]>;
   /** Строки сессии из точки; у точки прежней сборки их нет. */

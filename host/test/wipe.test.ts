@@ -941,7 +941,7 @@ describe("обход и подъём того же разговора", () => {
     return { f, st, id, file, hold, sweep };
   };
 
-  it("пока снимали соседа, разговор подняли и снова убрали: его сутки начались заново, память на месте", async () => {
+  it("пока снимали соседа, разговор поднимали: его сутки начались заново, обход его миновал", async () => {
     const f = new Fleet(), st = await f.up(), { s: near } = await st.open("near", HARNESS.codex.doc), { s } = await st.open("site"), id = s.rec.sessionId;
     HARNESS.codex.talk(st, near.rec.sessionId, "сосед");
     const file = HARNESS.claude.talk(st, id, "начало"), { disk, removed } = st.kernel;
@@ -956,11 +956,11 @@ describe("обход и подъём того же разговора", () => {
     (removed as any).next = 0;
     const sweep = removed.clean();
     await hold.entered();
-    expect((await back(st)).ok).toBe(true);
-    await remove(f, st);
-    await removed.settled({ id });
+    const raised = back(st);
+    await until(() => st.clock.pending().includes(30_000), "подъём ждёт");
     hold.release();
     await sweep;
+    expect((await raised).ok).toBe(true);
     expect([near.rec.sessionId, id].map((x) => logged(st).some((l) => l.why.includes(x)))).toEqual([true, false]);
     expect(existsSync(file)).toBe(true);
   });
@@ -976,6 +976,46 @@ describe("обход и подъём того же разговора", () => {
     f.bin = CODEX_BIN;
     expect((await next).ok).toBe(true);
     expect([words(file).includes("начало"), st.kernel.sessions.get(CS)!.rec.sessionId]).toEqual([true, id]);
+  });
+
+  // чьё: факт, 27 дек. 2026 — Codex хранит копию ссылкой на исходный разговор, и его команда проверяет ссылки до удаления, а не в нём
+  it("копию поднимают, пока снимают соседа, а следующей снимут её исходную: копия ждёт соседа и ложится раньше — исходную программа не отдаёт, копия встаёт новым процессом", async () => {
+    const f = new Fleet(), st = await f.up(), { s } = await st.open("site", HARNESS.codex.doc), { s: near } = await st.open("near", HARNESS.codex.doc), { removed, disk } = st.kernel, copy = "copy@laptop";
+    const talk = async (to: string) => {
+      expect((await st.request("message", { to, text: "слово" }, PULT)).ok).toBe(true);
+      await until(() => st.codex(to).busy, "взял");
+      st.codex(to).say("ответ"), st.codex(to).end();
+      await until(() => st.kernel.sessions.get(to)!.state === "idle", "ход кончен");
+    };
+    for (const to of [CS, near.callsign]) await talk(to);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    await talk(copy);
+    const ids = [s.rec.sessionId, st.kernel.sessions.get(copy)!.rec.sessionId], there = () => ids.map((id) => (readdirSync(join(st.home, "codex", "sessions"), { recursive: true }) as string[]).some((x) => x.endsWith(`${id}.jsonl`)));
+    await remove(f, st, copy);
+    await gone(st, ids[1]!);
+    for (const [cs, id] of [[near.callsign, near.rec.sessionId], [CS, ids[0]!]] as const) {
+      await remove(f, st, cs);
+      await removed.settled({ id });
+      st.clock.advance(1);
+    }
+    expect(there()).toEqual([true, false]);
+    const hold = held(st);
+    (disk as any).db.exec("update dead set at = at - (select min(at) from dead)");
+    (removed as any).next = 0;
+    const sweep = removed.clean();
+    await hold.entered();
+    const raised = st.request("session.open", { to: "@laptop", spec: {}, source: { session: copy, move: true } }, PULT);
+    await until(() => st.clock.pending().includes(30_000), "копия ждёт");
+    expect(there()).toEqual([true, false]);
+    // программу спросят дважды: снять исходную, затем запустить копию
+    const bins = [process.execPath];
+    Object.defineProperty(f, "bin", { get: () => bins.shift() ?? CODEX_BIN });
+    hold.release();
+    await sweep;
+    expect((await raised).ok).toBe(true);
+    expect([there(), logged(st).filter((l) => l.word === "memory_kept").map((l) => l.why.includes(ids[0]))]).toEqual([[true, true], [true]]);
+    expect((await st.request("session.stop", { to: copy }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: copy }, PULT)).ok).toBe(true);
   });
 
   it("память снимают, а Host останавливают: он ждёт конца, работающей команды за ним не остаётся", async () => {
