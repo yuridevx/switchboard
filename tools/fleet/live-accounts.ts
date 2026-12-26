@@ -68,7 +68,7 @@ await check(async (t: any) => {
     first = await open("acc", { key: CLAUDE, model: cheap }, `${PROMPT} Прогон ${t.tag}.`);
     let row = await settled(first, "аккаунт и срок кэша", (r) => r.account && r.cache);
     // и всё же раз на сотню прогонов первый ответ прочитан из кэша целиком (дев-флот, 22 дек.: 23 135 токенов из 23 137) — срок назовёт следующий ход
-    if (row.cache.size - row.cache.read < 10) {
+    if (row.cache.size * (1 - row.cache.share) < 10) {
       const was = row.cache.size;
       await first.turn(`Ещё раз, одним словом: ok. Прогон ${t.tag}.`);
       row = await settled(first, "срок кэша второго хода", (r) => r.account && r.cache?.size > was);
