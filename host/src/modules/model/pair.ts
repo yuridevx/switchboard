@@ -50,15 +50,16 @@ export function launchEnv(p: Pair, compact?: number): Record<string, string> {
 export const launchSig = (p: Pair, compact?: number): string => JSON.stringify([Object.entries(launchEnv(p, compact)).sort(), {}]);
 
 /** Запись кэша разговора: о модели, которая ответила. ttl — срок, мс: нет — провайдер его не называет. */
-export type Cache = { at: number; size: number; read: number; ttl?: number; model: string };
+export type Cache = { at: number; size: number; share: number; ttl?: number; model: string };
 
-/** Кэш после ответа модели: размер разговора, прочитанное из кэша и срок. Срок называет только Claude. */
+/** Кэш после ответа модели: размер разговора, доля прочитанного из кэша и срок. Срок называет только Claude. Доля — от отправленного в том же счёте,
+ *  а не от размера: у agy счёт — сумма всех вызовов хода, и к размеру разговора она не относится. */
 export function cacheOf(u: Usage, model: string, key: string, was: Cache | undefined, at: number): Cache {
-  const read = u.cached ?? 0, size = contextOf(u);
+  const read = u.cached ?? 0, sent = u.in + read + (u.written ?? 0);
   // срок кэша называет запись ответа, если его назвал провайдер; ответ без записи в кэш срока не называет: у той же модели он прежний
   const said = u.ttl ? u.ttl * 1000 : was?.model === model ? was.ttl : undefined;
   const ttl = key === CLAUDE ? (said ?? SHORT_MS) : undefined;
-  return { at, size, read, ...(ttl ? { ttl } : {}), model };
+  return { at, size: contextOf(u), share: sent ? read / sent : 0, ...(ttl ? { ttl } : {}), model };
 }
 
 /** Разговор большой: при простое его стоит сжать. */

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
+import { cacheOf } from "../src/modules/model/pair.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { subagentCounts } from "../src/core/engine/memory.ts";
 import { claudeDir } from "../src/core/paths.ts";
@@ -52,7 +53,7 @@ const open = (spec: Record<string, unknown> = { key: "claude", model: FABLE }) =
 function before(at: number): { home: string; sessions: Array<{ callsign: string; spec: Record<string, unknown> }> } {
   const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
   const pair = { key: "claude", model: FABLE, protocol: "claude", window: 1_000_000 };
-  seed(home, MODEL_MODULE, ({ sessions: { [CS]: { pair, cache: { at, size: 212_000, read: 205_598, ttl: 60 * MIN, model: FABLE } } } }));
+  seed(home, MODEL_MODULE, ({ sessions: { [CS]: { pair, cache: { at, size: 212_000, share: 205_598 / 212_000, ttl: 60 * MIN, model: FABLE } } } }));
   return { home, sessions: [{ callsign: CS, spec: { name: "site", cwd: join(home, "work"), key: "claude", model: FABLE } }] };
 }
 
@@ -171,7 +172,7 @@ describe("час кэша в строке сессии", () => {
     await open();
     st!.clock.advance(5 * MIN);
     await st!.turn(CS, [answer(120_000)]);
-    expect(row().cache).toEqual({ until: T0 + 5 * MIN + 60 * MIN, size: 120_000, read: READ(120_000) });
+    expect(row().cache).toEqual({ until: T0 + 5 * MIN + 60 * MIN, size: 120_000, share: READ(120_000) / 120_000 });
   });
 
   // чьё: слово пользователя 11 нояб. — 54-я минута, от 200 К
@@ -179,27 +180,36 @@ describe("час кэша в строке сессии", () => {
     await fleet();
     await open();
     await st!.turn(CS, [answer(212_000)]);
-    expect(row().cache).toEqual({ until: T0 + 60 * MIN, compact: T0 + 54 * MIN, size: 212_000, read: READ(212_000) });
+    expect(row().cache).toEqual({ until: T0 + 60 * MIN, compact: T0 + 54 * MIN, size: 212_000, share: READ(212_000) / 212_000 });
   });
 });
 
 describe("кэш на любой модели", () => {
   // эталон 11 — чьё: слово пользователя 17 нояб. — «на всех моделях должен работать горячий кэш-индикатор»; факт опыта — сторонние называют чтения из кэша, срок — нет;
   // слово пользователя 24 дек. — убрать неиспользуемое, в том числе срок кэша на ключе провайдера: «тёплый до» — только у Claude
-  it("ответ стороннего с чтением из кэша: в строке размер и прочитанное, срока нет", async () => {
+  it("ответ стороннего с чтением из кэша: в строке размер и доля из кэша, срока нет", async () => {
     await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     await st!.turn(CS, [foreign(40_000, 38_000)]);
-    expect(row().cache).toEqual({ size: 40_000, read: 38_000 });
+    expect(row().cache).toEqual({ size: 40_000, share: 0.95 });
   });
 
   // эталон 11, путь с переводом — чьё: факт живой проверки 17 нояб. — у OpenAI-протокола и Meta ответ приходит без размера, размер называет конец вызова
-  it("путь с переводом: ответ без размера запись кэша не трогает, размер и прочитанное берутся из события конца вызова", async () => {
+  it("путь с переводом: ответ без размера запись кэша не трогает, размер и доля берутся из события конца вызова", async () => {
     await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     const empty = { ...foreign(0, 0), message: { ...foreign(0, 0).message, usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } };
     await st!.turn(CS, [empty, { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { input_tokens: 2_000, cache_read_input_tokens: 38_000, cache_creation_input_tokens: 0, output_tokens: 10 } } }]);
-    expect(row().cache).toEqual({ size: 40_000, read: 38_000 });
+    expect(row().cache).toEqual({ size: 40_000, share: 0.95 });
+  });
+
+  // чьё: снимок владельца 27 дек. — «5005 %» у сессии Gemini (pmx6r0757-w1535); числа — записи ответов рабочего флота, 26 дек. 2026
+  it("agy, счёт хода из многих вызовов: доля — от отправленного в том же счёте, а не от размера разговора", () => {
+    const share = (u: Parameters<typeof cacheOf>[0]) => cacheOf(u, "gemini-4-neon-high", "gemini", undefined, T0);
+    const many = share({ in: 842_116, out: 186_063, cached: 41_892_590, size: 160_971 });
+    expect([many.size, Math.round(many.share * 100)]).toEqual([160_971, 98]);
+    const one = share({ in: 3_178, out: 124, cached: 124_665, size: 127_967 });
+    expect([one.size, Math.round(one.share * 100)]).toEqual([127_967, 98]);
   });
 
   // эталон 12 — чьё: факт опыта 17 нояб. — срок кэша доставался новой модели от прежней
@@ -211,7 +221,7 @@ describe("кэш на любой модели", () => {
     expect(await st!.request("session.update", { to: CS, patch: { key: "orca", model: "grok-4.5" } })).toMatchObject({ ok: true });
     expect(row().cache).toBeUndefined();
     await st!.turn(CS, [foreign(121_000, 0)]);
-    expect(row().cache).toEqual({ size: 121_000, read: 0 });
+    expect(row().cache).toEqual({ size: 121_000, share: 0 });
   });
 
   // эталон 13 — чьё: слово пользователя 17 нояб. — «правильный размер контекста и сжатия на всех моделях»; правило 11 нояб. — от 200 К, за 6 минут до конца срока;
@@ -220,7 +230,7 @@ describe("кэш на любой модели", () => {
     await fleet();
     await open({ key: "orca", model: "grok-4.5" });
     await st!.turn(CS, [foreign(212_000, 200_000)]);
-    expect(row().cache).toEqual({ size: 212_000, read: 200_000 });
+    expect(row().cache).toEqual({ size: 212_000, share: 200_000 / 212_000 });
     st!.clock.advance(60 * MIN);
     await st!.settle(CS);
     expect(compacts()).toBe(0);
@@ -257,7 +267,7 @@ describe("сжатие при простое", () => {
     st!.clock.advance(60 * MIN);
     await st!.settle(CS);
     expect(compacts()).toBe(0);
-    expect(row().cache).toEqual({ until: T0 + 5 * MIN, size: 212_000, read: READ(212_000) });
+    expect(row().cache).toEqual({ until: T0 + 5 * MIN, size: 212_000, share: READ(212_000) / 212_000 });
   });
 
   it("человек вернулся на 30-й минуте: таймер снят, срок считается от нового ответа", async () => {
@@ -280,7 +290,7 @@ describe("сжатие при простое", () => {
     st!.clock.advance(54 * MIN);
     await until(() => compacts() === 1, "/compact во вводе");
     await st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 212_000, post_tokens: 9_000 } }], "");
-    expect(row().cache).toEqual({ until: T0 + 54 * MIN + 60 * MIN, size: 9_000, read: READ(212_000) });
+    expect(row().cache).toEqual({ until: T0 + 54 * MIN + 60 * MIN, size: 9_000, share: READ(212_000) / 212_000 });
     st!.clock.advance(60 * MIN);
     await st!.settle(CS);
     expect(compacts()).toBe(1);
@@ -289,7 +299,7 @@ describe("сжатие при простое", () => {
   // устав: после перезапуска модуль и ядро поднимают своё из хранилища
   it("Host подменён на 20-й минуте простоя: таймер взведён из записи сессии, /compact уходит на 54-й минуте от ответа", async () => {
     await fleet(before(T0 - 20 * MIN));
-    expect(row().cache).toEqual({ until: T0 + 40 * MIN, compact: T0 + 34 * MIN, size: 212_000, read: 205_598 });
+    expect(row().cache).toEqual({ until: T0 + 40 * MIN, compact: T0 + 34 * MIN, size: 212_000, share: 205_598 / 212_000 });
     st!.clock.advance(33 * MIN);
     await st!.settle(CS);
     expect(compacts()).toBe(0);
@@ -304,7 +314,7 @@ describe("сжатие при простое", () => {
     await st!.settle(CS);
     expect(compacts()).toBe(0);
     expect(journal("idle_compact_late")).toHaveLength(1);
-    expect(row().cache).toEqual({ until: T0 + 2 * MIN, size: 212_000, read: 205_598 });
+    expect(row().cache).toEqual({ until: T0 + 2 * MIN, size: 212_000, share: 205_598 / 212_000 });
   });
 });
 

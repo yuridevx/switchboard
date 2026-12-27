@@ -170,8 +170,8 @@ export const SessionRow = z.object({
   account: z.string().optional(),
   /** кэш разговора у модели, которая ответила последней: until — до какого времени он тёплый, мс (нет — провайдер срока не называет и на ключе он не задан);
    *  compact — когда машина сама сожмёт разговор, мс (нет — сжимать не будет); size — сколько токенов занято в контексте по последнему ответу модели;
-   *  read — сколько из них последний ответ прочитал из кэша. Часы считает машина: страница их только показывает */
-  cache: z.object({ until: z.number().optional(), compact: z.number().optional(), size: z.number().optional(), read: z.number().optional() }).optional(),
+   *  share — какая доля отправленного с последним ответом прочитана из кэша, 0–1. Часы считает машина: страница их только показывает */
+  cache: z.object({ until: z.number().optional(), compact: z.number().optional(), size: z.number().optional(), share: z.number().optional() }).optional(),
   /** модель, которая ответила вместо выбранной; нет — отвечает выбранная */
   answers: z.string().optional(),
   /** последняя точка в архив не удалась: причина */
