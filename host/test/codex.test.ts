@@ -1084,6 +1084,31 @@ describe("движок Codex: действия над разговором", () 
     expect([twin.mem(twin.sid).map((t) => t.id), src.mem(src.sid).map((t) => t.id)]).toEqual([[ids[0]], ids]);
   });
 
+  // чьё: слово владельца 27 дек. — «Форк отсюда» работает у каждого сообщения, где стоит кнопка; тикет pmx6r0757-w1536
+  it("копия сессии Codex до сообщения, пришедшего посреди хода: прошлое — по записям, с началом того же хода и без того, что после", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("ДОЛГАЯ", 1);
+    cx.say("НАЧАЛО");
+    cx.usage({ inputTokens: 100, outputTokens: 5 });
+    await until(() => st!.talk().some((r) => r.kind === "out"), "первые слова в разговоре");
+    expect((await st!.request("message", { to: CS, text: "ВСТАВКА" }, PULT)).ok).toBe(true);
+    await until(() => cx.steers.length === 1, "ввод посреди хода у Codex");
+    cx.say("УЧЁЛ");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончился");
+    const mid = st!.talk().find((r) => r.kind === "in" && r.text === "ВСТАВКА")!, copy = "copy@laptop";
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: mid.seq - 1 } }, PULT)).toMatchObject({ ok: true });
+    await until(() => !!st!.codex(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    expect(st!.kernel.talk.after(st!.kernel.sessions.get(copy)!.rec.talk!, 0)![0]).toMatchObject({ what: "open", way: "history", upto: mid.seq - 1 });
+    expect(st!.codex(copy).of("thread/fork")).toEqual([]);
+    expect((await st!.request("message", { to: copy, text: "дальше" }, PULT)).ok).toBe(true);
+    await until(() => st!.codex(copy).turns.length === 1, "первый ход копии");
+    const got = JSON.stringify(st!.codex(copy).turns[0]!.input);
+    expect(["ДОЛГАЯ", "НАЧАЛО", "дальше", "ВСТАВКА", "УЧЁЛ"].filter((w) => got.includes(w))).toEqual(["ДОЛГАЯ", "НАЧАЛО", "дальше"]);
+  });
+
   // чьё: живая проба code-dev 22 дек. (codex 0.179.0) — пока память сжимается перед ходом, thread/turns/list отдаёт ход без сообщения
   it("Codex сжимает память перед ходом: копия занятой сессии берёт разговор до этого хода — и после подмены Host; постороннее сообщение местом не становится", async () => {
     await fleet();

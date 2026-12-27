@@ -146,20 +146,29 @@ export function coreModule(k: Kernel): CoreModule {
   };
 
   /** Место в памяти харнеса, которым кончается копия «до записи upto»: запись после неё — входящее, память берётся до него. Его номер у флота
-   *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес или перед ним в памяти пусто. */
+   *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес, перед ним в памяти пусто или здесь харнес
+   *  не режет (посреди хода, после субагента, во время хода) — прошлое копия возьмёт из записей разговора. */
   async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
     const { talk } = src.rec, next = talk && upto < (src.rec.seq ?? 0) ? (k.talk.at(talk, upto + 1) ?? (await k.recordsFrom(talk, upto + 1))[0]) : undefined;
-    if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
+    if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется перед ним`);
     // с этим сообщением модель взяла вид: то, что в нём пересказано, до него в её памяти не стоит
     if (src.rec.view?.msg === next.id) return undefined;
-    return (await cutAt(src, next.id)).kept;
+    try {
+      return (await pointOf(src, next.id)).kept;
+    } catch (e) {
+      if (["not_found", "bad_input", "not_supported"].includes((e as Refusal).word)) return undefined;
+      throw e;
+    }
   }
+
+  const pointOf = (s: Session, id: string | undefined): Promise<Cut> =>
+    within(sdk(s.facade(self), "rewindPoint", id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${s.callsign}: rewindPoint — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
 
   /** Место сообщения в памяти харнеса. Харнес его не знает, а в разговоре флота с него начат ход — его брал другой харнес: в памяти нынешнего
    *  места нет, что уйдёт — по записям разговора. */
   async function cutAt(s: Session, id: string | undefined): Promise<Cut> {
     try {
-      return await within(sdk(s.facade(self), "rewindPoint", id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${s.callsign}: rewindPoint — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
+      return await pointOf(s, id);
     } catch (e) {
       const { talk } = s.rec, at = id && (e as Refusal).word === "not_found" ? await k.placeOf(talk, id) : undefined;
       if (!talk || !at) throw e;
