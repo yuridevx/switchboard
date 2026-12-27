@@ -667,9 +667,44 @@ describe("движок agy", () => {
     expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
   });
 
+  /** Копия до записи upto взяла прошлое из записей: своей памяти agy у неё нет, а с первым сообщением пришёл вид — есть все слова has, нет слов no. */
+  const told = async (name: string, upto: number, has: string[], no: string[]) => {
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: CS, upto } }, PULT)).toMatchObject({ ok: true });
+    const copy = `${name}@laptop`;
+    await until(() => st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const agy = st!.agy(copy);
+    expect(st!.kernel.talk.after(st!.kernel.sessions.get(copy)!.rec.talk!, 0)![0]).toMatchObject({ what: "open", way: "history", from: st!.kernel.sessions.get(CS)!.rec.talk, upto });
+    expect(agy.of("session/fork")).toEqual([]);
+    expect((await st!.request("message", { to: copy, text: "дальше" }, PULT)).ok).toBe(true);
+    await until(() => agy.prompts.length === 1, "первый ход копии");
+    const got = JSON.stringify(agy.prompts[0]!.prompt);
+    expect([has.filter((w) => !got.includes(w)), no.filter((w) => got.includes(w)), got.includes("дальше")]).toEqual([[], [], true]);
+  };
+
+  // чьё: слово владельца 27 дек. — «Форк отсюда» у сообщения, вставленного посреди хода, отказывал; тикет pmx6r0757-w1536
+  it("копия у agy до сообщения, вставленного посреди хода: прошлое — по записям, с началом того же хода и без того, что после; и пока ход идёт; откат туда — отказ", async () => {
+    const { s, agy, hook } = await pointed({});
+    await say("ПЕРВОЕ", 1);
+    agy.say("ОТВЕТ-1");
+    agy.end();
+    await until(() => s.state === "idle", "первый ход кончился");
+    await say("ВТОРОЕ", 2);
+    agy.call("t", "run_command", "execute", { CommandLine: "echo КОМАНДА" });
+    agy.result("t", "ИТОГ");
+    s.input("ВСТАВКА", { uuid: "mid", from: PULT });
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({ injectSteps: [{ userMessage: "ВСТАВКА" }] });
+    const mid = st!.talk().filter((r) => r.kind === "in").at(-1)!, before = ["ПЕРВОЕ", "ОТВЕТ-1", "ВТОРОЕ", "КОМАНДА", "ИТОГ"];
+    await told("live", mid.seq - 1, before, ["ВСТАВКА"]);
+    agy.say("ОТВЕТ-2");
+    agy.end();
+    await until(() => s.state === "idle", "второй ход кончился");
+    expect(await st!.request("session.rewind", { to: CS, upto: mid.id, dry: true }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    await told("done", mid.seq - 1, before, ["ВСТАВКА", "ОТВЕТ-2"]);
+  });
+
   // чьё: стоп совета prod64 (Astra), живая проба code-dev — место бралось по прежнему ответу модели, и молчаливый ход стирался из памяти
   // вместе с выбранным, а показ обещал один; слов не было совсем — стирался весь разговор
-  it.each([[["раз", "молча", "три"]], [["молча", "три"]]])("откат и копия у agy к сообщению после хода без слов модели (%s) — отказ словами: память, процесс и разговор прежние; к самому молчаливому ходу откат идёт", async (texts) => {
+  it.each([[["раз", "молча", "три"]], [["молча", "три"]]])("откат у agy к сообщению после хода без слов модели (%s) — отказ словами: память, процесс и разговор прежние; к самому молчаливому ходу откат идёт; копия — по записям разговора", async (texts) => {
     await fleet();
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS), sid = agy.sid;
@@ -682,15 +717,15 @@ describe("движок agy", () => {
     const ins = st!.talk().filter((r) => r.kind === "in"), last = ins.at(-1)!, records = st!.talk().length;
     expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: texts.length } });
     for (const dry of [true, false]) expect(await st!.request("session.rewind", { to: CS, upto: last.id, dry }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("без слов модели") });
-    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: last.seq - 1 } }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     expect([st!.agy(CS) === agy, agy.sid, agy.of("session/close"), agy.of("session/fork"), st!.holders.spawns.length, st!.talk().length]).toEqual([true, sid, [], [], 1, records]);
+    await told("copy", last.seq - 1, ["молча"], ["три"]);
     // место перед молчаливым ходом известно: сам он уходит ровно один вместе с последним
     expect(await st!.request("session.rewind", { to: CS, upto: ins.at(-2)!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "молча" } });
   });
 
   // чьё: закреплённое «Не умеет — отказ с причиной»; факт — проба на дев-флоте 23 дек. 2026, agy 1.6.1: session/fork по месту после субагента —
   // отказ программы, а целиком и до задачи субагенту — работает. Отказ приходил сырым текстом и после перезапуска сессии
-  it.each(["invoke_subagent", "swarm"])("субагент у agy (%s): откат и копия к сообщению после него — отказ словами, процесс тот же; к задаче субагенту и копия целиком — работают", async (tool) => {
+  it.each(["invoke_subagent", "swarm"])("субагент у agy (%s): откат к сообщению после него — отказ словами, процесс тот же, копия — по записям разговора; к задаче субагенту и копия целиком — памятью agy", async (tool) => {
     await fleet();
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
@@ -704,8 +739,8 @@ describe("движок agy", () => {
     const [, task, last] = st!.talk().filter((r) => r.kind === "in"), records = st!.talk().length;
     const copy = (name: string, upto?: number) => st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: CS, ...(upto === undefined ? {} : { upto }) } }, PULT);
     for (const dry of [true, false]) expect(await st!.request("session.rewind", { to: CS, upto: last!.id, dry }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("работал субагент") });
-    expect(await copy("late", last!.seq - 1)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("работал субагент") });
     expect([st!.agy(CS) === agy, agy.of("session/fork"), st!.holders.spawns.length, st!.talk().length]).toEqual([true, [], 1, records]);
+    await told("late", last!.seq - 1, ["раз", "поручи"], ["три"]);
     expect(await copy("whole")).toMatchObject({ ok: true });
     expect(await copy("early", task!.seq - 1)).toMatchObject({ ok: true });
     expect(await st!.request("session.rewind", { to: CS, upto: task!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "поручи" } });
