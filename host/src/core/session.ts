@@ -799,6 +799,8 @@ export class Session {
         const { does, done } = parts.wait;
         const show = (now?: string) => ((run.does = now), this.sync());
         show(does);
+        // просивший столько не простоит: чего запуск ждёт и чем кончил, говорит строка сессии
+        this.rising?.ok();
         const why = await Promise.race([done.then(() => "", (e: unknown) => `${does}: ${say(e)}`), this.k.stopped]);
         show();
         // запуск отменён, пока ждал: набор ему не нужен

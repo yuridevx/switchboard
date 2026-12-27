@@ -1087,8 +1087,15 @@ describe("ключ, проект и копия", () => {
     go(new Error("сеть оборвалась"));
     await until(() => session().state === "failed", "запуск отказал");
     expect(session().rec.error).toBe("скачивается память проекта: сеть оборвалась");
-    expect(await st!.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    // чьё: приёмка 27 дек. 2026 — «Запустить» отвечает так же, как открытие: памяти не ждёт
+    const again = await slow(), start = st!.request("session.start", { to: CS }, PULT);
+    await until(() => again.begun.yes, "вклад памяти ждёт клон");
+    await st!.clock.due(5_000);
+    expect(await start).toMatchObject({ ok: true });
+    expect(session().row()).toMatchObject({ state: "starting", doing: "скачивается память проекта" });
+    again.go();
     await until(() => session().state === "idle", "поднята");
+    expect(session().row().doing).toBeUndefined();
     expect((await said("привет"))[0]!.text).toContain("# Память проекта «site»");
   });
 
