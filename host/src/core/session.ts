@@ -6,11 +6,11 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
-import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
+import { type InputOpts, type Module, type NotYet, type SessionApi, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import { Events } from "./events.ts";
 import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
@@ -42,7 +42,7 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
  *  ввода: второй раз ему они не отдаются, пока он не вернул их сам; у команды, снятой при отдаче, — она сама. */
-type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Map<string, Waiting | undefined>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+type Run = { kind: Launch; phase: Phase; /** чего ждёт сборка запуска */ does?: string; wire?: Wire; held?: Hold; handed: Map<string, Waiting | undefined>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
 /** Кусок вывода держателя и сколько записей он уже дал. Новое соединение считает заново: пришедший повторно кусок даёт те же номера. */
 type Unit = { run: Run; start: number; seq: number; i: number };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
@@ -51,7 +51,7 @@ const UNFIT_MAX = 2;
 type Holder = "rewind" | "move" | "away";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, настройки, прокси). */
-export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
+export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string; /** вклад просит подождать: до его done это не набор */ wait?: NotYet };
 
 /** Событие очереди сессии. no и yes — исход тому, кто его положил: отказ таблицы словом или «обработано». */
 /** Причина запуска процесса — закрытый список, поле строки журнала launch: open — сессия открыта; asked — попросили (запуск после
@@ -342,6 +342,7 @@ export class Session {
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}), ...(to && (to.cwd || named(to)) ? { next: { key: to.key ?? spec.key ?? CLAUDE, model: to.model ?? spec.model ?? "", ...(to.cwd ? { cwd: to.cwd } : {}) } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
+      ...(this.state === "starting" && this.run?.does ? { doing: this.run.does } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       // остановлена: кем и почему
       ...(this.rec.halt && (this.state === "stopped" || this.state === "stopping") ? { halt: this.rec.halt } : {}),
@@ -793,7 +794,19 @@ export class Session {
         this.loose = undefined;
       }
       const { start, past } = await this.plan(run);
-      const parts = given && this.rec.sessionId === talk ? given : await this.k.parts(this);
+      let parts = given && this.rec.sessionId === talk ? given : await this.k.parts(this);
+      while (parts.wait && this.run === run) {
+        const { does, done } = parts.wait;
+        const show = (now?: string) => ((run.does = now), this.sync());
+        show(does);
+        const why = await Promise.race([done.then(() => "", (e: unknown) => `${does}: ${say(e)}`), this.k.stopped]);
+        show();
+        // запуск отменён, пока ждал: набор ему не нужен
+        if (this.run !== run) break;
+        // Host уходит: процесс поднимет новый
+        if (why === null) throw new Refusal("shutting_down");
+        parts = why ? { ...parts, wait: undefined, conflicts: [why] } : await this.k.parts(this);
+      }
       if (kind !== "attach" && this.run === run) this.show(past, parts.launch.window);
       await known(parts);
       await this.k.turn();

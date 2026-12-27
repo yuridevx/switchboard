@@ -63,6 +63,7 @@ describe("состояние строки", () => {
     expect([says("ask"), says("other"), says("failed"), says("done")]).toEqual(["Закрыть ворота?", "Закрыть ворота?", "второй сбой", "Готово: 40 из 40"]);
     expect(says("ask", { ask: ask(ME, { kind: "plan", text: "длинный план" }) })).toBe("ждёт решения по плану");
     expect([says("busy"), says("busy", { now }), says("back", { now })]).toEqual(["Правит src/a.ts", "жду весов", "жду весов"]);
+    expect([says("starting"), says("starting", { doing: "скачивается память проекта" })]).toEqual(["запускается", "скачивается память проекта"]);
     expect([says("rest", { now }), says("rest"), says("idle"), says("stopped")]).toEqual(["жду весов", undefined, undefined, undefined]);
   });
   it("справа — сколько прошло с последней работы одним словом; у ждущих лимита и отдыхающих — их час", () => {

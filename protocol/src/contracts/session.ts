@@ -156,7 +156,7 @@ export const SessionRow = z.object({
   ask: Ask.nullable().optional(),
   /** люди, у которых есть непрочитанное */
   unread: z.array(Person).optional(),
-  /** чем занят ход — короткая строка для списка */
+  /** чем занят ход, а у запуска — чего он ждёт: короткая строка для списка */
   doing: z.string().optional(),
   /** что сессия делает и чего ждёт — её фраза и время записи, мс (запрос session.now). Живёт и у остановленной: устарела ли, говорят время и state рядом */
   now: SessionNow.optional(),
