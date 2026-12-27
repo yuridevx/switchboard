@@ -1086,7 +1086,7 @@ describe("ключ, проект и копия", () => {
     await early(begun);
     go(new Error("сеть оборвалась"));
     await until(() => session().state === "failed", "запуск отказал");
-    expect(session().rec.error).toBe("скачивается память проекта: сеть оборвалась");
+    expect(session().rec.error).toBe("память проекта не скачалась — сеть оборвалась");
     // чьё: приёмка 27 дек. 2026 — «Запустить» отвечает так же, как открытие: памяти не ждёт
     const again = await slow(), start = st!.request("session.start", { to: CS }, PULT);
     await until(() => again.begun.yes, "вклад памяти ждёт клон");
@@ -1116,7 +1116,7 @@ describe("ключ, проект и копия", () => {
     expect(end).toBeUndefined();
     go(broke);
     await until(() => !!end, "у переноса есть исход");
-    expect([end, session().state]).toEqual(broke ? ["open_failed: скачивается память проекта: сеть оборвалась", "failed"] : ["встала", "idle"]);
+    expect([end, session().state]).toEqual(broke ? ["open_failed: память проекта не скачалась — сеть оборвалась", "failed"] : ["встала", "idle"]);
   });
 
   // чьё: тот же случай — остановка кончает ожидание, а скачивание — общее для сессий машины — идёт дальше

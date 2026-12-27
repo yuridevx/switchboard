@@ -20,6 +20,7 @@
 /* строка о проекте: нажимается всей высотой ряда, но не шире своих слов. Куску не хватило места — он переносится и уходит под обрез целиком; пустой ::before — чтобы так же ушёл и первый */
 .proj > .grp > .nm { height: calc(var(--rh) + 4px); }
 .grp > .nm > *, .proj-says > * { height: 100%; align-items: center; }
+.grp > .nm > .said { line-height: calc(var(--rh) + 4px); }
 .cl .proj-says { display: flex; flex-wrap: wrap; max-width: max-content; text-decoration: none; -webkit-touch-callout: none; }
 .proj-says::before { content: ""; height: 100%; }
 .proj-says > * { flex: none; display: flex; }

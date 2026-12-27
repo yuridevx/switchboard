@@ -802,7 +802,7 @@ export class Session {
         // просивший столько не простоит: чего запуск ждёт и чем кончил, говорит строка сессии. Перенос ждёт исхода: не встала здесь —
         // прежняя машина запустит свою
         if (!this.moving) this.rising?.ok();
-        const why = await Promise.race([done.then(() => "", (e: unknown) => `${does}: ${say(e)}`), this.k.stopped]);
+        const why = await Promise.race([done.then(() => "", say), this.k.stopped]);
         show();
         // запуск отменён, пока ждал: набор ему не нужен
         if (this.run !== run) break;
