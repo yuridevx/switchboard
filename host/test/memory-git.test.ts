@@ -1037,28 +1037,71 @@ describe("ключ, проект и копия", () => {
     expect(files()).toEqual(expect.arrayContaining(was));
   });
 
-  // чьё: слово сессии дизайна памяти 10 дек. — «compose(s, signal), гаснет по сроку ядра… по отмене модуль убирает только копию,
-  // которую создал этот вызов»; клон и получение ветки — общие для сессий репозитория — идут дальше
-  it("отказ по сроку вклада в запуск: папки копии нет, строка «подготовлено» — с числом процессов git и временем по шагам", async () => {
-    await fleet();
-    // клон идёт дольше предела ядра
-    let asked = false, pass!: () => void;
-    const wait = new Promise<void>((r) => (pass = r)), { clone } = await vi.importActual<typeof git>("@memory/git");
+  /** Первое скачивание памяти на машину идёт, пока его не отпустят: go — дальше, с отказом — сорвалось. */
+  const slow = async () => {
+    let go!: (e?: Error) => void;
+    const wait = new Promise<Error | undefined>((r) => (go = r)), { clone } = await vi.importActual<typeof git>("@memory/git"), begun = { yes: false };
     vi.mocked(git.clone).mockImplementationOnce(async (...a) => {
-      asked = true;
-      await wait;
+      begun.yes = true;
+      const e = await wait;
+      if (e) throw e;
       return clone(...a);
     });
+    return { go, begun };
+  };
+  /** Открыть сессию, пока память качается: ответ — раньше памяти. */
+  const early = async (begun: { yes: boolean }) => {
     const first = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
-    await until(() => asked, "вклад памяти ждёт клон");
-    await st!.clock.due(12_000);
-    expect(await first).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("host-memory: compose не вернулся") });
-    // клон доделывается после отказа, копию ничьей сессии никто не создаёт. Следующая сессия идёт в очереди клона за ней
-    pass();
+    await until(() => begun.yes, "вклад памяти ждёт клон");
+    await st!.clock.due(5_000);
+    expect(await first).toMatchObject({ ok: true, result: { callsign: CS } });
+    await until(() => !!session().row().doing, "строка говорит, чего ждёт запуск");
+    expect(session().row()).toMatchObject({ state: "starting", doing: "скачивается память проекта" });
+  };
+
+  // чьё: просьба владельца 27 дек. 2026 (pmx6r0757-w1542) — на новом компьютере первая сессия дважды отказала: память качалась 45 с, а запуск ждал 12
+  it("память на новый компьютер качается долго: сессия открыта с первого раза и говорит, чего ждёт; слова, сказанные за это время, приходят после памяти", async () => {
+    await fleet();
+    const { go, begun } = await slow();
+    await early(begun);
+    await tell("привет");
+    // дольше любого предела вклада и запуска
+    st!.clock.advance(10 * 60_000);
+    expect(session().state).toBe("starting");
+    go();
+    await until(() => st!.sdk.of(CS).length === 1 && st!.proc(CS).inputs.length === 1, "слова у процесса");
+    const got = st!.proc(CS).inputs[0]!.message.content as Array<{ text: string }>;
+    expect(got.map((c) => c.text.split("\n")[1] ?? c.text)).toEqual(["# Память проекта «site»", "привет"]);
+    expect(session().row().doing).not.toBe("скачивается память проекта");
+    expect(session().rec.error).toBeUndefined();
+    // холодный путь платит первая; вторая — тёплый: получение ветки, копия, чтение
+    await st!.open("next", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    expect(told("prepared").at(-1)).toMatchObject({ callsign: "next@laptop", cold: false, git: expect.any(Number), fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) });
+  });
+
+  // чьё: тот же случай — скачивание сорвалось: причина словами, повтор — запуском
+  it("скачивание памяти сорвалось: сессия стоит с причиной, а запущенная снова память получает", async () => {
+    await fleet();
+    const { go, begun } = await slow();
+    await early(begun);
+    go(new Error("сеть оборвалась"));
+    await until(() => session().state === "failed", "запуск отказал");
+    expect(session().rec.error).toBe("скачивается память проекта: сеть оборвалась");
+    expect(await st!.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => session().state === "idle", "поднята");
+    expect((await said("привет"))[0]!.text).toContain("# Память проекта «site»");
+  });
+
+  // чьё: тот же случай — остановка кончает ожидание, а скачивание — общее для сессий машины — идёт дальше
+  it("сессию убрали, пока память качалась: копии после неё нет, следующая встаёт на скачанном", async () => {
+    await fleet();
+    const { go, begun } = await slow();
+    await early(begun);
+    expect(await st!.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
+    go();
     const { s } = await st!.open("next", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     expect(readdirSync(join(st!.home, "memory", "copies"))).toEqual([s.rec.serial]);
-    // холодный путь первой сессии клон создал; вторая платит тёплый: получение ветки, копия, чтение
-    expect(told("prepared")).toMatchObject([{ callsign: "next@laptop", cold: false, git: expect.any(Number), fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) }]);
+    expect(st!.sdk.of(CS)).toHaveLength(0);
   });
 
   // чьё: слово пользователя 1 дек. — теги сессии — ключ её документа; дочь наследует теги родителя

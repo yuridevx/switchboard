@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
+import { type Ctx, type DecideOpts, type HostApi, type Landing, type Module, type ModulePoints, NotYet, type OpenOpts, type PermissionResult, type PointName, type QueryPart, type SessionApi } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -167,7 +167,7 @@ export class Kernel {
   private snapNext: Promise<void> | null = null;
   private abort = new AbortController();
   /** Host останавливается: старт и ожидания запуска кончаются */
-  private readonly stopped = new Promise<null>((r) => this.abort.signal.addEventListener("abort", () => r(null), { once: true }));
+  readonly stopped = new Promise<null>((r) => this.abort.signal.addEventListener("abort", () => r(null), { once: true }));
   /** сколько раз рвался канал с посредником */
   private drops = 0;
   private inflight = new Set<Promise<unknown>>();
@@ -310,6 +310,7 @@ export class Kernel {
     };
     const subs: Array<{ m: Module; p: ModulePoints }> = [];
     const live = this.mods.filter((m) => m.compose);
+    let wait: NotYet | undefined;
     /** вклады модулей, которые идут в отпечаток запуска */
     const printed: Record<string, unknown> = {};
     const got = await Promise.all(
@@ -321,6 +322,7 @@ export class Kernel {
           conflicts.push(`${m.name}: compose не вернулся за ${MODULE_MS / 1000} с`);
           return undefined;
         }).catch((e: unknown) => {
+          if (e instanceof NotYet) return void (wait = e);
           conflicts.push(`${m.name}: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
           return undefined;
         });
@@ -349,7 +351,7 @@ export class Kernel {
     // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
     let door = "", safe = "";
     const secrets: Record<string, string> = {};
-    if (!conflicts.length) {
+    if (!conflicts.length && !wait) {
       const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
       const got = await this.onProxy(() => ((door = this.via!.door()!), Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })))), ms);
       ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
@@ -365,7 +367,7 @@ export class Kernel {
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
     };
-    return { launch, options: { ...other, ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
+    return { launch, options: { ...other, ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed), ...(wait ? { wait } : {}) };
   }
 
   /** Дело с посредником ради запуска сессии: канала нет или он оборвался под делом — дело ждёт следующего и идёт заново. ms — предел ожидания
@@ -932,7 +934,10 @@ export class Kernel {
     }
     if (o.stopped) return (await s.stop({ why: "folder", by: o.by }), s);
     try {
-      await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
+      const up = s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
+      // чего запуск ждёт и чем кончил, говорит строка сессии: открывший столько не простоит
+      if (parts?.wait) up.catch(() => {});
+      else await up;
     } catch (e) {
       // сессия создана и ведёт свой сбой сама: отказ называет её — открывший знает позывной
       throw new OpenFailed(say(e), s);

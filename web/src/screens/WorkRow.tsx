@@ -26,7 +26,8 @@ export function saysOf(s: SessionRow, st: St): string | undefined {
     case "failed": return s.error ?? "сбой";
     case "done": return s.result ? spoken(s.result).trim() : "закончила";
     case "busy": case "back": return s.now?.text ?? s.doing;
-    case "pack": case "starting": case "stopping": return ST_WORD[st];
+    case "starting": return s.doing ?? ST_WORD[st];
+    case "pack": case "stopping": return ST_WORD[st];
     case "limit": return "сброс лимита";
     case "rest": return s.now?.text;
     case "off": return "нет связи";

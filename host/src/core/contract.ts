@@ -55,6 +55,17 @@ export type InputOpts = {
 };
 /** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своего с диска. */
 export const OUTER_MS = 5_000;
+/** Отказ вклада в запуск «ещё рано»: нужного на машине нет, оно идёт и за предел вклада не успеет. Ядро ждёт done без предела — кончают
+ *  ожидание остановка сессии и Host — и собирает вклады заново; отказ done — сбой запуска. does — что идёт: его видно в строке сессии. */
+export class NotYet extends Error {
+  readonly does: string;
+  readonly done: Promise<unknown>;
+  constructor(does: string, done: Promise<unknown>) {
+    super(does);
+    this.does = does;
+    this.done = done;
+  }
+}
 /** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
 export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "under" | "harness"> : never) : never;
 
