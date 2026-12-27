@@ -28,7 +28,7 @@ export const byUrgency = (f: Pick<Picture, "machines" | "you">) => {
  *  не держит: он бывает чужим и стоит днями. */
 export const waitsYou = (p: Picture): boolean => Object.values(p.sessions).some((s) => { const st = stIn(p, s); return st === "ask" || st === "done" || (st === "failed" && asks(s, p.you?.person ?? "")); });
 /** Состояние словами: работает — чем занята, ждёт часа — до какого. */
-export const wordOf = (s: SessionRow, st: St): string => (st === "limit" ? limitWait(s.wait!) : st === "rest" ? restWord(s.rest!) : ((st === "busy" || st === "back") && s.doing) || ST_WORD[st]);
+export const wordOf = (s: SessionRow, st: St): string => (st === "limit" ? limitWait(s.wait!) : st === "rest" ? restWord(s.rest!) : ((st === "busy" || st === "back" || st === "starting") && s.doing) || ST_WORD[st]);
 /** Слово о процессе, когда самой строки сессии под рукой нет: числа машины, работник мастерской. */
 export const STATE_WORD: Record<SessionState, string> = { ...ST_WORD, waiting: "ждёт ответа" };
 

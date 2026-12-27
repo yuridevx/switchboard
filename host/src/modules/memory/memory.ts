@@ -21,7 +21,7 @@ import { aimsOf, check, FLEET, home, inRoot, isDirection, layout, linksOf, memor
 import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, readCopy, receive, removeCopy, type Repo, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
 import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryAim, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, replyLevel, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
-import { anew, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
+import { anew, NotYet, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { seek } from "./find.ts";
 
@@ -33,6 +33,8 @@ const MARKED = "метки";
 const FRESH_MS = 86_400_000;
 /** Сколько полученная ветка служит экрану без нового похода в сеть, если сигнала о правке не было: сигнал шлёт флот, а коммит мимо него — нет. */
 const CALM_MS = 60_000;
+/** Предел первого скачивания репозитория на машину: он велик, а сеть бывает домашняя. */
+const FIRST_MS = 30 * 60_000;
 /** То же о записи, которая не ушла из-за сбоя. */
 const FAILED = "сбой";
 /** Имя вложения памяти в очереди ввода. */
@@ -134,7 +136,9 @@ export function make(o: { /** адрес репозитория для git; те
   const fetched = (repo: string): Promise<Branch> => quietly(inLine(cloneOf(repo), () => {
     const cost = { git: 0 }, from = host.clock.now();
     const done = (async () => {
-      const r = { ...local(repo, cost), env: await auth(repo) };
+      // ветки в клоне нет — его ещё не было либо первое скачивание оборвал выход компьютера
+      const [env, has] = await Promise.all([auth(repo), tipOf(local(repo), host.signal).catch(() => undefined)]);
+      const r = { ...local(repo, cost), env, ...(has ? {} : { limit: FIRST_MS }) };
       // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
       const cold = await online(repo, clone(r, host.signal));
       if (!cold) await online(repo, fetch(r, host.signal));
@@ -221,16 +225,17 @@ export function make(o: { /** адрес репозитория для git; те
     } else host.log.info("memory", { why: "copy_removed", dir });
   }));
 
-  /** Ветка для новой копии: не пришла в срок внешнего — копия встанет на том, что клон уже несёт. Ветки в клоне нет, он ещё создаётся, — ждать больше
-   *  нечего, кроме него. */
+  /** Ветка для новой копии: не пришла в срок внешнего — копия встанет на том, что клон уже несёт. Ветки в клоне нет, она ещё качается, — запуск
+   *  ждёт её у ядра. */
   async function intime(s: SessionApi, repo: string): Promise<Branch | undefined> {
     const got = fetched(repo);
+    let late = false;
     try {
-      return await within(got, OUTER_MS, `ветка памяти не ответила за ${OUTER_MS / 1000} с`, host.clock);
+      return await within(got, OUTER_MS, () => ((late = true), new Refusal("timeout", `ветка памяти не ответила за ${OUTER_MS / 1000} с`)), host.clock);
     } catch (e) {
       // не сбой, а отказ службы — права на память нет: прежняя копия его не обходит
       if (e instanceof Refusal && replyLevel({ ok: false, error: e.word }) === "info") throw e;
-      if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) return got;
+      if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) throw late ? new NotYet("скачивается память проекта", got) : e;
       warn(s, "ветка не получена: копия памяти — на том, что у машины уже есть")(e);
     }
   }
@@ -695,7 +700,8 @@ export function make(o: { /** адрес репозитория для git; те
         host.log.info("memory", { callsign: s.callsign, why: "prepared", cold: took.clone !== undefined, git: cost.git, ms: host.clock.now() - from, ...took });
         return PART;
       } catch (e) {
-        if (made) {
+        // ветки ещё нет — и копии от этого вклада нет
+        if (made && !(e instanceof NotYet)) {
           s.store<Given>().set(kept);
           await discard(s, { repo: p.repo, project: s.spec.project! }, true).catch(warn(s, "копия памяти не убрана"));
         }
