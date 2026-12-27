@@ -235,7 +235,7 @@ export function make(o: { /** адрес репозитория для git; те
     } catch (e) {
       // не сбой, а отказ службы — права на память нет: прежняя копия его не обходит
       if (e instanceof Refusal && replyLevel({ ok: false, error: e.word }) === "info") throw e;
-      if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) throw late ? new NotYet("скачивается память проекта", got) : e;
+      if (!(await tipOf(local(repo), host.signal).catch(() => undefined))) throw late ? new NotYet("скачивается память проекта", quietly(got.catch((x: Error) => { throw new Error(`память проекта не скачалась — ${x.message}`); }))) : e;
       warn(s, "ветка не получена: копия памяти — на том, что у машины уже есть")(e);
     }
   }
