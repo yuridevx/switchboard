@@ -934,10 +934,7 @@ export class Kernel {
     }
     if (o.stopped) return (await s.stop({ why: "folder", by: o.by }), s);
     try {
-      const up = s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
-      // чего запуск ждёт и чем кончил, говорит строка сессии: открывший столько не простоит
-      if (parts?.wait) up.catch(() => {});
-      else await up;
+      await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
       // сессия создана и ведёт свой сбой сама: отказ называет её — открывший знает позывной
       throw new OpenFailed(say(e), s);
