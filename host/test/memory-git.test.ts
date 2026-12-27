@@ -1099,6 +1099,26 @@ describe("ключ, проект и копия", () => {
     expect((await said("привет"))[0]!.text).toContain("# Память проекта «site»");
   });
 
+  // чьё: приёмка 27 дек. 2026 — перенос просит прежнюю машину убрать сессию, только когда здешняя встала; отказ возвращает её туда (эталон переноса —
+  // «процесс здесь не встал», open.test.ts)
+  it.each([["скачалась — перенос удался", undefined], ["сорвалась — отказ", new Error("сеть оборвалась")]])("сессию перенесли на компьютер, где память ещё качается: перенос ждёт исхода; память %s", async (_, broke) => {
+    await fleet();
+    const first = await slow();
+    await early(first.begun);
+    first.go(new Error("сеть оборвалась"));
+    await until(() => session().state === "failed", "запуск отказал");
+    const { go, begun } = await slow();
+    let end: string | undefined;
+    void session().start("@server", true).then(() => (end = "встала"), (e: Error) => (end = e.message));
+    await until(() => begun.yes, "вклад памяти ждёт клон");
+    await st!.clock.due(5_000);
+    await until(() => !!session().row().doing, "строка говорит, чего ждёт запуск");
+    expect(end).toBeUndefined();
+    go(broke);
+    await until(() => !!end, "у переноса есть исход");
+    expect([end, session().state]).toEqual(broke ? ["open_failed: скачивается память проекта: сеть оборвалась", "failed"] : ["встала", "idle"]);
+  });
+
   // чьё: тот же случай — остановка кончает ожидание, а скачивание — общее для сессий машины — идёт дальше
   it("сессию убрали, пока память качалась: копии после неё нет, следующая встаёт на скачанном", async () => {
     await fleet();
