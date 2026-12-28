@@ -163,6 +163,29 @@ describe("канал к посреднику", () => {
     expect(st!.kernel.sessions.has(CS)).toBe(true);
   });
 
+  // чьё: факт — рабочий флот 28 дек.: посредник лежал час, порт из его файла двери ОС выдала самому Host, и соединение с собой он держал
+  // за канал ещё семь часов, к поднятому посреднику не шёл
+  it("на порту умершего посредника отвечает не он — соединение закрыто за предел ответа, Host приходит к поднятому посреднику сам", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "sb2-door-")), "door.json"), key = "k".repeat(32);
+    const serve = (on: (s: net.Socket) => void) => new Promise<void>((ready) => {
+      const all = new Set<net.Socket>(), srv = net.createServer((s) => (all.add(s), s.on("error", () => {}), on(s))); // Host рвёт соединение: на Windows сервер видит сброс
+      closing.push(() => (all.forEach((s) => s.destroy()), srv.close()));
+      srv.listen(0, "127.0.0.1", () => (writeFileSync(file, JSON.stringify({ door: "http://127.0.0.1:9", channel: { port: (srv.address() as net.AddressInfo).port, key }, pid: process.pid })), ready()));
+    });
+    // соединение с самим собой: что послано, то и пришло
+    await serve((s) => s.pipe(s));
+    const proxy = new FakeProxy(), back = proxy.dial, real = fileDial(file);
+    proxy.dial = (on) => (proxy.up ? back(on) : real(on));
+    proxy.up = false;
+    st = await stand({ proxy, modules: [model()], start: false });
+    await st.kernel.start();
+    await st.clock.due(READ_MS);
+    await until(() => st!.journal().some((l) => l.msg === "proxy_closed" && String(l.why).includes("не ответил за 10 с")), "немое соединение закрыто");
+    proxy.up = true;
+    await st.clock.due(REDIAL_MS);
+    await until(() => proxy.sessions !== null, "снимок принят поднятым посредником");
+  });
+
   // чьё: блок «канал» — файл двери читается при каждом подключении: у перезапущенного посредника порт и ключ новые
   it("посредник перезапущен — новый порт и новый ключ в файле двери: следующее подключение читает файл заново и называет новый ключ", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sb2-door-")), file = join(dir, "door.json");

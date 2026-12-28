@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { REDIAL_MS } from "../src/core/proxy.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
@@ -81,7 +82,10 @@ it("подъём затянулся дольше предела: отказ сл
   expect(await asked).toMatchObject({ ok: false, error: "timeout" });
   expect(s.rec.spec.model).toBe(FABLE);
   go();
+  // молчавшего посредника Host за тот же срок бросил: подъём идёт дальше на новом канале
+  st.clock.advance(REDIAL_MS);
   await started;
+  expect(s.state).toBe("idle");
 });
 
 it("Host останавливается, пока правка ждёт подъёма: отказ, и остановку она не держит", async () => {
