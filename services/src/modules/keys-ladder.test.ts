@@ -125,7 +125,20 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(await ladder(s), G)).toMatchObject({ ok: false, why });
     expect(of(good(await limits(s, G, [], { dead: { tail: await tail(), project: "site", why } })), G)).toMatchObject({ ok: false, refusedAt: T + HOUR });
     expect([n, (await board(s)).length]).toEqual([swaps + 1, 1]);
-    expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR }], { ok: true })), G).ok).toBe(true);
+    // ответы на запросы, посланные до отказа: служебный — без окон, квота — с часом, когда её спросили (w1557)
+    expect(of(good(await limits(s, G, [], { ok: true })), G).ok).toBe(false);
+    expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR - 500 }], { ok: true })), G).ok).toBe(false);
+    expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR + 1 }], { ok: true })), G).ok).toBe(true);
+  });
+
+  // чьё: совет 28 дек. 2026 (w1557) — пробы у ChatGPT нет: отметка «закрыт провайдером» держала бы его вне выбора до новой записи входа
+  it("4г · ChatGPT с теми же словами отказа идёт прежним путём: служба меняет вход обменом, и аккаунт в выборе", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    let n = 0;
+    s.state.net = () => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.aaa${++n}`, refresh_token: `rt-${n}` });
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    expect(of(good(await limits(s, G, [], { dead: { tail: "aaa1", why: "Verify your account to continue." } })), G)).toMatchObject({ ok: true, tail: "aaa2" });
   });
 
   // чьё: факт — прод, 6 дек.: аккаунт, выбывший по 403, после оплаты отвечал тем же токеном, а отметка «вход умер» держала его вне выбора
@@ -144,8 +157,8 @@ describe("лестница аккаунтов — служба ключей", ()
     // ok от отвечающего аккаунта ничего не снимает и никому не рассылается
     await limits(s, B, [{ name: "seven_day", used: 0.1, at: T + HOUR }], { ok: true });
     expect(told()).toBe(base);
-    const back = of(good(await limits(s, A, [{ name: "seven_day", used: 0.4, at: T + HOUR }], { ok: true })), A);
-    expect(back).toMatchObject({ ok: true, tail: "aaaa", seenAt: T + HOUR });
+    const back = of(good(await limits(s, A, [{ name: "seven_day", used: 0.4, at: T + HOUR + 1 }], { ok: true })), A);
+    expect(back).toMatchObject({ ok: true, tail: "aaaa", seenAt: T + HOUR + 1 });
     expect([back.why, back.refusedAt]).toEqual([undefined, undefined]);
     expect(told()).toBe(base + 1);
     expect(good(await s.ask("keys.list", {})) as unknown as { keys: Array<{ name: string; ok: boolean }> }).toMatchObject({ keys: expect.arrayContaining([{ name: A, ok: true }].map((a) => expect.objectContaining(a))) });

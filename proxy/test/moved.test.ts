@@ -322,6 +322,33 @@ describe("квота Antigravity", () => {
     expect(asked(s, "keys.limits")[3]!.input).toMatchObject({ name: G, ok: true });
   });
 
+  // чьё: совет и приёмка 28 дек. 2026 (w1557) — ответы на запросы, посланные до закрытия, приходят и после него
+  it("закрытый аккаунт и запоздавшие ответы: служебный 200 службе окон не называет и возвратом в журнале не зовётся; отказ, заставший прежний запрос квоты, спрашивает её ещё раз", async () => {
+    const VERIFY = JSON.stringify({ error: { code: 403, message: "Verify your account to continue.", status: "PERMISSION_DENIED" } }), G2 = "gemini/b@fleet.test";
+    const two = (g: object) => ({ at: 0, accounts: [rung(G, { pressure: 2 }, { kind: "gemini", seenAt: T0 - 1, ...g }), rung(G2, {}, { kind: "gemini", seenAt: T0 + ROUND_MS })], routes: ALL });
+    const { s, host } = await model(two({}).accounts, [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret, at = `/agy/${S1}/v1internal:`;
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    const late = ask(s, entry, { body: "{}" }, `${at}loadCodeAssist`);
+    await until(() => s.provider.seen.length === 1, "служебный запрос в пути");
+    // обход спросил квоту, и до её ответа аккаунт закрыли
+    await round(s);
+    await until(() => s.provider.seen.length === 2, "квота спрошена");
+    const res = ask(s, entry, { body }, `${at}streamGenerateContent?alt=sse`);
+    await reply(s, 2, 403, {}, VERIFY);
+    await until(() => lines(s, "call").length === 1, "отказ услышан");
+    expect((await reply(s, 1, 200, {}, quotaOf(0.5))).req.url).toBe(QUOTA);
+    await until(() => s.clock.pending().includes(1000), "пауза поставлена");
+    s.fleet.limits = () => ({ ...two({ ok: false, why: "Verify your account to continue.", refusedAt: s.clock.now() }), at: s.clock.now() });
+    s.clock.advance(1000);
+    expect([by(await reply(s, 3, 403, {}, VERIFY)), (await reply(s, 4, 403, {}, VERIFY)).req.url, by(await reply(s, 5))]).toEqual([G, QUOTA, G2]);
+    expect((await res).status).toBe(200);
+    await reply(s, 0, 200, {}, "{}");
+    expect((await late).status).toBe(200);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toMatchObject([{ ok: true, limits: [{ at: T0 + ROUND_MS }] }, { dead: {} }, { name: G, limits: [], ok: true }]);
+    expect(lines(s, "account.back")).toEqual([]);
+  });
+
   // чьё: дизайн «Gemini во флоте» — Antigravity окно в отказе не называет: после 429 окна аккаунта спрашиваются запросом квоты
   it("отказ 429 вызову модели: окна аккаунта спрашиваются запросом квоты, выбранное окно уходит службе и в журнал", async () => {
     const { s, host } = await model([rung(G, {}, { kind: "gemini" })], [agy]);

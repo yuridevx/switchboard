@@ -2,7 +2,7 @@
 // на следующий аккаунт; короткая пауза, разовый 404 Google и вход, который служба уже сменила, — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { ACCOUNT_SHUT, CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
+import { ACCOUNT_SHUT, CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, PROBED, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, shutWord, told, WEEK, type Headers } from "./limits.ts";
@@ -21,9 +21,9 @@ const THROTTLE_MAX_S = 60;
 /** Перед повтором вызова, которому Google отказал разово — 404 либо «аккаунт закрыт»: своего срока провайдер не называет. */
 const LOST_MS = 1000;
 const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
-/** Отказ «этим входом нельзя»: 401 либо 403, которым провайдер закрыл сам аккаунт (ACCOUNT_SHUT). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
+/** Отказ «этим входом нельзя»: 401 либо 403, которым провайдер закрыл сам аккаунт (ACCOUNT_SHUT) вида с пробой: иначе вернуть его нечем. Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
  *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
-const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && ACCOUNT_SHUT.test(r.refusal ?? ""));
+const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && PROBED[kind] && ACCOUNT_SHUT.test(r.refusal ?? ""));
 
 /** Отказ «лимит выбран» вида, который часа сброса в нём не называет: окна спрашивает запрос квоты. Antigravity не называет и окна. Kimi называет его
  *  словами, а статус бывает и 429, и 403 (справка Kimi Code и сообщения клиентов, 24 дек. 2026); его же 429 без этих слов — много вызовов сразу. */
@@ -99,10 +99,10 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, na
       if (full.length && full.join() !== was) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} — всё потрачено, а провайдер ответил ${r.status}` });
     }
     if (ok && out) {
-      // выбывший аккаунт ответил: служба узнаёт сразу и снимает выбытие — без нового токена
-      o.log.info("account.back", { account: name, ...c.who, why: `${name}: ${KIND_WORD[c.kind]} снова принял вход аккаунта — аккаунт возвращается в выбор` });
+      // выбывший аккаунт ответил: служба узнаёт сразу и снимает выбытие — без нового токена. Ответ на запрос, посланный до отказа, его не снимет
       const left = credits(c.kind, r.headers);
       await o.ladder.report(name, told(c.kind, fresh, r.status), { ok: true, ...(left === undefined ? {} : { credits: left }) });
+      if (o.ladder.current()?.accounts.find((a) => a.name === name)?.ok) o.log.info("account.back", { account: name, ...c.who, why: `${name}: ${KIND_WORD[c.kind]} снова принял вход аккаунта — аккаунт возвращается в выбор` });
     } else o.ladder.heard(name, told(c.kind, fresh, r.status), ok, ok ? credits(c.kind, r.headers) : undefined);
     return { act: "pass" };
   };
