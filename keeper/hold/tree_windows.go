@@ -45,6 +45,10 @@ var createJob = windows.CreateJobObject
 // свой номер процесса: он сам вне её задания.
 const groupEnv = "SB_CGROUP"
 
+// ramEnv — предел памяти программы сессии и каждого её потомка, байты; называет Host. Предел у каждого процесса свой: в памяти отказано тому, кто её
+// просит, — при общем на задание отказ получила бы и программа сессии, а не виновник.
+const ramEnv = "SB_RAM"
+
 // Settle — держатель уходит из задания того, кто его запустил: иначе снятие этого задания сняло бы и его. Из задания процесс не выходит, а
 // выход при запуске (CREATE_BREAKAWAY_FROM_JOB) задание разрешает либо всем, либо никому — им пользуются и чужие программы (среда MSYS из
 // Git for Windows запускает так каждого своего потомка). Поэтому задание не отпускает никого, а держатель запускает себя заново потомком
@@ -86,6 +90,10 @@ func NewTree(_, _ string, detach bool) (*Tree, error) {
 	t := &Tree{job: job, detach: detach}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if n, _ := strconv.ParseUint(os.Getenv(ramEnv), 10, 64); n > 0 {
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+		info.ProcessMemoryLimit = uintptr(n)
+	}
 	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
 	if err == nil {
 		t.port, err = windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 1)
