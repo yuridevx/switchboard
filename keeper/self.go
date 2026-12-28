@@ -59,6 +59,10 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	if err != nil {
 		return failed(err.Error())
 	}
+	// отказ входа службы ОС не повторяет: выйти сейчас — оставить машину без Keeper
+	if why := osShut(); why != "" {
+		return failed("подмена отложена: " + why)
+	}
 	target, err := k.o.Self()
 	if err == nil {
 		err = replace(target, bin)

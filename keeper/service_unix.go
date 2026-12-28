@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// osShut — systemd и launchd поднимают службу после любого выхода.
+func osShut() string { return "" }
+
 // serviceWait — срок одной команды менеджера служб; остановка службы ждёт выхода keeper — он укладывается в свой предел остановки.
 var serviceWait = 2 * time.Minute
 

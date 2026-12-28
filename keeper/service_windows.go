@@ -80,6 +80,22 @@ func grantServiceLogon(sid *windows.SID) error {
 	return nil
 }
 
+// osShut — учётная запись службы заперта неверными паролями: отказ входа Windows не повторяет ни при каких действиях восстановления, и машина
+// осталась бы без Keeper (home-desktop, 28 дек.; проба на Windows Server). Не заперта или Windows о ней не сказала — пусто.
+func osShut() string {
+	name, _ := windows.UTF16PtrFromString(os.Getenv("USERNAME"))
+	var buf *byte
+	if windows.NetUserGetInfo(nil, name, 1, &buf) != nil {
+		return ""
+	}
+	defer windows.NetApiBufferFree(buf)
+	// USER_INFO_1 на 64 битах: имя, пароль, его возраст с правами, папка и слова — пять мест, дальше флаги; 0x10 — UF_LOCKOUT
+	if (*[11]uint32)(unsafe.Pointer(buf))[10]&0x10 == 0 {
+		return ""
+	}
+	return "учётная запись " + os.Getenv("USERNAME") + " заперта Windows: служба обратно не поднялась бы"
+}
+
 type winService struct {
 	fleet    string
 	user     *user.User
