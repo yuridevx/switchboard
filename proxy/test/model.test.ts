@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { AGY, AGY_ENTRY, proxyChanged, proxySecret, proxySessions, READ_MS, type ProxyRule } from "@sb/protocol";
 import { FRESH_MS } from "../src/ladder.ts";
 import { ROUND_MS } from "../src/probe.ts";
-import { FakeHost, T0, until } from "../stand/index.ts";
+import { FakeHost, signal, T0, until } from "../stand/index.ts";
 import { A, ALL, ask, asked, B, by, changed, fiveClosed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
@@ -238,6 +238,30 @@ describe("вызов модели", () => {
     await until(() => frames(host, "proxy.called").length, "итог вызова");
     expect(s.provider.seen).toHaveLength(0);
     expect(frames(host, "proxy.seat")).toHaveLength(0);
+  });
+
+  // чьё: факт — home-desktop, 27 дек.: компьютер включился раньше сети, agy получил отказ на первый же запрос, и обе попытки поднять сессию ушли за
+  // четыре секунды; настоящий agy 1.6.1 ждёт этого ответа и 50 с
+  it.each([20, 60])("компьютер включился без сети, она появилась через %i с: первый запрос agy ждёт её до 45 с и доходит до провайдера, дольше — отказ", async (sec) => {
+    const s = await up();
+    fleetOf(s, [rung(A, {}, { kind: "gemini" })]);
+    s.fleet.refuse = { "rewrite.get": "offline", "keys.ladder": "offline" };
+    const host = await FakeHost.open(s.data);
+    await host.call(proxySessions, { sessions: [session(S1, "gem@laptop", { harness: AGY, pair: { key: "gemini", model: "gemini-3-pro", protocol: "gemini" } })] });
+    let status = 0;
+    const res = ask(s, (await host.call(proxySecret, { who: AGY_ENTRY })).secret, { body: "{}" }, `/agy/${S1}/v1internal:loadCodeAssist`).then((r) => ((status = r.status), signal()));
+    await until(() => s.journal.some((l) => l.msg === "ladder") && s.journal.some((l) => l.msg === "rule"), "первые чтения не удались");
+    // часы идут по секунде, и только когда оба чтения снова ждут
+    for (let i = 1; i <= Math.min(sec, 45); i++) {
+      await until(() => status || s.clock.pending().filter((ms) => ms === 1000).length >= 2, `${i}-я секунда ожидания`);
+      if (i === sec) s.fleet.refuse = {};
+      s.clock.advance(1000);
+    }
+    if (sec === 20) await reply(s);
+    await res;
+    expect([status, s.provider.seen.length]).toEqual(sec === 20 ? [200, 1] : [503, 0]);
+    // строка журнала о неудаче — одна на чтение, а не на каждую секунду
+    expect(["ladder", "rule"].map((m) => s.journal.filter((l) => l.msg === m).length)).toEqual([1, 1]);
   });
 
   it("общий вход Antigravity везёт только вызовы модели сессий этого харнеса: сессия — по номеру в адресе, модель называет сам вызов", async () => {

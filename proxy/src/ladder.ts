@@ -40,6 +40,7 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
   }
 
   const read = reader(
+    o.clock,
     async () => {
       const next = await o.fleet(keysLadder, {});
       apply(next);
@@ -67,7 +68,7 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
   return {
     current: (): Ladder | null => held,
     changed: read.changed,
-    /** Лестница для вызова: прочитанная; не прочитана ни разу — чтение сейчас, не удалось — отказ вызову. */
+    /** Лестница для вызова: прочитанная; не прочитана ни разу — вызов ждёт чтения, не удалось — отказ вызову. */
     async ready(): Promise<Ladder> {
       if (!held) await read.ready().catch((e: Refusal) => { throw new Refusal("no_account", `лестница аккаунтов не прочитана: ${say(e)}`); });
       return held!;
