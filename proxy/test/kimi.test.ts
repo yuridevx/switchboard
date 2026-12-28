@@ -82,6 +82,6 @@ describe("аккаунт Kimi", () => {
     expect((await sent(s)).req.url).toBe("/v1/usages");
     await reply(s, 0, 401, {}, no("The API Key appears to be invalid or may have expired.", "invalid_authentication_error"));
     await until(() => asked(s, "keys.limits").length, "служба узнала");
-    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: A, limits: [], dead: { tail: "AAAA" } }]);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: A, limits: [], dead: { tail: "AAAA", why: "The API Key appears to be invalid or may have expired." } }]);
   });
 });

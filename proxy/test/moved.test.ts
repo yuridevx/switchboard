@@ -3,7 +3,7 @@
 // Antigravity. Источник свойства — над каждым эталоном («чьё: код» — нынешнее поведение, закреплённое прежним тестом Host).
 import { describe, expect, it } from "vitest";
 import { AGY, AGY_ENTRY, ANTIGRAVITY, proxyChanged, proxySecret, proxySessions, READ_MS, type LadderAccount, type ProxyRule } from "@sb/protocol";
-import { ROUND_MS } from "../src/probe.ts";
+import { RETRY_MS, ROUND_MS } from "../src/probe.ts";
 import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
 import { A, ALL, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
@@ -276,6 +276,50 @@ describe("квота Antigravity", () => {
     await until(() => asked(s, "keys.limits").length === 1, "«вход умер» сообщён");
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: G, dead: { tail: expect.any(String) } });
     expect(lines(s, "account.token")).toMatchObject([{ level: "error", account: G, word: "bad_token" }]);
+  });
+
+  // чьё: факт прода 28 дек. 2026 — Google закрыл аккаунт до подтверждения: 403 вызову модели и запросу квоты, а флот держал на нём сессии (w1553)
+  it("Google закрыл аккаунт (403 «Verify your account»): судья — запрос квоты: ответила — повтор на том же, отказала — аккаунт выбыл, вызов у соседа; обход раз в час спрашивает её снова, ответ возвращает", async () => {
+    const no = (message: string) => JSON.stringify({ error: { code: 403, message, status: "PERMISSION_DENIED" } });
+    const VERIFY = "Verify your account to continue.", LICENSE = "You do not have a valid license of this product. Please contact your administrator.", G2 = "gemini/b@fleet.test";
+    const two = (g: object) => ({ at: 0, accounts: [rung(G, { pressure: 2 }, { kind: "gemini", ...g }), rung(G2, {}, { kind: "gemini" })], routes: ALL });
+    const { s, host } = await model(two({}).accounts, [agy]);
+    const out = (at: number) => () => ({ ...two({ ok: false, why: VERIFY, refusedAt: at }), at: s.clock.now() });
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret, at = `/agy/${S1}/v1internal:`;
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    // прочие 403 — отказ вызову: программе как есть, аккаунт в выборе
+    const other = ask(s, entry, { body }, `${at}streamGenerateContent?alt=sse`);
+    expect(by(await reply(s, 0, 403, {}, no("The caller does not have permission")))).toBe(G);
+    expect((await other).status).toBe(403);
+    expect(asked(s, "keys.limits")).toEqual([]);
+    // разовый отказ: квота отвечает — аккаунт в выборе, вызов повторён на нём же
+    const call = () => ask(s, entry, { body }, `${at}streamGenerateContent?alt=sse`), once = call();
+    expect(by(await reply(s, 1, 403, {}, no(VERIFY)))).toBe(G);
+    expect((await reply(s, 2, 200, {}, quotaOf(0.5))).req.url).toBe(QUOTA);
+    await until(() => s.clock.pending().includes(1000), "пауза поставлена");
+    s.clock.advance(1000);
+    expect(by(await reply(s, 3))).toBe(G);
+    expect((await once).status).toBe(200);
+    // квота отказала тоже — аккаунт закрыт: вызов уходит на соседа, за ним — и служебные запросы
+    s.fleet.limits = out(T0);
+    const res = call();
+    expect([by(await reply(s, 4, 403, {}, no(VERIFY))), by(await reply(s, 5, 403, {}, no(LICENSE))), by(await reply(s, 6))]).toEqual([G, G, G2]);
+    expect((await res).status).toBe(200);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toMatchObject([{ name: G, ok: true }, { name: G, limits: [], dead: { tail: expect.any(String), project: "site", why: LICENSE } }]);
+    const list = ask(s, entry, { body: "{}" }, `${at}fetchAvailableModels`);
+    expect(by(await reply(s, 7))).toBe(G2);
+    await list;
+    // обход через час спрашивает квоту: снова отказ — строка журнала тише первой
+    s.fleet.ladder = out(T0 - 2 * RETRY_MS)();
+    s.clock.advance(ROUND_MS);
+    expect((await reply(s, 8, 403, {}, no(VERIFY))).req.url).toBe(QUOTA);
+    await until(() => asked(s, "keys.limits").length === 3, "отказ квоты сообщён");
+    expect(lines(s, "account.token").map((l) => l.level)).toEqual(["error", "warn"]);
+    // Google снова отвечает: службе ok — выбытие снимает она
+    s.clock.advance(ROUND_MS);
+    await reply(s, 9, 200, {}, quotaOf(0.5));
+    await until(() => asked(s, "keys.limits").length === 4, "окна квоты сообщены");
+    expect(asked(s, "keys.limits")[3]!.input).toMatchObject({ name: G, ok: true });
   });
 
   // чьё: дизайн «Gemini во флоте» — Antigravity окно в отказе не называет: после 429 окна аккаунта спрашиваются запросом квоты

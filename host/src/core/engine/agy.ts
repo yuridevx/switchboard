@@ -59,9 +59,9 @@ function callOf(name: string, args: Record<string, unknown>, kind?: string): { t
 const ALL_PAGES = 2 ** 31 - 1;
 /** Чем кончился ход — по причине остановки ACP. */
 const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { end_turn: "done", cancelled: "interrupted", refusal: "refused" };
-/** Отказ вызова модели agy называет текстом ответа и кончает ход как обычный: 401, 403 и 429 — всегда end_turn и «⚠ … (code N)» (опыт 2 дек. 2026,
- *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
-const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
+/** Отказ agy называет текстом ответа и кончает ход как обычный, end_turn: своей строкой «⚠ …» с переводом строки в конце — слова модели им не
+ *  кончаются (история за 40 дней, 28 дек. 2026). Для флота это конец хода «ошибка» со словами отказа. */
+const REFUSED = /(?:^|\n)⚠ ([^\n]+)\n$/;
 
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse"], HOOK_S = 60;
@@ -427,7 +427,7 @@ export function agyEngine(a: AgyOpts): Engine {
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
       function finish(stop: string, usage: any, why?: string): void {
         reply.usage = usageOf(usage);
-        const refused = stop === "end_turn" ? REFUSED.exec(reply.last.trimEnd())?.[1] : undefined;
+        const refused = stop === "end_turn" ? REFUSED.exec(reply.last)?.[1] : undefined;
         const late = attached.length ? [{ level: "warn" as const, msg: "agy.input_cut", why: "хук начала хода не взял вложений: этот ход прошёл без них, они ждут следующего" }] : [];
         conn.emit({ ...reply.end(interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error"), why ?? refused ?? `agy остановил ход: ${stop}`), ...(late.length ? { lines: late } : {}) });
         interrupted = false;
