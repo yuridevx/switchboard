@@ -38,10 +38,10 @@ async function heal(ctx: Out, s: Stored, c: Cure, bounded?: Parameters<typeof cu
   return got;
 }
 /** Аккаунт включили, выключили или удалили. Включённому с отвергнутым входом попытка нужна сразу: у выключенного его не менял никто. Прочим она не нужна,
- *  а имя свободно: оставленная досталась бы другому аккаунту. */
+ *  а имя свободно: оставленная досталась бы другому аккаунту. Закрытому провайдером (отметка без tail) обмен не помогает: его ждёт проба машины. */
 export async function replan(ctx: Out, name: string): Promise<void> {
   const d = db(ctx.env, ctx.fleet), s = await keyOf(d, name), now = Date.now();
-  if (s && hasLogin(s.provider) && !isOff(s) && markOf(await marksOf(d), s)) await plan(ctx, now, { name, since: now, tries: 0 });
+  if (s && hasLogin(s.provider) && !isOff(s) && markOf(await marksOf(d), s)?.tail) await plan(ctx, now, { name, since: now, tries: 0 });
   else await drop(ctx.env, ctx.fleet, { id: ruleOf(name) });
 }
 /** Вход ещё не умер, а сменить его сейчас не вышло: служба пробует сама в этот час. */
@@ -73,7 +73,7 @@ on(CURE, async (env, fleet, input, w) => {
   const last = input as Cure, c: Cure = { ...last, tries: last.tries + 1 }, work: Promise<unknown>[] = [];
   const ctx: Out = { env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (x) => void work.push(x) }, d = db(env, fleet), s = await keyOf(d, c.name);
   // ключ убрали либо вход сменили без нас: пробовать нечего, машины перечитают лестницу
-  if (!s || !markOf(await marksOf(d), s)) return told(ctx);
+  if (!s || !markOf(await marksOf(d), s)?.tail) return told(ctx);
   await plan(ctx, w.now + pauseOf(1), c);
   const got = await heal(ctx, s, c);
   if (got === "new") await told(ctx);

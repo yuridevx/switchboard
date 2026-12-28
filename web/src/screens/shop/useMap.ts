@@ -47,9 +47,6 @@ export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: 
   return { atlas, vision: book?.vision, wait: !def || (has && !atlas && !on.error), error: on.error, retry: () => void on.refetch() };
 }
 
-/** Люди на записи спотыкаются: говорит служба. */
-export const trips = (f: Feat) => f.use?.sign === "stuck";
-
 /** Карта — экрану места и записи. Карты у проекта нет или она ещё читается — нет. */
 function useAtlas(project: string): { s: Shop; atlas: Atlas } | undefined {
   const { s, def } = useShop(project), { atlas } = useMap(project, s, def);

@@ -19,12 +19,6 @@ export function ownerOnly(file: string): void {
   for (const args of [["/reset"], ["/inheritance:r", "/grant:r", `*${user()}:F`]]) execFileSync(system("icacls.exe"), [file, ...args], { stdio: "pipe", timeout: READ_MS });
 }
 
-/** Кому открыт файл на Windows: строки списка доступа. */
-export function aclOf(file: string): string[] {
-  const out = execFileSync(system("icacls.exe"), [file], { encoding: "utf8", timeout: READ_MS });
-  return [...out.matchAll(/(\S[^\r\n]*?):\(/g)].map((m) => m[1]!.replace(file, "").trim());
-}
-
 /** Записать файл только для владельца. Сначала закрыт пустой файл, потом в него идёт содержимое; на место он встаёт переименованием:
  *  оборванной записи на месте файла не бывает, и открытым содержимое не лежит ни мгновения. */
 export function writeOwned(file: string, text: string): void {
