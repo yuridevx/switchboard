@@ -1,5 +1,5 @@
 // Лестница аккаунтов — кто открыт какому каналу — из окон лимитов, которые называют машины; само правило — в договоре.
-import { type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, reachable, Refusal, resourceLabel, utcWord, WINDOWS } from "@sb/protocol";
+import { ACCOUNT_SHUT, type AccountSeen, changedWhat, CHATGPT, CLAUDE, errFields, keysFresh, keysLadder, keysLimits, KINDS, type Ladder, ladderOf, LIMIT_WORD, newId, PROBED, type ProjectRoute, reachable, Refusal, resourceLabel, utcWord, WINDOWS } from "@sb/protocol";
 import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import { projects } from "../../project.ts";
 import { type Db, type Op } from "../../records.ts";
@@ -191,17 +191,19 @@ export const ladderHandlers: Bound[] = [
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
     if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
+    // провайдер закрыл сам аккаунт: обмен входа не поможет, и отметка переживает новый токен
+    const shut = ACCOUNT_SHUT.test(i.dead?.why ?? "");
     const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
     // новый вход отвергнут в тот же час — следующий обмен через час
     const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), said = i.dead?.project, mine = said && (await circle(ctx)), project = mine && !mine.has(said) ? undefined : said;
     const c: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };
-    if (now && hasLogin(s.provider) && before?.tail !== i.dead!.tail) await (soon ? later(ctx, due, { ...c, since: due, tries: 0 }) : plan(ctx, Date.now() + pauseOf(1), c));
-    const fresh = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
+    if (now && !shut && hasLogin(s.provider) && before?.tail !== i.dead!.tail) await (soon ? later(ctx, due, { ...c, since: due, tries: 0 }) : plan(ctx, Date.now() + pauseOf(1), c));
+    const fresh = now && (await refuse(d, i.name, shut ? "" : i.dead!.tail, i.dead!.why ?? null));
     // отметка — раньше обмена: остальные машины и вызовы второго не просят, а ждут итога этого
-    const died = fresh && (soon || (await heal(ctx, s, c, (work) => inLogin(ctx, i.name, work))) === "dead");
+    const died = fresh && (shut || soon || (await heal(ctx, s, c, (work) => inLogin(ctx, i.name, work))) === "dead");
     if (now && !fresh && hasLogin(s.provider)) await joined(d, s, JOIN_MS);
     if (i.dead && !now) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
-    const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;
+    const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail IN (?, '') RETURNING name", i.name, tailOf(s))).length > 0;
     if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
     // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
     const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));

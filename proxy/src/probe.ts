@@ -4,23 +4,22 @@
 // Аккаунт Antigravity и Kimi называет окна только ответом на запрос квоты: его посредник шлёт сам, токеном аккаунта; лимит запрос не тратит.
 // Аккаунт ChatGPT называет окна заголовками ответа на вызов модели, а вызов тратит лимит: его посредник не пробует.
 // Когда: обход раз в ROUND_MS и слово Host «обновить лимиты» (тогда — аккаунты, чьи окна старше часа нажатия).
-// Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
-// его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
+// Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, который закрыл сам
+// провайдер: его вход цел, и после оплаты или подтверждения он отвечает снова. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, BASE_OF, KIND_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
-import { ORG_BARRED } from "./answer.ts";
+import { ACCOUNT_SHUT, ANTIGRAVITY, BASE_OF, KIND_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer, WINDOWS } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { shutWord } from "./limits.ts";
 import type { Secrets } from "./secret.ts";
-import { once } from "./upstream.ts";
+import { once, refusalText } from "./upstream.ts";
 
 /** Обход: раз в этот срок пробуются аккаунты, о которых флот столько же ничего не слышал, — открытые и закрытые: сброс лимитов человеком
  *  иначе не заметить до прежнего часа. */
 export const ROUND_MS = 600_000;
-/** Как часто обход пробует аккаунт, чью организацию провайдер не пускает. Час отказа — один на флот: пробует одна машина. */
+/** Как часто обход пробует аккаунт, который закрыл сам провайдер. Час отказа — один на флот: пробует одна машина. */
 export const RETRY_MS = 3_600_000;
 
 type Quota = {
@@ -56,29 +55,31 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
   let stopped = false;
 
   /** Окна аккаунта запросом квоты: запрос на аккаунт — один. Пришёл второй, пока первый идёт, — ждёт его же ответа: отказанный вызов выбирает
-   *  следующий аккаунт по лестнице, где закрытие уже названо. spent — окно, которое назвал выбранным сам отказ. */
-  function quota(kind: Quoted, name: string, spent?: string): Promise<void> {
+   *  следующий аккаунт по лестнице, где закрытие уже названо. spent — окно, которое назвал выбранным сам отказ; project — чьей сессии отказали. */
+  function quota(kind: Quoted, name: string, spent?: string, project?: string): Promise<void> {
     const own = asking.get(name);
     if (own || stopped) return own ?? Promise.resolve();
-    const p = windows(kind, name, spent).finally(() => asking.delete(name));
+    const p = windows(kind, name, spent, project).finally(() => asking.delete(name));
     asking.set(name, p);
     return p;
   }
 
   /** Окно, выбранное по слову отказа, выбрано и тогда, когда число квоты его ещё не догнало: иначе вызов вернулся бы на тот же аккаунт. */
-  async function windows(kind: Quoted, name: string, spent?: string): Promise<void> {
+  async function windows(kind: Quoted, name: string, spent?: string, project?: string): Promise<void> {
     const q: Quota = QUOTA[kind], who = KIND_WORD[kind];
     try {
       const key = await o.keys.take(name), t = o.now();
       // запрос идёт токеном аккаунта — тем же путём, что его вызовы: через прокси аккаунта, если он задан
       const { status, body } = await once(`${(key.base ?? BASE_OF[kind]).replace(/\/+$/, "")}${q.path}`, { method: q.method, headers: { ...q.headers, authorization: `Bearer ${key.value}` }, ...(q.body ? { body: Buffer.from(q.body) } : {}), proxy: key.proxy },
         READ_MS, `${who} не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
-      if (status === 401) {
+      const no = status < 200 || status > 299 ? refusalText({}, Buffer.from(body)) : undefined, words = no ? `: ${no}` : "";
+      if (status === 401 || (status === 403 && ACCOUNT_SHUT.test(words))) {
         o.keys.refused(name, key.tail);
-        o.log.error("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: ${who} не принял вход аккаунта (401)` });
-        return await o.ladder.report(name, {}, { dead: { tail: key.tail } });
+        const out = o.ladder.current()?.accounts.find((a) => a.name === name)?.ok === false;
+        o.log[out ? "warn" : "error"]("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: ${who} не принял вход аккаунта (${status})${words}` });
+        return await o.ladder.report(name, {}, { dead: { tail: key.tail, ...(project ? { project } : {}), ...(no ? { why: no } : {}) } });
       }
-      if (status < 200 || status > 299) throw new Error(`${who} ответил о квоте ${status}`);
+      if (status < 200 || status > 299) throw new Error(`${who} ответил о квоте ${status}${words}`);
       const fresh: Record<string, LimitWindow> = {};
       for (const w of q.read(JSON.parse(body))) {
         if (typeof w.name === "string" && Number.isFinite(w.used)) fresh[w.name] = { used: w.name === spent ? 1 : Math.max(0, w.used), resets: w.resets ? Date.parse(w.resets) || 0 : 0, at: t };
@@ -109,13 +110,13 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
   /** Ресурс, недоступный ни одному проекту или выключенный во всех каналах, не пробуется: вне пулов он не трогается. */
   const used = (l: Ladder, a: LadderAccount) => reachable(l, a.name) && Object.values(a.channels).some((c) => c.mode !== "off");
   /** Лестница читается заново, и пробуются аккаунты, чьи окна флот видел раньше часа at: что другая машина уже спросила, второй раз не спрашивается.
-   *  Выбывший — по часу его последнего отказа: слово человека (round нет) пробует любой, отказавший раньше at; обход — того, чью организацию
-   *  провайдер не пускал, раз в RETRY_MS. */
+   *  Выбывший — по часу его последнего отказа: слово человека (round нет) пробует любой, отказавший раньше at; обход — того, который
+   *  закрыл сам провайдер, раз в RETRY_MS. */
   async function stale(at: number, round = false): Promise<void> {
     await o.ladder.fresh();
     const l = o.ladder.current(), t = o.now();
     for (const a of l?.accounts ?? []) {
-      const due = a.ok ? a.seenAt < at : round ? ORG_BARRED.test(a.why ?? "") && (a.refusedAt ?? 0) < t - RETRY_MS : (a.refusedAt ?? 0) < at;
+      const due = a.ok ? a.seenAt < at : round ? ACCOUNT_SHUT.test(a.why ?? "") && (a.refusedAt ?? 0) < t - RETRY_MS : (a.refusedAt ?? 0) < at;
       if (due && used(l!, a)) probe(a);
     }
   }
