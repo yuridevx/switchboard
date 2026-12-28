@@ -16,12 +16,11 @@ export type HoldFile = ProcRecord;
 /** Запись procs/ глазами ядра. file — держатель этой загрузки и этого протокола: к нему подключаются. Иначе off: stale — запись прежней
  *  загрузки, её процесс мёртв; foreign — запись другого протокола или не по договору: процесс может быть жив, подключаться нельзя. */
 export type HoldSeen = { id: string; pid?: number; file?: HoldFile; off?: { word: "stale" | "foreign"; why: string } };
-/** ram — предел памяти программ сессии, байты: на Windows держатель ставит его каждой из них при запуске; на Linux его ставит группа (Group).
- *  program — программа сессии: имя и версия; её файл — command. Держатель кладёт их в запись о процессе: по ней Keeper не удаляет папку программы. */
-export type HoldSpec = { id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined>; ram: number };
+/** program — программа сессии: имя и версия; её файл — command. Держатель кладёт их в запись о процессе: по ней Keeper не удаляет папку программы. */
+export type HoldSpec = { id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
 /** Группа ОС программы: сколько памяти программа со всем потомством занимает сейчас и её предел, байты. */
 export type Group = { used(): number; limit(bytes: number): void };
-/** counts — предел памяти у программ этой машины возможен: на Linux — когда идёт её счёт, на Windows — всегда; group — группа программы, рождённой держателем start: нет — она
+/** counts — у программ этой машины идёт счёт памяти, предел возможен; group — группа программы, рождённой держателем start: нет — она
  *  старше счёта. */
 export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[]; counts(): boolean; group(id: string, start: number): Group | undefined };
 /** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
@@ -328,7 +327,7 @@ export class Holders {
 export function realHolders(home: string, bin: string | undefined, boot: string | undefined, clock: Clock, places: string | undefined): HolderApi {
   const text = (...file: string[]) => { try { return readFileSync(join(places!, ...file), "utf8"); } catch { return ""; } };
   return {
-    counts: () => process.platform === "win32" || !!places && text("p", "cgroup.subtree_control").split(/\s/).includes("memory"),
+    counts: () => !!places && text("p", "cgroup.subtree_control").split(/\s/).includes("memory"),
     group(id, start) {
       const dir = PROC_FILES.group.replace("{id}", id).replace("{start}", String(start));
       if (!places || !existsSync(join(places, dir, "memory.max"))) return undefined;
@@ -357,7 +356,7 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
       if (!bin) return Promise.reject(new Error("нет SB_HOLDER — файла держателя"));
       return new Promise((resolve, reject) => {
         const args = ["--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--program", `${s.program.name},${s.program.version},${s.command}`, "--", s.command, ...s.args];
-        const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home, SB_RAM: String(s.ram) }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
+        const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
         let out = "";
         let err = "";
         const timer = clock.setTimeout(() => {
