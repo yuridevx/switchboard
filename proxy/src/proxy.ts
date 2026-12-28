@@ -38,7 +38,7 @@ export async function start(o: Options): Promise<Proxy> {
   const key = randomUUID() + randomUUID();
   const ask = fleet(o);
   const values = keys({ fleet: ask, now, log: o.log });
-  const rewrite = rules({ fleet: ask, log: o.log });
+  const rewrite = rules({ fleet: ask, clock: o.clock, log: o.log });
   /** идущие просьбы службы ключей: остановка их доводит — ответ сервера входа нельзя потерять, долгий токен ChatGPT одноразовый */
   const fetching = new Set<Promise<unknown>>();
   /** Запрос к провайдеру за службу ключей. Значений ключей здесь не спрашивают: служба сама ждёт этого ответа, чтобы их отдать. */
