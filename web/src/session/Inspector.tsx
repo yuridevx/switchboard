@@ -35,8 +35,8 @@ function Overview({ s }: { s: SessionRow }) {
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
       {/* папка, в которую сессия переходит, стоит здесь сразу; прежнюю возвращает её же путь */}
       <Field label="Папка" mono disabled={off} value={s.next?.cwd ?? s.spec.cwd} onSave={(cwd) => patchDoc(s, { cwd })} />
-      {/* предел держит ОС: на macOS его нет. Не число — ноль: его откажет договор, а пустое снимает предел */}
-      {os && os !== "darwin" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
+      {/* предел держит группа ОС: на Windows машина его не ставит. Не число — ноль: его откажет договор, а пустое снимает предел */}
+      {os === "linux" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
         onSave={(gb) => patchDoc(s, { ram: gb.trim() ? Number(gb.replace(",", ".")) || 0 : null })} />}
       <Select label={<>Проект <AfterTurn on={later.includes("project")} /></>} clearable disabled={off} /* проекта сессии среди своих нет — виден его номер, а не пусто */ data={[...(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name })), ...(own && people.data && !people.data.projects.some((p) => p.id === own) ? [{ value: own, label: own }] : [])]} value={own ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       {/* настройки самого Claude Code: у Codex и Antigravity их нет, машина на них отказывает */}
