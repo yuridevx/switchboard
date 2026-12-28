@@ -57,6 +57,17 @@ func init() {
 		}
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	case "heavy": // как сессия: запускает прожорливую команду, называет её конец и работает дальше
+		c := exec.Command(os.Args[0])
+		c.Env = append(os.Environ(), kinEnv+"=hog")
+		out, err := c.CombinedOutput()
+		fmt.Println(err != nil, strings.Contains(string(out), "out of memory"))
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "hog": // занимает память, пока дают, но не больше 2 ГБ: без предела проверка не должна уронить компьютер
+		for held := [][]byte{}; len(held) < 128; held = append(held, make([]byte, 16<<20)) {
+		}
+		os.Exit(0)
 	case "settler": // называет себя после Settle: номер — того процесса, что остался жить
 		if err := Settle(os.Getenv(groupEnv)); err != nil {
 			fmt.Println("сбой ухода из задания:", err)
@@ -175,6 +186,34 @@ func TestProgramBornInJob(t *testing.T) {
 		if gone, err := WaitGone(p, kinLimit); !gone {
 			t.Fatalf("после снятия задания процесс %d не вышел: %v", p, err)
 		}
+	}
+}
+
+// Предел памяти: прожорливой команде сессии отказано в памяти, и она кончается с этим словом; программа, которая её запустила, жива, хотя стоит
+// в том же задании. Источник: тикет pmx6r0757-w1547 — 28 дек. 2026 одна команда заняла 84 ГБ и уронила посредника вместе с проектом.
+func TestHogRefusedAlone(t *testing.T) {
+	t.Setenv(ramEnv, strconv.Itoa(256<<20))
+	tree, err := NewTree("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inR, inW, _ := os.Pipe()
+	outR, outW, _ := os.Pipe()
+	defer outR.Close()
+	t.Setenv(kinEnv, "heavy")
+	_, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW, Stderr: outW})
+	inR.Close()
+	outW.Close()
+	if err != nil {
+		tree.End(true)
+		t.Fatalf("запуск: %v", err)
+	}
+	line, _ := bufio.NewReader(outR).ReadString('\n')
+	inW.Close()
+	code, _ := wait()
+	tree.End(true)
+	if strings.TrimSpace(line) != "true true" || code != 0 {
+		t.Fatalf("команда сбилась и назвала память: %q, а должно быть «true true»; код запустившей %d", line, code)
 	}
 }
 
