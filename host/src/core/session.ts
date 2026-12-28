@@ -509,7 +509,7 @@ export class Session {
       Object.assign(run, { phase: "open", print: parts.print, joined: kind === "attach" && !!rec.state && isBusy(rec.state) } satisfies Partial<Run>);
       // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
       const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
-        const h = kind === "attach" ? k.holders.attach(rec.serial, this.boundary.at) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
+        const h = kind === "attach" ? k.holders.attach(rec.serial, this.boundary.at) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env, ram: this.ram });
         run.held = h;
         // предел памяти — новому процессу, как только держатель назвал себя; подхваченный живёт с тем, с каким рождён
         if (kind !== "attach") void h.hello.then(() => this.run === run && this.confine());
@@ -1255,16 +1255,19 @@ export class Session {
     const greet = this.run?.held?.greet;
     return greet && this.k.holders.group(this.rec.serial, greet.start);
   }
-  /** Предел памяти сессии из её документа — её процессу; false — у процесса нет счёта: предел встанет с новым. Держатель ещё не назвал себя —
+  /** Предел памяти сессии из её документа, байты. */
+  private get ram(): number {
+    return Math.round((this.rec.spec.ram ?? RAM) * GB);
+  }
+  /** Предел памяти — её процессу на ходу; false — у процесса нет счёта: предел встанет с новым. Держатель ещё не назвал себя —
    *  предел поставит его приветствие. */
   confine(): boolean {
     const { group } = this;
     if (!group) return !this.run?.held?.greet;
-    const gb = this.rec.spec.ram ?? RAM;
     try {
-      group.limit(Math.round(gb * GB));
+      group.limit(this.ram);
     } catch (e) {
-      this.k.log.warn("ram", { callsign: this.callsign, why: `предел памяти ${gb} ГБ не поставлен: ${(e as Error).message}` });
+      this.k.log.warn("ram", { callsign: this.callsign, why: `предел памяти ${this.ram / GB} ГБ не поставлен: ${(e as Error).message}` });
       return false;
     }
     return true;
