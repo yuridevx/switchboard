@@ -29,6 +29,8 @@ describe("предел памяти сессии", () => {
     await st!.open("site");
     await st!.open("heavy", { ram: 20 });
     expect(st!.holders.limits.map((l) => [l.callsign, l.gb])).toEqual([[CS, RAM], ["heavy@laptop", 20]]);
+    // держателю он назван при запуске: на Windows ставит его он
+    expect(st!.holders.spawns.map((s) => s.ram / GB)).toEqual([RAM, 20]);
   });
 
   it("правка — на ходу, тому же процессу; снята — снова по умолчанию", async () => {
@@ -87,6 +89,6 @@ describe("предел памяти сессии", () => {
     group.limit(8 * GB);
     expect([api.counts(), group.used(), api.group(id, 1600)]).toEqual([true, 3 * GB, undefined]);
     expect(["memory.max", "memory.swap.max"].map((f) => readFileSync(join(dir, f), "utf8"))).toEqual([String(8 * GB), "0"]);
-    expect([undefined, join(places, "нет")].map((p) => realHolders(places, undefined, "boot-1", new FakeClock(), p).counts())).toEqual([false, false]);
+    expect([undefined, join(places, "нет")].map((p) => realHolders(places, undefined, "boot-1", new FakeClock(), p).counts())).toEqual(Array(2).fill(process.platform === "win32")); // Windows держит предел и без групп
   });
 });

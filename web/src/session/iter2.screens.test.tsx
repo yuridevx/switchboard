@@ -149,10 +149,10 @@ describe("разговор и инспектор", () => {
     }
     expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ title: null }, { style: null }]);
   });
-  // чьё: договор «Машины и места», раздел 3 — предел ставит группа ОС, у Windows её нет
-  it("«Обзор»: предел памяти — поле у машины на Linux, пишется числом ГБ, пустое снимает его; на Windows поля нет", async () => {
+  // чьё: договор «Машины и места», раздел 3 — предел ставит группа ОС; на Windows — задание (pmx6r0757-w1547); на macOS ставить нечем
+  it("«Обзор»: предел памяти — поле у машины на Linux и Windows, пишется числом ГБ, пустое снимает его; на macOS поля нет", async () => {
     const calls = vi.spyOn(apiModule.api, "call"), os = (v: string) => flush(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, os: v } } })));
-    os("linux");
+    os("win32");
     for (const [value, ram] of [["12,5", 12.5], ["", undefined]] as const) {
       page(<Inspector s={session("docs@laptop")} tab="doc" />);
       const input = await screen.findByLabelText("Предел памяти, ГБ");
@@ -162,7 +162,7 @@ describe("разговор и инспектор", () => {
       cleanup();
     }
     expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ ram: 12.5 }, { ram: null }]);
-    os("win32");
+    os("darwin");
     page(<Inspector s={session("docs@laptop")} tab="doc" />);
     await screen.findByLabelText("Папка");
     expect(screen.queryByLabelText("Предел памяти, ГБ")).toBeNull();
