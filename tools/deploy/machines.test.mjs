@@ -152,6 +152,30 @@ test("прогон без сборки: машина со службой на с
   await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
 });
 
+/** Провод, на котором первый запрос каждого вида обрывается: ответа нет, как у fleetMust при ECONNRESET. */
+const torn = (call, word = "offline", seen = new Set()) => async (type, f) => {
+  const key = type + (f?.what ?? "");
+  if (seen.has(key)) return call(type, f);
+  seen.add(key);
+  throw Object.assign(new Error(`${type}: ${word} fetch failed: read ECONNRESET`), { word });
+};
+
+// чьё: тикет pmx6r0757-w1550 — 28 дек. один оборванный запрос журнала сорвал выкладку на дев-флот, пока она ждала машины
+test("чтение оборвалось, пока ждали машины, — его спрашивают снова, и ожидание доходит до конца; машина не встала за предел и отказ словом — ошибка, как прежде", async () => {
+  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41, needs: [] }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
+  const call = async (type, f) => (type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] } : type === "builds.list" ? catalog : { events: f.what === "builds.deploy" ? [{ data: { rev: 7 } }] : [] });
+  let n = 0;
+  const ask = async () => ({ ok: true, result: state({ rev: n++ ? 7 : 6 }) });
+  const seen = new Set();
+  assert.deepEqual(await standWait(torn(call, "offline", seen), ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
+  // оборвались и чтения до круга, и чтения сбоев внутри него
+  assert.deepEqual([...seen].sort(), ["builds.list", "fleet.list", "ledger.readbuilds.deploy", "ledger.readhost.failed", "ledger.readkeeper.failed"]);
+  const stuck = async () => ({ ok: true, result: state({ rev: 6 }) });
+  await assert.rejects(standWait(call, stuck, { wait: async () => {}, limit: -1 }), /не встали на сборку 41.*ревизия 7 не исполнена.*: m1$/);
+  await assert.rejects(standWait(torn(call), stuck, { wait: async () => {}, limit: -1 }), /ECONNRESET/);
+  await assert.rejects(standWait(torn(call, "forbidden"), ask, { wait: async () => {} }), /forbidden/);
+});
+
 /** Флот после подмены Host: картина сессий по шагам ожидания и события «убрана» журнала флота; запрос журнала запоминается. */
 const after = (steps, removed = []) => {
   let i = 0;
@@ -188,4 +212,9 @@ test("сессия вернулась не сразу — её ждут; все 
   assert.deepEqual(await backWait(f.call, WAS, 77, { wait: f.wait }), { lost: [], failed: [] });
   assert.equal(f.asked.length, 1);
   assert.equal(rollBad({ lost: [], failed: [] }), "");
+});
+
+test("чтение оборвалось, пока ждали сессии, — его спрашивают снова: убранная не названа пропавшей", async () => {
+  const f = after([["a@m"]], ["b@m"]);
+  assert.deepEqual(await backWait(torn(f.call), WAS, 77, { wait: f.wait }), { lost: [], failed: [] });
 });
