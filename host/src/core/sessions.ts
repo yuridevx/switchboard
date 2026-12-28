@@ -51,7 +51,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Предел памяти назван там, где его нечем держать. Документ, приехавший с другой машины, не отказ: предела у сессии здесь просто нет. */
   function countsRam(): void {
-    if (!k.holders.counts()) throw new Refusal("not_supported", `предел памяти сессии (ram) на ${k.machine} не поставить: счёта памяти у программ здесь нет — он есть на Windows и на Linux у службы systemd`);
+    if (!k.holders.counts()) throw new Refusal("not_supported", `предел памяти сессии (ram) на ${k.machine} не поставить: счёта памяти у программ здесь нет — он есть на Linux, у службы systemd`);
   }
 
   /** Строка сессии: своей — из записи ядра, чужой — с картины флота. Ищут позывным, а не машиной: на машину, которой во флоте уже нет, картина
