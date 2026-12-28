@@ -5,10 +5,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // чьё: факт — home-desktop, 28 дек.: Keeper вышел ради нового файла, а Windows не пустила службу обратно: её учётная запись была заперта после
-// неверных паролей. Повтора у Windows нет. Запись заперта — файл прежний, Keeper работает и называет причину; отперта — план берётся как обычно.
+// неверных паролей. Повтора у Windows нет. Запись заперта — файл прежний, Keeper работает и называет причину; отперлась — подмена
+// идёт сама, без нового назначения (w1558).
 func TestSelfUpdateWaitsForLockedAccount(t *testing.T) {
 	if os.Getenv("CI") == "" {
 		t.Skip("меняет правила входа компьютера — только на раннере")
@@ -35,6 +37,7 @@ func TestSelfUpdateWaitsForLockedAccount(t *testing.T) {
 	s.f.setPlan(p)
 	t.Setenv("KEEPER_TEST_VERSION", "2")
 	tn := fast
+	tn.ping = time.Second
 	tn.self = func() (string, error) { return target, nil }
 	t.Setenv("USERNAME", user) // Keeper — служба под этой записью
 	k := s.startWith(tn)
@@ -42,9 +45,18 @@ func TestSelfUpdateWaitsForLockedAccount(t *testing.T) {
 	if b, _ := os.ReadFile(target); string(b) != "прежний файл" || s.n("self_update") != 0 {
 		t.Fatal("файл подменён при запертой записи: " + journalText(s.home))
 	}
+	// связь жива, а запись заперта: Keeper смотрит на запись, а плана не берёт и об отказе второй раз не пишет
+	pings := func() (n int) {
+		s.f.locked(func() { n = s.f.conns[0].pings })
+		return n
+	}
+	was := pings()
+	s.until("сигналы связи прошли", func() bool { return pings() > was+2 })
+	if n := s.n("keeper_failed"); n != 1 {
+		t.Fatalf("отказов в журнале %d", n)
+	}
 	net("user", user, "/active:yes") // отпирает запись
-	k.Stop()
-	waitChan(t, "Keeper вышел после подмены", s.startWith(tn).Done())
+	waitChan(t, "Keeper вышел после подмены", k.Done())
 	if shaFile(target) != sha(next) {
 		t.Fatal("запись отперта, а файл прежний")
 	}
