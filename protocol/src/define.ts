@@ -118,8 +118,6 @@ export const contract = {
   tools: (): RequestDef[] => [...all.values()].filter((d): d is RequestDef => d.kind === "request" && !!d.tool),
 };
 
-/** Предел Claude Code на описание инструмента: длиннее — обрезает молча. */
-export const TOOL_TEXT_MAX = 4096;
 /** Имя инструмента у сервера флота — имя запроса с «_» вместо точки; и обратно: чей это инструмент. */
 export const toolName = (request: string) => request.replaceAll(".", "_");
 export const toolDef = (tool?: string): RequestDef | undefined => contract.tools().find((d) => toolName(d.name) === tool);

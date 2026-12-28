@@ -5,11 +5,16 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { logger, PROXY_DOOR, proxySecret, proxySessions } from "@sb/protocol";
-import { aclOf } from "../src/files.ts";
 import { ROOT_FILE, start } from "../src/proxy.ts";
 import { ROOT_BYTES, StartError } from "../src/secret.ts";
 import { FakeHost } from "../stand/index.ts";
 import { answer, live, mcp, S1, S2, session, up } from "./kit.ts";
+
+/** Кому открыт файл на Windows: строки списка доступа. */
+function aclOf(file: string): string[] {
+  const out = execFileSync("icacls", [file], { encoding: "utf8" });
+  return [...out.matchAll(/(\S[^\r\n]*?):\(/g)].map((m) => m[1]!.replace(file, "").trim());
+}
 
 describe("секрет сессии", () => {
   it("верный секрет пускает: вызов дошёл до сервера инструментов", async () => {

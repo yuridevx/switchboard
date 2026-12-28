@@ -125,6 +125,9 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(await ladder(s), G)).toMatchObject({ ok: false, why });
     expect(of(good(await limits(s, G, [], { dead: { tail: await tail(), project: "site", why } })), G)).toMatchObject({ ok: false, refusedAt: T + HOUR });
     expect([n, (await board(s)).length]).toEqual([swaps + 1, 1]);
+    // выключить и включить закрытый аккаунт — обмена не назначает: он бы записал в журнал «у аккаунта новый вход, он в выборе» (w1559)
+    for (const mode of ["off", "auto"]) expect(await s.ask("keys.set", { name: G, protocol: "gemini", channels: { gemini: { mode }, "3p": { mode } } })).toMatchObject({ ok: true });
+    expect(await timers(s.env, s.fleet, "keys.cure")).toEqual([]);
     // ответы на запросы, посланные до отказа: служебный — без окон, квота — с часом, когда её спросили (w1557)
     expect(of(good(await limits(s, G, [], { ok: true })), G).ok).toBe(false);
     expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR - 500 }], { ok: true })), G).ok).toBe(false);

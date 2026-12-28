@@ -468,12 +468,12 @@ export function kit(o) {
     throw new Failed(`память с «${mark}» ${at < reply.records[0].seq - 1 ? "этому ходу не отдана" : "отдана после хода"} · ${reply.quote}`);
   }
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
-   *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
-   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). Предел в ней виден: команду без предела модель
-   *  отказалась передать другой сессии (дев-флот 23 дек. 2026); он больше бюджета любой проверки. */
+   *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот. Команда — node: её понимает
+   *  оболочка любого харнеса. Предел в ней виден: без него модель команду другой сессии не передала (23 дек. 2026). Настоящей модели — 90 с: команду длиннее
+   *  пары минут Claude уводит в фон, как велит промпт машины (28 дек. 2026: дочь — 38 раз из 40); ворота стоят до 50 с. Двойнику — больше бюджета проверки. */
   function gate(machine, dir) {
     const id = newId("g"), file = `${dir}/gate-${id}`;
-    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');const end=Date.now()+10*60*1000;(function w(){fs.existsSync('${file}')?console.log('${word}'):Date.now()<end&&setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
+    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');const end=Date.now()+${(o.lacks ?? lacks)("mind") ? 600 : 90}*1000;(function w(){fs.existsSync('${file}')?console.log('${word}'):Date.now()<end&&setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
   }
   const dirs = new Map();
   /** Своя папка на машине — во временной папке машины под её настоящим именем (на Windows os.tmpdir() бывает коротким: RUNNER~1). */
