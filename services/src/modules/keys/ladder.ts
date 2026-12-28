@@ -165,7 +165,7 @@ export const ladderHandlers: Bound[] = [
    *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
    *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
    *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
-   *  Тот же ok от выбывшего аккаунта — он снова отвечает (проба посредника): отметка снята, аккаунт вернулся в выбор, машинам «изменилось».
+   *  Тот же ok от выбывшего аккаунта — он снова отвечает (проба посредника): отметка снята (закрытому провайдером нужны окна новее отказа), аккаунт вернулся в выбор, машинам «изменилось».
    *  dead — провайдер не принял значение версии tail: о прежней версии — не записывается; о нынешней — вход меняется обменом (cured), машинам
    *  «изменилось». До сервера входа не дошли — служба повторит сама (часы). Обмена у вида нет или сервер входа отказал — вход умер: аккаунт закрыт каналам, проекту сессии — событие правила account; повтор о нынешней версии (проба выбывшего) двигает только час отказа. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
    *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
@@ -191,8 +191,8 @@ export const ladderHandlers: Bound[] = [
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
     if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
-    // провайдер закрыл сам аккаунт: обмен входа не поможет, и отметка переживает новый токен
-    const shut = ACCOUNT_SHUT.test(i.dead?.why ?? "");
+    // провайдер закрыл сам аккаунт: обмен входа не поможет, и отметка переживает новый токен. Вид без пробы такой отметки не получает: снять её было бы нечем
+    const shut = PROBED[kindOf(s.provider)!] && ACCOUNT_SHUT.test(i.dead?.why ?? "");
     const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
     // новый вход отвергнут в тот же час — следующий обмен через час
     const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), said = i.dead?.project, mine = said && (await circle(ctx)), project = mine && !mine.has(said) ? undefined : said;
@@ -203,7 +203,9 @@ export const ladderHandlers: Bound[] = [
     const died = fresh && (shut || soon || (await heal(ctx, s, c, (work) => inLogin(ctx, i.name, work))) === "dead");
     if (now && !fresh && hasLogin(s.provider)) await joined(d, s, JOIN_MS);
     if (i.dead && !now) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
-    const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail IN (?, '') RETURNING name", i.name, tailOf(s))).length > 0;
+    // закрытый провайдером возвращается только окнами, которые спросили позже его последнего отказа: ответ на прежний запрос приходит и после закрытия.
+    // Час окна — часы машины, час отказа — часы службы: проба идёт раз в час, и расхождение в секунды ей не мешает
+    const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND (tail = ? OR (tail = '' AND at < ?)) RETURNING name", i.name, tailOf(s), at)).length > 0;
     if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
     // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
     const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));
