@@ -180,7 +180,7 @@ export class FakeProxy {
     this.on = on;
     signal();
     const mine = on;
-    return { wire: { send: (f) => void this.take(mine, f), close: () => void (this.on === mine && (this.on = undefined)) }, door: this.door };
+    return { wire: { send: (f) => void this.take(mine, f), close: (why) => void (this.on === mine && this.drop(why)) }, door: this.door };
   };
 
   private answer(f: Frame): unknown {

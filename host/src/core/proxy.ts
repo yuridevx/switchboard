@@ -4,14 +4,14 @@
 // Обрыв канала идущих вызовов не трогает — они идут мимо Host; канал открывается заново, и первым делом по нему уходит снимок сессий.
 import { readFileSync } from "node:fs";
 import net from "node:net";
-import { fail, isReply, MAX_FRAME, newId, parseFrame, PROTO, ProxyDoor, READ_MS, Refusal, within, type Frame, type InputOf, type Logger, type OutputOf, type Reply, type RequestDef } from "@sb/protocol";
+import { fail, isReply, MAX_FRAME, newId, parseFrame, PROTO, ProxyDoor, READ_MS, Refusal, type Frame, type InputOf, type Logger, type OutputOf, type Reply, type RequestDef } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
 /** Через сколько Host пробует открыть канал снова. */
 export const REDIAL_MS = 1_000;
 
 /** Открытое соединение канала: строка — кадр. */
-export type ProxyWire = { send(f: Frame): void; close(): void };
+export type ProxyWire = { send(f: Frame): void; /** закрыть: closed придёт с этой причиной */ close(why?: string): void };
 /** Открыть соединение: door — адрес двери вызовов посредника, его Host отдаёт процессам сессий. Не открылось — отказ с причиной словами. */
 export type Dial = (on: { frame(f: Frame): void; /** planned — посредник попрощался сам: его останавливают или меняют */ closed(why: string, planned?: boolean): void }) => Promise<{ wire: ProxyWire; door: string }>;
 
@@ -31,7 +31,7 @@ export function fileDial(file: string): Dial {
       s.once("connect", () => {
         open = true;
         s.write(JSON.stringify({ type: "hello", proto: PROTO, key: door.channel.key }) + "\n");
-        done({ wire: { send: (f) => void s.write(JSON.stringify(f) + "\n"), close: () => s.destroy() }, door: door.door });
+        done({ wire: { send: (f) => void s.write(JSON.stringify(f) + "\n"), close: (why) => ((said ||= why ?? ""), s.destroy()) }, door: door.door });
       });
       s.on("data", (chunk: string) => {
         rest += chunk;
@@ -56,7 +56,8 @@ export type ProxyLink = {
   open(): Promise<void>;
   /** Первая попытка открыть канал кончилась: открыт он или нет — говорит door(). */
   tried: Promise<void>;
-  /** Запрос договора посреднику с пределом. Канала нет — отказ no_proxy. */
+  /** Запрос договора посреднику с пределом. Канала нет — отказ no_proxy. Не ответил за предел — на том конце не посредник (порт умершего
+   *  занял другой, а то и сам Host): соединение закрывается, и файл двери читается заново. */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>): Promise<OutputOf<D>>;
   close(): void;
 };
@@ -119,7 +120,8 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
       const w = wire;
       if (!w) throw new Refusal("no_proxy", `${def.name}: посредник машины не на связи`);
       const id = newId("r");
-      const r = await within(new Promise<Reply>((done) => (pending.set(id, done), w.send({ ...(input as object), type: def.name, id }))), READ_MS, `${def.name}: посредник не ответил за ${READ_MS / 1000} с`, o.clock).finally(() => pending.delete(id));
+      const late = o.clock.setTimeout(() => w.close(`${def.name}: посредник не ответил за ${READ_MS / 1000} с`), READ_MS);
+      const r = await new Promise<Reply>((done) => (pending.set(id, done), w.send({ ...(input as object), type: def.name, id }))).finally(() => (o.clock.clearTimeout(late), pending.delete(id)));
       if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
       return r.result as OutputOf<typeof def>;
     },
