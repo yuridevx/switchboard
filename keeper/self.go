@@ -18,7 +18,7 @@ import (
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
 func (k *Keeper) selfUpdate(build int, sha string) bool {
-	k.locked(func() { k.selfWaits = false })
+	k.locked(func() { k.selfWaits, k.selfShut = false, false })
 	if sha == k.selfSha {
 		k.locked(func() { k.selfWhy = "" })
 		return false
@@ -61,6 +61,7 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	}
 	// отказ входа службы ОС не повторяет: выйти сейчас — оставить машину без Keeper
 	if why := osShut(); why != "" {
+		k.locked(func() { k.selfShut = true })
 		return failed("подмена отложена: " + why)
 	}
 	target, err := k.o.Self()
