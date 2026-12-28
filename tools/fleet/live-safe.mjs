@@ -79,7 +79,7 @@ await check(async (t) => {
     const code = `import { createHash } from "node:crypto";const v = process.env.LIVE_SAFE ?? "";console.log("значение " + v);console.error("ошибка " + v);console.log("печать-" + createHash("sha256").update(v).digest("hex").slice(0, 24));`;
     await t.node(s.machine, `fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(code)})`);
     const reply = await s.turn(script(TOOLS.command(`sb secret run ${name} -- node ${file}`), say("готово")));
-    const ran = answerOf(reply.records, TOOLS.command("").tool);
+    const ran = answerOf(reply.records, TOOLS.command("").tool, (i) => JSON.stringify(i).includes("sb secret run"));
     if (ran.refused || !ran.text.includes(seal)) throw new Failed(`команда значения не получила: ${ran.text.slice(0, 300).replaceAll(value, "ЗНАЧЕНИЕ")}`);
     if (JSON.stringify(await s.records()).includes(value)) throw new Failed("значение — в записях разговора");
     if (!ran.text.includes("значение •••") || !ran.text.includes("ошибка •••")) throw new Failed(`точек на месте значения нет: ${ran.text.slice(0, 300)}`);
@@ -90,7 +90,7 @@ await check(async (t) => {
 
   // ввод команды у Antigravity — открытая труба без конца: правка его не читает, иначе ход встал бы здесь
   await t.step("срок сессия правит командой sb secret edit: значение прежнее", async () => {
-    const ran = answerOf((await s.turn(script(TOOLS.command(`sb secret edit ${name} --until 2099-03-12`), say("готово")))).records, TOOLS.command("").tool);
+    const ran = answerOf((await s.turn(script(TOOLS.command(`sb secret edit ${name} --until 2099-03-12`), say("готово")))).records, TOOLS.command("").tool, (i) => JSON.stringify(i).includes("sb secret edit"));
     const row = (await t.must("secret.list", { project: LIVE_PROJECT })).secrets.find((x) => x.name === name);
     if (ran.refused || !ran.text.includes(`поправлено: ${name}`) || row.until !== Date.UTC(2099, 2, 12) || !row.put) throw new Failed(`правка срока: ${ran.text.slice(0, 200)} · ${JSON.stringify(row)}`);
     return `до ${new Date(row.until).toISOString().slice(0, 10)}`;
