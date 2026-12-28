@@ -108,6 +108,26 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(fresh.why).toBeUndefined();
   });
 
+  // чьё: факт прода 28 дек. 2026 — Google закрыл аккаунт до подтверждения владельца (w1553); токен доступа Google живёт час, и новый токен аккаунта не открывает
+  it("4в · провайдер закрыл сам аккаунт Gemini: обмена входа нет, отметка переживает новый токен, событие проекту одно; ответ возвращает аккаунт", async () => {
+    clock();
+    const { s } = await appliedShop(), G = "gemini/owl@example.com", why = "Verify your account to continue.";
+    let n = 0;
+    s.state.net = () => Response.json({ access_token: `at-${++n}aaa${n}`, expires_in: 3600 });
+    expect(await s.ask("keys.set", { name: G, protocol: "gemini", value: JSON.stringify({ refresh_token: "rt", client_id: "c", client_secret: "x" }) })).toMatchObject({ ok: true });
+    const tail = async () => of(await ladder(s), G).tail, was = await tail(), swaps = n;
+    expect(of(good(await limits(s, G, [], { dead: { tail: was, project: "site", why } })), G)).toMatchObject({ ok: false, why, refusedAt: T });
+    expect([n, (await board(s)).length]).toEqual([swaps, 1]);
+    // срок токена прошёл: машина взяла новый, а аккаунт всё ещё закрыт
+    vi.setSystemTime(T + HOUR);
+    expect(await s.ask("keys.value", { name: G }, "klaptop")).toMatchObject({ ok: true });
+    expect(await tail()).not.toBe(was);
+    expect(of(await ladder(s), G)).toMatchObject({ ok: false, why });
+    expect(of(good(await limits(s, G, [], { dead: { tail: await tail(), project: "site", why } })), G)).toMatchObject({ ok: false, refusedAt: T + HOUR });
+    expect([n, (await board(s)).length]).toEqual([swaps + 1, 1]);
+    expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR }], { ok: true })), G).ok).toBe(true);
+  });
+
   // чьё: факт — прод, 6 дек.: аккаунт, выбывший по 403, после оплаты отвечал тем же токеном, а отметка «вход умер» держала его вне выбора
   // (тикет «выбывший по 403 аккаунт не возвращается сам»)
   it("4б · выбывший возвращается без смены токена: повтор отказа той же версии двигает только час отказа; успешный ответ (ok) снимает отметку — ok снова true, машинам «ключи изменились»; запись того же значения снимает её тоже", async () => {

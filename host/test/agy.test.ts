@@ -1068,16 +1068,21 @@ describe("движок agy", () => {
     expect(files.map((f) => readFileSync(f, "utf8"))).toEqual(fresh);
   });
 
-  // чьё: факт опыта 2 дек. 2026 — agy 1.5.21–1.5.22 на отказ вызова модели (401, 403, 429) кончает ход end_turn, отказ — текстом «⚠ … (code N)»
-  it("отказ вызова модели: ход кончился end_turn с текстом «⚠ … (code N)» — запись конца «ошибка», причина — слова отказа без «⚠ »", async () => {
+  // чьё: факт прода 28 дек. 2026 — свой отказ agy пишет строкой «\n⚠ …\n» и кончает ход end_turn; слова модели с «⚠» переводом строки не кончаются
+  it.each([
+    ["\n⚠ PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет\n", "PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет"],
+    ["\n⚠ Verification Required\n", "Verification Required"],
+    ["Запускаю.\n⚠ failed to construct executor: unknown model key M532: model not found\n", "failed to construct executor: unknown model key M532: model not found"],
+    ["Готово.\n\n⚠ Проверьте руками: тест не гоняла.", undefined],
+  ])("ход кончился end_turn с текстом %j — причина ошибки: %j", async (text, why) => {
     await fleet();
     const { s } = await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
     await say("привет", 1);
-    agy.say("⚠ PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет");
+    agy.say(text);
     agy.end("end_turn");
     await until(() => st!.talk().some((r) => r.kind === "end") && s.state === "idle", "ход кончился");
-    expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ kind: "end", stop: "error", why: "PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет" });
+    expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ kind: "end", ...(why ? { stop: "error", why } : { stop: "done" }) });
   });
 });
 
