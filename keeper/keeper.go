@@ -179,6 +179,7 @@ type Keeper struct {
 	stopped   bool
 	rev       int64  // ревизия последнего плана, все части которого встали
 	selfWaits bool   // файл Keeper плана не встал не сбоем: сеть его не отдала
+	selfShut  bool   // подмена себя отложена: учётная запись службы заперта (osShut)
 	applied   bool   // план k.plan пройден до конца: его ревизию называет сверка settle; со сменой плана сбрасывается тем же захватом
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
@@ -378,7 +379,7 @@ func (k *Keeper) savePlan(p plan) error {
 func (k *Keeper) run(p plan) bool {
 	k.locked(func() {
 		if p.part(wire.WireMachinePartKeeper) == nil {
-			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
+			k.selfWhy, k.selfWaits, k.selfShut = "", false, false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
 		}
 	})
 	if err := k.savePlan(p); err != nil {
