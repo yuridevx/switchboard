@@ -168,7 +168,7 @@ describe("канал к посреднику", () => {
   it("на порту умершего посредника отвечает не он — соединение закрыто за предел ответа, Host приходит к поднятому посреднику сам", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "sb2-door-")), "door.json"), key = "k".repeat(32);
     const serve = (on: (s: net.Socket) => void) => new Promise<void>((ready) => {
-      const all = new Set<net.Socket>(), srv = net.createServer((s) => (all.add(s), on(s)));
+      const all = new Set<net.Socket>(), srv = net.createServer((s) => (all.add(s), s.on("error", () => {}), on(s))); // Host рвёт соединение: на Windows сервер видит сброс
       closing.push(() => (all.forEach((s) => s.destroy()), srv.close()));
       srv.listen(0, "127.0.0.1", () => (writeFileSync(file, JSON.stringify({ door: "http://127.0.0.1:9", channel: { port: (srv.address() as net.AddressInfo).port, key }, pid: process.pid })), ready()));
     });
