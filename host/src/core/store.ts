@@ -149,9 +149,9 @@ export const PART = `${KEEP}/`;
 /** Строки сессии целиком: запись, разделы, очередь ввода. */
 export type Rows<R = CoreRecord> = { session: R; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
- *  сессию с тем же именем: по имени поднимают ту. moving — убрана посреди переноса, на прежней машине или на новой, где не встала: точка переноса в архиве
- *  есть, а дописывает её та машина, где сессия идёт. */
-export type RemovedRow = Rows<Seen<CoreRecord>> & { later?: true; moving?: true };
+ *  сессию с тем же именем: по имени поднимают ту. landing — перенесена сюда и убрана, не поднявшись: снимок, с которого
+ *  она села, в архиве есть, а новых слов здесь не было. */
+export type RemovedRow = Rows<Seen<CoreRecord>> & { later?: true; landing?: true };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
