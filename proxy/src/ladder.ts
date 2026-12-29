@@ -2,7 +2,7 @@
 // при открытии канала с Host, по слову «ключи изменились» и в ближайший час «закрыт до». Окна лимитов из ответов провайдера посредник
 // сообщает службе (keys.limits); ответ на сообщение — свежая лестница, ею он и пользуется: закрытие аккаунта он узнаёт из ответа на свой же отказ.
 // Служба молчит — посредник работает по последней лестнице, в журнале строка.
-import { keysLadder, keysLimits, Refusal, say, TIMER_MAX, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { KIND_WORD, keysLadder, keysLimits, Refusal, say, TIMER_MAX, type AccountKind, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import { reader, type Fleet } from "./fleet.ts";
 
 /** Порог свежести: пока аккаунт отвечает, его окна сообщаются службе не реже — даже с прежними числами. Так флот знает, что окна свежие,
@@ -76,6 +76,12 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
     /** Перечитать сейчас и дождаться: не удалось — лестница прежняя. */
     fresh: (): Promise<void> => (read.changed(), read.ready().catch(() => {})),
     report,
+    /** Провайдер не принял вход аккаунта — вызову модели или запросу квоты: служба узнаёт «вход умер» с версией, которой он ушёл, проектом сессии и
+     *  словами отказа. out — аккаунт уже выбыл: происшествие названо, строка тише. */
+    dead({ account, kind, tail, project, who }: { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> }, status: number, why: string | undefined, out: boolean, windows: Record<string, LimitWindow> = {}): Promise<void> {
+      o.log[out ? "warn" : "error"]("account.token", { account, ...who, word: "bad_token", why: `${account}: ${KIND_WORD[kind]} не принял вход аккаунта (${status})${why ? `: ${why}` : ""}` });
+      return report(account, windows, { dead: { tail, ...(project ? { project } : {}), ...(why ? { why } : {}) } });
+    },
     /** Аккаунт назвал окна в ответе: службе они идут, когда числа изменились, и не реже порога свежести. ok — ответ успешный.
      *  credits — остаток кредитов из того же ответа: он меняется с каждым вызовом, поэтому сам сообщения не вызывает — едет с окнами. */
     heard(name: string, windows: Record<string, LimitWindow>, ok: boolean, credits?: number): void {
