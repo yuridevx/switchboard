@@ -13,6 +13,9 @@ export type Candidate<R extends Rung = Rung> = R & { warm: number; score: number
 export type Choice<R extends Rung = Rung> = { account?: string; candidates: Candidate<R>[]; wait?: number; why?: "kept" };
 const SCORE_EPS = 1e-9;
 const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
+/** Во сколько раз счёт другого аккаунта выше своего, чтобы тёплая сессия перешла: разница меньше не стоит одного вызова без кэша. Прогон по
+ *  вызовам 25–29 дек.: к сбросам сгорает 38 → 26 % недели, переездов тёплых — 9–12 в сутки (дизайн «Сначала то, что скоро сгорит»). */
+const MOVE_GAP = 2;
 
 /** Кандидаты сессии: открытые факты, не пропущенные вызовом, со счётом. */
 function seated<R extends Rung>(rungs: R[], warm: Record<string, number>, skip: (name: string) => boolean): Candidate<R>[] {
@@ -34,7 +37,8 @@ const ranked = <R extends Rung>(list: Candidate<R>[]): Candidate<R>[] =>
 
 /** Одно правило выбора аккаунта на флот: его зовут машина — с тёплыми сессиями, для рассадки, — и служба ключей — без них, для порядка строк страницы.
  *  Вход — факты лестницы, а не окна: давление, «закрыт до» и «остынет в» считает хозяин окон.
- *  Выбирает новая, остывшая или лишившаяся аккаунта сессия; тёплую с открытого аккаунта не переводит никто — перенос стоит перезаписи кэша разговора.
+ *  own — аккаунт тёплой сессии: она переходит, только когда не горячий аккаунт стоит режимом выше или его счёт больше её собственного в MOVE_GAP раз, —
+ *  перенос стоит вызова без кэша. Новая, остывшая или лишившаяся аккаунта сессия (own не назван либо закрыт) берёт верхний.
  *  Горячий аккаунт — его пять часов идут быстрее времени — сессию не получает: сверх окна он не отдаст. Среди не горячих — верхний на лестнице:
  *  в счёте давление делится на (1 + тёплые сессии), занятый уступает свободному, и сессии, открытые разом, расходятся по аккаунтам сами.
  *  Все кандидаты горячие — берётся горячий по той же лестнице: режим, счёт с тёплыми сессиями машины — сессии расходятся по аккаунтам, а не
@@ -44,9 +48,10 @@ const ranked = <R extends Rung>(list: Candidate<R>[]): Candidate<R>[] =>
  *  часа, когда первый откроется.
  *  skip — аккаунты, которые этот вызов уже пробовал или машина сейчас взять не может. Час ожидания — по всем фактам: пропущенный в этом вызове
  *  откроется тем же сбросом. */
-export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): Choice<R> {
-  const list = seated(rungs, warm, skip), best = ranked(list)[0];
-  if (best) return { account: best.account, candidates: list };
+export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false, own?: string): Choice<R> {
+  const list = seated(rungs, warm, skip), best = ranked(list)[0], mine = list.find((c) => c.account === own);
+  const better = !mine || !best || (best.hotUntil === undefined && (TIER[best.mode] > TIER[mine.mode] || (best.mode === mine.mode && best.score > mine.score * MOVE_GAP)));
+  if (best) return { account: better ? best.account : mine.account, candidates: list };
   const hours = rungs.filter((r) => r.mode !== "off" && r.until).map((r) => ({ at: r.until!, ...(r.kept ? { why: "kept" as const } : {}) })).sort((x, y) => x.at - y.at);
   return { candidates: list, ...(hours[0] ? { wait: hours[0].at, ...(hours[0].why ? { why: hours[0].why } : {}) } : {}) };
 }
@@ -190,13 +195,14 @@ const channelPressure = (a: AccountSeen, channel: Channel, now: number): number 
  *  и недобор до неё. */
 export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / longMs(channel));
 
-/** Факты канала аккаунта на час now: режим, давление, «закрыт до» (0 — час неизвестен; поля нет — открыт), «остынет в» и час «все сюда». */
+/** Факты канала аккаунта на час now: режим, давление, «закрыт до» (0 — час неизвестен; поля нет — открыт), «остынет в» и час «все сюда».
+ *  Нажатие «все сюда» — о неделе, в которую нажали: началась следующая — его в лестнице нет. */
 export function channelFact(a: AccountSeen, channel: Channel, now: number): LadderChannel {
-  const use = channelUse(a, channel), hot = channelHotUntil(a, channel, now);
+  const use = channelUse(a, channel), hot = channelHotUntil(a, channel, now), resets = liveWindow(a, WINDOWS[channel].long, now)?.resets ?? 0;
   return {
     mode: use.mode, pressure: channelPressure(a, channel, now),
     ...(channelOpen(a, channel, now) ? {} : { until: channelUsableAt(a, channel, now), ...(channelKept(a, channel, now) ? { kept: true as const } : {}) }),
-    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull ? { pull: use.pull } : {}),
+    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull && use.pull >= resets - longMs(channel) ? { pull: use.pull } : {}),
   };
 }
 
