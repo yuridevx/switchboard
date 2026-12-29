@@ -975,7 +975,7 @@ export class Session {
     if (remove && !this.leaves) return;
     this.changing = move || !!remove;
     // с этого места ввод — новой модели: и сообщения, и приказы; уходящей — ждёт, уйдёт ли она
-    if (remove || (move && (this.moves(after.move!.patch) || after.move!.patch.cwd))) this.pause("move", true);
+    if (remove || (move && (this.moves(after.move!.patch) || after.move!.patch.cwd))) this.pause("wish", true);
     // просьба убрать стоит, пока сессия не ушла: Host, сменившийся в этот миг, исполнит её сам
     if (!remove) this.wishes(move ? { ...after, move: undefined } : undefined);
     this.save();
@@ -983,7 +983,7 @@ export class Session {
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей. Чем бы ни кончилось, ввод отпускается здесь; убранной отпускать нечего
     if (move || remove) return void quiet(this.k.core.after(this, after).then((says) => {
       this.changing = false;
-      if (this.listed) this.pause("move", false);
+      if (this.listed) this.pause("wish", false);
       says?.();
     }));
     // процесса нет: новый запуск возьмёт новый набор сам

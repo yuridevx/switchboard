@@ -113,6 +113,24 @@ describe("убрать просили раньше, чем назначили к
     await until(() => JSON.stringify(st.proc(CS).inputs).includes("постой"), "сообщение у процесса");
     expect([st.kernel.sessions.has(CS), s.rec.after?.remove?.by]).toEqual([true, CS]);
   });
+
+  // чьё: разбор ядра 29 дек. (pmx6r0757-w1602) — уход и правка держали ввод под одним именем, и конец любой правки отпускал чужое
+  it("пока флот отвечает, корневая ли она, правят заголовок — письма придержаны; осталась — берёт их", async () => {
+    const { st, s } = await leaving(PULT);
+    projects(st, s.rec.serial);
+    let answer = () => {};
+    const was = st.services.handlers["people.list"]!, wait = new Promise<void>((r) => (answer = r));
+    st.services.handlers["people.list"] = async (f) => (await wait, was(f));
+    const n = asked(st);
+    await st.turn(CS, []);
+    await until(() => asked(st) > n, "флот спрошен");
+    const { uuid } = (await st.request("message", { to: CS, text: "ещё дело" }, PULT)).result as { uuid: string };
+    expect(await st.request("session.update", { to: CS, patch: { title: "Главная" } }, PULT)).toMatchObject({ ok: true });
+    expect(s["inputs"].ours(uuid)).toBe(true);
+    answer();
+    await until(() => JSON.stringify(st.proc(CS).inputs).includes("ещё дело"), "сообщение у процесса");
+    expect([st.kernel.sessions.has(CS), refused(st).length]).toEqual([true, 1]);
+  });
 });
 
 describe("корневая упала — поднимается снова", () => {
