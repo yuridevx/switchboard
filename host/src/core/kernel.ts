@@ -5,8 +5,8 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, replyLevel, sessionHistory, socketLink, stopwatch, visible,
-  type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
+  contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, replyLevel, sessionHistory, socketLink, stopwatch,
+  type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
 import { type Ctx, type DecideOpts, type HostApi, type Image, type Module, type ModulePoints, NotYet, type PermissionResult, type PointName, type QueryPart, type SessionApi, type Store } from "./contract.ts";
@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, HALT_WORD, harnessOf, hiddenBy, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, HALT_WORD, harnessOf, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -236,7 +236,7 @@ export class Kernel {
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
       throw e instanceof StoreError ? new StartError([e.message]) : e;
     }
-    this.talk = new TalkLog(this.journalDir, this.disk);
+    this.talk = new TalkLog(this.journalDir, this.disk, { page: (talk, before) => this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), clock: this.clock, signal: this.abort.signal });
     this.core = coreModule(this);
     this.mods = [this.core, ...o.modules];
     this.own = owners(this.mods);
@@ -828,35 +828,6 @@ export class Kernel {
     return realDir(dir);
   }
 
-  /** Записи разговора из истории флота — страницами, пока не дойдёт до места after: в ответе бывают и записи раньше него. found — дальше
-   *  страницы с этой записью не идти. Не ответила — отказ словом. */
-  private async told(talk: string, after: number, found?: (r: TalkRecord) => boolean): Promise<TalkRecord[]> {
-    const head: TalkRecord[] = [];
-    // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
-    const end = this.clock.now() + CALL_MS;
-    for (let before: number | undefined; ; ) {
-      if (this.abort.signal.aborted) throw new Refusal("shutting_down");
-      const left = end - this.clock.now();
-      if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
-      const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
-      head.unshift(...page.records);
-      before = page.records[0]?.seq;
-      if (!page.cut || !before || before <= after + 1 || (found && page.records.some(found))) return head;
-    }
-  }
-
-  /** Записи разговора с места seq: с машины, а ушедшие с неё — из истории. */
-  async recordsFrom(talk: string, seq: number): Promise<TalkRecord[]> {
-    return this.talk.after(talk, seq - 1) ?? (await this.told(talk, seq - 1)).filter((r) => r.seq >= seq);
-  }
-
-  /** Место входящего с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
-  async placeOf(talk: string | undefined, id: string): Promise<number | undefined> {
-    if (!talk) return undefined;
-    const it = (r: TalkRecord) => r.kind === "in" && r.id === id;
-    return this.talk.find(talk, id) ?? (await this.told(talk, 0, it).catch(() => [])).find(it)?.seq;
-  }
-
   /** Документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений: ключа, которого в договоре
    *  нет, в документе сессии здесь не будет. Снятое названо в журнале: потеря не молчаливая. */
   private document(given: object): Spec {
@@ -866,27 +837,6 @@ export class Kernel {
     const dropped = Object.keys(given).filter((key) => !(key in spec));
     if (dropped.length) this.log.warn("doc_keys", { callsign: `${spec.name}@${this.machine}`, keys: dropped, why: `ключей ${dropped.join(", ")} нет в договоре документа сессии — в документ новой сессии они не вошли` });
     return spec;
-  }
-
-  /** Записи разговора, которых модель не видела: видимые, после места after (0 — весь разговор) и до upto включительно. Берутся у машины (файл
-   *  разговора — очередь истории: в нём и то, чего история ещё не приняла); начала там уже нет — оно читается из истории флота. Разговор
-   *  копии начинается записями исходного: его называет её отметка «открыт». stale — отметка отката или очистки скрыла записи и до места after:
-   *  память, которая до него дошла, негодна, и записи — с начала. История не ответила — отказ словом.
-   *  Место upto дальше записей машины — разговор продолжали на другой: целиком он только в истории; нет его и там — отказ, а не начало. */
-  async past(talk: string, { after, upto = Infinity }: { after: number; upto?: number }): Promise<{ records: TalkRecord[]; stale: boolean }> {
-    let records = this.talk.after(talk, after);
-    const whole = (list: TalkRecord[]) => upto === Infinity || upto <= after || list.at(-1)!.seq >= upto;
-    if (!records || !whole(records)) {
-      const head = await this.told(talk, after), known = head.filter((r) => r.seq > after), tail = this.talk.tail(talk, head.at(-1)?.seq ?? after);
-      if (!tail.length && !known.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
-      records = [...known, ...tail];
-      if (!whole(records)) throw new Refusal("talk_gap", `разговор ${talk} известен до записи ${records.at(-1)!.seq}, а нужен до ${upto}: машина, где он шёл дальше, ещё не дослала его — повторите`);
-    }
-    records = records.filter((r) => r.seq <= upto);
-    if (hiddenBy(records).some(([from]) => from < after)) return { ...(await this.past(talk, { after: 0, upto })), stale: true };
-    const shown = visible(records), first = after === 0 ? shown[0] : undefined;
-    const source = first?.kind === "mark" && first.what === "open" && first.from && first.from !== talk ? await this.past(first.from, { after: 0, upto: first.upto }) : undefined;
-    return { records: [...(source?.records ?? []), ...shown], stale: false };
   }
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {
@@ -985,7 +935,7 @@ export class Kernel {
       if (moved) await this.checkSpec(spec, null);
       // компьютер погиб после снимка — разговор мог уйти дальше: номера записей продолжаются с последнего, который приняла история, а взятое ею
       // сообщение второй раз не идёт. Отпущенная сессия снята уже остановленной
-      const talk = was.talk && !moved ? await this.told(was.talk, at) : [], later = talk.filter((r) => r.seq > at);
+      const talk = was.talk && !moved ? await this.talk.told(was.talk, at) : [], later = talk.filter((r) => r.seq > at);
       const taken = new Set(later.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : [])));
       // ход оборван на прежнем компьютере: идущим его застал снимок либо после снимка его начало последнее входящее, а конца в истории нет
       const beat = later.findLast((r) => !r.under && (r.kind === "in" || r.kind === "end"));

@@ -139,7 +139,7 @@ export function coreModule(k: Kernel): CoreModule {
    *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес, перед ним в памяти пусто или здесь харнес
    *  не режет (посреди хода, после субагента, во время хода) — прошлое копия возьмёт из записей разговора. */
   async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
-    const { talk } = src.rec, next = talk && upto < (src.rec.seq ?? 0) ? (k.talk.at(talk, upto + 1) ?? (await k.recordsFrom(talk, upto + 1))[0]) : undefined;
+    const { talk } = src.rec, next = talk && upto < (src.rec.seq ?? 0) ? (k.talk.at(talk, upto + 1) ?? (await k.talk.recordsFrom(talk, upto + 1))[0]) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется перед ним`);
     if (!src.memory.source(next.id)) return undefined;
     try {
@@ -159,9 +159,9 @@ export function coreModule(k: Kernel): CoreModule {
     try {
       return await pointOf(s, id);
     } catch (e) {
-      const { talk } = s.rec, at = id && (e as Refusal).word === "not_found" ? await k.placeOf(talk, id) : undefined;
+      const { talk } = s.rec, at = talk && id && (e as Refusal).word === "not_found" ? await k.talk.placeOf(talk, id) : undefined;
       if (!talk || !at) throw e;
-      const rows = await k.recordsFrom(talk, Math.max(1, at - 1)), before = at > 1 ? rows.shift() : undefined, after = visible(rows).filter((r) => r.kind === "in"), first = after[0];
+      const rows = await k.talk.recordsFrom(talk, Math.max(1, at - 1)), before = at > 1 ? rows.shift() : undefined, after = visible(rows).filter((r) => r.kind === "in"), first = after[0];
       // сообщение, пришедшее посреди хода, местом не бывает
       if (!first || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
       return { gone: after.length, text: first.text };
@@ -319,7 +319,7 @@ export function coreModule(k: Kernel): CoreModule {
       const cut = await cutAt(s, upto);
       const text = humanText(cut.text);
       const { gone, kept } = cut;
-      const at = upto ? await k.placeOf(s.rec.talk, upto) : undefined;
+      const at = upto && s.rec.talk ? await k.talk.placeOf(s.rec.talk, upto) : undefined;
       const end = upto ? s.memory.ends(kept, at) : "clear";
       if (end === "lost") throw new Refusal("no_history", "записи этого сообщения нет ни на машине, ни в истории — вернуть разговор до него нельзя");
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается

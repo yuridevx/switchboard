@@ -703,7 +703,7 @@ export class Session {
     if (kind === "attach") return { start: kind };
     const { start, gap } = this.place.plan(kind, kind !== "resume" || (await this.remembers()));
     if (!gap) return { start };
-    const got = rec.talk && (rec.seq ?? 0) > gap.after ? await k.past(rec.talk, gap) : { records: [], stale: false };
+    const got = rec.talk && (rec.seq ?? 0) > gap.after ? await k.talk.past(rec.talk, gap) : { records: [], stale: false };
     // запуск вытеснен, пока читалась история: запись правит тот, кто вытеснил
     if (this.run !== run) return { start: kind };
     const begins = this.place.from(kind, start, got, this.cause.by ?? this.callsign);
