@@ -99,7 +99,7 @@ for (const tape of new Set([...old.keys(), ...fresh.keys()])) {
     else off.set(`${tape}\t${s}`, { tape, s, test, was: new Set([was]), now: new Set([now]) });
   }
 }
-let shaky = 0;
+const shaky = [];
 for (let round = 1; round <= ROUNDS && off.size && isCopy(a) && isCopy(b); round++) {
   const tests = [...new Set([...off.values()].map((d) => d.test))];
   if (tests.length > MANY) { console.log(`разошлось эталонов ${tests.length}: заново не идут`); break; }
@@ -109,13 +109,14 @@ for (let round = 1; round <= ROUNDS && off.size && isCopy(a) && isCopy(b); round
     if (!ran.has(d.test)) continue;
     // ленты нет у обеих — её писал не этот эталон: сосед вышел за предел и поднимал свои стенды уже под его именем
     d.was.add(look(x, d.tape, d.s)), d.now.add(look(y, d.tape, d.s));
-    if ([...d.now].some((v) => d.was.has(v))) off.delete(k), shaky++;
+    if ([...d.now].some((v) => d.was.has(v))) off.delete(k), shaky.push(`  ${d.tape} · ${d.s}`);
   }
 }
 
 const apart = new Map();
 for (const d of off.values()) apart.set(d.tape, [...(apart.get(d.tape) ?? [`${d.test} · ${d.tape}`]), `  ${d.s} · ${first([...d.was][0], [...d.now][0])}`]);
 for (const [, lines] of [...apart].sort(([p], [q]) => (p < q ? -1 : 1))) console.log(lines.join("\n"));
-console.log(`лент ${old.size}: разошлось ${apart.size} · потоков сошлось повтором ${shaky}, пропущено по списку ${loose}`);
+if (shaky.length) console.log(`сошлось повтором:\n${shaky.sort().join("\n")}`);
+console.log(`лент ${old.size}: разошлось ${apart.size} · потоков сошлось повтором ${shaky.length}, пропущено по списку ${loose}`);
 if (failed.size) console.log(`эталоны красные:\n${[...failed].map((t) => `  ${t}`).join("\n")}`);
 process.exit(apart.size ? 1 : failed.size ? 2 : 0);
