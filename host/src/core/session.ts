@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
+import { type Broken, cutOf, HIDDEN, KILLED, loneAfter, missed, passed, twice, worth, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type NotYet, type SessionApi } from "./contract.ts";
@@ -16,7 +16,7 @@ import { Events } from "./events.ts";
 import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
 import { type Holder, HISTORY, Inputs, type Look } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import { type After, begun, type CoreRecord, type Old, recordOf, type Seen, type Task, type Turn, uncarried, type Waiting, unseen } from "./store.ts";
+import { type After, begun, type CoreRecord, type Old, type Own, recordOf, type Seen, type Task, type Turn, uncarried, type Waiting, unseen } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -135,8 +135,9 @@ async function able<T>(run: () => Promise<T> | T): Promise<T> {
 }
 
 export class Session {
-  /** запись: правит её только сама сессия, прочие читают её как rec */
-  private readonly own: CoreRecord;
+  /** запись: правит её только сама сессия, прочие читают её как rec. Обрыв и она пишет одним входом — broke */
+  private readonly own: Own<Exclude<keyof CoreRecord, "broken">, "broken">;
+  private readonly broke: (b?: Broken) => void;
   state: SessionState;
   private k: Kernel;
   private run: Run | null = null;
@@ -217,6 +218,7 @@ export class Session {
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
     this.own = rec;
+    this.broke = (b) => void (rec.broken = b);
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
     // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать
@@ -563,8 +565,7 @@ export class Session {
         this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...open });
       }
       this.judge(run);
-      // свободная сессия, и процесс ничего с собой не унёс: говорить не о чем, разве что о переезде
-      if (rec.broken && !rec.broken.moved && !rec.broken.human && !goes(rec.broken)) rec.broken = undefined;
+      this.broke(worth(rec.broken));
       this.rising?.ok();
       const next = run.seen ?? (run.joined ? rec.state! : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
@@ -573,8 +574,7 @@ export class Session {
         this.setState("busy");
       }
       this.setState(next);
-      // сказано; не продолжает — смерть процесса, пока сессия ждёт человека, не второй сбой подряд
-      if (rec.broken) this.edit(() => (rec.broken = goes(rec.broken!) ? { ...rec.broken!, told: true } : undefined));
+      if (rec.broken) this.edit(() => this.broke(passed(rec.broken!)));
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {
@@ -610,7 +610,7 @@ export class Session {
       if (this.own.turn || this.own.broken) {
         this.own.turn = undefined;
         // ход, прерванный отпусканием на другую машину, продолжат там
-        if (!this.moving) this.own.broken = undefined;
+        if (!this.moving) this.broke();
         this.save();
       }
       // ход прерван перед снятием: дальше — закрытие ввода
@@ -891,7 +891,7 @@ export class Session {
     if (end) return (this.falls = []), this.fail(end);
     // отданной вести процесс не пережил: она пошла бы по кругу
     const unheard = !!this.own.broken?.told, first = this.breaks(how, works);
-    if (this.own.broken!.again || (unheard && !this.own.broken!.human)) return this.fail(this.twiceWords(first, how));
+    if (this.own.broken!.again || (unheard && !this.own.broken.human)) return this.fail(this.twiceWords(first, how));
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
@@ -904,7 +904,7 @@ export class Session {
     const { own: rec } = this, was = rec.broken;
     if ([...this.inputs.rows.values()].some(wrote)) rec.lone = undefined;
     const b = cutOf(rec, why, works), again = !!was?.again || twice(rec, b);
-    rec.broken = { ...(was && (again || !(was.told && b.turn)) ? was : b), ...(again ? { again: true as const } : {}) };
+    this.broke({ ...(was && (again || !(was.told && b.turn)) ? was : b), ...(again ? { again: true as const } : {}) });
     return was?.why;
   }
 
@@ -1017,7 +1017,7 @@ export class Session {
     if (state === "failed") this.k.roots.fell(this);
     // подключение к пережившему процессу ход не обрывает
     if (down || (state === "starting" && this.launched !== "attach")) this.endless();
-    if (down && !waits && !this.moving) this.own.broken = undefined;
+    if (down && !waits && !this.moving) this.broke();
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.own.last = this.k.clock.now();
     // ход, подхваченный у прежнего Host, не новый: он назван в записи
@@ -1112,7 +1112,7 @@ export class Session {
     for (const id of this.inputs.judge(run.held!.greet!)) {
       const { rec } = this.inputs.rows.get(id)!, why = "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется";
       this.k.log.warn("input_unknown", { callsign: this.callsign, message: id, why: `сообщение ${id} ${why}` });
-      if (rec?.kind === "in" && this.own.broken) (this.own.broken.lost ??= []).push({ ...(rec.from ? { from: rec.from } : {}), text: rec.text });
+      if (rec?.kind === "in" && this.own.broken) this.broke(missed(this.own.broken, rec));
       this.lose([id], why);
     }
   }
@@ -1211,7 +1211,7 @@ export class Session {
       });
     } catch (e) {
       // база отступила — и место последней записи с ней, и слово о том, что ход взял весть
-      Object.assign(this.own, { seq, lone, broken });
+      (this.own.seq = seq), (this.own.lone = lone), this.broke(broken);
       throw e;
     }
     // порядок закреплён: база, подтверждение держателю
@@ -1359,7 +1359,7 @@ export class Session {
       const why = "процесс не пережил перезапуск компьютера или Host", first = this.breaks(why);
       if (this.own.broken!.again) return this.fail(this.twiceWords(first, why)), Promise.resolve();
       // весть отдана, а ход по ней не начат: сбоя не было, она говорится снова
-      this.own.broken = { ...this.own.broken!, told: undefined };
+      this.broke({ ...this.own.broken!, told: undefined });
       this.endless();
     }
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
@@ -1382,7 +1382,7 @@ export class Session {
   async stop(halt: Halt): Promise<void> {
     const moving = (this.moving = halt.why === "move");
     // до прерывания: дальше ход уже кончен
-    if (moving) this.edit(() => (this.own.broken = cutOf(this.own, "тебя отпускали на другую машину, а перенос не вышел")));
+    if (moving) this.edit(() => this.broke(cutOf(this.own, "тебя отпускали на другую машину, а перенос не вышел")));
     await this.recall();
     this.events.post({ t: "stop", halt });
     if (!(await this.events.when(() => !this.own.stopped || !this.run, MOVE_MS))) throw new Refusal("failed", `${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
@@ -1527,7 +1527,7 @@ export class Session {
     await this.renew(by, () => {
       const { view } = rec;
       // процесс умер, пока ход прерывали ради отката: того хода в разговоре больше нет
-      rec.broken = undefined;
+      this.broke();
       if (kept === undefined) {
         this.turnTo(randomUUID());
         rec.view = { after: 0, upto };
@@ -1634,11 +1634,11 @@ export class Session {
     const { lone, broken } = rec;
     rec.lone = loneAfter(lone, full);
     // ход взял сообщение, а с ним и весть: сама она или вложением — новый процесс об оборванном знает
-    if (full.kind === "in" && full.from && !full.under && broken?.told) rec.broken = undefined;
+    if (full.kind === "in" && full.from && !full.under && broken?.told) this.broke();
     try {
       this.k.talk.append(full, this.listed ? rec : undefined, src);
     } catch (e) {
-      Object.assign(rec, { seq: rec.seq - 1, lone, broken });
+      (rec.seq -= 1), (rec.lone = lone), this.broke(broken);
       throw e;
     }
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
