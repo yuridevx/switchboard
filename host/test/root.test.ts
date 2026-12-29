@@ -242,4 +242,22 @@ describe("корневая упала — поднимается снова", ()
     await until(() => beside.length > 0 && s.state === "idle", "корневая поднята");
     expect(beside).toEqual([false]);
   });
+
+  // чьё: находка совета о сборке прода 130 (pmx6r0757-w1636) — письма, придержанные на время остановки, отпускал только запуск рукой
+  it("остановка сорвалась, и сессию назначили корневой — поднялась сама и читает письма", async () => {
+    const { st, s } = await up(), proc = st.proc(CS), root = s.rec.serial;
+    await proc.settle();
+    projects(st);
+    proc.noKill = true;
+    const stopped = st.request("session.stop", { to: CS }, PULT);
+    for (let i = 0; i < 8 && s.state !== "failed"; i++) await st.clock.due(30_000);
+    expect(await stopped).toMatchObject({ ok: false });
+    expect(s.state).toBe("failed");
+    proc.noKill = false;
+    projects(st, root);
+    st.clock.advance(MIN);
+    await until(() => s.state === "idle", "корневая поднята");
+    expect(await st.request("message", { to: CS, text: "ты читаешь?" }, PULT)).toMatchObject({ ok: true });
+    await until(() => JSON.stringify(st.proc(CS).inputs).includes("ты читаешь?"), "письмо у процесса");
+  });
 });
