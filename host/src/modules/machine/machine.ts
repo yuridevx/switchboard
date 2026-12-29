@@ -4,14 +4,14 @@ import { existsSync, readdirSync } from "node:fs";
 import { type FileHandle, open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within, wordOf } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type RefusalWord, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within, wordOf } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
 import { storePut } from "../files/contract.ts";
 
 /** Ошибка ОС → слово договора; остальное — ошибка модуля. */
-const WORDS: Record<string, string> = { ENOENT: "not_found", ENOTDIR: "not_found", ENAMETOOLONG: "not_found", EACCES: "no_access", EPERM: "no_access" };
+const WORDS: Record<string, RefusalWord> = { ENOENT: "not_found", ENOTDIR: "not_found", ENAMETOOLONG: "not_found", EACCES: "forbidden", EPERM: "forbidden" };
 const FILE = /^[a-z]+-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?: number; limit?: number; of?: string; session?: string; since?: number; kind?: "stop" | "refuse" | "note" };

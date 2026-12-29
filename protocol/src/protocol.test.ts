@@ -2,7 +2,7 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, holds, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, holds, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
 import { applyFrame, CALL_REPLY, type SdkMethod, type SessionRow, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, toolText, z, type Transport } from "./index.ts";
 
 /** Предел Claude Code на описание инструмента: длиннее — обрезает молча. */
@@ -58,9 +58,7 @@ describe("protocol", () => {
   it("перечни договора: имя вне перечня не собирается (проверяет tsc)", () => {
     // @ts-expect-error вид ключа — перечень видов API
     const protocol: KeyRow["protocol"] = "claud";
-    // @ts-expect-error признак замечания — перечень
-    const sign: Note["sign"] = "шум";
-    expect([protocol, sign].length).toBe(2);
+    expect(protocol).toBe("claud");
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
   });
@@ -176,6 +174,11 @@ describe("инструменты: одна таблица для страниц�
     expect(toolLook({ name: "Write", kind: "edit", input: { path: "a.ts" } })).toEqual({ word: "Запись файла", icon: "file-plus", body: "diff", open: false, sum: "a.ts" });
     // инструмент без общего рода — карточкой с именем и входом
     expect(toolLook({ name: "browser_open", kind: "other", input: { url: "https://example.com" } })).toEqual({ word: "browser_open", icon: "wrench", body: "plain", open: false, sum: "https://example.com" });
+    // чьё: разбор договора 29 дек. (w1593) — у сессий Gemini имя сервера пишется иначе, и подпись терялась
+    for (const at of ["mcp__fleet__", "mcp_fleet_"]) {
+      expect(toolLook({ name: `${at}file_send`, input: { to: "a@b", path: "out/a.png" } })).toEqual({ word: "Отправка файла", icon: "file-text", body: "plain", open: false, sum: "out/a.png" });
+      expect(toolLook({ name: `${at}site_publish`, input: { to: "a@b", dir: "out/site", title: "Отчёт" } })).toEqual({ word: "Сайт", icon: "globe", body: "plain", open: false, sum: "Отчёт" });
+    }
     expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
   // чьё: закреплено в дизайне скилов 22 дек. — «лента называет взятый скил» у любой модели; файл скила открывают чтением или командой

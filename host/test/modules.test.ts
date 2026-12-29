@@ -1,8 +1,9 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sayWord } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { sha256 } from "../src/modules/files/contract.ts";
@@ -78,6 +79,15 @@ describe("machine", () => {
     const r = await st.request("machine.dirs", { to: "@laptop", path: st.dir });
     expect(r.result).toMatchObject({ dirs: ["alpha"], recent: [expect.any(String)] });
     expect(await st.request("machine.dirs", { to: "@laptop", path: join(st.dir, "nope") })).toMatchObject({ ok: false, error: "not_found" });
+  });
+  // чьё: разбор договора 29 дек. (w1592) — на закрытой папке человек видел английское слово
+  it.skipIf(process.platform === "win32")("папка закрыта — отказ словом, у которого есть перевод", async () => {
+    st = await stand({ modules: [machine()] });
+    const path = join(st.dir, "closed");
+    mkdirSync(path, { mode: 0 });
+    const no = await st.request("machine.dirs", { to: "@laptop", path });
+    chmodSync(path, 0o700);
+    expect([no.ok, sayWord(no.error as string)]).toEqual([false, "Нет права"]);
   });
   // чьё: дев-флот 23 дек. — форма новой сессии предлагала первой папку, которой на диске уже нет
   it("недавние папки: убранной с диска среди них нет, сессия её осталась", async () => {

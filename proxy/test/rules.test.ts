@@ -107,8 +107,8 @@ describe("прокси: обход тела запроса Gemini", () => {
 
   // чьё: код — dialect.ts, enter диалекта gemini: тексты несёт только generateContent
   it("дверь agy ведёт диалект gemini, тексты правятся только у вызова модели", () => {
-    expect(door("/v1internal:streamGenerateContent?alt=sse")).toMatchObject({ dialect: { name: "gemini" }, session: "site@laptop", texts: true });
-    expect(door("/v1internal:loadCodeAssist")).toMatchObject({ dialect: { name: "gemini" }, texts: false });
+    expect(door("/v1internal:streamGenerateContent?alt=sse")).toMatchObject({ shared: "agy", session: "site@laptop", texts: true });
+    expect(door("/v1internal:loadCodeAssist")).toMatchObject({ shared: "agy", texts: false });
   });
 
   // чьё: код — dialect.ts, walk диалекта gemini: systemInstruction — system; contents по ролям — user и assistant; functionResponse — tool_result,

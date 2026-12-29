@@ -252,6 +252,23 @@ describe("пульс", () => {
       vi.restoreAllMocks();
     }
   });
+  // чьё: разбор кода страницы 29 дек. (w1589) — чужая пауза и чужой компьютер стояли как свои
+  it("паузу поставил или машину держит другой участник — он назван именем, смотрящий — «вы»", async () => {
+    for (const [by, word] of [["~anya@example.com", "anya"], [useFleet.getState().you!.person, "вы"]]) {
+      reads.clear();
+      served((def, r) => (def === "workshop.get" ? { ...r, paused: { at: Date.now() - H, by } } : r));
+      const p = open("/workshop/arena/deeds");
+      expect((await tile("Стоит")).querySelector(".ps-hold.top")!.textContent).toMatch(`кто поставил — ${word}`);
+      p.unmount();
+      vi.restoreAllMocks();
+    }
+    reads.clear();
+    for (const x of ["crowd-owner", "move-owner"]) seat(x);
+    open("/workshop/arena/deeds");
+    await row("all");
+    flush(() => useFleet.setState((f) => ({ machines: { ...f.machines, server: { ...f.machines.server, owner: "~anya@example.com", online: false, since: Date.now() - 3 * H } } })));
+    await waitFor(async () => expect((await tile("Стоит")).textContent).toContain("машина — anya"));
+  });
   it("проект на паузе: шапка и причина говорят это, кто и когда поставил", async () => {
     seat("coder-2", { state: "stopped" });
     served((def, r) => (def === "workshop.get" ? { ...r, paused: { at: Date.now() - 2.5 * H, by: "move-owner@server" } } : r));
