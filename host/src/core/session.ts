@@ -143,6 +143,7 @@ export class Session {
   /** запись: правит её только сама сессия, прочие читают её как rec */
   private readonly own: Own<Exclude<keyof CoreRecord, Owner["place"]>, Owner["place"]>;
   private readonly place: MemoryPlace;
+  readonly memory: Pick<MemoryPlace, "source" | "ends">;
   state: SessionState;
   private k: Kernel;
   private run: Run | null = null;
@@ -237,7 +238,7 @@ export class Session {
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
     this.own = rec;
-    this.place = new MemoryPlace(rec);
+    this.memory = this.place = new MemoryPlace(rec);
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
     // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать

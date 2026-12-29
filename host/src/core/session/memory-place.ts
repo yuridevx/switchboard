@@ -105,6 +105,18 @@ export class MemoryPlace {
     return open;
   }
 
+  /** Память для копии: вся или до сообщения next. Вид, которого модель не взяла или взяла с ним, в ней не стоит — тогда своей памяти нет. */
+  source(next?: string): { id: string; upto?: string } | undefined {
+    const { view, sessionId: id, upto } = this.rec;
+    return view && (view.msg === undefined || view.msg === next) ? undefined : { id, upto };
+  }
+
+  /** Чем кончить откат до сообщения на месте at: перед первым ничего нет — clear; lost — вид был, а что стояло до сообщения, уже не узнать. */
+  ends(kept: string | undefined, at: number | undefined): "cut" | "clear" | "lost" {
+    if (kept || (at ?? 1) > 1) return "cut";
+    return at === undefined && this.rec.view ? "lost" : "clear";
+  }
+
   /** Память обрежет харнес при запуске. Места kept нет — сообщение брал другой харнес или оно в памяти первое. С сообщением пришёл вид — даётся снова. */
   cutTo(kept: string | undefined, id: string, at: number): "spawn" | "resume" {
     const { rec } = this, { view } = rec, upto = at - 1;

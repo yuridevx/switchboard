@@ -8,7 +8,7 @@ import type { Kernel } from "./kernel.ts";
 import { queues } from "./queue.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
 import type { Ask } from "./raise.ts";
-import { type After, unseen } from "./store.ts";
+import type { After } from "./store.ts";
 type Move = NonNullable<After["move"]>;
 
 /** Ключи документа, которых живой процесс не берёт: они для людей, а папка — только новому. */
@@ -141,8 +141,7 @@ export function coreModule(k: Kernel): CoreModule {
   async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
     const { talk } = src.rec, next = talk && upto < (src.rec.seq ?? 0) ? (k.talk.at(talk, upto + 1) ?? (await k.recordsFrom(talk, upto + 1))[0]) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется перед ним`);
-    // с этим сообщением модель взяла вид: то, что в нём пересказано, до него в её памяти не стоит
-    if (src.rec.view?.msg === next.id) return undefined;
+    if (!src.memory.source(next.id)) return undefined;
     try {
       return (await pointOf(src, next.id)).kept;
     } catch (e) {
@@ -183,13 +182,12 @@ export function coreModule(k: Kernel): CoreModule {
       // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
       const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.talk.at(rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
-      // вид, который источник ещё не взял, в его памяти не стоит
-      const same = k.engine(doc).harness === src.harness && !unseen(rec);
+      const same = k.engine(doc).harness === src.harness && !!src.memory.source();
       const kept = same && cut !== undefined ? await keptUpto(src, cut) : undefined;
       // целиком копируется только память, которая есть: у источника без единого хода и у пропавших файлов её нет. Место в памяти уже ищут в ней самой
-      const own = same && (cut === undefined ? await src.remembers() : kept !== undefined);
+      const own = same && (cut === undefined ? await src.remembers() : kept !== undefined) ? src.memory.source() : undefined;
       const copy = await k.raise.open(doc, {
-        ...(own ? { memory: { id: rec.sessionId, copy: true, upto: kept ?? rec.upto } } : {}), way: "own", was: src.harness,
+        ...(own ? { memory: { id: own.id, copy: true, upto: kept ?? own.upto } } : {}), way: "own", was: src.harness,
         // место копии в разговоре источника; не названо — его последняя запись: её читают перед самым запуском, который и копирует память.
         // У разговора без счёта записей места нет: лента читает его весь
         place: { ...(rec.seq === 0 ? {} : { from: rec.talk }), ...(cut !== undefined ? { upto: cut } : { at: () => rec.seq }) },
@@ -322,8 +320,8 @@ export function coreModule(k: Kernel): CoreModule {
       const text = humanText(cut.text);
       const { gone, kept } = cut;
       const at = upto ? await k.placeOf(s.rec.talk, upto) : undefined;
-      // с этим сообщением модель взяла вид, а места его в разговоре машина уже не знает: что было до него, не вернуть, и очистка вместо отката стёрла бы всё
-      if (upto && !kept && s.rec.view && !at) throw new Refusal("no_history", "записи этого сообщения нет ни на машине, ни в истории — вернуть разговор до него нельзя");
+      const end = upto ? s.memory.ends(kept, at) : "clear";
+      if (end === "lost") throw new Refusal("no_history", "записи этого сообщения нет ни на машине, ни в истории — вернуть разговор до него нельзя");
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
       const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
         if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
@@ -335,8 +333,7 @@ export function coreModule(k: Kernel): CoreModule {
       const out = { gone, ...(text ? { text } : {}), ...(nofiles !== undefined ? { nofiles } : {}), ...(changed ? { files: changed.files.map((f) => tildePath(f)), plus: changed.plus, minus: changed.minus } : {}) };
       if (dry) return out;
       const cutTalk = async () => {
-        // перед первым сообщением разговора ничего нет: откат к нему — та же очистка
-        if (!upto || (!kept && (at ?? 1) === 1)) {
+        if (!upto || end === "clear") {
           // разговор начинается заново действием движка — событие сброса придёт от харнеса
           await step("clear", s.act("clear", []));
           return out;
