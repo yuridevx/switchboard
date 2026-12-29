@@ -1,5 +1,6 @@
 // Слова «Проекта»: час, имя дела. Чего ждёт тикет — lib/tickets.ts, час и сколько прошло — lib/time.ts.
-import { sessionName } from "@sb/protocol";
+import { personOf, sessionName } from "@sb/protocol";
+import { shortPerson } from "../../lib/names.tsx";
 import { daysTo, dueDay, resetWord } from "../../lib/time.ts";
 
 export const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -9,7 +10,8 @@ export const dueWord = (t: number, now: number) => (daysTo(t, now) > 1 ? dueDay(
 export const checkWord = (t: number, now: number) => `проверят ${dueWord(t, now)}`.replace(/ (?=\d\d:)/, " в ");
 /** Выбранное в ленте — на виду. Двигается сама лента: scrollIntoView листал бы и страницу под ней, и «Назад» терял место. */
 export const inView = (strip: HTMLElement | null, sel: string) => { const el = strip?.querySelector(sel)?.getBoundingClientRect(), box = strip?.getBoundingClientRect(); if (strip && el && box) strip.scrollLeft += el.left - box.left - (box.width - el.width) / 2; };
-export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "вы" : sessionName(holder)) : "");
+/** Кто это: сессия — именем, смотрящий (me) — «вы», другой человек — именем. */
+export const nameOf = (who = "", me?: string) => { const person = personOf(who); return !person ? sessionName(who) : person === me ? "вы" : shortPerson(person); };
 /** Имя дела — до двоеточия, пояснение — после: имя видно целиком, пояснение сжимается. */
 export function nameParts(title: string): [string, string] {
   const [, quoted, tail] = /^Дизайн «([^»]{3,64})»:? ?(.*)$/.exec(title) ?? [], plain = /^Дизайн: (.)(.+)$/.exec(title);
