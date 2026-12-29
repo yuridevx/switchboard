@@ -85,6 +85,16 @@ describe("session.call: форма ответа по методу", () => {
     expect(st.journal().some((l) => l.msg === "request" && l.word === "sdk_error" && String(l.why).includes("поле total"))).toBe(true);
   });
 
+  // чьё: рабочий флот 20 дек. 2026 — работа кончилась, пока вывод открывали; страница узнаёт это по слову, а не по фразе Claude Code
+  it("вывод конченной работы — отказ not_found, как у Codex; прочая ошибка Claude — sdk_error", async () => {
+    st = await stand();
+    const { q } = await st.open("site");
+    (q as any).getTaskOutput = async () => { throw new Error("get_task_output: no shell or Monitor task with that task_id in this session"); };
+    expect(await call("taskOutput", ["t1"])).toMatchObject({ ok: false, error: "not_found" });
+    (q as any).getTaskOutput = async () => { throw new Error("get_task_output: task_id must be a string"); };
+    expect(await call("taskOutput", ["t1"])).toMatchObject({ ok: false, error: "sdk_error" });
+  });
+
   it("метода нет у процесса Claude — отказ not_supported с именем метода", async () => {
     st = await stand();
     const { q } = await st.open("site");

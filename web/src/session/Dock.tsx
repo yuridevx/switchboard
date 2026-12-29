@@ -21,7 +21,7 @@ export function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
   return (
     <div className="bg-out">
       {got?.truncated && <div className="muted" style={{ padding: "4px 10px 0", fontSize: 12 }}>конец вывода, всего {Math.round(got.total / 1024)} КБ</div>}
-      <pre>{error ? (error instanceof CallError && /no shell or Monitor task/.test(error.why ?? "") ? "Работа кончилась: вывода её больше нет" : sayError(error)) : got ? got.text || "пока пусто" : "читаю…"}</pre>
+      <pre>{error ? (error instanceof CallError && error.word === "not_found" ? "Работа кончилась: вывода её больше нет" : sayError(error)) : got ? got.text || "пока пусто" : "читаю…"}</pre>
     </div>
   );
 }

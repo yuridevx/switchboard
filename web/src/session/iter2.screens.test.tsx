@@ -185,8 +185,8 @@ describe("разговор и инспектор", () => {
     await waitFor(() => expect(document.querySelector(".bg-out")!.textContent).toContain("конец вывода, всего 47 КБ"));
     expect(document.querySelector(".bg-out pre")!.textContent).toContain("localhost:5173");
     cleanup();
-    // чьё: рабочий флот 20 дек. 2026 — работа кончилась, пока вывод открывали: «get_task_output: no shell or Monitor task with that task_id»
-    vi.spyOn(apiModule.api, "call").mockRejectedValue(new CallError("sdk_error", "site@laptop: taskOutput — get_task_output: no shell or Monitor task with that task_id in this session", undefined, []));
+    // чьё: рабочий флот 20 дек. 2026 — работа кончилась, пока вывод открывали; об этом говорит слово отказа, одно у всех харнесов
+    vi.spyOn(apiModule.api, "call").mockRejectedValue(new CallError("not_found", "работы gone у Claude уже нет", undefined, []));
     page(<TaskOutput callsign="site@laptop" id="gone" />);
     await waitFor(() => expect(document.querySelector(".bg-out pre")!.textContent).toBe("Работа кончилась: вывода её больше нет"));
     cleanup();
