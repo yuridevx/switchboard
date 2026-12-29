@@ -563,7 +563,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("начало", "ответ здесь");
     const talk = s.rec.talk!, here = recordsOf(talk), n = here.length, all = [...here, ...[1, 2, 3].map((i) => ({ ...here.at(-1)!, seq: n + i, session: "site@server" }))];
-    const seqs = async (upto: number) => (await st!.kernel.past(talk, { after: 0, upto })).records.map((r) => r.seq);
+    const seqs = async (upto: number) => (await st!.kernel.talk.past(talk, { after: 0, upto })).records.map((r) => r.seq);
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: all.filter((r) => r.seq < (f.before ?? Infinity)), cut: false });
     expect(await seqs(n)).toEqual(here.map((r) => r.seq));
     expect(st!.services.of("session.history")).toEqual([]);
@@ -578,7 +578,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const s = st!.kernel.sessions.get(CS)!;
     // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), cut: false });
-    expect(await st!.kernel.past("t-old", { after: 0 })).toMatchObject({ records: head(), stale: false });
+    expect(await st!.kernel.talk.past("t-old", { after: 0 })).toMatchObject({ records: head(), stale: false });
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
     expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);

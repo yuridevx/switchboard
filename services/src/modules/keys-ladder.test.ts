@@ -134,6 +134,20 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(good(await limits(s, G, [{ name: "gemini-weekly", used: 0.4, at: T + HOUR + 1 }], { ok: true })), G).ok).toBe(true);
   });
 
+  // чьё: факт прода 28 дек. 2026 (w1553) — аккаунт закрыл Google; 401 об истёкшем токене доступа закрытого не открывает
+  it("4д · закрытому провайдером пришёл отказ другими словами: обмена нет, аккаунт закрыт с прежней причиной", async () => {
+    clock();
+    const s = stand(), G = "gemini/owl@example.com", why = "Verify your account to continue.";
+    let n = 0;
+    s.state.net = () => Response.json({ access_token: `at-${++n}aaa${n}`, expires_in: 3600 });
+    expect(await s.ask("keys.set", { name: G, protocol: "gemini", value: JSON.stringify({ refresh_token: "rt", client_id: "c", client_secret: "x" }) })).toMatchObject({ ok: true });
+    const tail = of(await ladder(s), G).tail, swaps = n;
+    expect(of(good(await limits(s, G, [], { dead: { tail, why } })), G)).toMatchObject({ ok: false, why });
+    vi.setSystemTime(T + HOUR);
+    expect(of(good(await limits(s, G, [], { dead: { tail, why: "Request had invalid authentication credentials." } })), G)).toMatchObject({ ok: false, why, refusedAt: T + HOUR });
+    expect([n, await timers(s.env, s.fleet, "keys.cure")]).toEqual([swaps, []]);
+  });
+
   // чьё: совет 28 дек. 2026 (w1557) — пробы у ChatGPT нет: отметка «закрыт провайдером» держала бы его вне выбора до новой записи входа
   it("4г · ChatGPT с теми же словами отказа идёт прежним путём: служба меняет вход обменом, и аккаунт в выборе", async () => {
     clock();

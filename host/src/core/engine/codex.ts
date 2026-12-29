@@ -218,7 +218,7 @@ export function codexEngine(a: CodexOpts): Engine {
       /** идущий ход: его номер называет ответ turn/start и уведомление turn/started; у подхваченного — память движка */
       let turnId = kept.turn ?? undefined;
       const reply = new Reply(CODEX, () => model);
-      let interrupted = !!kept.halted, busy = !!o.busy;
+      let interrupted = !!kept.halted;
       /** сообщение, которым начат идущий ход */
       let head = kept.head;
       reply.start(kept.last, kept.said);
@@ -328,8 +328,8 @@ export function codexEngine(a: CodexOpts): Engine {
        *  (проба 22 дек. 2026, 0.179.0-2): её никто не ждёт — она в фоне сразу. */
       const began = (it: Item): Live[] => {
         if (it.type !== "commandExecution" || typeof it.id !== "string" || running.has(it.id)) return [];
-        running.set(it.id, { text: "", total: 0, cut: false, bg: !busy, answer: answers });
-        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: !busy, at: o.now() }];
+        running.set(it.id, { text: "", total: 0, cut: false, bg: !conn.busy(), answer: answers });
+        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: !conn.busy(), at: o.now() }];
       };
       /** Ход пошёл дальше — словом модели, другим инструментом, командой нового ответа или своим концом: команды прежних, которые ещё идут, —
        *  в фоне. Команду, конца которой модель ждёт опросом, Codex клиенту не называет (проба 22 дек. 2026): она остаётся командой хода. */
@@ -380,7 +380,6 @@ export function codexEngine(a: CodexOpts): Engine {
         conn.turned();
         conn.emit(step);
         interrupted = false;
-        busy = false;
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of called) if (!running.has(id)) called.delete(id);
         streamed.clear();
@@ -388,7 +387,6 @@ export function codexEngine(a: CodexOpts): Engine {
       }
 
       const conn: Conn<Kept> = connect(hold, "codex", o, {
-        busy: () => busy,
         kept, state,
         words: () => reply.out(),
         note(method, p) {
@@ -446,7 +444,7 @@ export function codexEngine(a: CodexOpts): Engine {
             answers++;
           } else if (method === "turn/completed") {
             const t = p.turn ?? {};
-            if (!busy) return;
+            if (!conn.busy()) return;
             // команду, конца которой ждал прерванный ход, Codex с ним не снимает (проба 22 дек. 2026, 0.179.0-2) — снимает движок; фоновые живут дальше
             const waited = interrupted ? [...running].filter(([, r]) => !r.bg).map(([id]) => id) : [], live = behind();
             for (const id of waited) stopping.add(id);
@@ -491,7 +489,6 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           throw new Error(`${method}: Host этого не умеет`);
         },
-        prompt: busy ? kept.prompt : undefined,
         done: (r) => {
           turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
           conn.nudge();
@@ -506,28 +503,26 @@ export function codexEngine(a: CodexOpts): Engine {
       async function give(m: Input): Promise<void> {
         const input = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...(m.content === "" ? [] : blocksOf(m.content, (data, mime) => ({ type: "image", url: `data:${mime};base64,${data}` })))];
         // вложение само хода не начинает: ход успел кончиться — оно уйдёт с ближайшим сообщением
-        if (m.attach && !busy) return conn.emit({ back: [m.id] });
+        if (m.attach && !conn.busy()) return conn.emit({ back: [m.id] });
         // пустой ввод — не ход
         if (!input.length) return conn.emit({ taken: [m.id] });
-        if (busy) {
+        if (conn.busy()) {
           // номер идущего хода называет ответ на его запрос: до него ввод ждёт
-          await conn.until(() => !busy || !!turnId);
+          await conn.until(() => !conn.busy() || !!turnId);
           // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
-          if (busy && turnId && m.priority !== "now" && !interrupted) {
+          if (conn.busy() && turnId && m.priority !== "now" && !interrupted) {
             if (await conn.give("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, m.id)) return;
             // ход ввода не берёт (сжатие) или кончается: следующий ввод — после его конца, и отвергнутое в очереди ядра снова первое
-            await conn.until(() => !busy);
+            await conn.until(() => !conn.busy());
             return conn.heard();
           }
           // срочное либо ход кончился раньше, чем ему предложили ввод: сообщение начинает следующий ход — после конца идущего
-          if (!(await conn.until(() => !busy))) return;
+          if (!(await conn.until(() => !conn.busy()))) return;
           if (m.attach) return conn.emit({ back: [m.id] });
         }
-        busy = true;
         head = m.id;
         // пересказ рассуждения Codex отдаёт только по просьбе: по умолчанию у всех моделей каталога его нет
-        conn.turn("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, m.id);
-        conn.emit({ taken: [m.id], state: "busy", moved: true, ...conn.remember({ head, prompt: conn.prompt() }) });
+        conn.turn("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, m.id, { moved: true }, { head });
       }
 
       const ask = (method: string, params: Record<string, unknown>) => conn.call(method, params, limit);
@@ -553,10 +548,8 @@ export function codexEngine(a: CodexOpts): Engine {
       /** Сжать разговор: запрос thread/compact/start — Codex ведёт сжатие своим ходом без слов модели; отметку пишет движок по элементу
        *  contextCompaction, конец хода — как у любого. Отказ запроса или сбой хода — конец «ошибка» со словами Codex, отметки нет. */
       function compact(m: Input): void {
-        busy = true;
         head = m.id;
-        conn.turn("thread/compact/start", { threadId: sid }, m.id);
-        conn.emit({ taken: [m.id], state: "busy", ...conn.remember({ head, prompt: conn.prompt() }) });
+        conn.turn("thread/compact/start", { threadId: sid }, m.id, {}, { head });
       }
 
       const opened = (async (): Promise<boolean> => {
@@ -591,7 +584,7 @@ export function codexEngine(a: CodexOpts): Engine {
             continue;
           }
           // приказ исполняется между ходами: идущий ход кончается раньше
-          if (!(await conn.until(() => !busy))) return;
+          if (!(await conn.until(() => !conn.busy()))) return;
           if (m.order === "clear") await clear(m);
           else compact(m);
         }
@@ -599,7 +592,7 @@ export function codexEngine(a: CodexOpts): Engine {
 
       const interrupt = async () => {
         // повторная просьба о том же ходе Codex не шлётся
-        if (!busy || interrupted) return;
+        if (!conn.busy() || interrupted) return;
         interrupted = true;
         conn.emit(conn.remember({ halted: true }));
         stop();

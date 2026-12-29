@@ -375,6 +375,26 @@ describe("новый компьютер под прежним именем", () 
     expect(now.holders.spawns).toHaveLength(0);
   });
 
+  // чьё: проба совета 126-й выкладки, 29 дек. (pmx6r0757-w1611) — Host нового компьютера стоял на такой сессии без предела
+  it("сессию убрали, и компьютер тут же погиб: новый стартует до конца, сессия на нём не встаёт, удаление доведено", async () => {
+    const c = await cloud(), was = await c.computer();
+    const { s } = await opened(c, was, "site"), { serial } = s.rec;
+    await send(was, "начни");
+    await was.settle(CS);
+    await was.turn(CS);
+    remember(was, CS, "начни");
+    const row = was.link.rows(CS).at(-1)!.row as SessionRow;
+    expect((await was.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    await was.kernel.removed.settled({ back: serial });
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    c.rows.set(CS, row);
+    const now = await c.computer();
+    expect([...now.kernel.sessions.keys()]).toEqual([]);
+    expect(now.holders.spawns).toHaveLength(0);
+    expect(now.services.of("ledger.add")).toMatchObject([{ what: "session.removed", callsign: CS }]);
+  });
+
   // чьё: код — названную списком точку архив обязан отдать; пропущенная сессия пропала бы молча: второй раз компьютер своих не забирает
   it("архив назвал точку, но не отдал её: Host не стартует, а следующий старт поднимает всех", async () => {
     const c = await cloud(), was = await c.computer();

@@ -3,8 +3,8 @@
 import { afterEach, expect, it } from "vitest";
 import { landed } from "../src/core/image.ts";
 import { type CoreRecord, CURSOR, KEEP, PART } from "../src/core/store.ts";
-import { make as points } from "../src/modules/points/points.ts";
-import { stand, type Stand } from "../stand/index.ts";
+import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
+import { stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(() => st?.stop());
@@ -28,4 +28,17 @@ it("память субагентов — только в снимке сесс�
   expect(kids).not.toContain(true);
   expect((await save({ move: true })).ok).toBe(true);
   expect(kids.at(-1)).toBe(true);
+});
+
+// чьё: замечание приёмки 126-й выкладки, 29 дек. (pmx6r0757-w1611) — снимок срывался до архива молча, и своего срока сессия больше не получала
+it("файл модуля пропал посреди снимка: причина в журнале, и следующий снимок идёт своим сроком", async () => {
+  let lost = true;
+  st = await stand({ modules: [points(), { name: "host-notes", files: () => (lost ? ["notes/нет.md"] : []) }] });
+  const puts: unknown[] = [];
+  st.services.handlers["points.put"] = (f) => (puts.push(f), { upload: {}, done: true });
+  await st.open("site");
+  await until(() => st!.journal().some((l) => l.msg === "point" && l.word === "memory_broken"), "причина в журнале");
+  lost = false;
+  await st.clock.due(SAVE_MS);
+  await until(() => puts.length === 1, "следующий снимок");
 });
