@@ -20,6 +20,7 @@ import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from 
 import { PINNED } from "./pinned.ts";
 import { FakeSdk, memoryDir, SDK_REPLIES, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
+import { quiet, taped, tapesOn, tapesOver } from "./tape.ts";
 export { probe, type Says } from "./probe.ts";
 
 /** Пропуск машины стенда: до процессов сессий он доходить не должен. */
@@ -37,6 +38,7 @@ export const results = (texts: string[]) => ({ type: "user", uuid: randomUUID(),
 
 // ожидание без своего предела кончается пределом теста: после теста ошибка называет, чего ждали
 afterEach(() => {
+  tapesOver();
   const what = unmet();
   const off = offSchema.splice(0);
   if (what.length) throw new Error(`стенд: не дождался — ${what.join("; ")}`);
@@ -401,7 +403,8 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   // строка журнала Host — тоже событие на границе ядра: по ней ждут то, что модуль делает вне очереди ядра (git, диск)
   const shown = kernel as unknown as { show(l: LogLine): void };
   const show = shown.show.bind(kernel);
-  shown.show = (l) => (show(l), signal());
+  let tape: ReturnType<typeof taped>;
+  shown.show = (l) => (show(l), tape?.said(l), signal());
   // и правка раздела хранилища: по ней ждут, что модуль дошёл до места, о котором журналу сказать нечего
   const section = kernel.disk.section.bind(kernel.disk) as (owner: string, serial?: string) => { update(fn: (cur: unknown) => unknown): unknown };
   (kernel.disk as { section: unknown }).section = (owner: string, serial?: string) => {
@@ -413,11 +416,13 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const append = kernel.talk.append.bind(kernel.talk);
   kernel.talk.append = (...a) => {
     append(...a);
+    tape?.add(`разговор ${[...kernel.sessions.values()].find((x) => x.rec.talk === a[0].talk)?.callsign ?? ""}`, a[0]);
     for (const f of [...crashing.get(st)!]) f();
   };
   const st: Stand = {
     kernel, sdk, holders, link, services, proxy, clock, home, dir, exits, said,
     cut() {
+      tape?.close();
       // Host исчез — исчезли и его слушатели: дверь событий хуков закрыта, порт свободен новому Host
       const gone = kernel as unknown as { engines: Record<string, { close?(): void }>; hooks: { close(): void } };
       for (const e of Object.values(gone.engines)) e.close?.();
@@ -481,11 +486,17 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       await until(() => s.state === "idle", `${callsign} idle`);
     },
     async stop() {
+      if (tape) await quiet(), tapesOn(holders, tape);
       if (!kernel.shutting) await kernel.shutdown("стенд");
       await holders.close();
     },
   };
   crashing.set(st, []);
+  tape = taped(st);
+  if (tape) {
+    const shutdown = kernel.shutdown.bind(kernel);
+    kernel.shutdown = (why) => shutdown(why).then(() => tape.close());
+  }
   if (o.start !== false) {
     try {
       await kernel.start();
