@@ -552,8 +552,9 @@ describe("открытие из точки архива", () => {
 
   // чьё: факт — 25 дек. 2026 точки двух убранных непрерывных сессий не снялись: файла сводки уже не было (pmx6r0757-w1508)
   it("непрерывную сессию со сводкой убрали и подняли: сводка у неё, прежний файл снят с диска, последняя точка легла без ошибки", async () => {
-    const store = await blobs(), till = Date.now() + 8 * 3_600_000;
+    const store = await blobs();
     st = await stand({ modules: [chat(), points(), persist()] });
+    const till = st.clock.now() + 8 * 3_600_000;
     const { s } = await st.open("site", { persist: till });
     await st.request("message", { to: CS, text: "привет" }, PULT);
     await st.settle(CS);
