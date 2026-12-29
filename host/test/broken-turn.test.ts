@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KILLED } from "../src/core/broken.ts";
 import type { HostApi } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { amend, crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
 afterEach(async () => {
@@ -266,7 +266,7 @@ describe("процесс умер посреди хода", () => {
   // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради отката, очистки; за человеком он и тогда. Срочное сообщение — нет
   it.each([["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
     const st = await working(), s = st.kernel.sessions.get(CS)!;
-    s.edit(() => (s.rec.turn!.stopped = { why, by: PULT }));
+    amend(s, (rec) => (rec.turn!.stopped = { why, by: PULT }));
     const next = await killed(st);
     await st.settle(CS);
     expect(texts(next).some((x) => x.includes("Продолжи с места"))).toBe(goesOn);

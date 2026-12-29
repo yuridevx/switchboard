@@ -2,10 +2,10 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { Refusal, say } from "@sb/protocol";
+import { Refusal, say, type Spec } from "@sb/protocol";
 import type { Image, ImageFile } from "./contract.ts";
 import type { Engine } from "./engine/engine.ts";
-import { type CoreRecord, CURSOR, KEEP, type Rows } from "./store.ts";
+import { type CoreRecord, CURSOR, KEEP, type Rows, type Seen } from "./store.ts";
 
 /** Поле записи сессии → садится ли оно на другом компьютере. Нет — чего здесь не было: процесса, его хода, работ и сбоя. Просьбы, которых прежний
  *  компьютер не довёл, — убрать, сделать после хода, стоять, — сказаны сессии, а не ему: едут. Поле без ответа не собирается. */
@@ -27,7 +27,7 @@ export const landed = (rows: { session: CoreRecord; section: Record<string, unkn
 /** Снять сессию и отдать снимок работе. Строки, список файлов и длины — одним шагом, сразу: они об одном миге, а файлы растут дальше. Файл, который
  *  программа пишет на месте, читается копией: её делает первый, кто файл спросил, и убирает конец работы. files — файлы модулей, пути от home;
  *  kids — и память субагентов. */
-export async function shoot<T>({ session: rec, section: all, input }: Rows, o: { owner: string; engine: Engine; home: string; files: string[]; kids?: boolean; removed?: true }, work: (i: Image) => Promise<T>): Promise<T> {
+export async function shoot<T>({ session: rec, section: all, input }: Rows<Seen<CoreRecord>>, o: { owner: string; engine: Engine; home: string; files: string[]; kids?: boolean; removed?: true }, work: (i: Image) => Promise<T>): Promise<T> {
   // раздел того, кто просит, — о снимках, а не о сессии: с ним каждый отличался бы от прошлого
   const { [o.owner]: _own, ...section } = all;
   let tmp: string | undefined;
@@ -50,7 +50,7 @@ export async function shoot<T>({ session: rec, section: all, input }: Rows, o: {
   const { sessionId: sid, callsign, serial, spec, cwd, talk, seq } = rec;
   try {
     return await work({
-      who: { sid, callsign, serial, spec, cwd, ...(talk && seq ? { talk, seq } : {}) },
+      who: { sid, callsign, serial, spec: spec as Spec, cwd, ...(talk && seq ? { talk, seq } : {}) },
       rows: Buffer.from(JSON.stringify({ session: rec, section, input })),
       memory, files: o.files.map((path) => plain(o.home, path)), ...(o.removed ? { removed: true as const } : {}),
     });

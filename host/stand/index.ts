@@ -332,6 +332,9 @@ function snapshot(st: Stand): string {
   return to;
 }
 
+/** Правка записи сессии мимо её просьб: тест ставит случай, до которого живой сессии долго идти. */
+export const amend = (s: Session, fix: (rec: CoreRecord) => unknown): void => s["edit"](() => fix(s.rec as CoreRecord));
+
 /** Всё, что ставит обрыв: ждёт своего момента после каждой записи разговора. */
 const crashing = new WeakMap<Stand, Array<() => void>>();
 

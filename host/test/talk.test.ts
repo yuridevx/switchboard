@@ -10,7 +10,7 @@ import { TALK_BLOBS, TALK_FILE, TalkRecord, TEXT_MAX, type FeedEvent, type Live 
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
-import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { amend, callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { Disk } from "../src/core/store.ts";
 import { TalkLog } from "../src/core/talk.ts";
 
@@ -64,7 +64,7 @@ describe("запись разговора", () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site", { model: "claude-fable-5-2" });
     // проект сессии — в записи ответа: по нему считается расход
-    s.rec.spec = { ...s.rec.spec, project: "web" };
+    amend(s, (rec) => (rec.spec = { ...rec.spec, project: "web" }));
     await say(st, "запусти echo");
     // запись входящего появляется, когда ход его взял: пока оно в очереди ввода, записи нет
     expect(talk(st)).toEqual([]);

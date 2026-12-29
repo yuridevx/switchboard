@@ -12,7 +12,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import type { Module } from "../src/core/contract.ts";
-import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { amend, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -1027,7 +1027,7 @@ describe("своя память до места, остальное — из р�
     }
     await until(() => s.state === "idle" && recordsOf(s.rec.talk).at(-1)?.kind === "end", "ход кончен");
     expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    s.edit(() => (s.rec.sessionId = randomUUID()));
+    amend(s, (rec) => (rec.sessionId = randomUUID()));
     (st!.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
     const copy = "copy@laptop", rec = st!.kernel.sessions.get(copy)!.rec;

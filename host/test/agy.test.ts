@@ -17,7 +17,7 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import { AGY_BIN, crashed, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
+import { AGY_BIN, amend, crashed, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -1092,7 +1092,7 @@ describe("движок agy: уровень усилия", () => {
     await fleet();
     const { s } = await st!.open("site", GEMINI);
     // документ сессии, открытой до того, как машина стала отказывать в уровне у линии
-    s.rec.spec = { ...s.rec.spec, effort: "high" };
+    amend(s, (rec) => (rec.spec = { ...rec.spec, effort: "high" }));
     expect(await st!.request("session.update", { to: CS, patch: { effort: null } }, PULT)).toMatchObject({ ok: true });
     expect(s.rec.spec.effort).toBeUndefined();
   });

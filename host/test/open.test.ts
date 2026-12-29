@@ -13,7 +13,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
-import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { amend, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -226,7 +226,7 @@ describe("копия своей памятью харнеса", () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     await talk(st, ["Почини меню"]);
-    s.rec.seq = undefined;
+    amend(s, (rec) => (rec.seq = undefined));
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
     const first = recordsOf(st, st.kernel.sessions.get("site-1@laptop")!.rec.talk)[0];
     expect(first).toMatchObject({ what: "open", from: s.rec.talk });
@@ -723,7 +723,7 @@ describe("открытие из точки архива", () => {
     st = await stand({ modules: [chat(), points(), persist()] });
     const { s } = await st.open("site");
     expect((await st.request("session.update", { to: CS, patch: { persist: st.clock.now() + 3_600_000 } }, PULT)).ok).toBe(true);
-    s.edit(() => Object.assign(s.rec, { view: { after: 7 }, old: [{ id: "sid-was", key: "gemini", seq: 5 }] }));
+    amend(s, (rec) => Object.assign(rec, { view: { after: 7 }, old: [{ id: "sid-was", key: "gemini", seq: 5 }] }));
     expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
     st.kernel.disk.putInput(s.rec.serial, "m9", { at: 1, content: "и подвал" });
     let put: any;

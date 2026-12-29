@@ -9,7 +9,7 @@ import type { Store } from "./contract.ts";
 import { shoot } from "./image.ts";
 import type { Kernel } from "./kernel.ts";
 import { queues } from "./queue.ts";
-import type { CoreRecord, Disk, RemovedRow } from "./store.ts";
+import type { CoreRecord, Disk, RemovedRow, Seen } from "./store.ts";
 
 /** Сколько ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
 const KEPT_MS = 10 * 60_000;
@@ -36,7 +36,7 @@ export class Removed {
   }
 
   /** Сессию убрали: её строки — в запись убранной. Прежние с тем же именем по нему больше не поднимают. */
-  add(rec: CoreRecord): void {
+  add(rec: Seen<CoreRecord>): void {
     const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial) };
     disk.tx(() => {
       disk.dropSession(serial);

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, TALK_BLOBS, type TalkRecord } from "@sb/protocol";
-import type { CoreRecord, Disk } from "./store.ts";
+import type { CoreRecord, Disk, Seen } from "./store.ts";
 
 /** Раздел ядра на машину: номер последней записи, которую приняла история флота. */
 const SENT = "core.sent";
@@ -47,7 +47,7 @@ export class TalkLog {
   }
 
   /** Запись — в базу; тем же шагом — запись сессии rec с её номером: принятое историей с машины уйдёт, а счёт записей — нет. */
-  append(r: TalkRecord, rec?: CoreRecord, src?: string): void {
+  append(r: TalkRecord, rec?: Seen<CoreRecord>, src?: string): void {
     this.disk.tx(() => {
       this.q.put.run(r.talk, r.seq, new Date(r.at).toISOString().slice(0, 10), (r.kind === "in" && r.id) || null, src ?? null, JSON.stringify(r));
       if (rec) this.disk.saveRecord(rec);

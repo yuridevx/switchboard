@@ -30,7 +30,7 @@ import { landed, shoot } from "./image.ts";
 import { Raise } from "./raise.ts";
 import { Removed } from "./removed.ts";
 import { Roots } from "./root.ts";
-import { begun, Disk, SEATED, StoreError, uncarried, type CoreRecord, type Rows, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, uncarried, type CoreRecord, type Rows, type Seen, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
@@ -555,9 +555,8 @@ export class Kernel {
       // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
       // он снимается, новый харнес начинает свой разговор
       const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
-      if (alien) s.loose = "процесс прежнего харнеса: разговор переведён на другой";
       const live = held && !alien;
-      quiet(s.begin(live ? "attach" : "resume", { why: live ? "attach" : "boot" }));
+      quiet(s.begin(live ? "attach" : "resume", { why: live ? "attach" : "boot" }, undefined, alien ? "процесс прежнего харнеса: разговор переведён на другой" : undefined));
       await s.settled();
       // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
       if (live && !isUp(s.state)) await this.clear(held.id, "сессия не поднялась");
@@ -908,30 +907,30 @@ export class Kernel {
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
-    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, ...(o.stopped ? { fresh: true as const } : {}), by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec: CoreRecord = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, ...(o.stopped ? { fresh: true as const } : {}), by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // прошлое вёл другой харнес либо в памяти его нет: запуск даст вид с начала — разговор называет отметка «открыт»
       ...(o.opened?.way === "history" ? { view: { after: 0 } } : {}), ...(title ? { title } : {}) };
-    const s = new Session(this, rec);
-    // разговор флота у новой сессии и у копии свой
-    s.talkId();
     // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — его называет источник
     const pastTalk = o.opened && o.opened.way !== "history" ? o.opened.from : undefined;
     const pastUpto = o.opened?.at?.() ?? o.opened?.upto;
-    if (pastTalk) s.past = { talk: pastTalk, ...(pastUpto !== undefined ? { upto: pastUpto } : {}) };
-    let parts: Parts | undefined;
+    let s: Session, parts: Parts | undefined;
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
     try {
       // неназванный ключ документа ставит модуль, который знает его значение: оно записано в документ, а не подразумевается.
       // Правило одно для всех ключей: модуль видит документ открываемой сессии и документ сессии, которая её открывает
       const opener = await o.opener?.();
-      if (opener?.serial) s.rec.openerSerial = opener.serial;
+      if (opener?.serial) rec.openerSerial = opener.serial;
       for (const [key, owner] of this.own.fills) {
         if ((spec as Record<string, unknown>)[key] !== undefined) continue;
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec, null);
+      s = new Session(this, rec);
+      // разговор флота у новой сессии и у копии свой
+      s.talkId();
+      if (pastTalk) s.follows(pastTalk, pastUpto);
       // остановленной части запуска не нужны: их соберёт её первый запуск
       if (!o.stopped) parts = await this.parts(s, READ_MS);
       if (parts?.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
@@ -953,7 +952,7 @@ export class Kernel {
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
     if (o.opened) {
       const upto = o.opened.at?.() ?? o.opened.upto;
-      if (s.past && upto !== undefined) s.past = { ...s.past, upto };
+      if (pastTalk && upto !== undefined) s.follows(pastTalk, upto);
       s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}), ...(o.opened.text ? { text: o.opened.text } : {}) });
     }
     if (o.stopped) return (await s.stop({ why: "folder", by: o.by }), s);
@@ -1011,7 +1010,7 @@ export class Kernel {
     return ready.map(({ rec, cut, by, text, point }) => {
       const s = new Session(this, rec);
       // кэш провайдера — тот же, что у прошлого разговора: он и продолжается
-      if (rec.talk) s.past = { talk: rec.talk };
+      if (rec.talk) s.follows(rec.talk);
       this.sessions.set(rec.callsign, s);
       // отметка «с человеком» приехала с документом, а журнал ведёт её по позывному, и он здесь новый: по этой строке её находит мера забытых сессий
       if (rec.spec.human) this.log.info("update", { callsign: rec.callsign, keys: ["human"] });
@@ -1024,7 +1023,7 @@ export class Kernel {
   }
 
   /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. */
-  private gone({ callsign, serial }: CoreRecord, drop: () => void): void {
+  private gone({ callsign, serial }: Pick<CoreRecord, "callsign" | "serial">, drop: () => void): void {
     const own = this.disk.sections(serial);
     drop();
     for (const m of this.mods) void this.guard(m, "on.removed", undefined, () => m.on?.removed?.(callsign, serial, own[m.name]));
@@ -1032,7 +1031,7 @@ export class Kernel {
 
   /** Процесса у сессии нет — уходят строки базы, а с диска потом и разговоры харнеса, которые она вела (слово пользователя 22 дек.: «удалять с
    *  диска»): архив мог последней точки не принять, и до того строки ждут — дописать её больше не из чего. */
-  private erase(rec: CoreRecord, why?: string): void {
+  private erase(rec: Seen<CoreRecord>, why?: string): void {
     this.gone(rec, () => this.removed.add(rec));
     this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка

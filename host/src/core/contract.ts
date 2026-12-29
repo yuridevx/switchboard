@@ -119,7 +119,7 @@ export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || 
 export const wiped = (r: TalkRecord): r is Extract<TalkRecord, { kind: "mark" }> => r.kind === "mark" && (r.what === "compact" || r.what === "clear");
 
 /** «Своя» сессии mother: она её открыла, и та стоит под ней — в том же проекте: в дереве проекты врозь. Одно правило: своей задача при открытии уходит поручением, и со своими за плечами не уходят. */
-export const ownKid = (kid: { by: string; openerSerial?: string; spec?: Partial<Spec> }, mother: { callsign: string; serial?: string; spec: Partial<Spec> }): boolean =>
+export const ownKid = (kid: { by: string; openerSerial?: string; spec?: Pick<Spec, "under" | "project"> }, mother: { callsign: string; serial?: string; spec: Partial<Spec> }): boolean =>
   // у открытых до 24 дек. 2026 номера открывшей нет — их она узнаёт по адресу. Ветвь снять, когда таких во флоте не останется
   (kid.openerSerial ? kid.openerSerial === mother.serial : kid.by === mother.callsign) && !!kid.spec?.under && kid.spec.under === mother.serial && kid.spec.project === mother.spec.project;
 

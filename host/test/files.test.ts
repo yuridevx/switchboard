@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CALL_MS, SITE_CHECK } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { amend, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -307,7 +307,7 @@ describe("файлы: сессия поднимает сайт", () => {
     const first = (await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).result as { url: string };
     write(st.dir, "out/site/site.css", "h1 { color: navy }");
     // очистка разговора меняет его номер — адрес сайта от него не зависит: он у имени
-    s.rec.sessionId = "sid-после-очистки";
+    amend(s, (rec) => (rec.sessionId = "sid-после-очистки"));
     const again = (await st.request("site.publish", { to: CS, dir: join(st.dir, "out", "site"), name: "report" }, CS)).result as { url: string };
     expect(again.url).toBe(first.url);
     expect(store.puts).toHaveLength(4);
