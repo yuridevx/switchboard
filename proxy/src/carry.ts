@@ -80,12 +80,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     }
     const s = who.session!, pair = s.pair;
     if (!isAccount(pair.key)) return keyRoute(pair);
-    const ladder = await o.ladder.ready();
     for (;;) {
-      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder), commit: () => {} };
+      const ladder = await o.ladder.ready();
+      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder), commit: () => true };
       try {
         const route = await accountRoute(d.account, pair.key);
-        d.commit();
+        // пока читалось значение ключа, сменилось место или лестница — «все сюда», второй вызов сессии, закрытый аккаунт: решение заново
+        if (!d.commit()) continue;
         // у Antigravity модель называет сам вызов, у ChatGPT — пара; у Claude Code имена своего провайдера идут как есть, чужое (вызов, начатый до смены
         // модели, помощник процесса, запущенного до неё) — на модель пары: имя Claude Kimi принял бы молча и ответил бы неизвестно чем
         const named = pair.key === CHATGPT || (pair.key !== GEMINI && !!asked && asked.startsWith(CLAUDE_NAME) !== (pair.key === CLAUDE));

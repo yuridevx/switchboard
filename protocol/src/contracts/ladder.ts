@@ -77,6 +77,8 @@ const HOUR_MS = 3_600_000;
 const FIVE_MS = 5 * HOUR_MS;
 /** Сколько длится длинное окно канала, мс: неделя, у Kimi — месяц. Аккаунты сравниваются внутри канала, поэтому мера у вида своя. */
 const longMs = (channel: Channel) => EVERY[WINDOWS[channel].every].ms;
+/** Начало окна по часу его сброса: месяц — календарный. */
+const beganAt = (channel: Channel, resets: number) => (WINDOWS[channel].every === "month" ? new Date(resets).setUTCMonth(new Date(resets).getUTCMonth() - 1) : resets - longMs(channel));
 const EPS = 1e-9;
 /** Черта темпа для страницы: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
  *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
@@ -203,7 +205,7 @@ export function channelFact(a: AccountSeen, channel: Channel, now: number): Ladd
   return {
     mode: use.mode, pressure: channelPressure(a, channel, now),
     ...(channelOpen(a, channel, now) ? {} : { until: channelUsableAt(a, channel, now), ...(channelKept(a, channel, now) ? { kept: true as const } : {}) }),
-    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull && use.pull >= resets - longMs(channel) - 10 * 60_000 ? { pull: use.pull } : {}),
+    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull && use.pull >= beganAt(channel, resets) - 10 * 60_000 ? { pull: use.pull } : {}),
   };
 }
 
