@@ -107,6 +107,11 @@ export type CoreRecord = {
 /** Только читать, и вглубь: запись сессии правит сама сессия, остальные видят её так. */
 export type Seen<T> = T extends object ? { readonly [K in keyof T]: Seen<T[K]> } : T;
 
+/** Поля записи, которые пишет часть сессии. Не названное здесь пишет сама сессия. */
+export type Owner = { place: "sessionId" | "old" | "view" | "open" | "fork" | "upto" | "replaced" | "ran" | "unfit" };
+/** Запись глазами части: W пишется, R только читается, и вглубь тоже; прочего она не видит. */
+export type Own<W extends keyof CoreRecord, R extends keyof CoreRecord = never> = Pick<CoreRecord, W> & Seen<Pick<CoreRecord, R>>;
+
 /** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. */
 export const unseen = ({ view }: Pick<CoreRecord, "view">): boolean => !!view && view.msg === undefined;
 
