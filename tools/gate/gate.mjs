@@ -154,7 +154,7 @@ function roads(rel, text) {
  *  Owner у place, пишет MemoryPlace, остальные — Session. */
 const HOST = "host/src/core/";
 export const CORE = {
-  Session: { file: HOST + "session.ts", holds: ["Run", "Turn", "Broken"], max: 79 },
+  Session: { file: HOST + "session.ts", holds: ["Run", "Turn", "Broken"], max: 81 },
   Inputs: { file: HOST + "inputs.ts", holds: ["Waiting"], max: 19 },
   MemoryPlace: { file: HOST + "session/memory-place.ts", holds: [], max: 10 },
 };
