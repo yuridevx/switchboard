@@ -63,7 +63,7 @@ test("места: коробка по названию работы, живой 
   assert.equal(placeOf("ci", "проверка"), null);
   const sum = summarize([{ id: 7, workflow: "deploy", event: "push", tree: "t3", conclusion: "failure", jobs: [{ name: "fleet", conclusion: "failure" }], steps: [step("флот test", "файлы сессии", "телефон", false)] }]);
   assert.deepEqual(sum.places["флот test"], { jobs: 1, red: 1, steps: 1, redSteps: 1 });
-  assert.equal(render(sum), ["флот test · работ 1 · красных 1 · шагов 1 · красных шагов 1", "main · прогонов 0 · красных 0 · красных на дереве зелёного запроса 0", "плавает — один код, одно место, два исхода: 0"].join("\n"));
+  assert.equal(render(sum), ["флот test · работ 1 · красных 1 · шагов 1 · красных шагов 1", "main · прогонов 0 · красных 0 · красных на дереве зелёного запроса 0", "плавает — один код, одно место, два исхода: 0", "зелёные, а не проверены — модель поступила иначе: 0"].join("\n"));
 });
 
 // чьё: факт — выкладка и ручной полный список идут на одном дереве: закрытое окно аккаунта в одном из них о проверке ничего не говорит
@@ -75,4 +75,13 @@ test("непроверенный шаг (аккаунт не дал провер
   assert.equal(summarize(runs({ unproven: true })).flaky.length, 0);
   assert.equal(summarize(runs({ unproven: true })).places["флот test"].redSteps, 1);
   assert.equal(summarize(runs({})).flaky.length, 1);
+});
+
+// чьё: факт — 24–28 дек. 2026 в 36 полных списках дев-флота из 40 были шаги, где модель поступила иначе; сводка считала их зелёными и молчала
+test("шаг, где модель поступила иначе, — не зелёный: сводка называет его и долю, а красный на том же дереве плавающим его не делает", () => {
+  const run = (id, more) => ({ id, workflow: "deploy", event: "push", tree: "t6", conclusion: "success", jobs: [{ name: "fleet", conclusion: "success" }], steps: [{ ...step("флот test", "поручение: дочь", "вернула", true), ...more }] });
+  const sum = summarize([run(11, { strayed: "назван срок" }), run(12, { strayed: "назван срок" }), run(13), run(14, { module: "сейф" })]);
+  assert.deepEqual(sum.strayed, [{ title: "флот test · поручение: дочь › вернула", runs: 3, strayed: 2 }]);
+  assert.equal(render(sum).split("\n").at(-1), "  флот test · поручение: дочь › вернула · 2 из 3");
+  assert.equal(summarize([run(11, { strayed: "назван срок" }), run(12, { ok: false })]).flaky.length, 0);
 });
