@@ -442,7 +442,7 @@ export function coreModule(k: Kernel): CoreModule {
           done.later.push(...got.later);
         }
         return spot ? { ...done, now: [...done.now.filter((x) => x !== "under" && x !== "at"), "place"] } : done;
-        // ввод, придержанный сработавшей сменой, отпускает любой исход правки, и отказ до первой из них тоже
+        // ввод, придержанный правкой, отпускает любой её исход
       }).finally(() => s.pause("move", false));
     },
 
