@@ -88,19 +88,35 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: B, status: 200, model: pair.model }]);
   });
 
-  // решение совета «Ресурсы и план» (пункт 5): тёплая сессия остаётся на своём аккаунте, пока он открыт её каналу, — перенос контроллера убран
-  it("тёплая сессия не уходит с открытого аккаунта: ни на аккаунт с давлением вдевятеро выше, ни на «первым», ни когда её аккаунт стал горячим", async () => {
-    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+  /** Место тёплой сессии, посаженной давно: ответ — минуту назад. */
+  const old = (account: string) => ({ seat: { account, at: T0 - 3 * HOUR, touched: T0 - 60_000 } });
+  // слово владельца 29 дек.: лимит, который скоро сбросится, тратится первым — и тёплыми сессиями; порог и час — дизайн «Сначала то, что скоро сгорит»
+  it("тёплая сессия переходит между вызовами, когда счёт другого аккаунта больше её собственного вдвое, и на «первым» — не чаще раза в час; меньше либо он горяч — остаётся", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })], [session(S1, "site@laptop", old(B))]);
+    const next = async (a: Parameters<typeof rung>[1], b: Parameters<typeof rung>[1]) => (fleetOf(s, [rung(A, a), rung(B, b)]), await changed(s, host, "keys"), await call(s, secret));
+    expect(await next({ pressure: 2.8 }, { pressure: 2 })).toBe(B);
+    expect(await next({ pressure: 18, hotUntil: T0 + 9 * HOUR }, { pressure: 2 })).toBe(B);
+    expect(await next({ pressure: 2.9 }, { pressure: 2 })).toBe(A);
+    expect(await next({ pressure: 2.9 }, { mode: "first" })).toBe(A);
+    s.clock.advance(HOUR / 2);
+    expect(await call(s, secret)).toBe(A);
+    s.clock.advance(HOUR / 2);
     expect(await call(s, secret)).toBe(B);
-    fleetOf(s, [rung(A, { pressure: 18 }), rung(B, { pressure: 2 })]);
-    await changed(s, host, "keys");
-    expect(await call(s, secret)).toBe(B);
-    fleetOf(s, [rung(A, { mode: "first" }), rung(B, { pressure: 2, hotUntil: s.clock.now() + HOUR })]);
-    await changed(s, host, "keys");
-    expect(await call(s, secret)).toBe(B);
-    await until(() => frames(host, "proxy.called").length === 3, "итоги трёх вызовов");
-    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }]);
-    expect(s.journal.filter((l) => JSON.stringify(l).includes("контроллер"))).toEqual([]);
+    await until(() => frames(host, "proxy.called").length === 6, "итоги шести вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([A, B].map((account) => ({ serial: S1, account, why: "там лимит сгорит раньше" })));
+  });
+
+  // чьё: дизайн «Сначала то, что скоро сгорит» — стадного переноса 6 дек. (14 сессий за 12 минут на один аккаунт) нет: счёт делится на тёплых
+  it("десять тёплых сессий, рядом аккаунт в полтора раза теснее: переходят пять, остальные остаются", async () => {
+    const { s, secrets } = await model([rung(A), rung(B, { pressure: 1.5 })], Array.from({ length: 10 }, (_, i) => session(`s-0a1b2c3d-0000-4000-8000-00000000001${i}`, `many${i}@laptop`, old(A))));
+    const went: string[] = [];
+    for (const x of [...secrets, ...secrets]) went.push(await call(s, x));
+    expect([went.slice(0, 10), went.slice(10)].map((r) => r.filter((n) => n === B).length)).toEqual([5, 5]);
+  });
+
+  it("«все сюда» держит сессию на аккаунте и через час от нажатия, хотя другой далеко выше", async () => {
+    const { s, secret } = await model([rung(A, { pull: T0 - 2 * HOUR }), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat: { account: A, at: T0 - 2 * HOUR, touched: T0 - 60_000 } })]);
+    expect(await call(s, secret)).toBe(A);
   });
 
   it("горячий аккаунт не получает новую сессию при не горячем, хотя его давление выше; одинокий горячий без тёплых сессий берётся", async () => {
@@ -224,7 +240,7 @@ describe("рассадка", () => {
   // так пересели 211 тёплых сессий
   it.each([["ответ 10 минут назад — остаётся на своём аккаунте", 10, A], ["ответ больше часа назад — кэш остыл, выбор заново", 61, B]] as const)("посредник перезапущен, сессию посадили три часа назад: %s", async (_what, minutes, to) => {
     const seat = { account: A, at: T0 - 3 * HOUR, touched: T0 - minutes * 60_000 };
-    const { s, secret } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat })]);
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 1.3 })], [session(S1, "site@laptop", { seat })]);
     expect(await call(s, secret)).toBe(to);
   });
 

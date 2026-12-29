@@ -2,7 +2,8 @@
 // Правило выбора аккаунта — общее на флот (договор: ladderRungs → chooseAccount); вход — лестница службы ключей и то,
 // что знает только эта машина: её тёплые сессии, вызовы в полёте и её часы — по ним она сверяет «закрыт до» и «остынет в».
 // Новая и остывшая сессия берёт верхний не горячий аккаунт лестницы. Тёплая — час от посадки, принятый вызов разговора продлевает —
-// остаётся на своём аккаунте, пока он открыт её каналу, в том числе на горячем: сам посредник её не переводит.
+// переходит между вызовами, когда другой аккаунт намного выше по той же лестнице, но не раньше часа от посадки: сломанный прокси соседа не
+// дёргает её на каждом ходе. На аккаунте, куда нажали «все сюда», сидит, пока он открыт.
 // Годных аккаунтов нет — место «ждёт до часа»; час пришёл или лестница открылась — посредник сажает сессию сам и шлёт место: будит только он.
 // «Все сюда» и выключенный канал обрывают идущие вызовы сессии: программа модели повторит вызов сама, повтор получит новое место.
 import { CHANNEL_WORD, channelOf, chooseAccount, clock, grantOf, isAccount, KIND_WORD, ladderRungs, proxySeat, Refusal, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
@@ -41,6 +42,11 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       ...r, ...(until === undefined || (until > 0 && until <= t) ? {} : { until, ...(kept ? { kept } : {}) }), ...(hotUntil !== undefined && hotUntil > t ? { hotUntil } : {}),
     }));
   const openTo = (rungs: Rung[], name: string | undefined) => rungs.some((r) => r.account === name && r.mode !== "off" && r.until === undefined);
+
+  const pullOf = (ladder: Ladder, channel: ReturnType<typeof channelFor>, name: string) => ladder.accounts.find((a) => a.name === name)?.channels[channel]?.pull ?? 0;
+  /** Аккаунт последнего нажатия «все сюда» среди открытых сессии; нажатия раньше часа since не в счёт. */
+  const pulledTo = (s: ProxySession, ladder: Ladder, rungs: Rung[], since = 0): string | undefined =>
+    rungs.map((r) => r.account).filter((n) => pullOf(ladder, channelFor(s), n) > since && openTo(rungs, n)).sort((x, y) => pullOf(ladder, channelFor(s), y) - pullOf(ladder, channelFor(s), x))[0];
 
   const say = (seat: ProxySeat) => void o.send(proxySeat, seat);
   /** Оборвать идущие вызовы сессии; ответ — были ли они. */
@@ -84,9 +90,9 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
     const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
     const stays = !!bound && warm(seat, t);
-    const pick = chooseAccount(rungs, warmBy(t, s.serial), (n) => skipped.has(n));
-    // тёплая сессия остаётся на своём аккаунте, пока он открыт её каналу, — и на горячем
-    if (bound && stays && pick.candidates.some((c) => c.account === bound)) {
+    const pick = chooseAccount(rungs, warmBy(t, s.serial), (n) => skipped.has(n), stays ? bound : undefined);
+    const home = stays && pick.candidates.some((c) => c.account === bound);
+    if (bound && home && (pick.account === bound || seat!.at + WARM_MS > t || pulledTo(s, ladder, rungs) === bound)) {
       // ждала и дождалась своего аккаунта: место то же, кадр — один
       const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}) }), say({ serial: s.serial, account: bound, why: "аккаунт открылся" }));
       return { account: bound, commit: () => void back() };
@@ -117,7 +123,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       : !was ? "прежний аккаунт выбыл" : !was.channels[channelFor(s)] ? "сменилась модель"
       : was.channels[channelFor(s)]?.mode === "off" ? "канал выключен"
       : !bound ? "аккаунт не подключён к проекту"
-      : !stays ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : "лимит";
+      : !stays ? "кэш остыл, выбран заново" : home ? "там лимит сгорит раньше" : !was.ok ? "вход не принят" : "лимит";
     const got = pick.candidates.find((c) => c.account === to)!;
     const note = (got.mode === "first" ? " · первым" : "") + (got.hotUntil ? " · все горячие" : "");
     return { account: to, commit: () => (decided(s, to, reason + note, pick.candidates), move(s, to, reason)) };
@@ -188,8 +194,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         // сессия, которая ещё не выбирала аккаунт, под «все сюда» не попадает: нажатие — о сессиях, что шли в тот час
         if (!seat.account) continue;
         const rungs = rungsOf(s, ladder, t), channel = channelFor(s);
-        const pullOf = (name: string) => ladder.accounts.find((a) => a.name === name)?.channels[channel]?.pull ?? 0;
-        const pulled = rungs.map((r) => r.account).filter((n) => pullOf(n) > seat.at && openTo(rungs, n)).sort((x, y) => pullOf(y) - pullOf(x))[0];
+        const pulled = pulledTo(s, ladder, rungs, seat.at);
         // нажали на её же аккаунте: место то же, час посадки — час нажатия
         if (pulled === seat.account) seat.at = t;
         else if (pulled) move(s, pulled, "все сюда", cut(s.serial));
