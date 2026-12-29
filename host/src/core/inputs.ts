@@ -7,8 +7,8 @@ import { type Disk, recordOf, type Turn, uncarried, type Waiting } from "./store
 
 /** Имя вложения с историей разговора: одно на сессию. */
 export const HISTORY = "history";
-/** Кто держит ввод: каждый отпускает только своё. */
-export type Holder = "rewind" | "move" | "away";
+/** Кто держит ввод: каждый отпускает только своё. move — правка, wish — сработавшая просьба «после хода»: идут они и разом. */
+export type Holder = "rewind" | "move" | "wish" | "away";
 /** Сессия глазами ввода: ready — запуск готов; steps — харнес берёт ввод на границе шага; order — ход начат приказом; move — смена ждёт конца
  *  хода; gist — прежняя модель пишет суть. */
 export type Look = { ready: boolean; state: SessionState; steps: boolean; order: boolean; move: boolean; gist: boolean };

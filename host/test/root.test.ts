@@ -113,6 +113,24 @@ describe("убрать просили раньше, чем назначили к
     await until(() => JSON.stringify(st.proc(CS).inputs).includes("постой"), "сообщение у процесса");
     expect([st.kernel.sessions.has(CS), s.rec.after?.remove?.by]).toEqual([true, CS]);
   });
+
+  // чьё: разбор ядра 29 дек. (pmx6r0757-w1602) — уход и правка держали ввод под одним именем, и конец любой правки отпускал чужое
+  it("пока флот отвечает, корневая ли она, правят заголовок — письма придержаны; осталась — берёт их", async () => {
+    const { st, s } = await leaving(PULT);
+    projects(st, s.rec.serial);
+    let answer = () => {};
+    const was = st.services.handlers["people.list"]!, wait = new Promise<void>((r) => (answer = r));
+    st.services.handlers["people.list"] = async (f) => (await wait, was(f));
+    const n = asked(st);
+    await st.turn(CS, []);
+    await until(() => asked(st) > n, "флот спрошен");
+    const { uuid } = (await st.request("message", { to: CS, text: "ещё дело" }, PULT)).result as { uuid: string };
+    expect(await st.request("session.update", { to: CS, patch: { title: "Главная" } }, PULT)).toMatchObject({ ok: true });
+    expect(s["inputs"].ours(uuid)).toBe(true);
+    answer();
+    await until(() => JSON.stringify(st.proc(CS).inputs).includes("ещё дело"), "сообщение у процесса");
+    expect([st.kernel.sessions.has(CS), refused(st).length]).toEqual([true, 1]);
+  });
 });
 
 describe("корневая упала — поднимается снова", () => {
@@ -205,5 +223,23 @@ describe("корневая упала — поднимается снова", ()
     next.clock.advance(2 * HOUR);
     await next.request("machine.info", { to: "@laptop" }, PULT);
     expect(next.holders.spawns.length).toBe(n);
+  });
+
+  // чьё: договор «рядом с живым процессом второй не поднимается»; находка совета о сборке прода 129 (pmx6r0757-w1626)
+  it("прежний процесс не снялся, и сессия упала — подъём через минуту сперва снимает его", async () => {
+    const { st, s } = await up(), proc = st.proc(CS);
+    await proc.settle();
+    proc.noKill = true;
+    proc.wire.acked = proc.wire.last = proc.wire.last + 5;
+    proc.sock!.destroy();
+    await until(() => st.journal().some((l) => l.msg === "orphan_kill"), "прежний снимается");
+    await st.clock.due(30_000);
+    await until(() => s.state === "failed", "сессия стоит");
+    proc.noKill = false;
+    const beside: boolean[] = [], spawn = st.holders.spawn.bind(st.holders);
+    st.holders.spawn = (x) => (beside.push(proc.alive), spawn(x));
+    st.clock.advance(MIN);
+    await until(() => beside.length > 0 && s.state === "idle", "корневая поднята");
+    expect(beside).toEqual([false]);
   });
 });

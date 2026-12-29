@@ -604,6 +604,8 @@ describe("перенос занятой сессии", () => {
     const { now, move } = await busy([]);
     expect(await move()).toMatchObject({ ok: true });
     await until(() => heard(now, MOVED_CS).includes(NOTICE), "уведомление");
+    // факт 29 дек. (w1615): в системном промпте Claude до сжатия стоит прежний позывной — новый сессия узнаёт отсюда
+    expect(heard(now, MOVED_CS)).toContain(`твой позывной теперь ${MOVED_CS}`);
     // сообщением, а не вложением: само начинает ход
     expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
   });
@@ -648,6 +650,30 @@ describe("перенос занятой сессии", () => {
     await until(() => heard(was).includes("перенос не вышел"), "весть у прежней");
     expect(heard(was)).not.toContain(NOTICE);
     expect(was.proc(CS).inputs).toHaveLength(1);
+  });
+
+  // чьё: слепой архитектор 29 дек. (pmx6r0757-w1601) — обрыв записывали до отзыва писем, а ход за это время сменялся
+  it("пока отзывали письма, ход кончился и начался следующий — приехавшая его продолжает", async () => {
+    const { was, now, s, ids, move } = await busy(["первое из очереди"]), proc = was.proc(CS);
+    let asked = false, answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    // письмо процесс уже взял: отозвать его нельзя
+    Object.assign(was.sdk.last(CS)!, { cancelAsyncMessage: async () => ((asked = true), await gate, false) });
+    const moved = move();
+    try {
+      await until(() => asked, "письма отзывают");
+      proc.play("tool", (m) => m.type === "result", { result: "большая работа готова" });
+      proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+      await until(() => s.state === "idle", "прежний ход кончился");
+      proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+      proc.send({ type: "assistant", uuid: "b1", user_message_uuids: [ids[0]!], message: { role: "assistant", content: [{ type: "text", text: "берусь за первое" }] } });
+      await until(() => !!s.rec.turn?.since, "следующий ход идёт");
+    } finally {
+      answer();
+    }
+    expect(await moved).toMatchObject({ ok: true });
+    await until(() => now.proc(MOVED_CS)?.inputs.length === 1, "приехавшая продолжает");
+    expect(heard(now, MOVED_CS)).toContain(NOTICE);
   });
 
   it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
