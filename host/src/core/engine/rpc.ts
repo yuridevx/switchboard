@@ -6,20 +6,18 @@ import type { Hold } from "../holders.ts";
 import { jsonOf, type StartOpts, type Step } from "./engine.ts";
 import type { EngineRecord } from "@sb/protocol";
 
-export type Conn<K extends object> = ReturnType<typeof connect<K>>;
+export type Conn<K extends { prompt?: string }> = ReturnType<typeof connect<K>>;
 /** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента; who — имя программы для слов отказа.
  *  Строка вывода — кусок держателя с номером: разбор строки идёт сразу, в отводе, и шаги из её разбора несут её номер. */
-export function connect<K extends object>(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark">, on: {
+export function connect<K extends { prompt?: string }>(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark" | "busy">, on: {
   note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>;
-  /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (prompt — номер его запроса): путь один. late — ответ на запрос, который уже сменил другой. */
-  prompt?: string; done(result: any): void; fail(why: string): void; late?(result: any): void;
+  /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (номер его запроса — в памяти, kept.prompt): путь один. late — ответ на запрос, который уже сменил другой. */
+  done(result: any): void; fail(why: string): void; late?(result: any): void;
   /** Отвечен ввод в идущий ход (give) — этому Host или прежнему: путь один. took — харнес сообщение взял, иначе отверг. */
   gave?(input: string, took: boolean): void;
   /** Память движка: с чем он начал и какая она сейчас, целиком — чего здесь нет, подмену Host не переживает. Есть части ответа, не ставшие
    *  записью, — undefined: это не граница. */
   kept: K; state(): K | undefined;
-  /** идёт ли ход */
-  busy(): boolean;
   /** процесс вышел: слова модели, ещё не ставшие записью. Ход, его конец и работы умершего процесса разбирает ядро */
   words(): EngineRecord[];
 }) {
@@ -28,7 +26,9 @@ export function connect<K extends object>(hold: Hold, who: string, o: Pick<Start
   /** кому сказать, что ядро разобрало всё отданное */
   const caught: Array<() => void> = [];
   let wake = () => {}, nudge = () => {};
-  let over = false, closing = false, prompt = on.prompt;
+  let over = false, closing = false;
+  /** идёт ли ход и номер запроса, которым он начат: ставит turn, снимает turned */
+  let busy = !!o.busy, prompt = busy ? on.kept.prompt : undefined;
   /** кусок вывода, который сейчас разбирается; 0 — шаг не из куска */
   let unit = 0;
   /** последний разобранный кусок и последний, названный ядру обработанным */
@@ -133,14 +133,20 @@ export function connect<K extends object>(hold: Hold, who: string, o: Pick<Start
     /** Сообщение input — вводом в идущий ход; ждущему — взято ли. Номер запроса называет и сообщение: ответ, который застал уже другой Host,
      *  судит тот же разбор (on.gave). Процесс вышел — ответа нет. */
     give: (method: string, params: unknown, input: string) => new Promise<boolean>((done) => ask(method, params, { done: () => done(true), fail: () => done(false), now: true }, input, `:${input}`)),
-    /** запрос хода: input — его сообщение */
-    turn: (method: string, params: unknown, input: string) => void (prompt = ask(method, params, undefined, input)),
+    /** Начать ход запросом: input — его сообщение, step и own — что движок добавляет к шагу и к памяти. Номер запроса уходит ядру тем же шагом,
+     *  что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого. */
+    turn(method: string, params: unknown, input: string, step: Partial<Step> = {}, own: Partial<K> = {}): void {
+      busy = true;
+      prompt = ask(method, params, undefined, input);
+      emit({ ...step, ...remember({ ...own, prompt }), taken: [input], state: "busy" });
+    },
+    busy: () => busy,
     prompt: () => prompt,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
     emit, settle, remember,
     kept: () => kept,
-    /** Ход кончен: вопросы сняты, ответ на его запрос хода уже не касается, ждавшие узнают. */
-    turned: () => (dropAsks(), (prompt = undefined), nudge()),
+    /** Ход кончен: сессия свободна, вопросы сняты, ответ на его запрос хода уже не касается, ждавшие узнают. */
+    turned: () => ((busy = false), dropAsks(), (prompt = undefined), nudge()),
     /** Ввод закрыт или процесс вышел: хода больше не начать. */
     ended: () => over || closing,
     close() {
@@ -162,7 +168,7 @@ export function connect<K extends object>(hold: Hold, who: string, o: Pick<Start
         return await ask(stop.signal);
       } finally {
         asking.delete(stop);
-        if (on.busy()) emit({ state: "busy" });
+        if (busy) emit({ state: "busy" });
       }
     },
     async *steps(): AsyncGenerator<Step> {
