@@ -101,6 +101,24 @@ describe("что видно", () => {
     expect([text(".tp-fate"), text(".ch h3")]).toEqual(["ждёт вас 1 ч", "без ответа"]);
   });
 
+  // чьё: разбор кода страницы 29 дек. (w1589) — слово и дело другого участника страница показывала как свои
+  it("«вы» — только о смотрящем: другой участник назван именем и завёвшим, и держателем, и в «Как шло»", async () => {
+    const anya = "~anya@example.com", me = useFleet.getState().you!.person, line = (by: string, ago: number) => ({ at: Date.now() - ago, by, text: "слово" });
+    served(asked({ by: anya, holder: undefined, asker: undefined, lines: [line(anya, 2_000), line(`pult${me}`, 1_000)] }));
+    const { unmount } = open(41);
+    await read();
+    expect(text(".tp-state")).toContain("завела anya");
+    expect([...document.querySelectorAll(".tp-lines li:not(.day)")].map((li) => [li.className, li.querySelector("b")!.textContent])).toEqual([["you", "вы"], ["", "anya"]]);
+    expect(text(".tp cite")).toMatch(/^вы, /);
+    unmount();
+    reads.clear();
+    vi.restoreAllMocks();
+    served(asked({ holder: anya, state: "taken" }));
+    open(41);
+    await read();
+    expect([...document.querySelectorAll(".tp-state > span")].map((x) => x.textContent)).toContain("anya");
+  });
+
   // чьё: дизайн поручения, слово владельца 22 дек.
   it("поручение: кто поручил; вернулось — кто принимает; число передач — когда их больше двух", async () => {
     const { unmount } = open(65);
