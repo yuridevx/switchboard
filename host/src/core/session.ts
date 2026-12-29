@@ -196,7 +196,6 @@ export class Session {
   /** Почему прежний процесс, возможно, жив: новый встаёт только после его снятия — у разговора один процесс. */
   private loose: string | undefined;
   private sent = "";
-  /** очередь ввода: где каждое письмо и отдавать ли его сейчас */
   private readonly inputs: Inputs;
   /** аккаунт ответа модели. calls — итоги удачных вызовов с прошлой записи ответа: аккаунт каждого; null — канал с посредником рвался,
    *  итог мог потеряться. account — аккаунт, доказуемо связанный с идущим ответом: итоги между двумя записями ответа назвали один и тот же */
@@ -1077,7 +1076,6 @@ export class Session {
     return id;
   }
 
-  /** Что ввод спрашивает у сессии в миг отбора; запуск сменился или снимается — null. */
   private look(run: Run): Look | null {
     const { state, own: { after, turn } } = this;
     return this.run === run && steady(run) ? { ready: run.phase === "ready", state, steps: this.engine.steps, order: !!turn?.order, move: !!after?.move, gist: after?.move?.prior === "gist" } : null;

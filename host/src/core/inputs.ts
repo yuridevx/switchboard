@@ -60,7 +60,6 @@ export class Inputs {
     this.set(id, Object.assign(this.own.get(id)!, patch));
   }
 
-  /** Клало ли сообщение с этим номером ядро. */
   said(id: string): boolean {
     return this.known.has(id);
   }
@@ -70,12 +69,11 @@ export class Inputs {
     return !this.own.get(id)?.given && !this.handed.has(id);
   }
 
-  /** Чей ход начинается: служебный — прежняя модель пишет суть; приказ — сжатие или очистка. */
   whose(): Pick<Turn, "service" | "order"> {
     return { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) };
   }
 
-  /** Принято. cut — прерывание хода ради этого сообщения: до его конца оно не отдаётся. */
+  /** cut — прерывание хода ради этого сообщения: до его конца оно не отдаётся. */
   put(id: string, w: Row, cut?: () => Promise<unknown>): void {
     this.known.add(id);
     this.set(id, w);
@@ -99,7 +97,6 @@ export class Inputs {
     return { ...w.opts, id, content: w.alone ?? w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
   }
 
-  /** Ввод на границе шага харнесу, который сам о нём спрашивает: до «ход взял» сообщения остаются у ядра. */
   atStep(at: Look | null): Input[] {
     return at?.ready && isBusy(at.state) ? this.available(at).map(([id, w]) => this.forEngine(id, w)) : [];
   }
@@ -137,7 +134,6 @@ export class Inputs {
     this.edit(id, { given });
   }
 
-  /** Ход взял сообщение. */
   took(id: string): void {
     this.delete(id);
     this.wakeUp();
@@ -175,7 +171,6 @@ export class Inputs {
     }
   }
 
-  /** Ввод процессу придержан или отпущен. */
   hold(who: Holder, on: boolean): void {
     if (on) return void this.holds.add(who);
     this.holds.delete(who);
@@ -186,12 +181,10 @@ export class Inputs {
     return this.holds.has(who);
   }
 
-  /** Просьба о сути, которую придержанный ввод пропускает; без номера — её больше нет. */
   ask(id?: string): void {
     this.asking = id;
   }
 
-  /** Приказ исполнен, или ход уже не его. */
   over(): void {
     this.ordered = false;
   }
@@ -207,7 +200,7 @@ export class Inputs {
     this.drop([...this.own].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
   }
 
-  /** Снять то, что ход уже не возьмёт. Ответ — номера снятых, которых видел зритель. */
+  /** Ответ — номера снятых, которые видел зритель. */
   drop(ids: string[]): string[] {
     const gone = ids.filter((id) => this.own.has(id)), seen = gone.filter((id) => recordOf(this.own.get(id)));
     this.disk.tx(() => {
