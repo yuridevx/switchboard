@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { amend, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand;
 afterEach(() => st.stop());
@@ -186,7 +186,7 @@ describe("отказ в правке возвращает только то, ч�
   it("за это время пришёл первый ответ после отката — место обрезки не возвращается", async () => {
     await working();
     await st.turn(CS, [answer("a1")]);
-    session().edit(() => (session().rec.upto = "a1"));
+    amend(session(), (rec) => (rec.upto = "a1"));
     await refused(async () => {
       await tell("два");
       await running();

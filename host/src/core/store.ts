@@ -104,6 +104,14 @@ export type CoreRecord = {
   seq?: number;
 };
 
+/** Только читать, и вглубь: запись сессии правит сама сессия, остальные видят её так. */
+export type Seen<T> = T extends object ? { readonly [K in keyof T]: Seen<T[K]> } : T;
+
+/** Поля записи, которые пишет часть сессии. Не названное здесь пишет сама сессия. */
+export type Owner = { place: "sessionId" | "old" | "view" | "open" | "fork" | "upto" | "replaced" | "ran" | "unfit" };
+/** Запись глазами части: W пишется, R только читается, и вглубь тоже; прочего она не видит. */
+export type Own<W extends keyof CoreRecord, R extends keyof CoreRecord = never> = Pick<CoreRecord, W> & Seen<Pick<CoreRecord, R>>;
+
 /** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. */
 export const unseen = ({ view }: Pick<CoreRecord, "view">): boolean => !!view && view.msg === undefined;
 
@@ -139,11 +147,11 @@ export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Часть памяти движка — строкой с этим началом имени. */
 export const PART = `${KEEP}/`;
 /** Строки сессии целиком: запись, разделы, очередь ввода. */
-export type Rows = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
+export type Rows<R = CoreRecord> = { session: R; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
  *  сессию с тем же именем: по имени поднимают ту. landing — перенесена сюда и убрана, не поднявшись: снимок, с которого
  *  она села, в архиве есть, а новых слов здесь не было. */
-export type RemovedRow = Rows & { later?: true; landing?: true };
+export type RemovedRow = Rows<Seen<CoreRecord>> & { later?: true; landing?: true };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
@@ -337,7 +345,7 @@ export class Disk {
   }
 
   /** Запись одной сессии: одна строка. */
-  saveRecord(rec: CoreRecord): void {
+  saveRecord(rec: Seen<CoreRecord>): void {
     this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec));
   }
 

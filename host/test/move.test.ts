@@ -12,7 +12,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import type { Module } from "../src/core/contract.ts";
-import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { amend, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -563,7 +563,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("начало", "ответ здесь");
     const talk = s.rec.talk!, here = recordsOf(talk), n = here.length, all = [...here, ...[1, 2, 3].map((i) => ({ ...here.at(-1)!, seq: n + i, session: "site@server" }))];
-    const seqs = async (upto: number) => (await st!.kernel.past(talk, { after: 0, upto })).records.map((r) => r.seq);
+    const seqs = async (upto: number) => (await st!.kernel.talk.past(talk, { after: 0, upto })).records.map((r) => r.seq);
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: all.filter((r) => r.seq < (f.before ?? Infinity)), cut: false });
     expect(await seqs(n)).toEqual(here.map((r) => r.seq));
     expect(st!.services.of("session.history")).toEqual([]);
@@ -578,7 +578,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const s = st!.kernel.sessions.get(CS)!;
     // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), cut: false });
-    expect(await st!.kernel.past("t-old", { after: 0 })).toMatchObject({ records: head(), stale: false });
+    expect(await st!.kernel.talk.past("t-old", { after: 0 })).toMatchObject({ records: head(), stale: false });
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
     expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
@@ -1027,7 +1027,7 @@ describe("своя память до места, остальное — из р�
     }
     await until(() => s.state === "idle" && recordsOf(s.rec.talk).at(-1)?.kind === "end", "ход кончен");
     expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    s.edit(() => (s.rec.sessionId = randomUUID()));
+    amend(s, (rec) => (rec.sessionId = randomUUID()));
     (st!.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
     const copy = "copy@laptop", rec = st!.kernel.sessions.get(copy)!.rec;

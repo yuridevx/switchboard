@@ -12,7 +12,7 @@ import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
 import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
-import { memoryDir, serialOf, stand, until, type Stand } from "../stand/index.ts";
+import { amend, memoryDir, serialOf, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
 
 const CS = "site@laptop", PULT = "pult~yuri@example.com", NOTICE = "Ты перенесена на новую машину";
@@ -180,7 +180,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { since: 1 }));
+    amend(s, (rec) => (rec.turn = { since: 1 }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await caught(c, was, "calm@laptop");
@@ -209,7 +209,7 @@ describe("новый компьютер под прежним именем", () 
     }
     await was.turn("calm@laptop");
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
-    s.edit(() => (s.rec.turn = { since: 1, stopped: { why: "asked", by: PULT } }));
+    amend(s, (rec) => (rec.turn = { since: 1, stopped: { why: "asked", by: PULT } }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
     await shipped(c, was, "начни");
@@ -239,7 +239,7 @@ describe("новый компьютер под прежним именем", () 
       if ("lone" in more) s.record({ kind: "in", id: "i-news", from: "@laptop", text: "весть", tag: { kind: "news", cut: true } });
       proc.send(running);
       await until(() => s.state === "busy", "ход идёт");
-      s.edit(() => Object.assign(s.rec, { ...(turn ? { turn: { from: PULT, since: 1, ...turn } } : {}), ...more }));
+      amend(s, (rec) => Object.assign(rec, { ...(turn ? { turn: { from: PULT, since: 1, ...turn } } : {}), ...more }));
       await snapshot(c, was);
       if (end === "done") {
         proc.send(answer("a2", "дело сделано"));
@@ -446,7 +446,7 @@ describe("новый компьютер под прежним именем", () 
     await was.settle(CS);
     await was.turn(CS, [answer("a1", "запомнил ЯШМУ")]);
     remember(was, CS, "память нового харнеса");
-    s.edit(() => (s.rec.view = { after: 0 }));
+    amend(s, (rec) => (rec.view = { after: 0 }));
     await snapshot(c, was);
     await shipped(c, was, "запомнил ЯШМУ");
     await c.dead(was);
@@ -493,7 +493,7 @@ describe("перенос занятой сессии", () => {
   // чьё: договор «Машины и места» — «запись сессии с очередью ввода»; находка чтением кода 23 дек.: остановка перед снимком очередь стирала
   it("очередь приехала целиком, по порядку и по разу; прежняя машина сессию убрала", async () => {
     const { was, now, s, ids, move } = await busy(), { calls } = was.sdk.last(CS)!, mother = serialOf("мать");
-    s.rec.openerSerial = mother;
+    amend(s, (rec) => (rec.openerSerial = mother));
     expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
     expect(now.kernel.sessions.get(MOVED_CS)!.row()).toMatchObject({ serial: s.rec.serial, openerSerial: mother });
     // отданное процессу заранее отозвано до прерывания: иначе он начал бы с него новый ход, и тот оборвался бы

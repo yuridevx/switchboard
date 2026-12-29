@@ -10,9 +10,10 @@ import { TALK_BLOBS, TALK_FILE, TalkRecord, TEXT_MAX, type FeedEvent, type Live 
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
-import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { amend, callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { Disk } from "../src/core/store.ts";
-import { TalkLog } from "../src/core/talk.ts";
+import { realClock } from "../src/core/clock.ts";
+import { TalkLog, type History } from "../src/core/talk.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -64,7 +65,7 @@ describe("запись разговора", () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site", { model: "claude-fable-5-2" });
     // проект сессии — в записи ответа: по нему считается расход
-    s.rec.spec = { ...s.rec.spec, project: "web" };
+    amend(s, (rec) => (rec.spec = { ...rec.spec, project: "web" }));
     await say(st, "запусти echo");
     // запись входящего появляется, когда ход его взял: пока оно в очереди ввода, записи нет
     expect(talk(st)).toEqual([]);
@@ -581,12 +582,15 @@ describe("файл разговора и история флота", () => {
   });
 });
 
+/** истории эти эталоны не спрашивают: спросят — отказ */
+const NO_HISTORY: History = { page: () => Promise.reject(new Error("истории у этого эталона нет")), clock: realClock, signal: new AbortController().signal };
+
 // дизайн «Диск Host»: номер последней записи живёт в записи сессии, а не в самих записях
 describe("записи разговора в базе машины", () => {
   // чьё: приёмка pmx6r0757-w1070 (code-triage, 23 дек.) — после возврата на прежнюю сборку и новой выкладки, а равно у сессии, которая уезжала и вернулась,
   // машина отдавала начало разговора за весь
   it("разговор продолжили не здесь: его начало с машины уходит, остальное отдаёт история; неотправленное и последняя запись на месте — остаются", () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-cut-")), disk = new Disk(join(home, "store")), log = new TalkLog(join(home, "journal"), disk);
+    const home = mkdtempSync(join(tmpdir(), "sb2-cut-")), disk = new Disk(join(home, "store")), log = new TalkLog(join(home, "journal"), disk, NO_HISTORY);
     const put = (talk: string, seq: number) => log.append({ talk, seq, at: 1, session: "site@laptop", kind: "end", stop: "done" });
     const here = (talk: string) => log.after(talk, 0)?.map((r) => r.seq) ?? null;
     for (const seq of [1, 2, 3]) put("ушёл", seq), put("здешний", seq);
@@ -669,7 +673,7 @@ describe("вложение записи", () => {
   it("обрезанный файл под хэшем заменяется целым; обрывок оборванной записи под хэш не встаёт, повтор кладёт целое", () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-talk-"));
     const disk = new Disk(join(home, "store"));
-    const log = new TalkLog(join(home, "journal"), disk);
+    const log = new TalkLog(join(home, "journal"), disk, NO_HISTORY);
     const blobs = join(home, "journal", TALK_BLOBS);
     mkdirSync(blobs, { recursive: true });
     const body = Buffer.from("x".repeat(4096));
