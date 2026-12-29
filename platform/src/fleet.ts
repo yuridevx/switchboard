@@ -31,9 +31,6 @@ function brief(s: SessionRow, under?: string): SessionBrief {
   };
 }
 
-/** Запросы, которые пишут людей, проекты и пропуска: после записи страницы узнают, что записи флота изменились. */
-const WRITES = new Set(["people.set", "people.remove", "project.set", "project.remove", "invite", "redeem", "consent", "revoke"]);
-
 export class FleetObject extends DurableObject<Env> {
   /** кто до каких машин достаёт; сбрасывается при любой смене людей, проектов и машин */
   private reachCache = new Map<string, Set<string>>();
@@ -138,7 +135,8 @@ export class FleetObject extends DurableObject<Env> {
       if (!def.open && !who) throw new Refusal("bad_key", "нужен пропуск");
       if (def.admin && !who!.admin) throw new Refusal("forbidden", "только админ флота");
       const out = await this.handle(fleet, who, frame.type, parsed.data as any);
-      if (WRITES.has(frame.type)) this.changed();
+      // записи флота изменились — страницы узнают
+      if (!def.reads) this.changed();
       return { reply: ok(id, out.result ?? {}), ...(out.drop ? { drop: out.drop } : {}) };
     } catch (e) {
       if (e instanceof Refusal) return { reply: fail(id, e.word, e.why) };
