@@ -224,4 +224,22 @@ describe("корневая упала — поднимается снова", ()
     await next.request("machine.info", { to: "@laptop" }, PULT);
     expect(next.holders.spawns.length).toBe(n);
   });
+
+  // чьё: договор «рядом с живым процессом второй не поднимается»; находка совета о сборке прода 129 (pmx6r0757-w1626)
+  it("прежний процесс не снялся, и сессия упала — подъём через минуту сперва снимает его", async () => {
+    const { st, s } = await up(), proc = st.proc(CS);
+    await proc.settle();
+    proc.noKill = true;
+    proc.wire.acked = proc.wire.last = proc.wire.last + 5;
+    proc.sock!.destroy();
+    await until(() => st.journal().some((l) => l.msg === "orphan_kill"), "прежний снимается");
+    await st.clock.due(30_000);
+    await until(() => s.state === "failed", "сессия стоит");
+    proc.noKill = false;
+    const beside: boolean[] = [], spawn = st.holders.spawn.bind(st.holders);
+    st.holders.spawn = (x) => (beside.push(proc.alive), spawn(x));
+    st.clock.advance(MIN);
+    await until(() => beside.length > 0 && s.state === "idle", "корневая поднята");
+    expect(beside).toEqual([false]);
+  });
 });
