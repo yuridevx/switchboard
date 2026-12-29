@@ -725,7 +725,7 @@ export class Session {
     const pending = unseen(rec) ? rec.view : undefined;
     const after = start === "spawn" ? 0 : start === "resume" ? pending?.after : undefined;
     if (after === undefined) return { start };
-    const { records, stale } = rec.talk && (rec.seq ?? 0) > after ? await k.past(rec.talk, { after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) }) : { records: [], stale: false };
+    const { records, stale } = rec.talk && (rec.seq ?? 0) > after ? await k.talk.past(rec.talk, { after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) }) : { records: [], stale: false };
     // запуск вытеснен, пока читалась история: запись правит тот, кто вытеснил
     if (this.run !== run) return { start: kind };
     if (stale) start = "spawn";
