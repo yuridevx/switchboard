@@ -1,6 +1,6 @@
 // Эталоны страницы (дизайн «Файлы сессии», 15–22): номер эталона — номер теста. Флот — мок; хранилище — его содержимое по хэшу.
 // Эталон 24 (дизайн «Gemini во флоте: один разговор, любые харнесы»), часть файлов: файл и сайт флота узнаются у любого харнеса.
-import { CallError, SEND_TOOL, type SessionRow, SITE_TOOL } from "@sb/protocol";
+import { CallError, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -261,9 +261,9 @@ describe("файлы: сессия отправила", () => {
   it("эталон 21 · содержимого нет или вызов отказан: слово на месте файла, лента цела", async () => {
     const at = Date.now();
     const refused = [
-      reply([use("t9", SEND_TOOL, "other", { to: "nightcheck@server", path: "out/нет.png", title: "Снимок" })], at),
+      reply([use("t9", "mcp__fleet__file_send", "other", { to: "nightcheck@server", path: "out/нет.png", title: "Снимок" })], at),
       got("t9", "no_file: out/нет.png: такого файла нет (trace t1)", at, undefined, true),
-      reply([use("t10", SITE_TOOL, "other", { to: "nightcheck@server", dir: "out/пусто" })], at),
+      reply([use("t10", "mcp__fleet__site_publish", "other", { to: "nightcheck@server", dir: "out/пусто" })], at),
       got("t10", "no_index: out/пусто: в папке нет index.html (trace t2)", at, undefined, true),
     ];
     feed([...goneTurn(Date.now() - 60_000, "nightcheck@server", "Проверь флот.", "Три машины из четырёх на сборке 412."), ...refused]);
