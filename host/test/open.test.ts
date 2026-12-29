@@ -1,6 +1,6 @@
 // Открыть разговор: session.open с source — один вход копии, переноса и подъёма из точки архива.
 // Дизайн «Gemini во флоте: один разговор, любые харнесы», флоу «открыть разговор тем же харнесом» (cross-open-same-harness).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -326,6 +326,39 @@ describe("открытие из точки архива", () => {
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("программа не поднялась") });
     expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
     expect(st.services.of("board.turn")).toEqual([]);
+  });
+
+  // чьё: проба совета 126-й выкладки, 29 дек. (pmx6r0757-w1611) — перенос отказан, а у живой сессии под тем же номером память и сводка были уже чужие
+  it.each([["имя занято", "docs", "name_taken"], ["разговор занят", "left", "conversation_taken"]])("перенос отказан, %s: память и сводка живой сессии с этим номером прежние", async (_name, name, error) => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points(), persist()] });
+    const { s: { rec: { serial, sessionId: sid, cwd } } } = await st.open(name);
+    const mine = [join(st.home, "persist", `${serial}.md`), join(memoryDir(cwd), `${sid}.jsonl`)];
+    for (const f of mine) mkdirSync(join(f, ".."), { recursive: true }), writeFileSync(f, "моё\n");
+    const files = await pointOf(store, { spec: { name: "docs", cwd }, rec: { serial, sessionId: sid }, files: { [`host/persist/${serial}.md`]: "чужое\n", [`${sid}.jsonl`]: "чужое\n" } });
+    Object.assign(st.services.handlers, {
+      "points.save": () => ({ point: "p9" }), "session.start": () => ({}),
+      "points.get": () => ({ session: { sid, machine: "server", callsign: "docs@server", cwd, serial, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd } }, files }),
+    });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error });
+    expect(mine.map((f) => readFileSync(f, "utf8"))).toEqual(["моё\n", "моё\n"]);
+  });
+
+  // чьё: та же проба — точка несостоявшейся новой сессии вставала в архиве новее живой, и следующий перенос брал её
+  it.each([["сразу", ""], ["успев дописать память", "дописано"]])("перенос сорвался, программа упала %s: своей точки эта машина не пишет", async (_name, added) => {
+    const store = await blobs(), saved: unknown[] = [];
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, text: `${JSON.stringify(user("u1", "привет"))}\n` }), memory = join(memoryDir(st.dir), "sid-x.jsonl");
+    Object.assign(st.services.handlers, {
+      "points.save": () => ({ point: "p9" }), "session.start": () => ({}),
+      "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false }),
+      "points.get": () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd: st!.dir } }, files }),
+    });
+    (st.sdk as any).query = () => { if (added) appendFileSync(memory, `${JSON.stringify(user("u2", added))}\n`); throw new Error("программа не поднялась"); };
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    await st.kernel.removed.clean();
+    expect(st.kernel.disk.removedAll()).toEqual([]);
+    expect(saved).toEqual([]);
   });
 
   // чьё: приёмка code-trim, 23 дек. — отметка сорванной посадки занимала место записи, и второй переезд машина не принимала
