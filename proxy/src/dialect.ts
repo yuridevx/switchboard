@@ -15,7 +15,6 @@ export type Entered = { session: string; path: string; texts: boolean; shared?: 
 export type Refused = { status: number; body: Json };
 
 export type Dialect = {
-  name: string;
   /** Чей запрос; null — не к этой двери. */
   enter(req: IncomingMessage): Entered | null;
   /** Тексты тела по областям правил, на месте: текст заменяется тем, что вернул edit. Вызовы инструментов и рассуждения не трогаются. */
@@ -43,7 +42,6 @@ const ANTHROPIC_SAYS: Record<string, [number, string]> = {
   bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found_error"], upstream: [502, "api_error"],
 };
 const anthropic: Dialect = {
-  name: "anthropic",
   enter: (req) => ({ session: String(req.headers["x-claude-code-session-id"] ?? ""), path: req.url ?? "/", texts: req.method === "POST" && MESSAGES.test(req.url ?? "/") }),
   walk(body, edit) {
     const blocks = (scope: Scope, list: Block[]) => {
@@ -95,7 +93,6 @@ function strings(v: unknown, edit: (text: string) => string): unknown {
   return v;
 }
 const gemini: Dialect = {
-  name: "gemini",
   enter(req) {
     const m = AGY.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!), shared: AGY_HARNESS } : null;
@@ -143,7 +140,6 @@ function accountOf(token: string): string | undefined {
 }
 const ACCOUNT_ID = "chatgpt-account-id";
 const codex: Dialect = {
-  name: "codex",
   enter(req) {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
