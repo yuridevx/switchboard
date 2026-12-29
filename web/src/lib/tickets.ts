@@ -1,11 +1,8 @@
 // Тикет словами: чего он ждёт и почему стоит — одни слова доске, странице тикета, «Обзору» и карточке сессии на «Работе».
-import { linkOf, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { linkOf, type WsBoard, type WsRow } from "@sb/protocol";
 import type { St } from "./state.tsx";
 import type { Hands } from "./worklist.ts";
 import { resetWord } from "./time.ts";
-
-/** Чем кончился тикет. */
-export const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
 /** Заголовки открытых тикетов по номеру: ожидание называют заголовком. */
 export type Titles = Map<string, string>;

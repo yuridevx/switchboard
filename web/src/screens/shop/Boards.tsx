@@ -8,7 +8,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
-import { FATE_WORD, type Fate, isOut, type Item, type Shop, workOf } from "./model.ts";
+import { FATE_WORD, type Fate, isOut, type Item, RANK, type Shop, workOf } from "./model.ts";
 import { Asked } from "./Deeds.tsx";
 import { Over } from "./News.tsx";
 import { Goals } from "./Numbers.tsx";
@@ -21,7 +21,6 @@ import type { Points } from "./Spark.tsx";
 import type { Atlas } from "./useMap.ts";
 import { DAY, inView } from "./words.ts";
 
-const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Отбор: слово и что под него подходит; каждый тикет — под одним. «Стоит» — и ничьё, которое никто не берёт. */
 const PICKS: Array<[string, string, Fate, (x: Item, s: Shop) => boolean]> = [
   ["stuck", "стоит", "stuck", (x) => x.fate === "stuck"], ["work", "в работе", "work", (x) => x.fate === "work"], ["free", "никто не взял", "free", (x) => x.fate === "free"],

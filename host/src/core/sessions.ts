@@ -5,6 +5,7 @@ import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, u
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
+import { queues } from "./queue.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
 type Move = NonNullable<After["move"]>;
@@ -103,14 +104,7 @@ export function coreModule(k: Kernel): CoreModule {
   const copied = ({ name: _name, title: _title, ...same }: Spec) => shared(same);
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
-  const lines = new Map<string, Promise<unknown>>();
-  function inLine<T>(callsign: string, work: () => Promise<T>): Promise<T> {
-    const mine = (lines.get(callsign) ?? Promise.resolve()).then(work, work);
-    const tail = mine.catch(() => {});
-    lines.set(callsign, tail);
-    void tail.then(() => lines.get(callsign) === tail && lines.delete(callsign));
-    return mine;
-  }
+  const { inLine } = queues();
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, { remove, move }: After): void => {

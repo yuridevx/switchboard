@@ -1,10 +1,10 @@
 // Уведомления: подписка браузера, показ и нажатие.
-import { createApi, reachDevices, reachSubscribe } from "@sb/protocol";
+import { createApi, reachDevices, reachSubscribe, unb64url } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { keyStore } from "../api.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { worker } from "../screens/sw-harness.ts";
-import { deviceLabel, enablePush, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "./push.ts";
+import { deviceLabel, enablePush, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "./push.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -25,7 +25,7 @@ describe("уведомления", () => {
     expect(pushStateOf({ ...env, permission: "granted", subscribed: true })).toBe("on");
   });
   it("ключ флота — байтами; поля подписки — base64url без хвоста; устройство названо по браузеру", () => {
-    expect([...keyBytes("AQID-_8")]).toEqual([1, 2, 3, 251, 255]);
+    expect([...unb64url("AQID-_8")]).toEqual([1, 2, 3, 251, 255]);
     const sub = { endpoint: "https://push.example/abc", getKey: (n: string) => new Uint8Array(n === "auth" ? [255, 254, 253] : [1, 2, 3, 4]).buffer };
     expect(subscriptionFields(sub)).toEqual({ endpoint: "https://push.example/abc", p256dh: "AQIDBA", auth: "__79" });
     expect(deviceLabel("Mozilla/5.0 (Linux; Android 15) Chrome/140")).toBe("Android, Chrome");
@@ -109,7 +109,7 @@ describe("уведомления", () => {
       getSubscription: async () => now,
       subscribe: async (o: { applicationServerKey: Uint8Array }) => (did.push("subscribe"), made(o.applicationServerKey, "https://push.example/new")),
     }) as unknown as PushManager;
-    expect((await subscriptionFor(manager(made(keyBytes(key), "https://push.example/same")), key)).endpoint).toBe("https://push.example/same");
+    expect((await subscriptionFor(manager(made(unb64url(key), "https://push.example/same")), key)).endpoint).toBe("https://push.example/same");
     expect(did).toEqual([]);
     expect((await subscriptionFor(manager(made(new Uint8Array(65).fill(4), "https://push.example/old")), key)).endpoint).toBe("https://push.example/new");
     expect(did).toEqual(["unsubscribe https://push.example/old", "subscribe"]);
@@ -138,7 +138,7 @@ describe("уведомления", () => {
       await renewPush(api, "k1a2b3");
       expect(await pushState()).toBe("on");
       expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.kind)).toEqual(["webpush"]);
-      expect([...new Uint8Array(now.options.applicationServerKey)]).toEqual([...keyBytes(key)]);
+      expect([...new Uint8Array(now.options.applicationServerKey)]).toEqual([...unb64url(key)]);
     } finally {
       vi.unstubAllGlobals();
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
@@ -149,7 +149,7 @@ describe("уведомления", () => {
     const api = ask(quiet());
     const key = (await api.call(reachDevices, {})).key!;
     const unsubscribe = vi.fn(async () => true);
-    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/b", options: { applicationServerKey: keyBytes(key).buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/b", options: { applicationServerKey: unb64url(key).buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
     const subscribe = vi.fn();
     vi.stubGlobal("PushManager", class {});
     vi.stubGlobal("Notification", { permission: "granted" });

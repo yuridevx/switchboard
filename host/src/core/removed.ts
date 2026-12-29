@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Refusal, say, within } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
+import { queues } from "./queue.ts";
 import type { CoreRecord, Disk, RemovedRow } from "./store.ts";
 
 /** Сколько ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
@@ -26,7 +27,7 @@ export class Removed {
   /** последняя точка пишется: постоянный номер → чем кончится */
   private readonly paying = new Map<string, Promise<void>>();
   /** снимают память с диска и кладут её по одному, в порядке просьб: разговор стоит и на чужих файлах — копия Codex на исходном */
-  private turn: Promise<unknown> = Promise.resolve();
+  private readonly line = queues();
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -100,17 +101,11 @@ export class Removed {
     }
   }
 
-  private alone<T>(work: () => T | Promise<T>): Promise<T> {
-    const mine = this.turn.then(work);
-    this.turn = mine.catch(() => {});
-    return mine;
-  }
-
   /** Память из точки — на диск: начатое удаление кончилось, следующее ждёт её, и обход не тронет её сутки. Не дождались — отказ, и ничего не ляжет. */
   async lay<T>(id: string, key: string | undefined, put: () => T): Promise<T> {
     await this.settled({ id });
     let late = false;
-    const laid = this.alone(() => {
+    const laid = this.line.inLine("", () => {
       if (late) throw new Error("отказ уже отдан");
       this.k.disk.bury([{ id, key }], this.k.clock.now());
       return put();
@@ -154,7 +149,7 @@ export class Removed {
     for (const row of this.k.disk.dead(now - IDLE_MS)) {
       if (this.k.shutting) return;
       // отказ: на нём стоит чужой разговор или программы нет — номер ждёт следующего обхода
-      await this.k.begin(this.alone(() => this.forget(row)).catch((e: unknown) => this.no(row.id, () => `память разговора ${row.id} осталась на диске: ${say(e)}`)));
+      await this.k.begin(this.line.inLine("", () => this.forget(row)).catch((e: unknown) => this.no(row.id, () => `память разговора ${row.id} осталась на диске: ${say(e)}`)));
     }
   }
 

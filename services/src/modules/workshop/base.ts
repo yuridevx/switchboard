@@ -96,8 +96,6 @@ export const AWAITS = "n IN (SELECT n FROM errands WHERE passes = 0)";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
 
-export const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
-
 // Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
 export const idOf = (project: string, n: number) => `${project}-w${n}`;
 const TICKET = /^(.+)-w([1-9]\d*)$/;

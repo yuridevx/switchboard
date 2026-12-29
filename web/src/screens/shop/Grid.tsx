@@ -4,14 +4,13 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useWide } from "../../common.tsx";
 import { ticketPath } from "../../session/index.ts";
-import { FATE_WORD, type Fate, type Item } from "./model.ts";
+import { FATE_WORD, type Fate, type Item, RANK } from "./model.ts";
 
 /** Куда ведёт пачка: туда, где видны именно её тикеты. Сложенная из нескольких состояний — ко всей клетке. */
 export type Go = string | ((f?: Fate) => string);
 
 export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} className={`tmk ${x.fate}${x.t.round ? " again" : ""}`} aria-label={`${x.t.title} — ${FATE_WORD[x.fate]}${x.t.round ? `, круг ${x.t.round}` : ""}`} data-ticket={x.t.id} data-root={x.t.root} />;
 
-const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 /** Столько тикетов клетки видно штуками. */
 const CAP = 3;
 /** Тикеты одной клетки: помещаются — штуками, нет — пачками по состоянию с числом, янтарная впереди. */

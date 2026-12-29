@@ -3,7 +3,7 @@
 // красное — только выбранное окно; пунктирная зона у правого края — запас Fable. Числа — от службы: индикатор их только рисует.
 import type { Channel } from "@sb/protocol";
 
-const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
+export const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 
 export function WindowMeter({ used, full, mark, lagTo, reserve = 0, channel, off, days, small, word }: {
   /** потрачено, доля окна */ used: number;

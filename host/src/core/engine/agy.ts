@@ -14,7 +14,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANSWER_BUDGET, ANTIGRAVITY, Refusal, type Action, type EngineRecord, type Live, type Mode, type Usage, within } from "@sb/protocol";
-import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Filled, type Input, type StartOpts, type Wire } from "./engine.ts";
+import { answersTo, blocksOf, filledOf, formed, Unable, type Able, type Cut, type Engine, type Filled, type Input, type StartOpts, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { Reply } from "./reply.ts";
@@ -184,14 +184,6 @@ function serversOf(servers: Record<string, unknown>): unknown[] {
     if (s.command) return [{ name, command: s.command, args: s.args ?? [], env: Object.entries(s.env ?? {}).map(([n, value]) => ({ name: n, value })) }];
     return [];
   });
-}
-/** Ввод сессии блоками ACP: текст и картинки; остальное agy не принимает. */
-function promptOf(content: unknown): unknown[] {
-  if (typeof content === "string") return [{ type: "text", text: content }];
-  return (Array.isArray(content) ? content : []).flatMap((b: { type?: string; text?: string; source?: { data?: string; media_type?: string } }): unknown[] =>
-    b?.type === "text" && typeof b.text === "string" ? [{ type: "text", text: b.text }]
-    : b?.type === "image" && b.source?.data ? [{ type: "image", data: b.source.data, mimeType: b.source.media_type ?? "image/png" }]
-    : []);
 }
 /** Текст итога инструмента: вывод команды, строка ошибки или текстовые блоки. */
 function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?: string; text?: string } }> }): string {
@@ -513,7 +505,7 @@ export function agyEngine(a: AgyOpts): Engine {
 
       /** Сообщение — в ход. */
       function turn(m: Input): void {
-        const said = promptOf(m.content);
+        const said = blocksOf(m.content, (data, mimeType) => ({ type: "image", data, mimeType }));
         // пустой ввод — не ход
         if (!said.length) return conn.emit({ taken: [m.id] });
         // вложения — ресурсами в том же prompt, перед словами сообщения (историю agy читает так как прошлое — опыт 2 дек.)

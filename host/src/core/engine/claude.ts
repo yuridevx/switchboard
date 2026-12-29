@@ -9,7 +9,7 @@ import { FLAGS, MODES } from "../flags.ts";
 import { waitOr, type Clock } from "../clock.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace, subagentCounts } from "./memory.ts";
-import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, jsonOf, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Call, type Kept as Translated } from "./translate.ts";
 import { troubles, unfit, type Line } from "./troubles.ts";
 
@@ -344,12 +344,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** запросы программы, на которые Host ещё не ответил: номер запроса → кусок вывода с ним */
       const asks = new Map<string, number>();
       const tap = (seq: number, bytes: Uint8Array): void | false => {
-        let m: { type?: unknown; uuid?: unknown; request_id?: unknown } | undefined;
-        try {
-          m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
-        } catch {
-          // не JSON: SDK такую строку сообщением не отдаст
-        }
+        // не JSON: SDK такую строку сообщением не отдаст
+        const m: { type?: unknown; uuid?: unknown; request_id?: unknown } | undefined = jsonOf(bytes);
         const ask = m?.type === "control_request" && typeof m.request_id === "string" ? m.request_id : undefined;
         // ответ на этот запрос держатель принял ещё при прежнем Host: SDK запрос не видит — второго исполнения и второго ответа нет
         const repeat = ask !== undefined && o.answered(seq);
@@ -365,14 +361,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         const id = owners.of(line);
         if (id) o.mark(id, seq);
         if (!asks.size) return;
-        const bytes = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
-        if (!bytes.includes('"control_response"')) return;
-        let reply: { type?: unknown; response?: { request_id?: unknown } } | undefined;
-        try {
-          reply = JSON.parse(bytes.toString("utf8"));
-        } catch {
-          return;
-        }
+        const reply: { type?: unknown; response?: { request_id?: unknown } } | undefined = jsonOf(line);
         const ask = reply?.type === "control_response" && typeof reply.response?.request_id === "string" ? reply.response.request_id : undefined;
         const unit = ask === undefined ? undefined : asks.get(ask);
         if (ask === undefined || unit === undefined) return;
