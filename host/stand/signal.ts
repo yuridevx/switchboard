@@ -5,9 +5,12 @@
 type Wait = { what: string; check: () => boolean };
 const waits = new Set<Wait>();
 let due = false;
+/** Счёт событий: по нему лента (tape.ts) видит, что у стенда тихо. */
+export const beat = { n: 0 };
 
 /** Событие на границе ядра: условия ожиданий проверяются, когда ядро доделает начатое синхронно и в микрозадачах. */
 export function signal(): void {
+  beat.n++;
   if (due) return;
   due = true;
   setImmediate(() => {

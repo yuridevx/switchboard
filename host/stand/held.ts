@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { Held2 } from "./held2.ts";
 import { signal } from "./signal.ts";
+import { tapedPort } from "./tape.ts";
 import { lineReader } from "./wire.ts";
 
 /** Держатели глазами процесса: журнал кадров Host и уход процесса из списка; boot и start — метка загрузки и время старта держателя (по
@@ -81,6 +82,7 @@ export abstract class FakeHeld {
     });
     await new Promise<void>((r) => this.server!.listen(0, "127.0.0.1", r));
     this.port = (this.server.address() as net.AddressInfo).port;
+    tapedPort(this, this.holders);
     return this;
   }
 
