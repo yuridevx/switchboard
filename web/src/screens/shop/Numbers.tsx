@@ -22,7 +22,7 @@ const waiting = (n: BookNumber, s: Shop) => { const x = n.holder ? undefined : s
 function Fix({ n, s }: { n: BookNumber; s: Shop }) {
   const x = n.ticket ? s.items.get(n.ticket) : undefined, wait = waiting(n, s);
   if (!n.ticket) return <span className="nm-fix none">тикета нет</span>;
-  return <Link className={`nm-fix ${x?.fate ?? ""}`} to={ticketPath(n.ticket)} data-ticket={n.ticket}><i className={`tmk ${x?.fate ?? "wait"}`} />{n.holder ? `ведёт ${nameOf(n.holder)}` : wait ? <span className="trunc">тикет {wait.t.waits?.length ? s.why(wait) : `ждёт до ${dueWord(wait.at ?? wait.t.term!.at, s.now)}`}</span> : x?.since ? `тикет есть, никто не берёт ${lasts(x.since, s.now)}` : "тикет есть, никто не взял"}</Link>;
+  return <Link className={`nm-fix ${x?.fate ?? ""}`} to={ticketPath(n.ticket)} data-ticket={n.ticket}><i className={`tmk ${x?.fate ?? "wait"}`} />{n.holder ? `ведёт ${nameOf(n.holder, s.me)}` : wait ? <span className="trunc">тикет {wait.t.waits?.length ? s.why(wait) : `ждёт до ${dueWord(wait.at ?? wait.t.term!.at, s.now)}`}</span> : x?.since ? `тикет есть, никто не берёт ${lasts(x.since, s.now)}` : "тикет есть, никто не взял"}</Link>;
 }
 const Value = ({ n, now }: { n: BookNumber; now: number }) => { const old = quiet(n, now); return <><b className={old ? "past" : undefined}>{n.value === undefined ? "—" : valueWord(n)}{!old && <Sign n={n} />}</b><span>цель {goalWord(n)}{old && n.at ? ` · снято ${day(n.at)}` : ""}</span></>; };
 function Bad({ n, points, s, now }: { n: BookNumber; points: Points; s: Shop; now: number }) {

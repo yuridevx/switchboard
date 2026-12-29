@@ -4,6 +4,7 @@
 // Одна сессия, один ход — процесс claude жив; затем каждый метод запросом session.call, как со страницы.
 // Методы без аргументов (вопросы о разговоре) здесь не стоят: их спрашивает сьют движка (live-engine.mjs, часть acts).
 // Метод дошёл до claude — шаг зелёный, даже если claude отказал по сути (нет такой задачи, нет такого сервера):
+// у taskOutput слово отказа названо: движок узнаёт «такой работы нет» по фразе claude, и новая версия может её сменить.
 // красный — отказ «метода нет» у SDK, «запрос не знаю» у claude и ответ мимо формы договора (его не пускает движок: отказ sdk_error «мимо формы»).
 // Последний шаг — остановка с живой фоновой командой хода: процесс claude с ней по закрытию ввода не выходит, Host перед закрытием шлёт
 // прерывание, и оно её снимает. Держится это на порядке «прерывание → закрытие ввода» внутри SDK: сменится он — остановка тихо уйдёт
@@ -17,7 +18,7 @@ const MISSING = /is not a function|unsupported|unknown (control|request|subtype)
 
 /** session.call → метод SDK, с аргументами, на которые claude отвечает по сути. */
 const CALLS = [
-  ["taskOutput", "getTaskOutput", ["нет-такой-задачи"]],
+  ["taskOutput", "getTaskOutput", ["нет-такой-задачи"], "not_found"],
   ["mcpAuthenticate", "mcpAuthenticate", ["нет-такого-сервера"]],
   ["sideQuestion", "askSideQuestion", ["Ответь одним словом: да"]],
 ];
@@ -29,9 +30,10 @@ await check(async (t) => {
     return s.callsign;
   });
 
-  for (const [method, sdkName, args] of CALLS) await t.step(`${sdkName} у claude`, async () => {
+  for (const [method, sdkName, args, word] of CALLS) await t.step(`${sdkName} у claude`, async () => {
     const r = await t.call("session.call", { to: s.callsign, method, args });
     if (!r.ok && MISSING.test(String(r.why ?? r.error))) throw new Failed(`метода нет: ${short(r.why ?? r.error, 200)}`);
+    if (word && r.error !== word) throw new Failed(`ждали отказ ${word}, пришло: ${short(r.ok ? r.result : r.why ?? r.error, 200)}`);
     if (!r.ok) return `отказ по сути: ${short(r.why ?? r.error)}`;
     // то, что дошло до клиента, — в форме договора
     const formed = CALL_REPLY[method].safeParse(r.result);

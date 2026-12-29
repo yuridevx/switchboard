@@ -191,9 +191,9 @@ export const ladderHandlers: Bound[] = [
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
     if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
-    // провайдер закрыл сам аккаунт: обмен входа не поможет, и отметка переживает новый токен. Вид без пробы такой отметки не получает: снять её было бы нечем
-    const shut = PROBED[kindOf(s.provider)!] && ACCOUNT_SHUT.test(i.dead?.why ?? "");
     const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
+    // провайдер закрыл сам аккаунт: обмен входа не поможет, и отметка переживает новый токен и отказ другими словами. Вид без пробы такой отметки не получает: снять её было бы нечем
+    const shut = before?.tail === "" || (PROBED[kindOf(s.provider)!] && ACCOUNT_SHUT.test(i.dead?.why ?? ""));
     // новый вход отвергнут в тот же час — следующий обмен через час
     const due = (before?.at ?? 0) + CURE_MS, soon = due > Date.now(), said = i.dead?.project, mine = said && (await circle(ctx)), project = mine && !mine.has(said) ? undefined : said;
     const c: Cure = { name: i.name, since: Date.now(), tries: 1, ...(project ? { project } : {}) };

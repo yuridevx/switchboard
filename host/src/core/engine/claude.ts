@@ -515,7 +515,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
             return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;
           }
           const [name, reply] = ACTIONS[method];
-          return formed(method, reply(await run(name, ...args)));
+          // работа кончилась раньше вопроса — слово, как у Codex: фразу процесса знает только движок
+          const gone = (e: Error) => { throw method === "taskOutput" && /no shell or Monitor task/.test(e.message) ? new Refusal("not_found", `работы ${String(args[0])} у Claude уже нет`) : e; };
+          return formed(method, reply(await run(name, ...args).catch(gone)));
         },
         async tune({ mode, ...flags }) {
           const set = Object.fromEntries((Object.keys(FLAGS) as Array<keyof typeof FLAGS>).filter((k) => flags[k] !== undefined).map((k) => [FLAGS[k], flags[k]]));
