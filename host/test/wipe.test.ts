@@ -549,10 +549,10 @@ it.each(["на другой машине у неё начат новый раз�
   st.services.handlers["session.remove"] = () => ({});
   let release = () => {}, held: Promise<void> | undefined;
   if (passing) {
-    const kept = (st.kernel as any).sole("kept"), was = kept.kept, gate = new Promise<void>((r) => (release = r));
-    kept.kept = async (left: any) => {
-      if (left.serial !== serial) await gate;
-      return was(left);
+    const { archive } = (st.kernel as any).sole("archive"), was = archive.put, gate = new Promise<void>((r) => (release = r));
+    archive.put = async (image: any) => {
+      if (image.who.serial !== serial) await gate;
+      return was(image);
     };
     (removed as any).refused.clear();
     (removed as any).owing = true;
@@ -1046,6 +1046,7 @@ it("прежний разговор в истории не весь, и на н�
   await remove(f, st);
   await gone(st, fresh);
   await remove(f, st, "copy@laptop");
-  await stayed(st, id);
+  // причину пишет обход, а он берёт память через сутки после ухода копии: сутки перескакивает later
+  await later(st, `причина, почему память ${id} осталась`, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)));
   expect(existsSync(file)).toBe(true);
 });

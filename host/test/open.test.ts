@@ -1,6 +1,6 @@
 // Открыть разговор: session.open с source — один вход копии, переноса и подъёма из точки архива.
 // Дизайн «Gemini во флоте: один разговор, любые харнесы», флоу «открыть разговор тем же харнесом» (cross-open-same-harness).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -328,6 +328,39 @@ describe("открытие из точки архива", () => {
     expect(st.services.of("board.turn")).toEqual([]);
   });
 
+  // чьё: проба совета 126-й выкладки, 29 дек. (pmx6r0757-w1611) — перенос отказан, а у живой сессии под тем же номером память и сводка были уже чужие
+  it.each([["имя занято", "docs", "name_taken"], ["разговор занят", "left", "conversation_taken"]])("перенос отказан, %s: память и сводка живой сессии с этим номером прежние", async (_name, name, error) => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points(), persist()] });
+    const { s: { rec: { serial, sessionId: sid, cwd } } } = await st.open(name);
+    const mine = [join(st.home, "persist", `${serial}.md`), join(memoryDir(cwd), `${sid}.jsonl`)];
+    for (const f of mine) mkdirSync(join(f, ".."), { recursive: true }), writeFileSync(f, "моё\n");
+    const files = await pointOf(store, { spec: { name: "docs", cwd }, rec: { serial, sessionId: sid }, files: { [`host/persist/${serial}.md`]: "чужое\n", [`${sid}.jsonl`]: "чужое\n" } });
+    Object.assign(st.services.handlers, {
+      "points.save": () => ({ point: "p9" }), "session.start": () => ({}),
+      "points.get": () => ({ session: { sid, machine: "server", callsign: "docs@server", cwd, serial, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd } }, files }),
+    });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error });
+    expect(mine.map((f) => readFileSync(f, "utf8"))).toEqual(["моё\n", "моё\n"]);
+  });
+
+  // чьё: та же проба — точка несостоявшейся новой сессии вставала в архиве новее живой, и следующий перенос брал её
+  it.each([["сразу", ""], ["успев дописать память", "дописано"]])("перенос сорвался, программа упала %s: своей точки эта машина не пишет", async (_name, added) => {
+    const store = await blobs(), saved: unknown[] = [];
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, text: `${JSON.stringify(user("u1", "привет"))}\n` }), memory = join(memoryDir(st.dir), "sid-x.jsonl");
+    Object.assign(st.services.handlers, {
+      "points.save": () => ({ point: "p9" }), "session.start": () => ({}),
+      "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false }),
+      "points.get": () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd: st!.dir } }, files }),
+    });
+    (st.sdk as any).query = () => { if (added) appendFileSync(memory, `${JSON.stringify(user("u2", added))}\n`); throw new Error("программа не поднялась"); };
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    await st.kernel.removed.clean();
+    expect(st.kernel.disk.removedAll()).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
   // чьё: приёмка code-trim, 23 дек. — отметка сорванной посадки занимала место записи, и второй переезд машина не принимала
   it("перенос сорвался на запуске и повторён: вторая посадка проходит, от первой в разговоре ничего нет", async () => {
     const store = await blobs();
@@ -650,6 +683,33 @@ describe("открытие из точки архива", () => {
     expect(st.services.of("points.save")).toEqual([]);
     expect(st.kernel.sessions.size).toBe(0);
     expect(st.holders.agys.size).toBe(0);
+  });
+
+  // чьё: код; условие page/d-session-image — памяти, которую ядро брать не станет, никто не качает: она бывает в сотни мегабайт
+  it("разговор снимка уже ведёт сессия этой машины: копия встаёт на истории, и память снимка не качается", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site"), text = `${JSON.stringify(user("u1", "привет"))}\n`;
+    await st.turn(CS, [bot("a1", "привет")]);
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text }), hashOf = (path: string) => files.find((f) => f.path === path)!.blocks[0]!.hash;
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "server", callsign: "docs@server", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: s.rec.talk, seq: s.rec.seq, spec: { name: "docs", cwd: st!.dir } }, files });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "docs@server" } }, PULT)).toMatchObject({ ok: true });
+    const asked = store.seen.filter((x) => x.method === "GET").map((x) => x.url.split("/").at(-1));
+    expect([asked.includes(hashOf("session.json")), asked.includes(hashOf("sid-x.jsonl"))]).toEqual([true, false]);
+  });
+
+  // чьё: код; условие page/d-session-image — не зная своей точки, архив слал бы всю память заново
+  it("убранную подняли на той же машине: архив знает, из какой точки она встала, и новой точки сразу не пишет", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    st.services.handlers["points.put"] = () => ({ upload: {}, done: true });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "laptop", callsign: "docs@laptop", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd: st!.dir } }, files });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@laptop", move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
+    await until(() => st!.kernel.sessions.get("docs@laptop")!.state === "idle", "поднята");
+    await st.settle("docs@laptop");
+    expect(st.services.of("points.put")).toEqual([]);
+    expect(st.stored("host-points").sessions["docs@laptop"]).toMatchObject({ point: "p9" });
   });
 
   // чьё: тикет pmx6r0757-w863 — место отпустили насовсем: возвращать сессию некому, и машину заново не ставят

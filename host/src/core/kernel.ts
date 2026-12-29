@@ -9,13 +9,13 @@ import {
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import { type Ctx, type DecideOpts, type HostApi, type Landing, type Module, type ModulePoints, NotYet, type OpenOpts, type PermissionResult, type PointName, type QueryPart, type SessionApi } from "./contract.ts";
+import { type Ctx, type DecideOpts, type HostApi, type Image, type Module, type ModulePoints, NotYet, type PermissionResult, type PointName, type QueryPart, type SessionApi, type Store } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
-import { clientPath, realDir, writeFiles } from "./paths.ts";
+import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, fleetList, HALT_WORD, harnessOf, hiddenBy, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, HALT_WORD, harnessOf, hiddenBy, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -26,9 +26,11 @@ import { cutLater, cutOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
+import { landed, shoot } from "./image.ts";
+import { Raise } from "./raise.ts";
 import { Removed } from "./removed.ts";
 import { Roots } from "./root.ts";
-import { begun, Disk, SEATED, StoreError, uncarried, type After, type CoreRecord, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, uncarried, type CoreRecord, type Rows, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
@@ -76,7 +78,6 @@ export type KernelOptions = {
   /** файл программы codex закреплённой версии: его называет Keeper; нет — сессии на аккаунтах ChatGPT не запускаются */
   codex?: () => string | undefined;
   holders: HolderApi;
-  /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
   connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState, why?: string) => void }) => Link;
   /** провод к службам; по умолчанию — POST /call */
@@ -103,12 +104,34 @@ const stable = (v: unknown): string =>
 export const launchPrint = (parts: Record<string, unknown>): string => createHash("sha256").update(stable(parts)).digest("hex").slice(0, 16);
 
 /** Отказ запросу: сказанный словом или отказ ОС — нет файла, прав, места (у такой ошибки назван вызов ОС). Папку и файл называет вызывающий, и меняются
- *  они под рукой: это о них, а не об ошибке кода модуля — она одна его и выключает. */
+ *  они под рукой: это о них, а не об ошибке кода модуля. */
 const refused = (e: unknown): Refusal | undefined =>
   e instanceof Refusal ? e : typeof (e as NodeJS.ErrnoException)?.syscall === "string" ? new Refusal("bad_dir", `ОС отказала: ${(e as Error).message}`) : undefined;
 
+export type OpenOpts = {
+  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** имя занято — к нему первый свободный номер */ number?: boolean;
+  /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
+   *  upto — номер сообщения харнеса, которым память кончается */
+  memory?: { id: string; copy?: boolean; upto?: string };
+  /** отметка открытия в разговоре: способ (own — своя память харнеса на этой машине, memory — память из снимка), исходный разговор копии
+   *  и место, до которого он взят */
+  opened?: { way: "own" | "memory" | "history"; from?: string; upto?: number; /** место читается в момент отметки, перед самым запуском процесса: копия памяти харнеса берёт разговор источника, какой он в этот миг */ at?: () => number | undefined; was?: string; /** что это за разговор, словами человеку; нет — копия */ text?: string };
+  /** строка сессии, которая открывает эту: её номер встаёт в запись, по её документу хозяева ставят неназванные ключи. Читается один раз */
+  opener?: () => Promise<SessionRow | undefined>;
+  /** отказать больше нечему, процесса ещё нет: положить файлы модулей под постоянным номером сессии. Не легли — отказ, и сессии нет */
+  files?: (serial: string) => void;
+  /** раздел модуля owner у новой сессии: хранилище знает, из какого снимка она встала */
+  note?: { owner: string; value: unknown };
+  /** открыть остановленной: процесса нет, пока её не запустят */
+  stopped?: boolean;
+};
+/** Сессия, снятая на другом компьютере: её строки и то, что здесь у неё своё. lay — положить её память и файлы модулей на диск, ответ — номер разговора харнеса, под которым память встала; at — место
+ *  снимка в разговоре флота; spec — правки документа; moved — прежняя машина её отпустила, а не умерла; by и point — кто и из
+ *  какого снимка её сажает. */
+export type Landing = { rows: Rows; cwd: string; lay: () => Promise<string>; at?: number; spec?: Partial<Spec>; moved?: boolean; by: string; /** что это за разговор, словами человеку */ text: string; point: string };
+
 /** Дела, которые ведёт один модуль набора, словами отказа. */
-const SOLE = { decide: "решения", window: "окно счётчиков", source: "прошлое разговора", claim: "сессии своего имени", kept: "память убранных сессий в архиве", proxied: "строка снимка посреднику", elicit: "формы" } as const;
+const SOLE = { decide: "решения", archive: "архив сессий", proxied: "строка снимка посреднику", elicit: "формы" } as const;
 
 /** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
@@ -185,8 +208,10 @@ export class Kernel {
   readonly removed: Removed;
   /** корневые сессии проектов: отказы и подъём упавшей */
   readonly roots = new Roots(this);
+  /** сессии с прошлым из архива: копия, перенос, новый компьютер */
+  readonly raise = new Raise(this);
   /** модуль ядра: запросы о сессиях */
-  private readonly core: CoreModule;
+  readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
   private showing = false;
 
@@ -195,7 +220,6 @@ export class Kernel {
     this.machine = o.machine;
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
-    // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
     this.journalDir = o.journal ?? join(o.home, "journal");
@@ -391,7 +415,7 @@ export class Kernel {
 
   /** Точки хода сессии — одна пара из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
    *  по порядку списка модулей: у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
-   *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
+   *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
     /** слова первого подписчика, кому есть что сказать; остальных не зовём */
     const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>): Promise<string | undefined> => {
@@ -491,7 +515,6 @@ export class Kernel {
     const { stopped } = this;
     for (const m of this.mods) {
       if (this.shutting) return;
-      m.window?.(() => this.meter.take());
       if (!m.start) continue;
       const why = await waitOr<string | null>(this.clock, Promise.race([Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), stopped]), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
@@ -520,10 +543,12 @@ export class Kernel {
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const seated = this.disk.section<boolean>(SEATED);
     if (!seated.get()) {
-      if (!recs.length) await Promise.race([this.claim(), stopped]).catch((e: unknown) => this.refuseStart([`сессии машины не забраны: ${say(e)}`]));
+      if (!recs.length) await Promise.race([this.raise.claim(), stopped]).catch((e: unknown) => this.refuseStart([`сессии машины не забраны: ${say(e)}`]));
       if (this.shutting) return;
       seated.set(true);
     }
+    // сессию убирали, когда прежний компьютер погиб: просьба приехала с её строками и доводится здесь
+    for (const { rec } of [...this.sessions.values()].filter((s) => s.rec.remove !== undefined)) this.sessions.delete(rec.callsign), leaving.push(rec);
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped && s.state !== "failed");
     // подъём начат раньше связи: просьба, пришедшая первой, застаёт запуск и решает его исход, а не гонится с ним. Канала с посредником ещё нет
     // (Host стартует раньше него на каждом холодном старте машины) — запуск ждёт его сам
@@ -797,8 +822,10 @@ export class Kernel {
     return this.engines[harnessOf(spec.key)];
   }
 
-  folder(cwd: string): string {
+  /** Рабочая папка на этой машине; make — нет её — создаётся пустой. */
+  folder(cwd: string, make?: boolean): string {
     const dir = clientPath(cwd, homedir());
+    if (dir && make) mkdirSync(dir, { recursive: true });
     if (!dir) throw new Refusal("bad_dir", `папка ${JSON.stringify(cwd)} не от ~ и не полная`);
     if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal("bad_dir", `папки ${cwd} нет на ${this.machine}`);
     return realDir(dir);
@@ -872,11 +899,7 @@ export class Kernel {
     if (o.number) for (let n = 1; taken(spec.name); n++) spec = { ...spec, name: `${given.name}-${n}` };
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
-    if (o.mkdir) {
-      const dir = clientPath(spec.cwd, homedir());
-      if (dir) mkdirSync(dir, { recursive: true });
-    }
-    const cwd = this.folder(spec.cwd);
+    const cwd = this.folder(spec.cwd, o.mkdir);
     const mem = o.memory;
     const copy = mem?.copy ? mem.id : undefined;
     // один разговор харнеса — одна сессия: занятый продолжается только копией
@@ -923,7 +946,10 @@ export class Kernel {
       if (talk) this.opening.delete(talk);
     }
     this.sessions.set(callsign, s);
-    s.save();
+    this.disk.tx(() => {
+      s.save();
+      if (o.note) this.disk.section(o.note.owner, rec.serial).set(o.note.value);
+    });
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
@@ -948,18 +974,28 @@ export class Kernel {
   }
 
   /** Сессии с другого компьютера встают на своих строках, все или ни одной. Здешнее — позывной, папка, разговор харнеса; процесса, его хода,
-   *  работ и сбоя здесь не было: что оборвал переезд, сессия узнаёт от нового процесса. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced). */
+   *  работ и сбоя здесь не было: что оборвал переезд, сессия узнаёт от нового процесса. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced).
+   *  Файлы ложатся, когда отказать уже нечему: под тем же номером здесь могла стоять живая. */
   async seat(list: Landing[]): Promise<Session[]> {
-    const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
-    for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
-      const old = rows.session as CoreRecord;
-      const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = old;
+    const held: string[] = [];
+    try {
+      return await this.seated(list, (...names) => names.forEach((x) => (held.push(x), this.opening.add(x))));
+    } finally {
+      for (const x of held) this.opening.delete(x);
+    }
+  }
+  private async seated(list: Landing[], hold: (callsign: string, talk: string) => void): Promise<Session[]> {
+    const ready: Array<Pick<Landing, "by" | "text" | "point" | "lay"> & { rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
+    for (const { rows, cwd, lay, at = 0, spec: patch = {}, moved, by, text, point } of list) {
+      const old = rows.session, { turn, broken } = old, { session: was, section } = landed({ session: old, section: rows.section });
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
       // сессия вернулась на машину, где прежняя её запись осталась неубранной
-      const holder = this.holding(memory, was.serial);
-      if (holder) throw new Refusal("conversation_taken", `разговор ${memory} ведёт ${holder.callsign}`);
+      const { sessionId: sid } = was, holder = this.holding(sid, was.serial);
+      if (holder) throw new Refusal("conversation_taken", `разговор ${sid} ведёт ${holder.callsign}`);
+      if (this.opening.has(sid)) throw new Refusal("conversation_taken", `разговор ${sid} прямо сейчас открывает другая сессия`);
+      hold(callsign, sid);
       if (moved) await this.checkSpec(spec, null);
       // компьютер погиб после снимка — разговор мог уйти дальше: номера записей продолжаются с последнего, который приняла история, а взятое ею
       // сообщение второй раз не идёт. Отпущенная сессия снята уже остановленной
@@ -969,23 +1005,24 @@ export class Kernel {
       const beat = later.findLast((r) => !r.under && (r.kind === "in" || r.kind === "end"));
       // вложения дал прежний компьютер: здесь их дадут заново, а письма не даст никто — они остаются; отданное прежнему процессу и не взятое им в ход —
       // снова в очереди
-      const input = (rows.input as Array<[string, Waiting]>).flatMap(([id, { given: _given, carry = [], ...w }]): Array<[string, Waiting]> => [[id, w] as [string, Waiting], ...carry.map((a): [string, Waiting] => [a.id, uncarried(a)])])
+      const input = rows.input.flatMap(([id, { given: _given, carry = [], ...w }]): Array<[string, Waiting]> => [[id, w] as [string, Waiting], ...carry.map((a): [string, Waiting] => [a.id, uncarried(a)])])
         .filter(([id, w]) => (!w.opts?.attach || w.letter) && !taken.has(id));
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         cut: (beat ? beat.kind === "in" : begun(turn)) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
-        rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, sessionId: memory, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, talk, at, input.map(([, w]) => w))), moved: moved ? "asked" : "lost", told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
-        section: rows.section, input,
+        rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, talk, at, input.map(([, w]) => w))), moved: moved ? "asked" : "lost", told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        section, input, by, text, point, lay,
       });
     }
+    for (const r of ready) r.rec.sessionId = await r.lay();
     this.disk.tx(() => {
       for (const r of ready) {
         this.disk.seat(r.rec, r.section, r.input);
         if (r.rec.talk) this.talk.cut(r.rec.talk, r.rec.seq ?? 0);
       }
     });
-    return ready.map(({ rec, cut }) => {
+    return ready.map(({ rec, cut, by, text, point }) => {
       const s = new Session(this, rec);
       // кэш провайдера — тот же, что у прошлого разговора: он и продолжается
       if (rec.talk) s.past = { talk: rec.talk };
@@ -993,21 +1030,11 @@ export class Kernel {
       // отметка «с человеком» приехала с документом, а журнал ведёт её по позывному, и он здесь новый: по этой строке её находит мера забытых сессий
       if (rec.spec.human) this.log.info("update", { callsign: rec.callsign, keys: ["human"] });
       if (cut) s.cut(cut);
+      s.record({ kind: "mark", harness: s.harness, what: "open", way: "memory", by, text });
+      this.log.info("raise", { callsign: rec.callsign, sid: rec.sessionId, point, why: "сессия с другого компьютера" });
       s.sync();
       return s;
     });
-  }
-
-  /** Компьютер под именем машины новый: сессии, которые стоят под ним во флоте, встают здесь — до связи: первый же снимок картины без них стёр
-   *  бы их строки. Прервалось — следующий старт начинает заново. */
-  private async claim(): Promise<void> {
-    const keeper = this.mods.find((m) => m.claim), rows = await within(this.call(fleetList, { machine: this.machine, full: true }), READ_MS, `картина флота не ответила за ${READ_MS / 1000} с`, this.clock);
-    if (rows.sessions.length) await keeper?.claim!(rows.sessions as SessionRow[]);
-  }
-
-  /** Отложенная операция сессии сработала: убрать и перевести ведут запросы ядра о сессиях. */
-  after(s: Session, op: After): void {
-    this.core.after(s, op);
   }
 
   /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. */
@@ -1019,8 +1046,8 @@ export class Kernel {
 
   /** Процесса у сессии нет — уходят строки базы, а с диска потом и разговоры харнеса, которые она вела (слово пользователя 22 дек.: «удалять с
    *  диска»): архив мог последней точки не принять, и до того строки ждут — дописать её больше не из чего. */
-  private erase(rec: CoreRecord, why?: string): void {
-    this.gone(rec, () => this.removed.add(rec));
+  private erase(rec: CoreRecord, why?: string, moving?: boolean): void {
+    this.gone(rec, () => this.removed.add(rec, moving));
     this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
@@ -1030,7 +1057,7 @@ export class Kernel {
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
     this.sessions.delete(s.callsign);
-    this.erase(s.rec);
+    this.erase(s.rec, undefined, s.moving);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
   }
 
@@ -1040,6 +1067,22 @@ export class Kernel {
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
+
+  /** Снимок живой сессии модулю owner. Отпущенная на другую машину едет и с памятью субагентов: иначе эта дописывала бы их своей точкой, когда сессия уже
+   *  идёт там. */
+  async shot<T>(owner: string, { callsign, serial }: Pick<CoreRecord, "callsign" | "serial">, work: (i: Image) => Promise<T>): Promise<T> {
+    const s = this.sessions.get(callsign);
+    if (s?.rec.serial !== serial) throw new Refusal("not_found", `${callsign}: сессии уже нет — снимать нечего`);
+    const { rec } = s, files = this.files(serial);
+    // убирают посреди переноса: точка отсюда встала бы в архиве новее той, с которой сессия идёт на другой машине
+    if (s.moving && rec.remove !== undefined) throw new Refusal("not_found", `${callsign}: сессию убирают`);
+    return shoot({ session: rec, section: this.disk.sections(rec.serial), input: this.disk.inputs(rec.serial) }, { owner, engine: this.engine(rec.spec), home: this.o.home, files, kids: s.moving && s.state === "stopped" }, work);
+  }
+  /** Раздел модуля по постоянному номеру сессии. Живая она или убранная, решает миг обращения: убрать её могли посреди работы. */
+  private note<T>(owner: string, serial: string): Store<T> {
+    const at = () => ([...this.sessions.values()].some((s) => s.rec.serial === serial) ? this.disk.section<T>(owner, serial) : this.removed.section<T>(serial, owner));
+    return { get: () => at().get(), set: (v) => at().set(v), update: (fn) => at().update(fn) };
+  }
 
   hostFacade(m: Module): HostApi {
     const { home } = this.o;
@@ -1058,20 +1101,17 @@ export class Kernel {
       session: (callsign) => this.sessions.get(callsign)?.facade(m),
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
-      seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
-      files: (serial) => this.files(serial),
-      harness: (key) => this.engine({ key }).harness,
+      image: (s, work) => this.shot(m.name, s, work),
+      note: (serial) => this.note(m.name, serial),
       call: (def, input, o) => this.call(def, input, o) as never,
       emit: (f) => void this.send(f),
       store: <T>() => this.disk.section<T>(m.name),
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
-      // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      // положенное из точки назовёт запись сессии, но позже: до неё, а не вышел подъём — и после, это ушедший разговор, и сутки его ещё не трогают
-      memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: (id, cwd, files, key) => this.removed.lay(id, key, () => { const to = this.engine({ key }).memory.place(id, cwd, files); writeFiles(to.root, to.files); return to.id; }), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
+      clean: () => quiet(this.removed.clean()),
       talk: this.talk,
       clock: this.clock,
-      meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
+      meter: this.meter,
     };
   }
 
