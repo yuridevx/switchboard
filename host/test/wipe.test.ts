@@ -234,6 +234,21 @@ describe.each(ALL)("память убранной сессии и архив · 
     expect(words(file)).toContain("последние слова");
   });
 
+  // чьё: проба приёмки 127-го поезда, 29 дек. (pmx6r0757-w1616) — признак переноса пропускал последнюю точку и здесь, на прежней машине
+  it("отпускали на другую машину, а архив точку не принял, и сессию убрали: последние слова дописаны", async () => {
+    const f = new Fleet(), { st, id, file } = await open(f);
+    M.add(file, "последние слова");
+    f.answer = "отказывает";
+    expect((await st.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(false);
+    f.answer = "принимает";
+    const n = f.saved.length;
+    await remove(f, st);
+    await st.kernel.removed.settled({ id });
+    expect(f.saved.length - n).toBe(1);
+    const last = f.saved.at(-1), path = pathOf(last).find((p: string) => p.includes(id))!;
+    expect(last.files.find((x: any) => x.path === path).size).toBe(statSync(file).size);
+  });
+
   it("точек не было ни одной: первая и последняя — та, что дописана при удалении", async () => {
     const f = new Fleet();
     f.answer = "отказывает";

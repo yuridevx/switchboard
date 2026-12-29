@@ -995,8 +995,8 @@ export class Kernel {
 
   /** Процесса у сессии нет — уходят строки базы, а с диска потом и разговоры харнеса, которые она вела (слово пользователя 22 дек.: «удалять с
    *  диска»): архив мог последней точки не принять, и до того строки ждут — дописать её больше не из чего. */
-  private erase(rec: Seen<CoreRecord>, why?: string, moving?: boolean): void {
-    this.gone(rec, () => this.removed.add(rec, moving));
+  private erase(rec: Seen<CoreRecord>, why?: string, landing?: boolean): void {
+    this.gone(rec, () => this.removed.add(rec, landing));
     this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
@@ -1006,7 +1006,7 @@ export class Kernel {
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
     this.sessions.delete(s.callsign);
-    this.erase(s.rec, undefined, s.moving);
+    this.erase(s.rec, undefined, s.landing);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
   }
 
@@ -1023,8 +1023,8 @@ export class Kernel {
     const s = this.sessions.get(callsign);
     if (s?.rec.serial !== serial) throw new Refusal("not_found", `${callsign}: сессии уже нет — снимать нечего`);
     const { rec } = s, files = this.files(serial);
-    // убирают посреди переноса: точка отсюда встала бы в архиве новее той, с которой сессия идёт на другой машине
-    if (s.moving && rec.remove !== undefined) throw new Refusal("not_found", `${callsign}: сессию убирают`);
+    // перенесённую сюда убирают, не подняв: точка отсюда встала бы в архиве новее той, с которой сессия идёт на другой машине
+    if (s.landing && rec.remove !== undefined) throw new Refusal("not_found", `${callsign}: сессию убирают`);
     return shoot({ session: rec, section: this.disk.sections(rec.serial), input: this.disk.inputs(rec.serial) }, { owner, engine: this.engine(rec.spec), home: this.o.home, files, kids: s.moving && s.state === "stopped" }, work);
   }
   /** Раздел модуля по постоянному номеру сессии. Живая она или убранная, решает миг обращения: убрать её могли посреди работы. */

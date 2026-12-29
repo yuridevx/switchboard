@@ -36,8 +36,8 @@ export class Removed {
   }
 
   /** Сессию убрали: её строки — в запись убранной. Прежние с тем же именем по нему больше не поднимают. */
-  add(rec: Seen<CoreRecord>, moving?: boolean): void {
-    const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial), ...(moving ? { moving: true as const } : {}) };
+  add(rec: Seen<CoreRecord>, landing?: boolean): void {
+    const { disk } = this.k, { serial } = rec, rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial), ...(landing ? { landing: true as const } : {}) };
     disk.tx(() => {
       disk.dropSession(serial);
       disk.removed(serial).set(rows);
@@ -64,7 +64,7 @@ export class Removed {
       if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
       // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
       const put = () => shoot(r, { owner: m.name, engine: this.k.engine({ key }), home: this.k.o.home, files: this.k.files(serial), kids: true, removed: true }, async (i) => void (i.memory().length && (await m.archive!.put(i))));
-      if (!r.moving) await within(put(), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
+      if (!r.landing) await within(put(), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
         this.drop(serial);
         this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
