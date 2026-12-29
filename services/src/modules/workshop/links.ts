@@ -1,11 +1,11 @@
 // Ссылки тикета и факты о них: что можно положить в ссылки, где они замыкают кольцо, чем кончился запрос на слияние и что ответила проверка —
 // и факт, с которым сессия закрывает тикет «сделано». О записи тикета модуль не знает.
-import { checkOutcome, checkRun, type Command, fill, linkOf, prOf, Refusal, WORKSHOP, WorkshopDef } from "@sb/protocol";
+import { checkOutcome, checkRun, type Command, fill, linkOf, OUTCOME_WORD, prOf, Refusal, WORKSHOP, WorkshopDef } from "@sb/protocol";
 import type { Ctx, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Db, Op } from "../../records.ts";
 import { type PrEnd, prOutcome } from "../github/contract.ts";
-import { checksOf, CLOSED_OF, cut, holding, idOf, numberOf, OUTCOME, ownOf, type Shop, type Stored, waiting } from "./base.ts";
+import { checksOf, CLOSED_OF, cut, holding, idOf, numberOf, ownOf, type Shop, type Stored, waiting } from "./base.ts";
 import { loop } from "./standing.ts";
 
 /** Запуск команды о тикете на её машине — один проверке проекта, и «сделано» держателя, и проходу по расписанию, и команде срока. Ответ — итог
@@ -139,7 +139,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   const ns = [...new Set(links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n);
   // открытым среди них бывает только вопрос человеку: он не держит и куском не считается
   const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>(`SELECT n, outcome FROM tickets WHERE ${CLOSED_OF} ORDER BY n`, JSON.stringify(ns)) : [];
-  if (refs.some((r) => r.outcome === "done")) return { fact: `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`, way: "tickets" };
+  if (refs.some((r) => r.outcome === "done")) return { fact: `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME_WORD[r.outcome!]}`).join(", ")}`, way: "tickets" };
   if (accept) return { fact: accept, way: "owner" };
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }

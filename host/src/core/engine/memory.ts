@@ -4,6 +4,7 @@ import { createReadStream, existsSync, readFileSync, readdirSync, rmSync, statSy
 import { rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
+import { queues } from "../queue.ts";
 import type { MemoryFile } from "../contract.ts";
 
 /** Папка памяти рабочей папки: так её называет Claude Code. */
@@ -32,7 +33,7 @@ export function memoryFiles(id: string): { root: string; files: MemoryFile[] } {
 /** Чья строка, сказано в её начале: дальше стольких байт не ищут — остальное в длинных строках картинки и вывод команд. */
 const HEAD = 4096;
 /** Чтение файлов субагентов — одно на Host: десятки больших файлов разом заняли бы и память, и главный поток. */
-let reading: Promise<unknown> = Promise.resolve();
+const reading = queues();
 type Count = Record<string, unknown>;
 
 /** Счёт вызовов из файлов разговоров субагентов: программа пишет строку ответа с итогом его вызова, и файл только растёт — читается то, что дописано с
@@ -66,11 +67,7 @@ export function subagentCounts(): (talk: string, agent: string, call: string) =>
     at.counts.delete(call);
     return count;
   }
-  return (talk, agent, call) => {
-    const mine = reading.then(() => read(talk, agent, call));
-    reading = mine.catch(() => {});
-    return mine;
-  };
+  return (talk, agent, call) => reading.inLine("", () => read(talk, agent, call));
 }
 
 /** Место под память разговора в рабочей папке. Прежние копии того же разговора в памяти других папок удаляются:

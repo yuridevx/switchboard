@@ -12,7 +12,7 @@ import { useState } from "react";
 import { barRows, closedWord, labelOf, type BarRow, type Column } from "../../lib/accounts.ts";
 import { day, leftWord } from "../../lib/time.ts";
 import { KindIcon, Who } from "./Resources.tsx";
-import { WindowMeter } from "./WindowMeter.tsx";
+import { pct, WindowMeter } from "./WindowMeter.tsx";
 
 const DAY = 24 * 60 * 60_000;
 /** Масштабы: сколько дней на экране и сколько из них позади. Неделя — вчера и шесть вперёд; пять недель — весь цикл подписки от сегодня. */
@@ -23,7 +23,6 @@ export function spanOf(scale: Scale, shift: number, now = Date.now()): { from: n
   const s = SCALES[scale], from = new Date(now).setHours(0, 0, 0, 0) + (shift * s.days - s.back) * DAY;
   return { from, to: from + s.days * DAY };
 }
-const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 const whenWord = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 /** День из счёта: он назван по UTC, и у любого читателя он тот же. */
 const utcDay = (ms: number) => new Date(ms).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });

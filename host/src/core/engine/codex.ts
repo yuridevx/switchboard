@@ -25,7 +25,7 @@ import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { codexMemory } from "./codex-memory.ts";
 import { cutOf, lastDone, turnsOf } from "./codex-turns.ts";
-import { answersTo, filledOf, formed, Unable, type Able, type Engine, type Filled, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { answersTo, blocksOf, filledOf, formed, Unable, type Able, type Engine, type Filled, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { Reply } from "./reply.ts";
 import { type Conn, connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
@@ -95,14 +95,6 @@ function serversOf(servers: Record<string, unknown>): Record<string, unknown> {
     if (s.command) return [[name, { command: s.command, args: s.args ?? [], ...(s.env ? { env: s.env } : {}) }]];
     return [];
   }));
-}
-/** Ввод сессии блоками Codex: текст и картинки; остальное он не принимает. */
-function inputOf(content: unknown): unknown[] {
-  if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
-  return (Array.isArray(content) ? content : []).flatMap((b: { type?: string; text?: string; source?: { data?: string; media_type?: string } }): unknown[] =>
-    b?.type === "text" && typeof b.text === "string" ? [{ type: "text", text: b.text }]
-    : b?.type === "image" && b.source?.data ? [{ type: "image", url: `data:${b.source.media_type ?? "image/png"};base64,${b.source.data}` }]
-    : []);
 }
 
 /** Инструмент команд, как его зовёт модель у Codex 0.177.4: элемент хода имени не несёт. В событии хука тот же инструмент Codex зовёт Bash. */
@@ -512,7 +504,7 @@ export function codexEngine(a: CodexOpts): Engine {
       drop(stopping);
       /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. Не взятое Codex движок у себя не держит: оно снова у ядра. */
       async function give(m: Input): Promise<void> {
-        const input = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
+        const input = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...(m.content === "" ? [] : blocksOf(m.content, (data, mime) => ({ type: "image", url: `data:${mime};base64,${data}` })))];
         // вложение само хода не начинает: ход успел кончиться — оно уйдёт с ближайшим сообщением
         if (m.attach && !busy) return conn.emit({ back: [m.id] });
         // пустой ввод — не ход

@@ -187,6 +187,7 @@ export type WsState = z.infer<typeof WsState>;
 /** Исход закрытого тикета: сделано, снято, дубль, ложная тревога. */
 export const WsOutcome = z.enum(["done", "dropped", "dup", "false"]);
 export type WsOutcome = z.infer<typeof WsOutcome>;
+export const OUTCOME_WORD: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 /** Строка хронологии: когда, кто, что; sys — строку написала система (взял, отдал, перенёс, слил, закрыл), а не работник. */
 export const WsLine = z.object({ at: z.number(), by: z.string(), text: z.string(), sys: z.boolean().optional() });
 export type WsLine = z.infer<typeof WsLine>;

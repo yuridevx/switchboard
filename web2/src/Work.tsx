@@ -1,6 +1,6 @@
 // Работа проекта. Мастерская: числа вне цели → что держит остальных → карта досок → стопки → роли. Круг — сессия, квадрат — тикет.
 // Проект без досок показывает сделанное за сутки.
-import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, nameOfRow, pileOf, type RoleDef, roleKnock, roleSessions, type WsBoard, type WsOutcome, type WsPieces, type WsPile } from "@sb/protocol";
+import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, nameOfRow, OUTCOME_WORD, pileOf, type RoleDef, roleKnock, roleSessions, type WsBoard, type WsPieces, type WsPile } from "@sb/protocol";
 import { useState } from "react";
 import { act, again, useRead } from "./api.ts";
 import { lampOf, type Room, useFleet } from "./fleet.ts";
@@ -10,7 +10,6 @@ import { type Jam, jamsOf, type Pace, type Shop, type Ticket, useShop } from "./
 import { Ago, day, Field, LampDot, Prose } from "./ui.tsx";
 
 const PACE: Record<Pace, string> = { ready: "можно брать", work: "в работе", stuck: "стоит", wait: "ждёт" };
-const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
 /** Тикет квадратом: место на карте, цвет — ход. */
 function Mark({ t, shop, room }: { t: Ticket; shop: Shop; room: Room }) {
@@ -164,7 +163,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
     <div className="talk">
       <Head title={t.title} back={r.in !== undefined ? { at: "room", id: r.in } : { at: "today" }} />
       <div className="feed"><div className="page">
-        <p className="meta">{t.outcome ? <>{OUTCOME[t.outcome]}{t.fact && ` · ${t.fact}`}</> : <>{board?.owner !== HUMAN && <><i className="mark-t" data-pace={shop.pace(t)} /> {PACE[shop.pace(t)]}</>}{t.holder && <> · {who(t.holder)}</>}</>}{t.urgent && " · срочно"}{t.round && ` · круг ${t.round}`}</p>
+        <p className="meta">{t.outcome ? <>{OUTCOME_WORD[t.outcome]}{t.fact && ` · ${t.fact}`}</> : <>{board?.owner !== HUMAN && <><i className="mark-t" data-pace={shop.pace(t)} /> {PACE[shop.pace(t)]}</>}{t.holder && <> · {who(t.holder)}</>}</>}{t.urgent && " · срочно"}{t.round && ` · круг ${t.round}`}</p>
         <Prose text={t.gist} />
         {t.ready && <p className="ready"><b>Готово, когда</b> {t.ready}</p>}
         {t.pieces && <p><b>Куски</b> {PIECES.filter(([k]) => t.pieces![k]).map(([k, word]) => `${word} ${t.pieces![k]}`).join(" · ")}</p>}

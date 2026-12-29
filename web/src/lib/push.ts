@@ -1,5 +1,5 @@
 // Уведомления этого устройства: состояние, подписка браузера ключом флота, сервис-воркер.
-import { b64url, reachDevices, reachSubscribe, Refusal, type Api, type DeviceRow } from "@sb/protocol";
+import { b64url, reachDevices, reachSubscribe, Refusal, type Api, type DeviceRow, unb64url } from "@sb/protocol";
 
 /** Состояние уведомлений на устройстве:
  *  install — iPhone вне экрана «Домой»: пуши там не работают, нужна установка; unsupported — браузер не умеет;
@@ -39,12 +39,6 @@ export async function pushState(): Promise<PushState> {
   });
 }
 
-/** Ключ сервера приложения из base64url — байтами, как его ждёт браузер. */
-export function keyBytes(b64url: string): Uint8Array {
-  const b64 = b64url.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(b64url.length / 4) * 4, "=");
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-
 const keyOf = (b: ArrayBuffer | null): string => b64url(new Uint8Array(b ?? new ArrayBuffer(0)));
 /** Поля подписки браузера для запроса reach.subscribe. */
 export function subscriptionFields(sub: { endpoint: string; getKey(name: "p256dh" | "auth"): ArrayBuffer | null }): { endpoint: string; p256dh: string; auth: string } {
@@ -61,10 +55,10 @@ export function deviceLabel(ua: string): string {
 /** Подписка сделана этим ключом флота. Браузер, который ключ подписки не называет, — считается сделанной им. */
 const madeBy = (sub: PushSubscription, key: string): boolean => {
   const made = sub.options?.applicationServerKey;
-  return !made || keyOf(made) === b64url(keyBytes(key));
+  return !made || keyOf(made) === b64url(unb64url(key));
 };
 
-const subscribe = (pm: PushManager, key: string) => pm.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource });
+const subscribe = (pm: PushManager, key: string) => pm.subscribe({ userVisibleOnly: true, applicationServerKey: unb64url(key) });
 
 /** Подписка браузера ключом флота. Подписка, сделанная другим ключом, снимается и делается заново: ключ флота сменился,
  *  и служба пушей прежнюю подписку с новой подписью не примет. */

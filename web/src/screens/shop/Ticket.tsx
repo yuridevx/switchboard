@@ -1,12 +1,12 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
-import { boardGet, HUMAN, forHuman, linkOf, memoryBook, peopleList, sitesFresh, type WsTicket } from "@sb/protocol";
+import { boardGet, HUMAN, forHuman, linkOf, memoryBook, OUTCOME_WORD, peopleList, sitesFresh, type WsTicket } from "@sb/protocol";
 import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { stIn } from "../../lib/state.tsx";
-import { OUTCOME, titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
+import { titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
 import { back, byDay, hhmm, lasts, resetWord } from "../../lib/time.ts";
 import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../lib/Page.tsx";
@@ -70,7 +70,7 @@ function Deed({ project, id }: { project: string; id: string }) {
       <Peek s={s}>
         <div className="shop tp">
           <div className="tp-state">
-            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
+            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME_WORD[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${back(t.moved, s.now)}` : human ? s.now - t.since > 60_000 && ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}{because && `: ${because}`}</span>
             {/* слитое доходит до рабочего флота только выкладкой; закрытому без кода прод ни к чему */}
             {live && <span>{live}</span>}
             {/* на вопрос ответить можно сразу: его час — что будет без ответа — стоит в цепочке */}
