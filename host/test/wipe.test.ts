@@ -1046,6 +1046,7 @@ it("прежний разговор в истории не весь, и на н�
   await remove(f, st);
   await gone(st, fresh);
   await remove(f, st, "copy@laptop");
-  await stayed(st, id);
+  // причину пишет обход, а он берёт память через сутки после ухода копии: сутки перескакивает later
+  await later(st, `причина, почему память ${id} осталась`, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)));
   expect(existsSync(file)).toBe(true);
 });
