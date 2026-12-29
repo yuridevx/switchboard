@@ -252,6 +252,11 @@ export class Session {
     return this.rec.callsign;
   }
 
+  /** Перенесена сюда и ещё не поднялась: снимок, с которого она села, в архиве есть, своего у неё нет. */
+  get landing(): boolean {
+    return this.moving && !this.rec.stopped;
+  }
+
   /** Сессия — в списке ядра: ещё не убрана и уже заведена. */
   private get listed(): boolean {
     return this.k.sessions.get(this.callsign) === this;
