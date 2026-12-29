@@ -549,10 +549,10 @@ it.each(["на другой машине у неё начат новый раз�
   st.services.handlers["session.remove"] = () => ({});
   let release = () => {}, held: Promise<void> | undefined;
   if (passing) {
-    const kept = (st.kernel as any).sole("kept"), was = kept.kept, gate = new Promise<void>((r) => (release = r));
-    kept.kept = async (left: any) => {
-      if (left.serial !== serial) await gate;
-      return was(left);
+    const { archive } = (st.kernel as any).sole("archive"), was = archive.put, gate = new Promise<void>((r) => (release = r));
+    archive.put = async (image: any) => {
+      if (image.who.serial !== serial) await gate;
+      return was(image);
     };
     (removed as any).refused.clear();
     (removed as any).owing = true;

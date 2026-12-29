@@ -375,6 +375,25 @@ describe("новый компьютер под прежним именем", () 
     expect(now.holders.spawns).toHaveLength(0);
   });
 
+  // чьё: код — названную списком точку архив обязан отдать; пропущенная сессия пропала бы молча: второй раз компьютер своих не забирает
+  it("архив назвал точку, но не отдал её: Host не стартует, а следующий старт поднимает всех", async () => {
+    const c = await cloud(), was = await c.computer();
+    await opened(c, was, "site");
+    await send(was, "начни");
+    await was.settle(CS);
+    await was.turn(CS);
+    remember(was, CS, "начни");
+    await snapshot(c, was);
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const bad = await c.computer({ start: false }), { home } = bad;
+    bad.services.handlers["points.get"] = () => { throw { word: "not_found", message: "точки нет" }; };
+    await expect(bad.kernel.start()).rejects.toMatchObject({ reasons: [expect.stringContaining("точки нет")] });
+    await c.dead(bad);
+    const now = await c.computer({ home });
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+  });
+
   // чьё: проходы стыка 1 и 2 — без разделов модулей сессия в непрерывном режиме не проснётся; сводка — память сессии о деле
   it("непрерывный режим: отдых прежний, сводка приехала, первым ходом — текст режима со здешним путём", async () => {
     const c = await cloud(), all = () => [chat(), machine(), points(), persist()], was = await c.computer({ modules: all() });

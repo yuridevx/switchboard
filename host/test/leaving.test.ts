@@ -3,7 +3,7 @@
 // чьё: разбор договора ядра с модулями, code-think, 23 дек. (pmx6r0757-w1159, w1160)
 import { afterEach, describe, expect, it } from "vitest";
 import { HIRE } from "@sb/protocol";
-import type { HostApi, Module } from "../src/core/contract.ts";
+import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
@@ -68,8 +68,7 @@ it("компьютер засыпает, пока открывают сесси�
 });
 
 it("процесс не снялся целиком: просившему — отказ словом", async () => {
-  let host!: HostApi;
-  const asker: Module = { name: "host-points", requests: { "points.save": async ({ to }: { to: string }) => (await host.session(to)!.stop({ why: "move", by: PULT }), { point: "p1" }) }, start: (h) => void (host = h) };
+  const asker: Module = { name: "host-points", archive: { put: async () => ({ point: "p1" }), get: () => Promise.reject(new Error("не спрашивают")) } };
   const st = keep(await stand({ modules: [asker] })), { s, proc } = await st.open("site");
   proc.wire.left = 2;
   proc.busy = proc.noInterrupt = true;

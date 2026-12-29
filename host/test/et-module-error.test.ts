@@ -27,13 +27,13 @@ function faulty() {
   };
   const module: Module = {
     name: NAME,
-    requests: { "points.save": (input: { to: string }) => (hit("request", input.to), { point: `p-${input.to}` }) },
+    requests: { "session.sheet": (input: { to: string }) => (hit("request", input.to), { text: `p-${input.to}` }) },
     compose: (s) => ({ points: { before: () => (hit("point", s.callsign), `точка ${s.callsign}`) } }),
   };
   return { module, calls, throws };
 }
 
-const save = (to: string) => st!.request("points.save", { to });
+const save = (to: string) => st!.request("session.sheet", { to });
 
 describe("ошибка модуля в работе", () => {
   it("ошибка в запросе: просившему — отказ module_failed, в журнале строка с местом; следующий запрос и точка обслужены", async () => {
@@ -43,7 +43,7 @@ describe("ошибка модуля в работе", () => {
     f.throws.request = (callsign) => (f.calls.request[callsign] === 1 ? new Error("сломалось") : undefined);
     expect(await save(A)).toMatchObject({ ok: false, error: "module_failed" });
     expect(st.journal().filter((l) => l.msg === "module_failed")).toMatchObject([{ module: NAME, callsign: A, stack: expect.any(String) }]);
-    expect(await save(A)).toMatchObject({ ok: true, result: { point: `p-${A}` } });
+    expect(await save(A)).toMatchObject({ ok: true, result: { text: `p-${A}` } });
     expect((await st.proc(A).point("PreToolUse", read)).deny).toBe(`точка ${A}`);
   });
 
