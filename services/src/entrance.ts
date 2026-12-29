@@ -121,7 +121,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         reply = { ...reply, result: { ...got, machines } };
       }
       // сменились участники проекта или права человека — машинам другие ключи: их отбирает служба ключей по владельцу машины
-      if (reply.ok && ((def.name === projectSet.name && input.members) || (def.name === peopleSet.name && (input.projects || input.admin !== undefined))))
+      if (reply.ok && ((def.name === projectSet.name && input.members) || (def.name === peopleSet.name && input.admin !== undefined)))
         later.push(changed({ platform, fleet, trace }, "keys", changedWhat("keys")).catch((e) => log.error("машинам не сказано, что ключи сменились", { trace, fleet, ...errFields(e) })));
       // проект убран: модули служб стирают своё о нём — после ответа, каждый сам. Не стёрлось — строка журнала с модулем; повторный
       // project.remove админа стирает снова (объект флота на убранный проект отвечает «ок»), повторов в системе нет

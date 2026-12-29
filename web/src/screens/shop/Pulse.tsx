@@ -82,13 +82,13 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
   const down = (st: St) => hands.filter((h) => h.st === st).length, of = count(hands.length, "сессии", "сессий", "сессий"), x = c.x;
   switch (c.hold) {
     // час вышел, а пауза стоит — так и сказано: обещанного не случилось
-    case "pause": return [`кто поставил — ${nameOf(paused!.by)}`, paused!.till !== undefined && `${paused!.till > s.now ? `до ${resetWord(paused!.till, s.now)}` : `срок вышел ${daysTo(paused!.till, s.now) ? "" : "в "}${resetWord(paused!.till, s.now)}`}${paused!.or ? `: ${paused!.or}` : ""}`, down("stopped") && `остановлены ${down("stopped")} из ${of}`].filter(Boolean).join(" · ");
+    case "pause": return [`кто поставил — ${nameOf(paused!.by, s.me)}`, paused!.till !== undefined && `${paused!.till > s.now ? `до ${resetWord(paused!.till, s.now)}` : `срок вышел ${daysTo(paused!.till, s.now) ? "" : "в "}${resetWord(paused!.till, s.now)}`}${paused!.or ? `: ${paused!.or}` : ""}`, down("stopped") && `остановлены ${down("stopped")} из ${of}`].filter(Boolean).join(" · ");
     case "off": return `${owner === "ваша" ? "включите её: машина ваша" : `машина — ${owner}`} · на ней ${hands.filter((h) => h.st === "off" && h.s.callsign.endsWith(`@${c.machine}`)).length} из ${of}`;
     case "stopped": return `остановлены ${down("stopped")} из ${of}`;
     // кто мог бы взять: работники этих досок, свободные — первыми
     case "free": { const at = new Set(c.list.map((y) => y.t.board)), may = hands.filter((h) => h.role && def.roles[h.role]?.boards.some((b) => at.has(b)) && !["off", "stopped", "failed"].includes(h.st)).sort((a, b) => Number(a.live) - Number(b.live)).slice(0, 3).map((h) => nameOf(h.s.callsign)); return [at.size > 1 && `доски: ${top2(c.list.map((y) => `«${def.boards[y.t.board]?.title ?? y.t.board}»`), (n) => `ещё ${n}`)}`, may.length > 0 && `взять могут ${may.join(", ")}`].filter(Boolean).join(" · "); }
-    case "silent": return `у кого: ${top2(c.list.flatMap((y) => nameOf(y.t.holder) || []), (n) => `ещё у ${n}`)}`;
-    case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `${checkWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
+    case "silent": return `у кого: ${top2(c.list.flatMap((y) => nameOf(y.t.holder, s.me) || []), (n) => `ещё у ${n}`)}`;
+    case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder, s.me)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `${checkWord(x!.t.term!.at, s.now)}: ${x!.t.term!.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
   }
 }
 /** Где видно, чем причина держит: сам тикет, машина, список стоящих. */

@@ -2,12 +2,11 @@
 // на следующий аккаунт; короткая пауза, разовый 404 Google и вход, который служба уже сменила, — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { ACCOUNT_SHUT, CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, PROBED, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
+import { ACCOUNT_SHUT, CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, WINDOWS, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { closed, credits, FABLE, FIVE, read, refusalHeaders, shutWord, told, WEEK, type Headers } from "./limits.ts";
+import { barred, closed, credits, FABLE, FIVE, read, refusalHeaders, shutWord, told, WEEK, type Headers } from "./limits.ts";
 import type { Quoted } from "./probe.ts";
-import { AUTH_DOWN } from "./upstream.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт (paused — этот не закрыт, а просит подождать); подождать ms и повторить на том же — его нынешним значением. */
 export type Verdict = { act: "pass" } | { act: "next"; paused?: true } | { act: "wait"; ms: number };
@@ -21,9 +20,6 @@ const THROTTLE_MAX_S = 60;
 /** Перед повтором вызова, которому Google отказал разово — 404 либо «аккаунт закрыт»: своего срока провайдер не называет. */
 const LOST_MS = 1000;
 const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
-/** Отказ «этим входом нельзя»: 401 либо 403, которым провайдер закрыл сам аккаунт (ACCOUNT_SHUT) вида с пробой: иначе вернуть его нечем. Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
- *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
-const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && PROBED[kind] && ACCOUNT_SHUT.test(r.refusal ?? ""));
 
 /** Отказ «лимит выбран» вида, который часа сброса в нём не называет: окна спрашивает запрос квоты. Antigravity не называет и окна. Kimi называет его
  *  словами, а статус бывает и 429, и 403 (справка Kimi Code и сообщения клиентов, 24 дек. 2026); его же 429 без этих слов — много вызовов сразу. */
@@ -50,13 +46,11 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(kind: Quoted, na
       await o.quota(quoted, name, undefined, c.project);
       return o.ladder.current()?.accounts.find((a) => a.name === name)?.ok === false ? { act: "next" } : r.waited ? { act: "next", paused: true } : { act: "wait", ms: LOST_MS };
     }
-    if (barred(c.kind, r)) {
-      // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
+    if (barred(c.kind, r.status, r.refusal)) {
+      // вход не принят: версия значения забыта, служба узнаёт «вход умер»
       line("token");
       o.keys.refused(name, c.tail);
-      // выбывший аккаунт отказал пробе тем же: происшествие уже названо — строка тише
-      o.log[out ? "warn" : "error"]("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
-      await o.ladder.report(name, told(c.kind, fresh, r.status), { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
+      await o.ladder.dead(c, r.status, r.refusal, out, told(c.kind, fresh, r.status));
       // служба ответила той же лестницей, где у аккаунта уже другой вход: вызов идёт им
       const now = o.ladder.current()?.accounts.find((a) => a.name === name);
       return now?.ok && now.tail !== c.tail && !r.waited ? { act: "wait", ms: 0 } : { act: "next" };

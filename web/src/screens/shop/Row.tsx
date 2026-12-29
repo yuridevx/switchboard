@@ -13,14 +13,14 @@ import { checkWord, dueWord, nameOf } from "./words.ts";
 /** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
 export function Who({ holder }: { holder?: string }) {
   // только состояние своей сессии: кадр о чужой строку не трогает
-  const st = useFleet((f) => { const r = f.sessions[holder ?? ""]; return r && stIn(f, r); });
-  return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
+  const st = useFleet((f) => { const r = f.sessions[holder ?? ""]; return r && stIn(f, r); }), me = useFleet((f) => f.you?.person);
+  return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder, me)}</span>}</span>;
 }
 export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop }) {
   const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || !!t.round, why = [
     // короткое — впереди причины: в конце строки оно уходило под многоточие. У вопроса человеку asker — кто спросил, а не поручение
-    !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
-    closed ? [fate === "cut" && OUTCOME_WORD[t.outcome ?? "dropped"], t.said?.text].filter(Boolean).join(" · ") : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
+    !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker, s.me)}`),
+    closed ? [fate === "cut" && OUTCOME_WORD[t.outcome ?? "dropped"], t.said?.text].filter(Boolean).join(" · ") : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by, s.me)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
   ].filter(Boolean).join(" · ");
   return (
     <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>

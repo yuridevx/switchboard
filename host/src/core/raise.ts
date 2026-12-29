@@ -134,24 +134,29 @@ export class Raise {
     if (!sessions.length || !k.sole("archive")) return;
     for (const { callsign, serial } of sessions as SessionRow[]) {
       const got = serial ? await this.archive.get({ serial }).catch((e: unknown) => { if ((e as Refusal).word !== "no_memory") throw e; }) : undefined;
-      const land = got && (await this.landing(got, `@${k.machine}`, RAISED).catch((e: unknown) => { throw new Refusal((e as Refusal).word ?? "open_failed", `${callsign}: ${(e as Refusal).why ?? (e as Error).message}`); }));
-      if (land) found.push(land);
+      const named = (e: unknown) => { throw new Refusal((e as Refusal).word ?? "open_failed", `${callsign}: ${(e as Refusal).why ?? (e as Error).message}`); };
+      const land = got && (await this.landing(got, `@${k.machine}`, RAISED).catch(named));
+      if (land) found.push({ ...land, lay: () => land.lay().catch(named) });
       else k.log.error("claim", { callsign, word: "no_memory", why: `${callsign}: в архиве нет точки, из которой её поднять, — на новом компьютере её не будет` });
     }
     await k.seat(found);
     k.log.info("claim", { sessions: found.length, of: sessions.length, ms: k.clock.now() - t0 });
   }
 
-  /** Сессия из снимка — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке, и отметка архива среди них. Строк в снимке нет — нет и посадки:
+  /** Сессия из снимка — та же сессия на этом компьютере: строки готовы к посадке, и отметка архива среди них, файлы положит посадка. Строк в снимке нет — нет и посадки:
    *  их нет у точек прежних сборок; при переносе снимок — только что снятый. */
   private async landing(got: Saved, by: string, text: string, spec: Partial<Spec> = {}, moved?: boolean): Promise<Landing | undefined> {
     const { who, point } = got, rows = (await got.rows()) as Rows | undefined;
     if (!rows) return undefined;
-    const cwd = this.k.folder(spec.cwd ?? who.cwd ?? "", true), files = await this.own(got), memory = await this.lay(got, cwd, spec.key ?? who.spec?.key);
-    // прежняя её запись здесь могла ждать архива: файлы модулей у них под одним номером, и снять их надо раньше, чем лягут новые
-    await this.k.removed.settled({ back: who.serial });
-    files(who.serial);
-    return { rows: { ...rows, section: { ...rows.section, [this.archive.owner]: got.note } }, cwd, memory, at: who.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved, by, text, point };
+    const cwd = this.k.folder(spec.cwd ?? who.cwd ?? "", true);
+    const lay = async () => {
+      const files = await this.own(got), id = await this.lay(got, cwd, spec.key ?? who.spec?.key);
+      // прежняя её запись здесь могла ждать архива: файлы модулей у них под одним номером, и снять их надо раньше, чем лягут новые
+      await this.k.removed.settled({ back: who.serial });
+      files(who.serial);
+      return id;
+    };
+    return { rows: { ...rows, section: { ...rows.section, [this.archive.owner]: got.note } }, cwd, lay, at: who.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved, by, text, point };
   }
 
   /** Снимок — прошлое: проекта сессии во флоте может уже не быть. Просивший проекта не назвал — она встаёт без него, и это названо в журнале; прочие отказы идут

@@ -3,7 +3,8 @@
 // (пакет keeper/wire); эталонные байты и сценарии для тестов обеих сторон — protocol/golden/wire.json.
 import { z } from "zod";
 import { PING_MS } from "./client.ts";
-import { MAX_FRAME, PROTO, READ_MS, STOP_WORDS, WORDS } from "./frame.ts";
+import { MAX_FRAME, PROTO, READ_MS, STOP_WORDS } from "./frame.ts";
+import type { RefusalWord } from "./refusals.ts";
 
 /* ===== Постоянный номер сессии =====
    Выдаёт Host машины, где сессия создана, один раз. Не меняется при переименовании, переносе на другую машину, откате, смене харнеса
@@ -323,7 +324,7 @@ export const GO = {
   /** буквы кадров держателя: константы-байты HoldFrame<Имя> */
   bytes: { HoldFrame: HOLD.frames },
   /** слова: константы-строки <Группа><Слово> */
-  words: { Word: Object.keys(WORDS), HoldWord: Object.keys(HOLD_WORDS) },
+  words: { Word: ["bad_frame", "bad_input", "bad_key", "forbidden", "unknown_request", "offline", "timeout", "module_failed", "too_large", "not_found"] satisfies RefusalWord[], HoldWord: Object.keys(HOLD_WORDS) },
   /** списки слов */
   lists: { StopWords: [...STOP_WORDS] },
   /** имена файлов из полей структуры: функции <Группа><Имя>(запись) */

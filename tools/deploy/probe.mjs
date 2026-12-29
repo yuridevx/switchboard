@@ -7,13 +7,12 @@
 //   node tools/deploy/probe.mjs <флот> [устройство] — одна проба без подмены: открыть, отпустить, сверить
 import { pathToFileURL } from "node:url";
 import { rooted } from "../fleet/root.mjs";
-import { fleetCall, fleetMust } from "./machines.mjs";
+import { again, fleetCall, fleetMust, sleep } from "./machines.mjs";
 
 const MODEL = { key: "claude", model: "claude-haiku-5-5" };
 const PROJECT = "live";
 const TURN_MS = 3 * 60_000; // предел ожидания хода пробной сессии
 const STUCK_MS = 9.5 * 60_000; // команда пробы сама кончается раньше предела инструмента харнеса (10 мин)
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Причины запуска процесса, которые не снимают живой процесс без просьбы: открыта, попросили, вышел сам, подъём при старте, подключение. */
 const ASKED = new Set(["open", "asked", "died", "boot", "attach"]);
 
@@ -98,8 +97,9 @@ export async function probeStart(fleet, device, from = Date.now() - 60_000) {
 }
 
 /** Сверить пробу после подмены частей машин. Итог: строка шага и bad — что не так словами (пусто — снятых 0, ходы кончились своим итогом). */
-export async function probeCheck({ fleet, device, from, probes }) {
-  const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
+export async function probeCheck({ fleet, device, from, probes }, { must = fleetMust(fleet, device), ask = fleetCall(fleet, device), wait } = {}) {
+  // машины уже на новой сборке: красная проба требует следующей — оборванный запрос идёт снова. Скрипты пробы повтора не боятся
+  const call = again(must, { wait });
   const bad = [];
   for (const p of probes) {
     try {
