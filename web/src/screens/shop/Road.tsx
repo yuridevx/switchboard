@@ -19,7 +19,7 @@ const openWord = (l: Item[], whole?: boolean) => { const stuck = whole ? l.filte
 function Row({ l, s, most, home, whole }: { l: Line; s: Shop; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
   const d = l.deed, { now, prod } = s, of = (work: boolean) => l.open.filter((x) => (x.fate === "work") === work), pick = (f?: Fate, col?: string) => { const q = new URLSearchParams({ ...(l.board && { b: l.id }), ...(f && { p: f }), ...(col && { d: col }) }).toString(); return `${home}/boards${q && `?${q}`}`; }, to = d ? ticketPath(d.t.id) : pick(), pack = d ? to : pick, fate = d && fateOf(l);
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, s)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, s)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
-  const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : l.board ? [l.board.owner] : [];
+  const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map((h) => nameOf(h, s.me)) : l.board ? [l.board.owner] : [];
   // час на строке один: рядом с обычным сроком час проверки читали бы вторым сроком
   const when = d && (usualWord(l, s) || (d.at !== undefined && checkWord(d.at, now)));
   return (
