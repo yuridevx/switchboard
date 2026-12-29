@@ -6,6 +6,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, say, within } from "@sb/protocol";
 import type { Store } from "./contract.ts";
+import { shoot } from "./image.ts";
 import type { Kernel } from "./kernel.ts";
 import { queues } from "./queue.ts";
 import type { CoreRecord, Disk, RemovedRow } from "./store.ts";
@@ -59,15 +60,11 @@ export class Removed {
     if (going || !r) return going ?? Promise.resolve();
     const { sessionId, talk, spec: { key }, old = [], base } = r.session;
     const work = (async () => {
-      const m = this.k.sole("kept");
+      const m = this.k.sole("archive");
       if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
-      let memory;
-      try {
-        memory = this.k.engine({ key }).memory.files(sessionId, true);
-      } catch (e) {
-        throw new Refusal("memory_broken", say(e));
-      }
-      await within(m.kept!({ serial, ...memory, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
+      // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
+      const put = shoot(r, { owner: m.name, engine: this.k.engine({ key }), home: this.k.o.home, files: this.k.files(serial), kids: true, removed: true }, async (i) => void (i.memory().length && (await m.archive!.put(i))));
+      await within(put, KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
         this.drop(serial);
         this.k.disk.bury([{ id: sessionId, key }, ...old.map((o) => ({ id: o.id, key: o.key, talk })), ...(base ? [{ id: base, key }] : [])], this.k.clock.now());
