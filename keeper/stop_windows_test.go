@@ -32,8 +32,9 @@ func TestOsStopOnWindowsIsNotAFall(t *testing.T) {
 	h, _ := heldOf(s.home, "host")
 	ctrlBreak(t, uint32(h.Holder))
 	s.until("Host вышел", func() bool { return s.n("host_exit") == 1 })
-	if p := hostPart(k); s.n("host_start") != 1 || p.State != stNone {
-		t.Fatalf("выключение сочтено падением: запусков %d, состояние %+v", s.n("host_start"), p)
+	// судит строка выхода, а не счёт запусков: она пишется вместе с решением «упала», а подъём идёт позже
+	if s.n("host_exit", "level", "error") != 0 {
+		t.Fatalf("выключение сочтено падением: %+v", hostPart(k))
 	}
 	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)
