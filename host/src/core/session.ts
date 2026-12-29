@@ -414,8 +414,9 @@ export class Session {
       }
       this.undo = null;
       if (ev.t === "stop") {
-        // до прерывания: дальше ход уже кончен
-        if (ev.halt.why === "move") this.broke(cutOf(rec, "тебя отпускали на другую машину, а перенос не вышел"));
+        // до прерывания: дальше ход уже кончен. Процесс только что умер сам, и весть о том ходе ещё не взята — уедет она
+        const cut = cutOf(rec, "тебя отпускали на другую машину, а перенос не вышел");
+        if (ev.halt.why === "move" && (cut.turn || !rec.broken)) this.broke(cut);
         (rec.stopped = true), (rec.halt = ev.halt);
       } else {
         rec.remove = ev.by;
@@ -1319,6 +1320,7 @@ export class Session {
   /** Первый запуск открытой сессии: способ, собранные части и почему прежний процесс, возможно, жив, называет открывающий. */
   begin(kind: Launch, cause: Cause, parts?: Parts, loose?: string): Promise<void> {
     if (loose) this.loose = loose; // не названо — прежняя отметка в силе: процесс, который не снялся, снимет этот запуск
+    this.inputs.hold("away", false); // придержала остановка, которая сорвалась
     if (cause.why === "boot") {
       // продолжение уже было, а ход снова не кончен: ход, который роняет компьютер, шёл бы по кругу — дальше решает человек
       const why = "процесс не пережил перезапуск компьютера или Host", first = this.breaks(why);

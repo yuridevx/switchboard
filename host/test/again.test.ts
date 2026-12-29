@@ -676,6 +676,26 @@ describe("перенос занятой сессии", () => {
     expect(heard(now, MOVED_CS)).toContain(NOTICE);
   });
 
+  // чьё: находка совета о сборке прода 130 (pmx6r0757-w1636) — остановка ради переноса стирала невзятый обрыв
+  it("пока отзывали письма, процесс умер сам — приехавшая продолжает оборванный ход", async () => {
+    const { was, now, s, move } = await busy(["первое из очереди"]);
+    let asked = false, answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    Object.assign(was.sdk.last(CS)!, { cancelAsyncMessage: async () => ((asked = true), await gate, false) });
+    const moved = move();
+    try {
+      await until(() => asked, "письма отзывают");
+      was.proc(CS).exit(null, "", "SIGKILL");
+      await until(() => !!s.rec.broken, "обрыв записан");
+    } finally {
+      answer();
+    }
+    expect(await moved).toMatchObject({ ok: true });
+    await until(() => now.proc(MOVED_CS)?.inputs.length === 1, "приехавшая продолжает");
+    expect(heard(now, MOVED_CS)).toContain(NOTICE);
+    expect(heard(now, MOVED_CS)).toContain("Продолжи с места, где ход оборвался.");
+  });
+
   it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
     const { was, now, s, ids, move } = await busy();
     now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p0", last: 1, bytes: 0, cwd: s.rec.cwd, spec: s.rec.spec }, files: [] }; };
