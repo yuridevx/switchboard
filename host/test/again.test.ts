@@ -604,6 +604,8 @@ describe("перенос занятой сессии", () => {
     const { now, move } = await busy([]);
     expect(await move()).toMatchObject({ ok: true });
     await until(() => heard(now, MOVED_CS).includes(NOTICE), "уведомление");
+    // факт 29 дек. (w1615): в системном промпте Claude до сжатия стоит прежний позывной — новый сессия узнаёт отсюда
+    expect(heard(now, MOVED_CS)).toContain(`твой позывной теперь ${MOVED_CS}`);
     // сообщением, а не вложением: само начинает ход
     expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
   });
