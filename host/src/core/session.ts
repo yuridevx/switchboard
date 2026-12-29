@@ -206,8 +206,8 @@ export class Session {
   private account: string | undefined;
   /** разговор открыт с прошлым: откуда — до первого запуска процесса */
   private past: { talk: string; upto?: number } | undefined;
-  /** сессию переносят: здесь её отпустили либо она открыта и ещё не поднялась. Её сбой и остановка — не уход: она продолжит на одной из двух машин */
-  moving: boolean;
+  /** перенесена сюда и ещё не поднялась: снимок, с которого она села, в архиве есть, своего у неё нет */
+  landing = false;
   /** посредник применяет снимок без этой сессии: её процесса больше нет. Остановка и удаление не закончены, пока он не ответил */
   private gone: Promise<void> = Promise.resolve();
   private views = new Map<Module, SessionApi>();
@@ -224,8 +224,6 @@ export class Session {
     this.memory = this.place = new MemoryPlace(rec);
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
-    // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать
-    this.moving = !!rec.stopped && rec.halt?.why === "move";
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     this.boundary = new Boundary(k.disk, rec.serial);
     this.inputs = new Inputs(k.disk, rec.serial);
@@ -239,11 +237,6 @@ export class Session {
 
   get callsign(): string {
     return this.own.callsign;
-  }
-
-  /** Перенесена сюда и ещё не поднялась: снимок, с которого она села, в архиве есть, своего у неё нет. */
-  get landing(): boolean {
-    return this.moving && !this.rec.stopped;
   }
 
   /** Сессия — в списке ядра: ещё не убрана и уже заведена. */
@@ -387,6 +380,12 @@ export class Session {
     return this.own.remove !== undefined ? "remove" : this.own.stopped ? "stop" : "run";
   }
 
+  /** Сессию переносят: сюда либо отсюда — отпущенную знает запись: Host могли обновить раньше, чем новая машина попросит её убрать. Её сбой и
+   *  остановка — не уход: она продолжит на одной из двух машин. */
+  get moving(): boolean {
+    return this.landing || (this.own.stopped && this.own.halt?.why === "move");
+  }
+
   /** Чем сессия ушла из работы. */
   private get departed(): string | undefined {
     if (this.moving) return undefined;
@@ -414,10 +413,14 @@ export class Session {
         return this.raise(ev.kind ?? "resume", ev.parts);
       }
       this.undo = null;
-      if (ev.t === "stop") (rec.stopped = true), (rec.halt = ev.halt);
-      else {
+      if (ev.t === "stop") {
+        // до прерывания: дальше ход уже кончен
+        if (ev.halt.why === "move") this.broke(cutOf(rec, "тебя отпускали на другую машину, а перенос не вышел"));
+        (rec.stopped = true), (rec.halt = ev.halt);
+      } else {
         rec.remove = ev.by;
-        rec.halt = { why: "remove", by: ev.by };
+        // отпущенная остаётся отпущенной: её очередь уехала, а не потеряна
+        if (rec.halt?.why !== "move") rec.halt = { why: "remove", by: ev.by };
         // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
         this.wishes(undefined);
       }
@@ -1020,7 +1023,7 @@ export class Session {
     // «свободна» названа: ступень ожидания её после итога хода больше не нужна
     if (state === "idle") this.events.disarm("calm");
     // перенесённая сессия встала: дальше она как все
-    if (state === "idle" || isBusy(state)) this.moving = false;
+    if (state === "idle" || isBusy(state)) this.landing = false;
     this.save();
     this.k.each(this, "on.state", (mod, view) => mod.on?.state?.(view, state, was));
     this.sync();
@@ -1332,7 +1335,7 @@ export class Session {
    *  или поднимается — запрос ничего не ждёт. Посредника нет — просивший ждёт его до предела чтения и получает отказ no_proxy, а подъём
    *  остаётся: принятое сообщение цело, и сессия встанет, как только посредник вернётся. */
   async start(by?: string, moving = false): Promise<void> {
-    this.moving = moving;
+    this.landing = moving;
     this.pause("away", false);
     const was = this.launches, failed = this.state === "failed";
     this.events.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
@@ -1342,9 +1345,7 @@ export class Session {
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
   async stop(halt: Halt): Promise<void> {
-    const moving = (this.moving = halt.why === "move");
-    // до прерывания: дальше ход уже кончен
-    if (moving) this.edit(() => this.broke(cutOf(this.own, "тебя отпускали на другую машину, а перенос не вышел")));
+    this.landing = false;
     await this.recall();
     this.events.post({ t: "stop", halt });
     if (!(await this.events.when(() => !this.own.stopped || !this.run, MOVE_MS))) throw new Refusal("failed", `${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
