@@ -12,7 +12,7 @@ import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { shutWord } from "./limits.ts";
+import { barred, shutWord } from "./limits.ts";
 import type { Secrets } from "./secret.ts";
 import { once, refusalText } from "./upstream.ts";
 
@@ -72,14 +72,13 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       // запрос идёт токеном аккаунта — тем же путём, что его вызовы: через прокси аккаунта, если он задан
       const { status, body } = await once(`${(key.base ?? BASE_OF[kind]).replace(/\/+$/, "")}${q.path}`, { method: q.method, headers: { ...q.headers, authorization: `Bearer ${key.value}` }, ...(q.body ? { body: Buffer.from(q.body) } : {}), proxy: key.proxy },
         READ_MS, `${who} не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
-      const no = status < 200 || status > 299 ? refusalText({}, Buffer.from(body)) : undefined, words = no ? `: ${no}` : "";
-      if (status === 401 || (status === 403 && ACCOUNT_SHUT.test(words))) {
+      const no = status < 200 || status > 299 ? refusalText({}, Buffer.from(body)) : undefined;
+      if (barred(kind, status, no)) {
         o.keys.refused(name, key.tail);
         const out = o.ladder.current()?.accounts.find((a) => a.name === name)?.ok === false;
-        o.log[out ? "warn" : "error"]("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: ${who} не принял вход аккаунта (${status})${words}` });
-        return await o.ladder.report(name, {}, { dead: { tail: key.tail, ...(project ? { project } : {}), ...(no ? { why: no } : {}) } });
+        return await o.ladder.dead({ account: name, kind, tail: key.tail, project, who: { probe: true } }, status, no, out);
       }
-      if (status < 200 || status > 299) throw new Error(`${who} ответил о квоте ${status}${words}`);
+      if (status < 200 || status > 299) throw new Error(`${who} ответил о квоте ${status}${no ? `: ${no}` : ""}`);
       const fresh: Record<string, LimitWindow> = {};
       for (const w of q.read(JSON.parse(body))) {
         if (typeof w.name === "string" && Number.isFinite(w.used)) fresh[w.name] = { used: w.name === spent ? 1 : Math.max(0, w.used), resets: w.resets ? Date.parse(w.resets) || 0 : 0, at: t };
