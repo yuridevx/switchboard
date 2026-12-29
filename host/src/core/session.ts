@@ -6,15 +6,15 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type NotYet, type SessionApi } from "./contract.ts";
-import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
+import { formed, Unable, whenOf, type CallMethod, type Engine, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import { Events } from "./events.ts";
 import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
-import { Inputs } from "./inputs.ts";
+import { type Holder, HISTORY, Inputs, type Look } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
 import { type After, begun, type CoreRecord, type Old, recordOf, type Seen, type Task, type Turn, uncarried, type Waiting, unseen } from "./store.ts";
 
@@ -28,8 +28,6 @@ const GIST_MS = 120_000;
 /** предел запроса, который ждёт своего перехода: все ступени снятия и запас */
 const MOVE_MS = 4 * STEP_MS;
 
-/** Имя вложения с историей разговора: одно на сессию. */
-const HISTORY = "history";
 /** Фаза запуска — одна в каждый миг: build — части собираются, процесса ещё нет; open — процесс поднимается; ready — работает. Процесс снимаем
  *  мы: turn — прерван ход, close — закрыт ввод, kill — «убей». drop — «убей» без просьбы: не ответил на начало, движок отказал, поток шагов
  *  сломался; его выход — сбой, а не остановка. */
@@ -40,15 +38,12 @@ const lowered = ({ phase }: Run) => phase === "turn" || phase === "close" || pha
 const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
 /** Один запуск — от просьбы до выхода процесса; события принимаются только от нынешнего. wire и held — процесс у движка и его держатель: есть
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
- *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
- *  ввода: второй раз ему они не отдаются, пока он не вернул их сам; у команды, снятой при отдаче, — она сама. */
-type Run = { kind: Launch; phase: Phase; /** чего ждёт сборка запуска */ does?: string; wire?: Wire; held?: Hold; handed: Map<string, Waiting | undefined>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+ *  набора этого запуска; why — слова движка, отказавшего запуску. */
+type Run = { kind: Launch; phase: Phase; /** чего ждёт сборка запуска */ does?: string; wire?: Wire; held?: Hold; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
 /** Кусок вывода держателя и сколько записей он уже дал. Новое соединение считает заново: пришедший повторно кусок даёт те же номера. */
 type Unit = { run: Run; start: number; seq: number; i: number };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
 const UNFIT_MAX = 2;
-/** Кто держит ввод: каждый отпускает только своё. */
-type Holder = "rewind" | "move" | "away";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string; /** вклад просит подождать: до его done это не набор */ wait?: NotYet };
@@ -157,12 +152,12 @@ export class Session {
     rec.answered = undefined;
     this.events.disarm("told");
     this.events.disarm("calm");
-    return (rec.turn = { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) });
+    return (rec.turn = this.inputs.whose());
   }
   /** Ход прерывают: кто и почему — в его запись; оттуда это берут конец хода и журнал. Чужое «сейчас», что ждёт его конца, уходит обычными словами. */
   private halted(turn: Turn, h: Halt): void {
     this.edit(() => (turn.stopped = h));
-    for (const [id, w] of this.waiting) if (w.alone !== undefined) this.waiting.edit(id, { alone: undefined });
+    this.inputs.plain();
   }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
    *  после конца хода идёт фон. */
@@ -183,18 +178,8 @@ export class Session {
    *  который просил */
   private rising: { over: boolean; done: Promise<void>; ok(): void; fail(why: string): void } | null = null;
   private readonly events: Events<Ev>;
-  /** кто придержал ввод процессу: откат — пока прерывает ход и возвращает файлы, смена харнеса — пока прежняя модель пишет суть и пока
-   *  встаёт новая: пришедшее за это время — уже ей */
-  private holds = new Set<Holder>();
   /** отложенная смена сработала и ещё идёт: следующая просьба ждёт её конца */
   private changing = false;
-  /** просьба о сути, которую прежняя модель ещё не взяла: придержанный ввод её пропускает */
-  private asking: string | undefined;
-  /** процессу отдан приказ — сжать, очистить: занятость, которую он начнёт, — не ход модели, пока она не ответила */
-  private ordered = false;
-  /** сообщения «сейчас», чьё прерывание хода ещё идёт: отдаются после него */
-  private cutting = new Set<string>();
-  private wake = () => {};
   /** как поднят нынешний процесс; у поднимающегося — как его поднимают: названо до события «стартует» */
   launched: Launch | undefined;
   /** в последнем ходе модель ответила: только такой ход двигает «закончила … назад», непрочитанное и зов человека */
@@ -211,11 +196,8 @@ export class Session {
   /** Почему прежний процесс, возможно, жив: новый встаёт только после его снятия — у разговора один процесс. */
   private loose: string | undefined;
   private sent = "";
-  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится */
-  private said: Set<string>;
-  /** очередь ввода по порядку приёма — строки базы, целиком: принятое лежит в них, пока ход его не взял (команда — пока не отдана).
-   *  Записью входящее становится, когда ход его взял, — в том числе при новом Host */
-  private readonly waiting: Inputs;
+  /** очередь ввода: где каждое письмо и отдавать ли его сейчас */
+  private readonly inputs: Inputs;
   /** аккаунт ответа модели. calls — итоги удачных вызовов с прошлой записи ответа: аккаунт каждого; null — канал с посредником рвался,
    *  итог мог потеряться. account — аккаунт, доказуемо связанный с идущим ответом: итоги между двумя записями ответа назвали один и тот же */
   private calls: Array<string | null> = [];
@@ -242,8 +224,7 @@ export class Session {
     this.moving = !!rec.stopped && rec.halt?.why === "move";
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     this.boundary = new Boundary(k.disk, rec.serial);
-    this.waiting = new Inputs(k.disk, rec.serial);
-    this.said = new Set(this.waiting.keys());
+    this.inputs = new Inputs(k.disk, rec.serial);
     // просьбы «после хода» пережили подмену Host — и их пределы
     this.wishes(rec.after);
   }
@@ -297,7 +278,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, openerSerial, turn } = self.own;
-          return { sessionId, cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.own.seq ? { talk: self.own.talk } : {}), seq: self.own.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.own.upto || self.own.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.own.broken ? { broken: self.own.broken } : {}), ...(self.own.error ? { error: self.own.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.own.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.own.seq ? { talk: self.own.talk } : {}), seq: self.own.seq ?? 0, queue: self.messages().filter((id) => self.inputs.ours(id)).length, tasks: self.tasks, launch: self.launched, ...(self.own.upto || self.own.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.own.broken ? { broken: self.own.broken } : {}), ...(self.own.error ? { error: self.own.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.own.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -523,7 +504,7 @@ export class Session {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, ...(rec.ran ? { ran: rec.ran } : {}), start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(run.joined ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.inputs.stream(() => this.look(run)), stepInput: () => this.inputs.atStep(this.look(run)), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), hold: onHold, sent: (id) => this.inputs.said(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -695,7 +676,7 @@ export class Session {
         k.log.warn(what.length === 1 && a?.restart ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — отменено: ${what.join(", ")}` });
         this.wishes(undefined);
         this.save();
-        this.wake();
+        this.inputs.wakeUp();
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
@@ -749,7 +730,7 @@ export class Session {
    *  токенов, и не больше, чем донесёт харнес. Он у запуска один: прежний, которого модель не взяла, с очереди снят. */
   private show(past?: TalkRecord[], room?: number): void {
     const { own: rec } = this;
-    this.unremember();
+    this.inputs.forget();
     if (!past) return;
     const v = transcript(past, Math.min(room ?? ROOM, this.engine.room ?? Infinity), (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
@@ -768,7 +749,8 @@ export class Session {
 
   /** Поднять процесс: части запуска собираются вне очереди, их готовность — событие. */
   private raise(kind: Launch, given?: Parts): void {
-    const run: Run = (this.run = { kind, phase: "build", handed: new Map() });
+    const run: Run = (this.run = { kind, phase: "build" });
+    this.inputs.anew();
     this.launches++;
     // новый процесс встаёт на движке ключа сессии — и части запуска, и способ собирает уже он
     // запуск, вытеснивший собираемый, продолжает его обещание: кто ждал прежний — открытие, запуск — получает исход нового
@@ -823,6 +805,7 @@ export class Session {
   /** Сборка запуска кончилась без процесса или отменена: её события больше не принимаются. */
   private unrun(): void {
     this.run = null;
+    this.inputs.anew();
   }
 
   /** Host уходит: процесс поднимет новый — желаемое в записи. Кто ждал запуск, узнаёт об этом сразу: его просьбы ждёт остановка. */
@@ -844,7 +827,7 @@ export class Session {
     if (stop && next === "kill") this.rising?.fail(`${this.callsign}: запуск отменён: сессию остановили`);
     if (was === "build") return this.unrun(), this.rest();
     if (next) run.phase = next;
-    this.wake();
+    this.inputs.wakeUp();
     if (stop) this.setState(to);
     else this.rise(to);
     if (next) this.down(run, next);
@@ -867,8 +850,8 @@ export class Session {
     this.events.disarm("told");
     this.events.disarm("brief");
     this.events.disarm("stage");
-    this.ordered = false;
-    this.wake();
+    this.inputs.over();
+    this.inputs.wakeUp();
   }
 
   /** Процесса нет, и желаемое — не «работает»: сессия остановлена или убрана. */
@@ -920,7 +903,7 @@ export class Session {
    *  сказанное о прежнем. Ответ — чем кончился прежний процесс, если о нём ещё не сказано. */
   private breaks(why: string, works?: number): string | undefined {
     const { own: rec } = this, was = rec.broken;
-    if ([...this.waiting.values()].some(wrote)) rec.lone = undefined;
+    if ([...this.inputs.rows.values()].some(wrote)) rec.lone = undefined;
     const b = cutOf(rec, why, works), again = !!was?.again || twice(rec, b);
     rec.broken = { ...(was && (again || !(was.told && b.turn)) ? was : b), ...(again ? { again: true as const } : {}) };
     return was?.why;
@@ -969,7 +952,7 @@ export class Session {
   get occupied(): string | null {
     if (!isUp(this.state)) return null;
     if (!this.free) return "идёт ход или фоновая работа";
-    if ([...this.waiting.values()].some((w) => !w.opts?.attach)) return "во вводе ждёт сообщение";
+    if (this.messages().length) return "во вводе ждёт сообщение";
     return awake(this.row(), this.k.clock.now()) ? "ждёт сброса лимита или часа непрерывного режима" : null;
   }
 
@@ -992,7 +975,7 @@ export class Session {
   private fire(): void {
     const { after } = this.own;
     // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
-    if (!after || this.holds.has("rewind") || this.changing) return;
+    if (!after || this.inputs.held("rewind") || this.changing) return;
     const { remove } = after, move = !remove && !!after.move;
     if (remove && !this.leaves) return;
     this.changing = move || !!remove;
@@ -1028,8 +1011,8 @@ export class Session {
     // принятое и не взятое ждёт следующего процесса: отправителю сказано «принято», а остановленную запускают снова. Уходит оно только с убранной
     // сессией. Команды Host харнесу — сжать, очистить — были о прежнем процессе. Что стало с отданным процессу, который не вышел по просьбе, судит следующий запуск
     const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.own.stopped && this.own.remove === undefined;
-    if (down && (this.moving || this.own.stopped)) this.regain();
-    if (down && !waits && !this.moving) this.drop([...this.waiting].flatMap(([id, w]) => (w.cmd ? [id] : [])));
+    if (down && (this.moving || this.own.stopped)) this.inputs.regain();
+    if (down && !waits && !this.moving) this.drop([...this.inputs.rows].flatMap(([id, w]) => (w.cmd ? [id] : [])));
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     if (state === "failed") this.k.roots.fell(this);
@@ -1041,7 +1024,7 @@ export class Session {
     // ход, подхваченный у прежнего Host, не новый: он назван в записи
     if (isBusy(state) && !isBusy(was) && !this.own.turn && !(was === "starting" && this.run?.joined)) this.turn();
     // приказ харнес исполнил, итога хода не назвав
-    if (state === "idle") (this.own.turn = undefined), (this.ordered = false);
+    if (state === "idle") (this.own.turn = undefined), this.inputs.over();
     // «свободна» названа: ступень ожидания её после итога хода больше не нужна
     if (state === "idle") this.events.disarm("calm");
     // перенесённая сессия встала: дальше она как все
@@ -1051,7 +1034,7 @@ export class Session {
     this.sync();
     this.due();
     // свободному процессу идёт ввод «после хода»
-    this.wake();
+    this.inputs.wakeUp();
   }
 
   /** Дождаться, пока сессия выйдет из starting: у запуска свои пределы — готовности и ступеней снятия, но до него он ждёт посредника. false — не вышла за ms. */
@@ -1067,7 +1050,6 @@ export class Session {
     const { from, words, tag, files, voice, uuid, cut, ...opts } = o;
     // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
     const id = uuid ?? randomUUID();
-    this.said.add(id);
     const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
     // вложение — текст в контекст: ни реплика, ни команда; ход его возьмёт вместе с сообщением или на границе шага
     const quiet = opts.attach !== undefined;
@@ -1079,7 +1061,7 @@ export class Session {
     if (rec && !uuid) this.record(rec);
     const { wire } = this, now = o.priority === "now" && !quiet && !!wire && isBusy(this.state), { turn } = this.own;
     // чужое «сейчас» уходит своими словами, пока ход прервало только оно и такие же
-    const alone = now && turn && cut !== undefined && (!turn.stopped || [...this.waiting.values()].some((x) => x.alone !== undefined)) ? cut : undefined;
+    const alone = now && turn && cut !== undefined && (!turn.stopped || [...this.inputs.rows.values()].some((x) => x.alone !== undefined)) ? cut : undefined;
     if (now && turn) {
       const h: Halt = { why: opts.order === "clear" ? "clear" : "message", by: from ?? `@${this.k.machine}` };
       // первого, кто прервал, следующий не перебивает
@@ -1087,138 +1069,52 @@ export class Session {
       else if (!turn.stopped) this.edit(() => (turn.stopped = h));
     }
     const w: Waiting = { at: this.k.clock.now(), content, opts, ...(alone === undefined ? {} : { alone }), ...(quiet ? (rec ? { letter: rec } : {}) : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
-    this.waiting.set(id, w);
-    if (recordOf(w)) this.tell(this.queued(id, w));
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
     // Прерывание не ответило за ступень — сообщение отдаётся как есть
-    if (now) {
-      this.cutting.add(id);
-      void waitOr(this.k.clock, wire.interrupt().catch(() => {}), STEP_MS, () => undefined).then(() => (this.cutting.delete(id), this.wake()));
-    } else this.wake();
+    this.inputs.put(id, w, now ? () => waitOr(this.k.clock, wire.interrupt().catch(() => {}), STEP_MS, () => undefined) : undefined);
+    if (recordOf(w)) this.tell(this.queued(id, w));
     return id;
   }
 
-  /** Сообщение ещё у ядра: процессу не отдано — ни движку этого запуска, ни держателю. */
-  private ours(id: string, w: Waiting): boolean {
-    return !w.given && !this.run?.handed.has(id);
-  }
-
-  /** Ввод процессу придержан: его держат руками либо прежняя модель пишет суть — пришедшее за это время новой. */
-  private get held(): boolean {
-    return this.holds.size > 0 || this.own.after?.move?.prior === "gist";
-  }
-
-  /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. Пока процесс занят приказом Host — сжатием,
-   *  очисткой, — вложения ждут: ушедшее с приказом осталось бы в прежнем контексте, а новому его дали бы второй раз. */
-  private available(): [string, Waiting][] {
-    // ход кончается, и смена модели уже ждёт его конца: приказ, отданный сейчас, ушёл бы вместе с прежним процессом. Берёт его тот, кто останется
-    // после смены, а с ним — и всё, что пришло после приказа
-    if (this.own.after?.move && isBusy(this.state) && [...this.waiting.values()].some((w) => w.opts?.order)) return [];
-    return [...this.waiting].filter(([id, w]) => (!this.held || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && !(w.opts?.attach && (this.ordered || this.own.turn?.order) && isBusy(this.state)) && (w.opts?.priority !== "later" || this.state === "idle"));
-  }
-
-  private stepInput(run: Run): Input[] {
-    if (this.run !== run || run.phase !== "ready" || !isBusy(this.state)) return [];
-    return this.available().map(([id, w]) => this.forEngine(id, w));
-  }
-
-  private forEngine(id: string, w: Waiting): Input {
-    if (w.opts?.order) this.ordered = true;
-    return { ...w.opts, id, content: w.alone ?? w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
-  }
-
-  /** Ввод запуска: движок берёт по одному сообщению, и только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого
-   *  процесса, оно бы пропало. Отдаётся то, что ещё у ядра; «после хода» — только свободному процессу: до того оно ждёт в базе.
-   *  Пока идёт откат (прерывание хода и возврат файлов), ввод не отдаётся: пришедшее сообщение начало бы ход поверх возврата.
-   *  Вложение само не отдаётся: оно уходит с ближайшим сообщением — репликой, не командой харнесу и не пустым вводом, — перед его словами.
-   *  Одно оно идёт только посреди хода и только харнесу, который берёт ввод на границе шага: свободную сессию вложение не будит. */
-  private async *stream(run: Run): AsyncGenerator<Input> {
-    while (this.run === run && steady(run)) {
-      const free = run.phase === "ready" ? this.available() : [];
-      // вложения — по времени прихода: снятое сообщение вернуло своё в конец очереди. Вид разговора — последним из них, прямо перед словами сообщения
-      const quiet = free.filter(([, w]) => w.opts?.attach).sort(([, a], [, b]) => Number(a.opts!.attach === HISTORY) - Number(b.opts!.attach === HISTORY) || a.at - b.at);
-      const next = free.find(([, w]) => !w.opts?.attach) ?? (this.engine.steps && isBusy(this.state) ? quiet[0] : undefined);
-      if (!next) {
-        await new Promise<void>((r) => (this.wake = r));
-        continue;
-      }
-      const [id, w] = next;
-      // вложения сливаются в строку сообщения одной операцией базы: дальше у них его судьба — отметка «отдаётся», суд после смены Host, «ход взял»
-      if (w.rec && quiet.length) this.k.disk.tx(() => {
-        for (const [aid] of quiet) this.waiting.delete(aid);
-        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content), ...(a.letter ? { letter: a.letter } : {}) }))] });
-      });
-      // команда снимается в момент отдачи: «ход взял» на неё не придёт
-      if (w.cmd) this.waiting.delete(id);
-      run.handed.set(id, w.cmd ? w : undefined);
-      yield this.forEngine(id, w);
-    }
+  /** Что ввод спрашивает у сессии в миг отбора; запуск сменился или снимается — null. */
+  private look(run: Run): Look | null {
+    const { state, own: { after, turn } } = this;
+    return this.run === run && steady(run) ? { ready: run.phase === "ready", state, steps: this.engine.steps, order: !!turn?.order, move: !!after?.move, gist: after?.move?.prior === "gist" } : null;
   }
 
   /** Сообщения очереди ввода — всё, кроме вложений: их снимает откат и удаление сессии. Вложение — контекст следующего сообщения, а не
    *  просьба к процессу: его снимает ход или тот, кто положил. */
   messages(): string[] {
-    return [...this.waiting].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
+    return [...this.inputs.rows].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
   }
 
   /** Процесс снимают по просьбе: очередь — снова у ядра, и новое процессу не отдаётся. Отданное заранее он после прерванного хода взял бы новым ходом, и тот
    *  оборвался бы вместе с процессом. Не ответил за ступень или взял — как есть. */
   private async recall(): Promise<void> {
     this.pause("away", true);
-    const given = [...this.waiting].filter(([id, w]) => !w.opts?.attach && !this.ours(id, w));
-    await waitOr(this.k.clock, Promise.all(given.map(async ([id]) => {
-      if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.waiting.has(id)) return;
-      this.returned(id);
+    const given = this.messages().filter((id) => !this.inputs.ours(id));
+    await waitOr(this.k.clock, Promise.all(given.map(async (id) => {
+      if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.inputs.rows.has(id)) return;
+      this.inputs.back(id);
     })), STEP_MS, () => undefined);
-  }
-
-  /** Отданное процессу и не взятое снова у ядра, на своём месте очереди; команда, снятая при отдаче, встаёт в неё заново. */
-  private returned(id: string): void {
-    const cmd = this.run?.handed.get(id);
-    this.run?.handed.delete(id);
-    if (cmd) this.waiting.set(id, cmd);
-    else if (this.waiting.has(id)) this.waiting.edit(id, { given: undefined });
-    this.wake();
-  }
-
-  /** Процесс снят по просьбе и назвал всё, что взял: отданное ему и не взятое снова ничьё. */
-  private regain(): void {
-    for (const [id, w] of this.waiting) if (w.given) this.waiting.edit(id, { given: undefined });
-  }
-
-  /** Вид разговора, который ход ещё не взял, снят с очереди — и с сообщения, которое успело его подобрать. */
-  private unremember(): void {
-    for (const [id, w] of this.waiting) if (w.carry?.some((a) => a.name === HISTORY)) this.waiting.edit(id, { carry: w.carry.filter((a) => a.name !== HISTORY) });
-    this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
   }
 
   /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
    *  Строки уже нет (движок назвал сообщение взятым раньше) — отмечать нечего. */
   private given(run: Run, id: string, seq: number): void {
-    if (!this.waiting.has(id)) return;
+    if (!this.inputs.rows.has(id)) return;
     // строки ввода идут только после приветствия: без него отметку поставить нечем — и молча это не проходит
     if (!run.held?.greet) return void this.k.log.error("input_mark", { callsign: this.callsign, message: id, why: `сообщение ${id} уходит держателю до его приветствия: отметки «отдаётся» нет` });
-    this.waiting.edit(id, { given: { start: run.held.greet.start, seq } });
+    this.inputs.mark(id, { start: run.held.greet.start, seq });
   }
 
-  /** Процесс готов: что стало с сообщениями, отмеченными до него, судит договор держателя. Держатель тот же и строку не принял (Host
-   *  сменился между отметкой и отправкой) — сообщение снова у ядра; принял — ждёт «ход взял»; держатель другой — прежний процесс
-   *  мёртв, исход неизвестен: молча не повторяется, снимается видимо. Неотмеченное остаётся и уходит этому процессу. */
+  /** Процесс готов: отданное прежнему процессу, чей исход неизвестен, молча не повторяется — снимается видимо. */
   private judge(run: Run): void {
-    const greet = run.held?.greet;
-    if (!greet) return void (this.waiting.size && this.k.log.error("input_judge", { callsign: this.callsign, why: "процесс готов, а приветствия держателя нет: отмеченные сообщения очереди ввода не рассужены" }));
-    for (const [id, w] of [...this.waiting]) {
-      const is = w.given ? holdSent(w.given, greet) : "sent";
-      if (is === "sent") continue;
-      // вложение, отданное одно: вышедший процесс его в ход не взял — оно снова у ядра и уйдёт со следующим сообщением; повтор его не вредит
-      if (is === "send" || w.opts?.attach) {
-        this.waiting.edit(id, { given: undefined });
-        continue;
-      }
-      const why = "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется";
+    for (const id of this.inputs.judge(run.held!.greet!)) {
+      const { rec } = this.inputs.rows.get(id)!, why = "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется";
       this.k.log.warn("input_unknown", { callsign: this.callsign, message: id, why: `сообщение ${id} ${why}` });
-      if (w.rec?.kind === "in" && this.own.broken) (this.own.broken.lost ??= []).push({ ...(w.rec.from ? { from: w.rec.from } : {}), text: w.rec.text });
+      if (rec?.kind === "in" && this.own.broken) (this.own.broken.lost ??= []).push({ ...(rec.from ? { from: rec.from } : {}), text: rec.text });
       this.lose([id], why);
     }
   }
@@ -1242,7 +1138,7 @@ export class Session {
     const barred = wire?.barred?.(method);
     if (barred) throw unable(barred);
     // очистка — и о прошлом, которое ждёт первого сообщения. Снимается в миг просьбы: сообщение, пришедшее, пока харнес очищает, унесло бы его
-    if (method === "clear") this.unremember();
+    if (method === "clear") this.inputs.forget();
     // слова приказа — в запись разговора; харнесу идёт сам приказ (Input.order)
     this.input(`/${method}`, { order: method, priority: whenOf(args[0], method === "compact" ? "next" : "now") });
     return method === "compact" ? formed(method, {}) : undefined;
@@ -1382,7 +1278,7 @@ export class Session {
       this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка; прошлого новому разговору не нужно
       if (step.cleared && run.phase !== "open") {
-        this.unremember();
+        this.inputs.forget();
         this.own.view = undefined;
         this.record({ kind: "mark", what: "clear" });
       }
@@ -1394,11 +1290,11 @@ export class Session {
       this.save();
     }
     // итог хода, который сам называет взятое, хода не начинает
-    const turn = this.own.turn ?? (!step.ended && (step.answered || step.taken?.some((id) => this.waiting.get(id)?.rec)) ? this.turn() : undefined);
-    for (const id of step.back ?? []) this.returned(id);
+    const turn = this.own.turn ?? (!step.ended && (step.answered || step.taken?.some((id) => this.inputs.rows.get(id)?.rec)) ? this.turn() : undefined);
+    for (const id of step.back ?? []) this.inputs.back(id);
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
-      const w = this.waiting.get(id);
+      const w = this.inputs.rows.get(id);
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       const rec = recordOf(w);
@@ -1413,10 +1309,9 @@ export class Session {
       // вид взят: память харнеса с этого сообщения полна
       if (this.own.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.own.view = { after: this.own.view.after, msg: id };
       // к служебному ходу или приказу присоединилось чьё-то сообщение — ход уже его
-      if (w.rec && turn) (turn.service = turn.order = undefined), (this.ordered = false);
+      if (w.rec && turn) (turn.service = turn.order = undefined), this.inputs.over();
       this.save();
-      this.waiting.delete(id);
-      this.wake();
+      this.inputs.took(id);
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered && turn) (turn.order = undefined), (turn.since ??= (this.own.seq ?? 0) + 1);
@@ -1591,10 +1486,8 @@ export class Session {
 
   /** Ввод процессу придержан или отпущен: откат прерывает ход и возвращает файлы живым процессом. */
   pause(who: Holder, on: boolean): void {
-    if (on) return void this.holds.add(who);
-    this.holds.delete(who);
-    this.due();
-    this.wake();
+    this.inputs.hold(who, on);
+    if (!on) this.due();
   }
 
   /** Последний ход прежней модели перед сменой: просьба записать суть разговора. С просьбы и до конца смены ввод придержан: пришедшее
@@ -1602,9 +1495,10 @@ export class Session {
    *  записью становится сразу. false — ход не начался: просьба снята, другому процессу она не достанется. */
   async brief(text: string): Promise<boolean> {
     this.pause("move", true);
-    const id = (this.asking = this.input(text, { from: `@${this.k.machine}`, words: text, tag: { kind: GIST } }));
+    const id = this.input(text, { from: `@${this.k.machine}`, words: text, tag: { kind: GIST } });
+    this.inputs.ask(id);
     const began = await this.began();
-    this.asking = undefined;
+    this.inputs.ask();
     if (!began) {
       this.drop([id]);
       return false;
@@ -1659,7 +1553,7 @@ export class Session {
 
   /** Сообщения очереди ввода живыми кусками — и письма, которые уже ушли с сообщением, но ходом ещё не взяты. */
   private letters(): Array<Extract<Live, { t: "queue" }>> {
-    return [...this.waiting].flatMap(([id, w]) => [...(recordOf(w) ? [this.queued(id, w)] : []), ...(w.carry ?? []).flatMap((a) => (a.letter ? [this.queued(a.id, uncarried(a))] : []))]);
+    return [...this.inputs.rows].flatMap(([id, w]) => [...(recordOf(w) ? [this.queued(id, w)] : []), ...(w.carry ?? []).flatMap((a) => (a.letter ? [this.queued(a.id, uncarried(a))] : []))]);
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
@@ -1671,7 +1565,7 @@ export class Session {
   /** Снять принятое, которое до хода не дошло. Отправителю было отвечено «принято»: след остаётся в разговоре — кто отправил, что и почему не дошло. */
   lose(ids: string[], why: string): void {
     for (const id of ids) {
-      const rec = recordOf(this.waiting.get(id));
+      const rec = recordOf(this.inputs.rows.get(id));
       if (rec?.kind === "in") this.record({ kind: "mark", what: "dropped", id, ...(rec.from ? { from: rec.from } : {}), text: rec.text, why });
     }
     this.drop(ids);
@@ -1679,25 +1573,14 @@ export class Session {
 
   /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */
   private drop(ids: string[]): void {
-    const gone = ids.filter((id) => this.waiting.has(id));
-    const seen = gone.filter((id) => recordOf(this.waiting.get(id)));
-    this.k.disk.tx(() => {
-      for (const id of gone) {
-        const { carry = [] } = this.waiting.get(id)!;
-        this.waiting.delete(id);
-        // сообщение до хода не дошло: его вложения — снова строки очереди, уйдут со следующим
-        for (const a of carry) this.waiting.set(a.id, uncarried(a));
-      }
-    });
-    for (const id of seen) this.tell({ t: "queue", id, status: "cancelled" });
+    for (const id of this.inputs.drop(ids)) this.tell({ t: "queue", id, status: "cancelled" });
   }
 
   /** Отмена сообщения, пока ход его не взял: то, что ещё у ядра, — снятием строки, харнес о нём не знает; отданное отменяет харнес.
    *  false — отменять нечего: сообщения в очереди нет или харнес его уже взял. */
   async unsay(id: string): Promise<boolean> {
-    const w = this.waiting.get(id);
-    if (!w) return false;
-    if (!this.ours(id, w) && (await this.call("cancelAsyncMessage", [id])) === false) return false;
+    if (!this.inputs.rows.has(id)) return false;
+    if (!this.inputs.ours(id) && (await this.call("cancelAsyncMessage", [id])) === false) return false;
     this.drop([id]);
     return true;
   }
