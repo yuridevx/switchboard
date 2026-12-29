@@ -2,10 +2,11 @@
 import { byHand, type Halt, type TalkRecord } from "@sb/protocol";
 import type { CoreRecord, Waiting } from "./store.ts";
 
+type Lost = { readonly from?: string; readonly text: string };
 /** Что оборвалось: почему; шёл ли ход; сколько работ вёл процесс; что было отдано ему и не взято в ход. human — оборванное было за человеком: его велели
  *  прервать или ход ждал ответа. moved — сессия встала на другом компьютере: её перенесли либо прежний погиб. told — весть об этом отдана новому
  *  процессу, а ход её ещё не взял: взял — записи нет. again — оборвано само продолжение, второй раз подряд: дальше решает человек. */
-export type Broken = { why: string; turn?: true; works?: number; human?: "stopped" | "asked"; lost?: Array<{ from?: string; text: string }>; moved?: "asked" | "lost"; told?: true; again?: true };
+export type Broken = { why: string; turn?: true; works?: number; human?: "stopped" | "asked"; lost?: readonly Lost[]; moved?: "asked" | "lost"; told?: true; again?: true };
 
 /** Что было с сессией последним, если не чужое сообщение: held — ход прервали, и дальше решает человек; woke — ход взял весть об обрыве. */
 export type Lone = "held" | "woke";
@@ -44,6 +45,15 @@ export function cutOf({ turn, state, tasks, lone }: Rec, why: string, works = ta
 
 /** Продолжит ли сессия сама: есть что — ход, итог работ, неотвеченное — и человек её не держит. */
 export const goes = (b: Broken): boolean => !b.human && !!(b.turn || b.works || b.lost);
+
+/** Процесс готов: ничего с собой прежний не унёс — говорить не о чем, разве что о переезде и о том, что за человеком. */
+export const worth = (b: Broken | undefined): Broken | undefined => (b && (b.moved || b.human || goes(b)) ? b : undefined);
+
+/** Весть отдана новому процессу. Не продолжает — смерть процесса, пока сессия ждёт человека, не второй сбой подряд. */
+export const passed = (b: Broken): Broken | undefined => (goes(b) ? { ...b, told: true } : undefined);
+
+/** К оборванному — письмо, отданное прежнему процессу и не взятое им в ход. */
+export const missed = (b: Broken, { from, text }: Lost): Broken => ({ ...b, lost: [...(b.lost ?? []), { ...(from ? { from } : {}), text }] });
 
 /** Обрыв второй подряд: b оборвано у сессии, которую подняла весть и которой с тех пор никто не писал. Ход по вести идёт и до того, как взял её:
  *  занятая сессия с отданной вестью — уже он. */

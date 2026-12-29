@@ -11,7 +11,7 @@ import type { Module } from "../src/core/contract.ts";
 import { memoryForever, memoryPlace } from "../src/core/engine/memory.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
-import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { amend, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
 afterEach(async () => {
@@ -110,8 +110,7 @@ describe("память разговора ушедшей сессии", () => {
     const { s, proc } = await st.open("site");
     const { sessionId, serial } = s.rec;
     const files = memory(st, sessionId);
-    s.rec.remove = PULT;
-    s.save();
+    amend(s, (rec) => (rec.remove = PULT));
     const next = keep(await crashed(st, { modules: modules() }));
     await until(() => logged(next, "remove").length > 0, "старт довёл удаление");
     expect(proc.alive).toBe(false);

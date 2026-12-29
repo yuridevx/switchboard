@@ -8,7 +8,7 @@ import { HIRE } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { amend, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined, blocks: Server | undefined;
 afterEach(async () => {
@@ -65,7 +65,7 @@ describe("сон компьютера", () => {
     await until(() => s.state === "busy", "ход идёт");
     expect(await sleep()).toMatchObject({ ok: true, result: { busy: `${CS}: идёт ход или фоновая работа` } });
     await st!.turn(CS);
-    s.rec.spec.persist = st!.clock.now() + 3_600_000;
+    amend(s, (rec) => (rec.spec.persist = st!.clock.now() + 3_600_000));
     expect(await sleep()).toMatchObject({ ok: true, result: { busy: expect.stringContaining("непрерывного режима") } });
     expect(await st!.request("message", { to: CS, text: "ты тут?" })).toMatchObject({ ok: true });
     await st!.settle(CS);
