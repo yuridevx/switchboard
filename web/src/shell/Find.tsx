@@ -1,5 +1,5 @@
 // Разделы оболочки страницами: «Найти» (сессии, тикеты, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
-import { boardGet, hasWords, nameOfRow, peopleList, type Project } from "@sb/protocol";
+import { boardGet, hasWords, nameOfRow, OUTCOME_WORD, peopleList, type Project } from "@sb/protocol";
 import { Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
@@ -8,7 +8,6 @@ import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, readOf, useCall } from "../common.tsx";
 import { stIn, wordOf } from "../lib/state.tsx";
-import { OUTCOME } from "../lib/tickets.ts";
 import { ticketPath } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
@@ -32,7 +31,7 @@ function useTickets(projects: Project[] = [], q: string): { tickets: Array<Omit<
   const found = on ? projects.flatMap((p, i) => (reads[i].data?.boards ?? []).flatMap((b) => b.tickets.map((t) => ({ p, b, t })))) : [];
   found.sort((x, y) => Number(x.t.state === "closed") - Number(y.t.state === "closed") || y.t.moved - x.t.moved);
   return {
-    tickets: found.map(({ p, b, t }) => ({ id: "t:" + t.id, label: t.title, about: ["Тикет " + t.id.slice(p.id.length + 1), p.name, b.title, t.outcome && OUTCOME[t.outcome]].filter(Boolean).join(" · "), words: [], to: ticketPath(t.id) })),
+    tickets: found.map(({ p, b, t }) => ({ id: "t:" + t.id, label: t.title, about: ["Тикет " + t.id.slice(p.id.length + 1), p.name, b.title, t.outcome && OUTCOME_WORD[t.outcome]].filter(Boolean).join(" · "), words: [], to: ticketPath(t.id) })),
     wait: q.trim().length > 1 && (term !== q.trim() || reads.some((r) => r.isFetching)),
   };
 }

@@ -7,8 +7,6 @@ import { type Drop, type Env, fleetStub, health, log, machineStub, spanned } fro
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
 /** Имя в списке заведённых флотов? Одно чтение ключа с пределом; негодное имя — нет без чтения.
  *  Сбой или молчание списка — исключение, а не «нет»: по «нет» вход отказывает насовсем. Копий списка код не держит. */
 export async function listed(env: Env, fleet: string): Promise<boolean> {
@@ -147,9 +145,9 @@ async function known(env: Env, fleet: string, go: () => Promise<Response>, machi
     yes = (await listed(env, fleet)) && (machine === undefined || (await within(fleetStub(env, fleet).machines(), READ_MS, "объект флота молчит")).some((m) => m.name === machine));
   } catch (e) {
     log.error(machine === undefined ? "список флотов не ответил" : "список флотов или объект флота не ответил", { fleet, machine, ...errFields(e) });
-    return json({ ok: false, error: "timeout" }, 503);
+    return Response.json({ ok: false, error: "timeout" }, { status: 503 });
   }
-  return yes ? go() : json({ ok: false, error: "not_found" }, 404);
+  return yes ? go() : Response.json({ ok: false, error: "not_found" }, { status: 404 });
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -159,18 +157,18 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2) return known(env, parts[1]!, () => fleetStub(env, parts[1]!).fetch(request));
     if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request), parts[2]);
     if (url.pathname === ROUTES.boot && request.method === "POST") {
-      if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return json({ ok: false, error: "forbidden" }, 403);
+      if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
       const body = (await request.json().catch(() => null)) as { fleet?: unknown; person?: unknown } | null;
-      if (!body || typeof body.fleet !== "string" || !NAME.test(body.fleet) || kindOf(body.person) !== "person") return json({ ok: false, error: "bad_input", why: "тело { fleet, person: ~a@b.c }" }, 400);
+      if (!body || typeof body.fleet !== "string" || !NAME.test(body.fleet) || kindOf(body.person) !== "person") return Response.json({ ok: false, error: "bad_input", why: "тело { fleet, person: ~a@b.c }" }, { status: 400 });
       // имя встаёт в список до объекта флота; запись повторяема — флот, заведённый раньше списка, вписывается повтором заведения
       await within(env.FLEETS.put(body.fleet, "1"), READ_MS, "список флотов молчит");
       log.info("имя в списке", { fleet: body.fleet });
       const r = await fleetStub(env, body.fleet).boot(body.fleet, body.person as string);
-      if ("error" in r) return json({ ok: false, ...r }, 409);
+      if ("error" in r) return Response.json({ ok: false, ...r }, { status: 409 });
       log.info("флот заведён", { fleet: body.fleet, from: body.person as string });
-      return json({ ok: true, ...r });
+      return Response.json({ ok: true, ...r });
     }
-    return json({ ok: false, error: "not_found" }, 404);
+    return Response.json({ ok: false, error: "not_found" }, { status: 404 });
 }
 
 export default { fetch: route } satisfies ExportedHandler<Env>;

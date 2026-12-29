@@ -3,7 +3,7 @@
 // очередью, границу обработанного вывода и вопросы харнеса, на которые Host ещё не ответил.
 import { randomUUID } from "node:crypto";
 import type { Hold } from "../holders.ts";
-import type { StartOpts, Step } from "./engine.ts";
+import { jsonOf, type StartOpts, type Step } from "./engine.ts";
 import type { EngineRecord } from "@sb/protocol";
 
 export type Conn<K extends object> = ReturnType<typeof connect<K>>;
@@ -88,12 +88,7 @@ export function connect<K extends object>(hold: Hold, who: string, o: Pick<Start
     } else if (of !== undefined) o.mark(of, seq);
   };
   hold.onUnit = (seq, bytes) => {
-    let m: any;
-    try {
-      m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
-    } catch {
-      m = undefined;
-    }
+    const m = jsonOf(bytes);
     const asks = !!m?.method && m.id !== undefined;
     unit = seq;
     // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся

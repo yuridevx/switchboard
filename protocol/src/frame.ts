@@ -198,14 +198,14 @@ export const formatPass = (p: Pass): string => `${p.fleet}:${p.kid}:${p.secret}`
 /** Байты текстом: шестнадцатерично и base64url без дополнения. */
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 export const b64url = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const unb64url = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 export const sha256 = async (data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? new TextEncoder().encode(data) : data));
 export const sha256hex = async (data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<string> => hex(await sha256(data));
 
 /** Что токен доступа вида JWT говорит о себе (его вторая часть); не того вида — пусто. Подпись не сверяется: токен свой. */
 export function claimsOf(jwt: string): Record<string, unknown> {
   try {
-    const bytes = Uint8Array.from(atob(jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes)) ?? {};
+    return JSON.parse(new TextDecoder().decode(unb64url(jwt.split(".")[1]!))) ?? {};
   } catch {
     return {};
   }

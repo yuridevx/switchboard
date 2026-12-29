@@ -1,5 +1,5 @@
 // Web Push на WebCrypto: тело aes128gcm одной записью (RFC 8291, RFC 8188) и подпись VAPID (RFC 8292, JWT ES256).
-import { b64url } from "@sb/protocol";
+import { b64url, unb64url } from "@sb/protocol";
 
 const enc = new TextEncoder();
 const P256 = { name: "ECDH", namedCurve: "P-256" };
@@ -9,8 +9,6 @@ const RS = 4096;
 const OVERHEAD = 16 + 4 + 1 + 65 + 1 + 16;
 /** Предел тела пуша у служб — 4 096 Б; открытый текст — не больше этого. */
 export const MAX_PLAIN = 4096 - OVERHEAD;
-
-export const unb64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 const concat = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -48,7 +46,7 @@ export async function encrypt(plain: Uint8Array, p256dh: Uint8Array, auth: Uint8
 }
 
 /** Открытый ключ VAPID: несжатая точка P-256 из JWK. */
-export const publicKey = (jwk: JsonWebKey) => b64url(concat(new Uint8Array([4]), unb64u(jwk.x!), unb64u(jwk.y!)));
+export const publicKey = (jwk: JsonWebKey) => b64url(concat(new Uint8Array([4]), unb64url(jwk.x!), unb64url(jwk.y!)));
 
 /** Заголовок Authorization для службы этого адреса: JWT на 12 часов (служба принимает не больше 24). */
 export async function vapid(jwk: JsonWebKey, endpoint: string, sub: string): Promise<string> {

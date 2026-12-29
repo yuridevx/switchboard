@@ -9,6 +9,8 @@ import { DAY, HOUR, nameOf } from "./words.ts";
 
 /** Что с тикетом — одно: сделан; снят; в работе; ждёт часа, меры, другого тикета или ответа; свободен; стоит; сам ждёт человека. */
 export type Fate = "done" | "cut" | "work" | "wait" | "free" | "stuck" | "you";
+/** Порядок показа: сверху — где нужен человек. */
+export const RANK: Fate[] = ["you", "stuck", "work", "free", "wait", "done", "cut"];
 export const FATE_WORD: Record<Fate, string> = { done: "сделано", cut: "снято", work: "в работе", wait: "ждёт", free: "никто не взял", stuck: "стоит", you: "ждёт вас" };
 /** Не двинется, хоть и ждёт ничего: проект на паузе; у всех, кто держит тикет или взял бы его, машина без связи или они остановлены. */
 export type Down = { hold: "pause" | "off" | "stopped"; /** что с сессией — словом */ brief?: string; machine?: string; since?: number };

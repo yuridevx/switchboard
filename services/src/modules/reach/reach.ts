@@ -1,14 +1,14 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, reachSend, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, type RefusalWord, within, sha256hex, unb64url, reachSend, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
 import { send } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
 import { type Db, records } from "../../records.ts";
-import { encrypt, MAX_PLAIN, publicKey, unb64u, vapid } from "./webpush.ts";
+import { encrypt, MAX_PLAIN, publicKey, vapid } from "./webpush.ts";
 
 const NAME = "reach";
 const SCHEMA = [
@@ -85,7 +85,7 @@ async function gone(c: Pick<Sender, "env" | "fleet" | "platform">, devices: Devi
 /** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается, если подписка не только что записана. */
 async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   const jwk = JSON.parse(c.env.VAPID_PRIVATE!) as JsonWebKey;
-  const body = await encrypt(plain, unb64u(d.p256dh!), unb64u(d.auth!));
+  const body = await encrypt(plain, unb64url(d.p256dh!), unb64url(d.auth!));
   const headers = { "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: "86400", urgency: "high", authorization: await vapid(jwk, d.endpoint!, c.env.VAPID_SUB ?? "mailto:fleet@example.com") };
   let status: number, said: string;
   try {
@@ -391,7 +391,7 @@ export const reach: Module = {
 
     handle(reachSubscribe, async (i, ctx) => {
       if (!i.endpoint.startsWith("https://") || !URL.canParse(i.endpoint)) throw new Refusal("bad_input", "в подписке нет https-адреса");
-      if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64u(i.p256dh).length !== 65 || unb64u(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
+      if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64url(i.p256dh).length !== 65 || unb64url(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
       const id = "wp" + (await sha256hex(i.endpoint)).slice(0, 20);
       // у пропуска одна подписка: переподписка даёт браузеру новый адрес, прежняя запись того же пропуска заменяется новой
       await db(ctx.env, ctx.fleet).batch([

@@ -3,7 +3,7 @@
 // Кто чем владеет: состав живых сессий называет Host, место сессии на аккаунте — посредник; каждое открытие канала сверяет обе стороны целиком.
 // Нет канала — вызовы известных сессий идут по последнему снимку, новую сессию не запустить.
 import { Callsign, Empty, frame, request, z } from "../define.ts";
-import { b64url, PROTO } from "../frame.ts";
+import { b64url, unb64url, PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./keys.ts";
 import type { Mode } from "./session.ts";
@@ -50,7 +50,7 @@ export function codexSecret(token: string): string | undefined {
   const parts = token.split(".");
   if (parts.length !== 3 || !parts[2]) return undefined;
   try {
-    return atob(parts[2].replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder().decode(unb64url(parts[2]));
   } catch {
     return undefined;
   }

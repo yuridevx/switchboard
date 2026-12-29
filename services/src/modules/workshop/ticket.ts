@@ -1,10 +1,10 @@
 // Запись тикета и её последствия: новый тикет и пост по ключу, правка прочитанного, событие о ссылке — и кому об этом сказать: страницам, людям,
 // держателю, тем, кто закрытого ждал.
-import { bySerial, errFields, forHuman, linkOf, newId, prOf, ticketPath, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
+import { bySerial, errFields, forHuman, linkOf, newId, OUTCOME_WORD, prOf, ticketPath, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import type { PrEnd } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
-import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, OUTCOME, peopleOf, said, type Shop, type Stored, watched } from "./base.ts";
+import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, peopleOf, said, type Shop, type Stored, watched } from "./base.ts";
 import { decide, lacks, ring } from "./links.ts";
 import { awoke, mention, toHolder } from "./wake.ts";
 
@@ -38,7 +38,7 @@ export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string
     ["INSERT INTO keys (key, n) SELECT ?, n FROM tickets WHERE rev = ? ON CONFLICT (key) DO UPDATE SET n = excluded.n", key, rev],
     [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, ${LINE.again} FROM tickets WHERE ${open} AND count > 1 AND rev <> ?`, now, f.by, f.line ?? f.title, key, key, rev],
     // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
-    ...(prev?.state === "closed" ? [lineOp({ text: `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, sys: LINE.service }, f.by, now, ["rev = ?", rev])] : []),
+    ...(prev?.state === "closed" ? [lineOp({ text: `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME_WORD[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, sys: LINE.service }, f.by, now, ["rev = ?", rev])] : []),
     ...(f.line ? [lineOp({ text: f.line, sys: LINE.words }, f.by, now, ["rev = ?", rev])] : []),
   ]);
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
@@ -71,7 +71,7 @@ export async function spread(sh: Shop, p: Keyed, by: string, text: string): Prom
 
 /** Закрытие службой: исход, строка хронологии и слова держателю и ждущим. way — чем принято «сделано»: по этому полю считает мера. */
 export const closing = (outcome: Exclude<WsOutcome, "dup">, why: string, fact?: string, way?: string) => ({
-  kind: "close", set: { state: "closed" as const, holder: null, outcome, ...(fact ? { fact } : {}) }, lines: [{ text: `закрыл: ${OUTCOME[outcome]} — ${why}`, sys: LINE.service }], text: why, ...(way ? { data: { way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${why}`,
+  kind: "close", set: { state: "closed" as const, holder: null, outcome, ...(fact ? { fact } : {}) }, lines: [{ text: `закрыл: ${OUTCOME_WORD[outcome]} — ${why}`, sys: LINE.service }], text: why, ...(way ? { data: { way } } : {}), closed: `закрыт: ${OUTCOME_WORD[outcome]} — ${why}`,
 });
 
 /** Правка тикета и её последствия — одна на службу, проверку, книгу и board_do. Прежнего держателя будит чужая правка (mine — своя; tick — слова соседа, ждут такта; quiet — делать ему нечего, узнает со следующей сводкой): его

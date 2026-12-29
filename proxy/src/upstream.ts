@@ -5,6 +5,7 @@ import https from "node:https";
 import tls from "node:tls";
 import zlib from "node:zlib";
 import { pipeline, type Readable, type Transform } from "node:stream";
+import { buffer, text } from "node:stream/consumers";
 import { proxyWord, within, type Timer } from "@sb/protocol";
 import { tunnel } from "./socks.ts";
 
@@ -86,13 +87,8 @@ export function send(url: string, o: { method: string; headers: Record<string, s
 }
 
 /** Тело ответа целиком, как пришло. */
-export async function bytesOf(r: Upstream): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const c of r.body) chunks.push(c as Buffer);
-  return Buffer.concat(chunks);
-}
-
-export const textOf = async (r: Upstream): Promise<string> => (await bytesOf(r)).toString("utf8");
+export const bytesOf = (r: Upstream): Promise<Buffer> => buffer(r.body);
+export const textOf = (r: Upstream): Promise<string> => text(r.body);
 
 /** Запрос с пределом ms на всё вместе с телом: к пределу запрос снят, отказ — словами why. */
 export async function once(url: string, o: Omit<Parameters<typeof send>[1], "signal" | "decode">, ms: number, why: string, clock: Timer): Promise<{ status: number; body: string }> {

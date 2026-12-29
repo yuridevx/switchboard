@@ -1,12 +1,12 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
 import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, sealed, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, OUTCOME_WORD, type OutputOf, Refusal, sealed, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
 import { keep } from "../secrets/contract.ts";
-import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, deskOf, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, OUTCOME, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
+import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, deskOf, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { closable, proof, ring, ringless, vain, vetted } from "./links.ts";
@@ -39,7 +39,7 @@ const ownerOf = ({ def }: Shop, board: string): string | undefined => def.boards
 async function load({ sh }: Call, n: number, name: string): Promise<Stored> {
   const s = await sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ?", n);
   if (!s) throw new Refusal("no_ticket", `тикета ${name} нет`);
-  if (s.state === "closed") throw new Refusal("closed", `тикет ${name} закрыт (${OUTCOME[s.outcome!]}): заведите новый — board_do {do: "post"}`);
+  if (s.state === "closed") throw new Refusal("closed", `тикет ${name} закрыт (${OUTCOME_WORD[s.outcome!]}): заведите новый — board_do {do: "post"}`);
   return s;
 }
 /** Кто пришёл: человек (с устройства или своим Claude) либо сессия. asker — запрос шлёт машина от имени открывшей сессии: та бывает и на другой
@@ -279,8 +279,8 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof; у поручения условие назвала поручившая — её слово и есть приёмка
     const by = outcome !== "done" ? undefined : me.human ? { fact: `подтвердил человек ${me.addr}`, way: "human" }
       : ownErrand(errand) ? { fact: reason(i, "закрыть тикет себе"), way: "self" } : errand ? { fact: `принял поручивший ${me.addr}: ${reason(i, "принять поручение")}`, way: "asker" } : await proof(ctx, sh.d, sh.project, sh.def, { ...was, links: JSON.stringify(relinked(c)) }, mine, me.addr, await accepted(c));
-    if (!by) reason(i, `«${OUTCOME[outcome]}»`);
-    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${[by?.fact, (!by || me.human) && i.line].filter(Boolean).join(": ")}` };
+    if (!by) reason(i, `«${OUTCOME_WORD[outcome]}»`);
+    return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [...own(i), { text: `закрыл: ${OUTCOME_WORD[outcome]}`, sys: LINE.service }], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME_WORD[outcome]} — ${[by?.fact, (!by || me.human) && i.line].filter(Boolean).join(": ")}` };
   },
   urgent(c) {
     ours(c);

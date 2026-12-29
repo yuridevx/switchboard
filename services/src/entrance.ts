@@ -162,8 +162,6 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   return reply;
 }
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
 export const bearer = (req: Request): string | null => {
   const a = req.headers.get("authorization") ?? "";
   return a.startsWith("Bearer ") ? a.slice(7).trim() : null;
@@ -171,10 +169,10 @@ export const bearer = (req: Request): string | null => {
 
 /** POST /call: тело — кадр-запрос. Не кадр или кадр без id — 400; остальное — 200 с reply. */
 export async function callHttp(req: Request, env: Env, exec: ExecutionContext, handlers: Handlers, deps: Deps): Promise<Response> {
-  if (req.method !== "POST") return json(fail("", "bad_frame", "нужен POST"), 405);
+  if (req.method !== "POST") return Response.json(fail("", "bad_frame", "нужен POST"), { status: 405 });
   const text = await req.text();
-  if (text.length > MAX_FRAME) return json(fail("", "too_large", "кадр больше предела"), 413);
+  if (text.length > MAX_FRAME) return Response.json(fail("", "too_large", "кадр больше предела"), { status: 413 });
   const f = parseFrame(text);
-  if (!f || !f.id) return json(fail(f?.id ?? "", "bad_frame", "тело — не кадр с id"), 400);
-  return json(await call(env, exec, handlers, deps, f, { key: bearer(req), as: req.headers.get("x-sb-as") ?? undefined, origin: new URL(req.url).origin }));
+  if (!f || !f.id) return Response.json(fail(f?.id ?? "", "bad_frame", "тело — не кадр с id"), { status: 400 });
+  return Response.json(await call(env, exec, handlers, deps, f, { key: bearer(req), as: req.headers.get("x-sb-as") ?? undefined, origin: new URL(req.url).origin }));
 }

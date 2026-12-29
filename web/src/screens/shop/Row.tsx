@@ -1,4 +1,5 @@
 // Строка тикета — одна на досках и у частей дела: знак, название с причиной, кто ведёт и до какого часа.
+import { OUTCOME_WORD } from "@sb/protocol";
 import { IconFlagFilled } from "@tabler/icons-react";
 import { memo } from "react";
 import { Link } from "react-router";
@@ -8,7 +9,6 @@ import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
 import { checkWord, dueWord, nameOf } from "./words.ts";
-import { OUTCOME } from "../../lib/tickets.ts";
 
 /** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
 export function Who({ holder }: { holder?: string }) {
@@ -20,7 +20,7 @@ export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop })
   const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || !!t.round, why = [
     // короткое — впереди причины: в конце строки оно уходило под многоточие. У вопроса человеку asker — кто спросил, а не поручение
     !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
-    closed ? [fate === "cut" && OUTCOME[t.outcome ?? "dropped"], t.said?.text].filter(Boolean).join(" · ") : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
+    closed ? [fate === "cut" && OUTCOME_WORD[t.outcome ?? "dropped"], t.said?.text].filter(Boolean).join(" · ") : fate === "work" && !t.round ? "" : fate === "you" ? [t.said && `${nameOf(t.said.by)}: ${t.said.text}`, t.term && `без ответа — ${t.term.or}`].filter(Boolean).join(" · ") : s.why(x),
   ].filter(Boolean).join(" · ");
   return (
     <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>

@@ -22,6 +22,7 @@ import { addCopy, alike, branch, changed, clone, type Commit, type Copy, count, 
 import { CALL_MS, writesMemory, type InputOf, isReady, isUp, type LogEntry, type MemoryAim, type MemoryDoc, memoryPushed, memoryUnsent, message, peopleList, READ_MS, githubToken, type Ref, Refusal, replyLevel, type TalkRecord, within } from "@sb/protocol";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, NotYet, OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
+import { queues } from "../../core/queue.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { seek } from "./find.ts";
 
@@ -105,19 +106,8 @@ export function make(o: { /** адрес репозитория для git; те
    *  уборка копии. Копии заводятся по одной, своей очередью, мимо клона: git ставит копию на названный коммит рядом с чужими
    *  отправкой и сведением (проба 24 дек. 2026, git 2.43: 577 копий, плохих 0). Чужому получению недописанная копия изредка мешает —
    *  3 отказа на 660; его пакет git берёт снова. Папка копии — её индекс и файлы. Операция копии ждёт очереди клона, обратного не
-   *  бывает. Остальное — чтение объектов git на названном коммите: очередь ему не нужна.
-   *  waits — ждущие по ключу: та же просьба ждёт их ответа, начатая уже не в счёт. */
-  const lines = new Map<string, { tail: Promise<unknown>; waits: Map<string, Promise<unknown>> }>();
-  function inLine<T>(what: string, fn: () => Promise<T>, key?: string): Promise<T> {
-    const line = lines.get(what) ?? lines.set(what, { tail: Promise.resolve(), waits: new Map() }).get(what)!;
-    const waits = key === undefined ? undefined : line.waits.get(key);
-    if (waits) return waits as Promise<T>;
-    const answer = line.tail.then(() => (key !== undefined && line.waits.delete(key), fn()));
-    if (key !== undefined) line.waits.set(key, answer);
-    // ответа очередь не держит, а кончилась — её нет: копии убирают
-    const tail = (line.tail = answer.then(() => {}, () => {}).then(() => void (line.tail === tail && lines.delete(what))));
-    return answer;
-  }
+   *  бывает. Остальное — чтение объектов git на названном коммите: очередь ему не нужна. */
+  const { inLine, settled } = queues();
   /** Что git уже ответил о ветке клона: копий у репозитория десятки, стоят они почти всегда на одном коммите, и вопрос у них один. Ответы живут,
    *  пока клон не сходил в сеть (online) и раздача не кончилась. */
   const known = new Map<string, Map<string, Promise<unknown>>>();
@@ -129,8 +119,6 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Обещание, которое ждут позже: отказ до этого не считается необработанным. */
   const quietly = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
-  /** Начатые операции кончены. */
-  const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.tail)));
 
   /** Получение ветки в клон — одно на всех, кто его ждёт. Клона нет — он создаётся. */
   const fetched = (repo: string): Promise<Branch> => quietly(inLine(cloneOf(repo), () => {

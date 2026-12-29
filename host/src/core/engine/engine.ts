@@ -37,6 +37,24 @@ export type Attached = { name: string; text: string };
  *  процессу, — знает движок; содержимое такого ввода — слова для записи разговора, харнесу они не идут. */
 export type Input = { id: string; content: unknown; attach?: string; carry?: Attached[]; order?: Order } & Record<string, unknown>;
 
+/** Содержимое ввода блоками харнеса: текст и картинки, остального agy и Codex не принимают. Вид картинки у каждого свой. */
+export function blocksOf(content: unknown, image: (data: string, mime: string) => unknown): unknown[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return (Array.isArray(content) ? content : []).flatMap((b: { type?: string; text?: string; source?: { data?: string; media_type?: string } }): unknown[] =>
+    b?.type === "text" && typeof b.text === "string" ? [{ type: "text", text: b.text }]
+    : b?.type === "image" && b.source?.data ? [image(b.source.data, b.source.media_type ?? "image/png")]
+    : []);
+}
+
+/** Строка процесса как JSON; не JSON — ничего. */
+export function jsonOf(line: Uint8Array): any {
+  try {
+    return JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString("utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Чьё сообщение несёт строка ввода процесса. Движок называет примету строки (expect), когда отдаёт сообщение харнесу; шлюз ввода
  *  держателя спрашивает о каждой строке (of): управляющие строки харнеса примет не несут. Пока примет нет, строки не читаются. */
 export function lineOwners(): { expect(sign: string, id: string): void; of(line: Uint8Array): string | undefined; waits(id: string): boolean } {

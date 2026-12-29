@@ -29,7 +29,7 @@ export function refuse(e: unknown, what = "обмен с хранилищем"):
 async function storeFetch(url: string, init: RequestInit = {}, signal: AbortSignal = AbortSignal.timeout(CALL_MS)): Promise<Response> {
   const res = await fetch(url, { ...init, signal }).catch((e: unknown) => refuse(e));
   if (res.status === 404) throw new Refusal("missing", "содержимого нет в хранилище");
-  if (!res.ok) throw new Refusal("store_failed", `хранилище ответило ${res.status}`);
+  if (!res.ok && res.status !== 416) throw new Refusal("store_failed", `хранилище ответило ${res.status}`);
   return res;
 }
 
@@ -43,16 +43,14 @@ export async function storeGet(url: string, signal?: AbortSignal): Promise<Buffe
  *  повтор докачивает остальное, а не начинает заново — файл, который не уложился в один запрос, приходит за несколько. Сверка хэша — дело зовущего. */
 export async function storeInto(url: string, file: string, signal?: AbortSignal): Promise<void> {
   const have = existsSync(file) ? statSync(file).size : 0;
-  const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: signal ?? AbortSignal.timeout(CALL_MS) }).catch((e: unknown) => refuse(e));
+  const res = await storeFetch(url, have ? { headers: { range: `bytes=${have}-` } } : {}, signal);
   // всё содержимое уже на диске: докачивать нечего
   if (res.status === 416) return void (await res.body?.cancel());
-  if (res.status === 404) throw new Refusal("missing", "содержимого нет в хранилище");
-  if (!res.ok || !res.body) throw new Refusal("store_failed", `хранилище ответило ${res.status}`);
   mkdirSync(dirname(file), { recursive: true });
   // 206 — хранилище отдало остаток; 200 — содержимое целиком: файл пишется заново
   const fd = openSync(file, res.status === 206 ? "a" : "w");
   try {
-    for await (const chunk of res.body) writeSync(fd, chunk as Uint8Array);
+    for await (const chunk of res.body!) writeSync(fd, chunk as Uint8Array);
   } catch (e) {
     refuse(e);
   } finally {
