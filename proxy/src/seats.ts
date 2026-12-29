@@ -17,8 +17,9 @@ export const WARM_MS = 3_600_000;
 type Seat = { account?: string; at: number; touched?: number; waiting?: true; wait?: number };
 /** Вызов в полёте: чей и каким аккаунтом; stop — обрыв при переводе. У пробы сессии нет. */
 export type Flying = { serial?: string; account: string; stop: AbortController };
-/** Решение о вызове: каким аккаунтом он уйдёт; commit — записать перемену места, когда значение ключа аккаунта прочитано. */
-export type Decision = { account: string; commit(): void };
+/** Решение о вызове: каким аккаунтом он уйдёт; commit — записать перемену места, когда значение ключа аккаунта прочитано. Нет — место или
+ *  лестница уже не те, по которым решали: не записано ничего. */
+export type Decision = { account: string; commit(): boolean };
 export type Seats = ReturnType<typeof seats>;
 
 const kindOf = (s: ProxySession): AccountKind => s.pair.key as AccountKind;
@@ -86,7 +87,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
 
   /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал; paused — те из них, кто просил подождать. Годных нет — место «ждёт» и отказ no_account.
    *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, сменился только час ожидания. */
-  function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false, paused?: Set<string>): Decision | undefined {
+  function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false, paused?: Set<string>): { account: string; commit(): void } | undefined {
     const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
     const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
     const stays = !!bound && warm(seat, t);
@@ -148,7 +149,10 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         return { serial: s.serial, ...(seat?.waiting ? (seat.wait ? { wait: seat.wait } : {}) : seat?.account ? { account: seat.account } : {}) };
       });
     },
-    decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder, paused: Set<string>) => decide(s, skipped, ladder, false, paused)!,
+    decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, paused: Set<string>): Decision {
+      const { account, commit } = decide(s, skipped, ladder, false, paused)!, seat = all.get(s.serial);
+      return { account, commit: () => all.get(s.serial) === seat && o.ladder() === ladder && (commit(), true) };
+    },
     /** Аккаунт служебного запроса харнеса — не вызова модели: окна он не тратит, и закрытый до сброса аккаунт его ведёт, а с отвергнутым входом — нет. Место сессии и её
      *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет либо все отказали
      *  этому запросу — отказ словами вызова, без записи места. */
@@ -196,7 +200,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         const rungs = rungsOf(s, ladder, t), channel = channelFor(s);
         const pulled = pulledTo(s, ladder, rungs, seat.at);
         // нажали на её же аккаунте: место то же, час посадки — час нажатия
-        if (pulled === seat.account) seat.at = t;
+        if (pulled === seat.account) all.set(s.serial, { ...seat, at: t });
         else if (pulled) move(s, pulled, "все сюда", cut(s.serial));
         else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, broken: true, why: "канал выключен" });
       }

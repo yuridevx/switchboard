@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { proxySessions } from "@sb/protocol";
 import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
-import { A, ALL, ask, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+import { A, ALL, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
 /** Вызов сессии от двери до ответа: каким аккаунтом он пришёл к провайдеру. */
@@ -117,6 +117,75 @@ describe("рассадка", () => {
   it("«все сюда» держит сессию на аккаунте и через час от нажатия, хотя другой далеко выше", async () => {
     const { s, secret } = await model([rung(A, { pull: T0 - 2 * HOUR }), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat: { account: A, at: T0 - 2 * HOUR, touched: T0 - 60_000 } })]);
     expect(await call(s, secret)).toBe(A);
+  });
+
+  // чьё: совет 29 дек. (w1567) — решение о переходе ждёт значение ключа, и за это время место или лестница меняются
+  describe("пока читается значение ключа нового аккаунта", () => {
+    const C = "c@fleet.test";
+    /** Тёплая сессия решила перейти на B, и чтение его ключа держит служба; free — служба ответила на все чтения. */
+    const held = async (more: ReturnType<typeof rung>[] = [], calls = 1) => {
+      const made = await model([rung(A), rung(B, { pressure: 2.5 }), ...more], [session(S1, "site@laptop", old(A))]), { s, secret } = made;
+      s.fleet.hold.add("keys.value");
+      const res = Array.from({ length: calls }, () => ask(s, secret));
+      const reads = (name: string) => asked(s, "keys.value").filter((q) => q.input.name === name);
+      await until(() => reads(B).length > 0, "чтение ключа B");
+      return { ...made, res, reads, free: () => (s.fleet.hold.delete("keys.value"), asked(s, "keys.value").forEach((q) => q.reply())) };
+    };
+
+    it("нажали «все сюда» на третьем: сессия там, куда нажали, и вызов ушёл туда же", async () => {
+      const { s, host, res, free } = await held([rung(C)]);
+      fleetOf(s, [rung(A), rung(B, { pressure: 2.5 }), rung(C, { pull: T0 })]);
+      await changed(s, host, "keys");
+      free();
+      expect(by(await reply(s))).toBe(C);
+      await res[0];
+      await until(() => frames(host, "proxy.called").length === 1, "итог вызова");
+      expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: C, why: "все сюда" }]);
+    });
+
+    it("нажали «все сюда» на её же аккаунте: остаётся на нём", async () => {
+      const { s, host, res, free } = await held();
+      fleetOf(s, [rung(A, { pull: T0 }), rung(B, { pressure: 2.5 })]);
+      await changed(s, host, "keys");
+      free();
+      expect(by(await reply(s))).toBe(A);
+      await res[0];
+      await until(() => frames(host, "proxy.called").length === 1, "итог вызова");
+      expect(frames(host, "proxy.seat")).toEqual([]);
+    });
+
+    it("канал нового аккаунта выключили: вызов ушёл своим, перехода нет", async () => {
+      const { s, host, res, free } = await held();
+      fleetOf(s, [rung(A), rung(B, { mode: "off" })]);
+      await changed(s, host, "keys");
+      free();
+      expect(by(await reply(s))).toBe(A);
+      await res[0];
+      await until(() => frames(host, "proxy.called").length === 1, "итог вызова");
+      expect(frames(host, "proxy.seat")).toEqual([]);
+    });
+
+    it("два вызова сессии разом: переход один, второй вызов ушёл тем же аккаунтом", async () => {
+      const { s, host, res, free } = await held([], 2);
+      free();
+      expect([by(await reply(s, 0)), by(await reply(s, 1))]).toEqual([B, B]);
+      await Promise.all(res);
+      await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+      expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "там лимит сгорит раньше" }]);
+      expect(s.journal.filter((l) => l.msg === "account.moved" || l.msg === "account.seated")).toHaveLength(1);
+    });
+
+    it("второй вызов решил иначе — третий аккаунт остыл: переход один", async () => {
+      const { s, host, secret, res, reads, free } = await held([rung(C, { pressure: 6, hotUntil: T0 + 100 })]);
+      s.clock.advance(150);
+      const two = ask(s, secret);
+      await until(() => reads(C).length > 0, "чтение ключа C");
+      free();
+      expect(by(await reply(s, 0))).toBe(by(await reply(s, 1)));
+      await Promise.all([...res, two]);
+      await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+      expect(frames(host, "proxy.seat")).toHaveLength(1);
+    });
   });
 
   it("горячий аккаунт не получает новую сессию при не горячем, хотя его давление выше; одинокий горячий без тёплых сессий берётся", async () => {

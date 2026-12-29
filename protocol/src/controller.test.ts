@@ -117,6 +117,13 @@ describe("тёплая сессия и близкий сброс", () => {
     // нетронутая неделя Gemini идёт с первого вызова, а он пришёл через минуту после нажатия: нажали об этой неделе
     expect(at(158 + 1 / 60)).toBe(T0 - 10 * HOUR);
   });
+
+  // чьё: совет 29 дек. (w1567) — месяц Kimi календарный: в месяце из 31 дня нажатие первых суток пропадало
+  it("«все сюда» у Kimi: нажатие первого часа месяца из 31 дня в лестнице есть, а прошлого месяца — нет", () => {
+    const start = Date.UTC(2027, 0, 3), reset = Date.UTC(2027, 1, 3);
+    const at = (pull: number) => fact({ ok: true, kind: "kimi", channels: { kimi: { mode: "auto", pull } }, limits: { "kimi-month": { used: 0.1, resets: reset, at: start } } }, "kimi", start + 2 * HOUR).pull;
+    expect([at(start + HOUR), at(start - HOUR)]).toEqual([start + HOUR, undefined]);
+  });
 });
 
 describe("давление: эталоны выбора", () => {
