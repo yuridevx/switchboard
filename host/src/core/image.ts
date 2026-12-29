@@ -32,8 +32,10 @@ export async function shoot<T>({ session: rec, section: all, input }: Rows<Seen<
   const { [o.owner]: _own, ...section } = all;
   let tmp: string | undefined;
   const plain = (root: string, path: string, size = statSync(join(root, path)).size): ImageFile => ({ path, size, at: async () => ({ file: join(root, path), size }) });
-  const memory = ((): (() => ImageFile[]) => {
+  // длины файлов модулей — в том же шаге: пропавший файл — такой же отказ, и снявшего он не роняет до работы
+  const [memory, own] = ((): [() => ImageFile[], ImageFile[]] => {
     try {
+      const own = o.files.map((path) => plain(o.home, path));
       const { root, files } = o.engine.memory.files(rec.sessionId, o.kids);
       const all = files.map(({ path, bytes, copy }): ImageFile => {
         const file = plain(root, path, bytes);
@@ -42,9 +44,9 @@ export async function shoot<T>({ session: rec, section: all, input }: Rows<Seen<
           return await copy(to), { file: to, size: statSync(to).size };
         } };
       });
-      return () => all;
+      return [() => all, own];
     } catch (e) {
-      return () => { throw new Refusal("memory_broken", say(e)); };
+      return [() => { throw new Refusal("memory_broken", say(e)); }, []];
     }
   })();
   const { sessionId: sid, callsign, serial, spec, cwd, talk, seq } = rec;
@@ -52,7 +54,7 @@ export async function shoot<T>({ session: rec, section: all, input }: Rows<Seen<
     return await work({
       who: { sid, callsign, serial, spec: spec as Spec, cwd, ...(talk && seq ? { talk, seq } : {}) },
       rows: Buffer.from(JSON.stringify({ session: rec, section, input })),
-      memory, files: o.files.map((path) => plain(o.home, path)), ...(o.removed ? { removed: true as const } : {}),
+      memory, files: own, ...(o.removed ? { removed: true as const } : {}),
     });
   } finally {
     if (tmp) rmSync(tmp, { recursive: true, force: true });

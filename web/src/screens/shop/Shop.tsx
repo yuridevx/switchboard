@@ -58,7 +58,7 @@ function Screen({ project, own, tab }: { project: string; own: Project; tab: str
     if (deeds) return (
       <>
         <div className="aim-row">{map.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.vision}</Link>}<Say project={s.boards.length ? project : undefined} to={root} at={project} ask="Сказать проекту" head={own.name} /></div>
-        <Look list={sites} now={s.now} />
+        <Look list={sites} now={s.now} me={s.me} />
         <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} home={home} /><Main list={numbers} points={points} home={home} now={s.now} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
         <Over s={s} home={home} /><Asked s={s} home={home} /><Road s={s} home={home} />
         {/* последним: приходит позже остального и ничего под рукой не сдвигает */}{map.atlas && <News map={map.atlas} project={project} />}

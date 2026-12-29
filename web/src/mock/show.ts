@@ -1,6 +1,5 @@
 // Мок файлов флота: хранилище по хэшу и ходы с файлами — человек загрузил, сессия отправила, сессия подняла сайт.
 // Файлы — настоящие: график и отчёт написала модель в опыте дизайна. Сайт мока лежит статикой страницы в public/s/.
-import { SEND_TOOL, SITE_TOOL } from "@sb/protocol";
 import shot from "./show/header-390.png?inline";
 import latency from "./show/latency.svg?raw";
 import { done, got, type Rec, reply, say, text, uid, use } from "./convo.ts";
@@ -39,10 +38,10 @@ export function showTurn(t: number, me: string, ask: string): Rec[] {
     reply([text("Файлы вижу в uploads/. Соберу время ответа из журнала скриптом: числа в разговор тащить незачем."), use(a, "Bash", "command", { command: "node scripts/report.mjs --day", description: "График, отчёт и сборка по журналу за сутки" })], t + 5_000),
     got(a, "out/latency.svg  4,8 КБ\nout/site/  3 файла, 9,1 КБ\ndist/report.zip  47 КБ", t + 9_000),
     reply([
-      use(b, SEND_TOOL, "other", { to: me, path: "out/latency.svg", title: "Время ответа за сутки" }),
-      use(c, SEND_TOOL, "other", { to: me, path: "shots/header-390.png", title: "Шапка на телефоне" }),
-      use(d, SEND_TOOL, "other", { to: me, path: "dist/report.zip", title: "Сборка отчёта" }),
-      use(e, SITE_TOOL, "other", { to: me, dir: "out/site", title: "Отчёт за сутки" }),
+      use(b, "mcp__fleet__file_send", "other", { to: me, path: "out/latency.svg", title: "Время ответа за сутки" }),
+      use(c, "mcp__fleet__file_send", "other", { to: me, path: "shots/header-390.png", title: "Шапка на телефоне" }),
+      use(d, "mcp__fleet__file_send", "other", { to: me, path: "dist/report.zip", title: "Сборка отчёта" }),
+      use(e, "mcp__fleet__site_publish", "other", { to: me, dir: "out/site", title: "Отчёт за сутки" }),
     ], t + 12_000),
     got(b, JSON.stringify({ name: "latency.svg", hash: H.chart, size: 4835 }), t + 12_400),
     got(c, JSON.stringify({ name: "header-390.png", hash: H.shot, size: 66480 }), t + 12_500),
@@ -58,7 +57,7 @@ export function goneTurn(t: number, me: string, ask: string, answer: string): Re
   const a = uid("t");
   return [
     say(ask, t),
-    reply([use(a, SEND_TOOL, "other", { to: me, path: "out/builds.png", title: "Сборки по машинам" })], t + 4_000),
+    reply([use(a, "mcp__fleet__file_send", "other", { to: me, path: "out/builds.png", title: "Сборки по машинам" })], t + 4_000),
     got(a, JSON.stringify({ name: "builds.png", hash: H.gone, size: 18204 }), t + 4_400),
     reply([text(answer)], t + 6_000),
     done(t + 7_000, 7_000),

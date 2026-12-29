@@ -1,6 +1,7 @@
 // Окна лимитов в ответах провайдера: что аккаунт назвал заголовками — таблицей по виду — и какое окно Claude закрыл отказом 429.
 // Имена окон — как в таблице окон договора.
-import { clock, LIMIT_WORD, PROBED, WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
+import { ACCOUNT_SHUT, CHATGPT, clock, LIMIT_WORD, PROBED, WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
+import { AUTH_DOWN } from "./upstream.ts";
 
 export const FIVE = "five_hour", WEEK = "seven_day", FABLE = "seven_day_overage_included";
 /** Имя окна в заголовках Claude → имя окна. */
@@ -69,3 +70,8 @@ export function closed(h: Headers): { name: string; resets: number } | undefined
 /** Заголовки лимитов ответа для журнала: окна и срок повтора; значений токенов в них нет. */
 export const refusalHeaders = (h: Headers): Record<string, string> =>
   Object.fromEntries(Object.keys(h).filter((k) => k.startsWith("anthropic-ratelimit") || k.startsWith("x-codex-") || k === "retry-after").map((k) => [k, one(h, k) ?? ""]));
+
+/** Отказ «этим входом нельзя»: 401 либо 403, которым провайдер закрыл сам аккаунт (ACCOUNT_SHUT) вида с пробой: иначе вернуть его нечем. Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
+ *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
+export const barred = (kind: AccountKind, status: number, why = ""): boolean =>
+  (status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(why))) || (status === 403 && !!PROBED[kind] && ACCOUNT_SHUT.test(why));
