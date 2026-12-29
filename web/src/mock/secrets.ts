@@ -1,6 +1,6 @@
 // Мок «Сейфа»: проект «Арена» хранит четыре секрета и просит два. Значений в моке нет: положенное человеком служба мока не держит, помнит лишь «лежит».
 // Человек положил — просившая сессия слышит новость и запускает команду с секретом; ключ, вставленный сообщением, уходит в сейф, а в разговоре стоит его имя.
-import { Refusal, type SecretRow, type SessionRow } from "@sb/protocol";
+import { Refusal, type SecretRow, type SessionRow, unkeyed } from "@sb/protocol";
 import { done, type Ev, got, peer, reply, say, text, uid, use } from "./convo.ts";
 import type { MockCtx } from "./screens.ts";
 import { WORKSHOP_PROJECT as ARENA } from "./workshop.ts";
@@ -8,10 +8,6 @@ import { WORKSHOP_PROJECT as ARENA } from "./workshop.ts";
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 type H = Record<string, (f: any) => unknown>;
 type Step = () => Ev[];
-
-/** Похоже на ключ: известное начало, а у прочих — длинное слово из строчных, заглавных и цифр без разделителей пути. Правило — у Host, здесь его образец. */
-const KEYISH = /(?<![\w/.-])(?:(cf(?:ut|at|k)_|sk-ant-|gh[pousr]_|github_pat_|AKIA|AIza|xox[abprs]-)[\w-]{12,}|(?=[\w+=.-]*[a-z])(?=[\w+=.-]*[A-Z])(?=(?:[\w+=.-]*\d){4})[\w+=.-]{40,})(?![\w/])/g;
-const KIND: Array<[RegExp, string, string, string]> = [[/^cf/, "cloudflare-api-token", "Ключ Cloudflare", "CLOUDFLARE_API_TOKEN"], [/^sk-ant/, "anthropic-api-key", "Ключ Anthropic", "ANTHROPIC_API_KEY"], [/^gh|^github/, "gh-token", "Токен GitHub", "GH_TOKEN"], [/^AK/, "aws-access-key-id", "Ключ AWS", "AWS_ACCESS_KEY_ID"]];
 
 export function secretsMock(c: MockCtx, o: { /** секреты и просьбы «Арены» с двумя её сессиями; без них сейф пуст */ seeds: boolean; add(callsign: string, state: SessionRow["state"], project: string, r: Record<string, unknown>): void; run(callsign: string, steps: Step[]): void }): { handlers: H; found(callsign: string, said: string, project?: string): string } {
   const { T, ME, MY_ADDR, now } = c, by = (n: string) => `${n}@server`;
@@ -71,12 +67,12 @@ export function secretsMock(c: MockCtx, o: { /** секреты и просьб�
       },
       "secret.remove": (f) => { const r = of(projectOf(f), f.name); if (!r) throw new Refusal("not_found", `секрета ${f.name} нет`); drop(r); return {}; },
     },
-    found: (callsign, said, project = c.sessions[callsign]?.spec.project) => said.replace(KEYISH, (key) => {
+    found: (callsign, said, project = c.sessions[callsign]?.spec.project) => unkeyed(said, ({ about, name: v }) => {
       if (!project) throw new Refusal("no_project", `в сообщении ключ, а сейф его не принял — ${callsign} вне проекта: сейф есть только у проекта. Сообщение не отправлено: поставьте сессию в проект или уберите ключ`);
-      const [, base, about, v] = KIND.find(([re]) => re.test(key)) ?? [null, "secret", "Ключ", "SECRET"] as const;
-      let name: string = base!;
+      const base = v.toLowerCase().replaceAll("_", "-");
+      let name = base;
       for (let n = 2; of(project, name); n++) name = `${base}-${n}`;
-      rows.push({ project, name, about: `${about}: из вашего сообщения`, vars: { [v!]: "Ключ" }, put: { by: MY_ADDR, at: now() } });
+      rows.push({ project, name, about: `${about}: из вашего сообщения`, vars: { [v]: "Ключ" }, put: { by: MY_ADDR, at: now() } });
       c.changed("secrets");
       return `[ключ — в сейфе: ${name}]`;
     }),

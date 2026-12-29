@@ -1,5 +1,6 @@
 // Сводка истории прогонов CI — чистая функция: по прогонам с их работами и строками журнала шагов считает
-// красные работы по местам и плавающее: один и тот же код (дерево), одно место, один шаг — и зелёный, и красный исход.
+// красные работы по местам, плавающее: один и тот же код (дерево), одно место, один шаг — и зелёный, и красный исход, — и непроверенное: шаги,
+// зелёные только потому, что модель поступила иначе, чем просили. 24–28 дек. 2026 они были в 36 полных списках дев-флота из 40, а сводка молчала.
 // «Один код» — дерево, а не коммит: у прогона запроса на слияние и прогона main после слияния коммиты разные, дерево одно.
 // Перезапуск прогона — ещё один прогон того же дерева: каждая попытка приходит сюда отдельной записью.
 
@@ -22,6 +23,7 @@ const outcome = (run, job) => (job.conclusion === "cancelled" && run.jobs.some((
 export function summarize(runs) {
   const places = {};
   const at = (name) => (places[name] ??= { jobs: 0, red: 0, steps: 0, redSteps: 0 });
+  const steps = {}; // место · проверка › шаг → сколько раз шёл и сколько из них не проверен поступком модели
   const seen = new Map(); // дерево · место · проверка · шаг → исходы
   const note = (key, ok, run, title) => {
     const s = seen.get(key) ?? seen.set(key, { title, ok: 0, bad: 0, runs: [] }).get(key);
@@ -45,17 +47,21 @@ export function summarize(runs) {
       const p = at(s.place);
       p.steps++;
       if (!s.ok) p.redSteps++;
-      // внешний мир не дал проверить (verdict, tools/fleet/steps.mjs) — исхода у шага нет
-      if (!s.unproven) note(`${r.tree} · ${s.place} · ${s.module} · ${s.msg}`, s.ok, r.id, `${s.place} · ${s.module} › ${s.msg}`);
+      const title = `${s.place} · ${s.module} › ${s.msg}`, all = (steps[title] ??= { title, runs: 0, strayed: 0 });
+      all.runs++;
+      if (s.strayed) all.strayed++;
+      // внешний мир не дал проверить (verdict, tools/fleet/steps.mjs) или модель поступила иначе — исхода у шага нет
+      else if (!s.unproven) note(`${r.tree} · ${title}`, s.ok, r.id, title);
     }
   }
   const flaky = [...seen.values()].filter((s) => s.ok && s.bad).sort((a, b) => b.bad - a.bad || a.title.localeCompare(b.title));
+  const strayed = Object.values(steps).filter((s) => s.strayed).sort((a, b) => b.strayed - a.strayed || a.title.localeCompare(b.title));
   // ворота слияния: красный прогон main на дереве, которое в запросе на слияние прошло зелёным
   const ci = runs.filter((r) => r.workflow === "ci" && done(r.conclusion));
   const greenPr = new Set(ci.filter((r) => r.event === "pull_request" && r.conclusion === "success").map((r) => r.tree));
   const main = ci.filter((r) => r.event === "push");
   const mainRed = main.filter((r) => red(r.conclusion));
-  return { places, flaky, main: { runs: main.length, red: mainRed.length, redAfterGreen: mainRed.filter((r) => greenPr.has(r.tree)).length } };
+  return { places, flaky, strayed, main: { runs: main.length, red: mainRed.length, redAfterGreen: mainRed.filter((r) => greenPr.has(r.tree)).length } };
 }
 
 /** Сводка словами: строка на место, строка ворот, плавающее — по строке. */
@@ -69,5 +75,7 @@ export function render(sum) {
   lines.push(`main · прогонов ${sum.main.runs} · красных ${sum.main.red} · красных на дереве зелёного запроса ${sum.main.redAfterGreen}`);
   lines.push(`плавает — один код, одно место, два исхода: ${sum.flaky.length}`);
   for (const f of sum.flaky) lines.push(`  ${f.title} · зелёных ${f.ok}, красных ${f.bad} · прогоны ${f.runs.join(", ")}`);
+  lines.push(`зелёные, а не проверены — модель поступила иначе: ${sum.strayed.length}`);
+  for (const s of sum.strayed) lines.push(`  ${s.title} · ${s.strayed} из ${s.runs}`);
   return lines.join("\n");
 }

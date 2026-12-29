@@ -292,13 +292,13 @@ export function agyEngine(a: AgyOpts): Engine {
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
       let model = o.model;
       const reply = new Reply(AGY, () => model);
-      let interrupted = false, busy = !!o.busy;
+      let interrupted = false;
       /** Ответ модели кончен (Stop без возврата хода), а agy держит ход ради фоновой задачи: он кончит его, когда задача закончится,
        *  и сообщения ждали бы этого конца. Новый session/prompt agy принимает сразу: прежний ход кончает end_turn, фоновая задача живёт
        *  дальше, её итог приходит в новый ход (проба 21 дек. 2026, agy 1.6.1). Поэтому в хвосте сообщение уходит новым ходом */
-      let tail = busy && kept.tail;
+      let tail = !!o.busy && kept.tail;
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
-      let joined = busy;
+      let joined = !!o.busy;
       /** срок запросов движка к живому agy: очистка, перечитывание */
       const limit = { ms: RPC_MS, timer: a.clock };
       /** может ли agy сжать разговор по просьбе: команду сжатия он объявил */
@@ -423,7 +423,6 @@ export function agyEngine(a: AgyOpts): Engine {
         const late = attached.length ? [{ level: "warn" as const, msg: "agy.input_cut", why: "хук начала хода не взял вложений: этот ход прошёл без них, они ждут следующего" }] : [];
         conn.emit({ ...reply.end(interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error"), why ?? refused ?? `agy остановил ход: ${stop}`), ...(late.length ? { lines: late } : {}) });
         interrupted = false;
-        busy = false;
         joined = false;
         called.clear();
         // вызов без итога, не ушедший в фон, с концом хода кончился
@@ -433,7 +432,6 @@ export function agyEngine(a: AgyOpts): Engine {
       }
 
       const conn: Conn<Kept> = connect(hold, "agy", o, {
-        busy: () => busy,
         kept,
         state: (): Kept | undefined => (reply.empty ? { ...conn.kept(), running: [...running], bg: [...bg], tail, prompt: conn.prompt(), filled } : undefined),
         words: () => reply.out(),
@@ -496,7 +494,6 @@ export function agyEngine(a: AgyOpts): Engine {
           conn.emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
           return { outcome: { outcome: "cancelled" } };
         },
-        prompt: busy ? kept.prompt : undefined,
         done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage),
         fail: (why) => finish("error", undefined, why),
         // запрос хода сменило сообщение из хвоста: его ответ идущего хода не кончает, а счёт токенов несёт
@@ -521,11 +518,8 @@ export function agyEngine(a: AgyOpts): Engine {
         const blocks = [link(m.id), ...(long ? said : [...carried, ...said])];
         // хвост хода: ответ модели уже кончен — ход закрывается здесь, новый prompt agy примет сразу
         // слова прежнего хода уже записаны: куски с ними названы обработанными, иначе новый Host приклеил бы их к ответу этого хода
-        if (busy && tail) finish("end_turn", undefined), conn.emit(conn.remember({ tail })), conn.settle();
-        busy = true;
-        conn.turn("session/prompt", { sessionId: sid, prompt: blocks }, m.id);
-        // номер запроса уходит ядру тем же шагом, что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого
-        conn.emit({ ...conn.remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy", moved: true, ...(lines.length ? { lines } : {}) });
+        if (conn.busy() && tail) finish("end_turn", undefined), conn.emit(conn.remember({ tail })), conn.settle();
+        conn.turn("session/prompt", { sessionId: sid, prompt: blocks }, m.id, { moved: true, lines });
       }
 
       /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
@@ -563,10 +557,7 @@ export function agyEngine(a: AgyOpts): Engine {
        *  Команду включает флаг опыта бэкенда agy: не объявлена — текст ушёл бы модели обычным сообщением, поэтому приказ не исполняется. */
       function compact(m: Input): void {
         if (!compacts()) return conn.emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: `${NO_COMPACT} — разговор не сжат` }] });
-        busy = true;
         conn.turn("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id);
-        // номер запроса уходит ядру тем же шагом, что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого
-        conn.emit({ ...conn.remember({ prompt: conn.prompt() }), taken: [m.id], state: "busy" });
       }
 
       const mcpServers = serversOf(o.servers);
@@ -622,9 +613,9 @@ export function agyEngine(a: AgyOpts): Engine {
         const input = o.input[Symbol.asyncIterator]();
         for (;;) {
           // в хвосте хода сообщение уходит сразу; приказы ждут конца хода
-          if (!(await conn.until(() => !busy || tail))) return;
+          if (!(await conn.until(() => !conn.busy() || tail))) return;
           const m = await input.next();
-          if (m.done || !(await conn.until(() => !busy || (tail && !m.value.order)))) return;
+          if (m.done || !(await conn.until(() => !conn.busy() || (tail && !m.value.order)))) return;
           // приказ начать разговор заново — запросами процессу; сжать — командой agy
           if (m.value.order === "clear") await clear(m.value);
           else if (m.value.order === "compact") compact(m.value);
@@ -636,7 +627,7 @@ export function agyEngine(a: AgyOpts): Engine {
         steps: conn.steps(),
         ready: () => conn.ready(opened),
         async interrupt() {
-          if (!busy) return;
+          if (!conn.busy()) return;
           interrupted = true;
           conn.note("session/cancel", { sessionId: sid });
         },
@@ -647,7 +638,7 @@ export function agyEngine(a: AgyOpts): Engine {
           // него: память кончится ответом перед ним (kept — номер этого ответа у agy; перед первым сообщением ответа нет — разговор
           // начинается заново). Посреди хода перечитывание ход снимает — только между ходами
           if (name === "rewindPoint") {
-            if (busy) throw new Unable("Gemini находит место в разговоре только между ходами: дождитесь конца хода или остановите его");
+            if (conn.busy()) throw new Unable("Gemini находит место в разговоре только между ходами: дождитесь конца хода или остановите его");
             // счёт перечитывания один на разговор: второй вопрос, пока идёт первый, спутал бы оба
             if (reread) throw new Unable("Gemini уже ищет место в этом разговоре: повторите");
             const at = args[0] === undefined ? undefined : String(args[0]);
@@ -705,7 +696,7 @@ export function agyEngine(a: AgyOpts): Engine {
             if (Number(event.invocationNum ?? 0) > 0) {
               // модель снова работает в этом ходе (кончилась фоновая задача): это уже не хвост
               if (tail) (tail = false), conn.emit(conn.remember({ tail }));
-              if (!busy || interrupted || conn.ended()) return {};
+              if (!conn.busy() || interrupted || conn.ended()) return {};
               // PreInvocation принимает userMessage только строкой. Блоки (например, картинку) и всё за ними оставляем для prompt.
               // Конверт флота уже в тексте. Ни сообщения, ни вложения не становятся системными инструкциями.
               const taken: string[] = [], injectSteps: { userMessage: string }[] = [];
@@ -740,7 +731,7 @@ export function agyEngine(a: AgyOpts): Engine {
             const words = await p.end?.();
             if (words) return { decision: "continue", reason: words };
             // ответ кончен; держит ли agy ход ради фона, видно только по тому, что ответа на prompt нет — сообщение пойдёт новым ходом
-            if (busy && !interrupted) {
+            if (conn.busy() && !interrupted) {
               tail = true;
               // вызовы без итога к концу ответа идут фоном — фоновые работы сессии
               const fresh = [...running].filter(([id]) => !bg.has(id));

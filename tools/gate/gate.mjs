@@ -20,6 +20,11 @@
 // Харнес:
 // · Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //   точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// Ядро сессии Host:
+// · У класса ядра состояния не больше предела (CORE): его поля, поля типов, которыми он состояние держит, и поля записи, которые он пишет.
+//   Строки не в счёт — их обходят раскладкой по файлам. Нужно поле — кладут его в свою часть и поднимают её предел тем же слиянием.
+// · Часть сессии не ввозит ни сессию, ни ядро, и типом тоже: через ссылку на них чужое состояние вернулось бы в часть.
+// · Запись сессии не правят мимо типа: Object.assign в неё и приведение к CoreRecord компилятор не проверяет.
 // Пользование:
 // · У каждого запроса, который зовёт страница, и у каждой её метки data-use есть строка в таблице «действие → фича»
 //   (protocol/src/contracts/analytics.ts, USES), а у строки с запросом — его вызов на странице: иначе счёт по фичам врёт молча.
@@ -145,6 +150,48 @@ function roads(rel, text) {
   return bad;
 }
 
+/** Классы ядра сессии: file — где класс; holds — типы, полями которых он держит состояние; max — предел. Поля записи, названные в таблице
+ *  Owner у place, пишет MemoryPlace, остальные — Session. */
+const HOST = "host/src/core/";
+export const CORE = {
+  Session: { file: HOST + "session.ts", holds: ["Run", "Turn", "Broken"], max: 81 },
+  Inputs: { file: HOST + "inputs.ts", holds: ["Waiting"], max: 19 },
+  MemoryPlace: { file: HOST + "session/memory-place.ts", holds: [], max: 10 },
+};
+/** Имена полей типа: объекта или пересечения объектов. */
+const fieldsOf = (t) => (!t ? [] : ts.isTypeLiteralNode(t) ? t.members.map((m) => m.name.text) : ts.isIntersectionTypeNode(t) ? t.types.flatMap(fieldsOf) : []);
+/** Запись сессии или место в ней: `rec`, `this.own`, `s.rec.turn`. */
+const inRecord = (n) => (ts.isIdentifier(n) ? /^(rec|own)$/.test(n.text) : ts.isPropertyAccessExpression(n) ? inRecord(n.name) || inRecord(n.expression) : ts.isNonNullExpression(n) || ts.isAsExpression(n) || ts.isParenthesizedExpression(n) ? inRecord(n.expression) : false);
+/** Ядро сессии: предел состояния у классов, чего часть не ввозит и как запись не правят. */
+function core(base, read) {
+  if (!fs.existsSync(path.join(base, CORE.Session.file))) return [];
+  const bad = [], types = new Map(), classes = new Map(), parts = Object.values(CORE).slice(1).map((c) => c.file);
+  for (const rel of files(base, HOST.slice(0, -1), /\.ts$/)) {
+    if (rel.startsWith(HOOK_OWNER)) continue; // у движков свои типы, и имена бывают те же
+    const text = read(rel), part = parts.includes(rel) || rel.startsWith(HOST + "session/");
+    if (part) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
+      const to = path.posix.join(path.posix.dirname(rel), fileName);
+      if (to === CORE.Session.file || to === HOST + "kernel.ts") bad.push(`${rel}: часть сессии ввозит ${to} — что ей нужно, сессия отдаёт аргументом`);
+    }
+    each(rel, text, (n, at) => {
+      if (ts.isTypeAliasDeclaration(n)) types.set(n.name.text, n.type);
+      if (ts.isClassDeclaration(n) && CORE[n.name?.text]?.file === rel) classes.set(n.name.text, n.members.filter(ts.isPropertyDeclaration).length);
+      if (!part && rel !== CORE.Session.file && rel !== HOST + "sessions.ts") return;
+      if (ts.isCallExpression(n) && n.expression.getText() === "Object.assign" && inRecord(n.arguments[0])) bad.push(`${at(n)}: Object.assign в запись сессии — чьё поле, компилятор тут не проверяет: пиши поля по одному`);
+      if (ts.isAsExpression(n) && /\bCoreRecord\b/.test(n.type.getText())) bad.push(`${at(n)}: приведение к CoreRecord — запись правит хозяин поля, а не приведение типа`);
+    });
+  }
+  const place = types.get("Owner")?.members.find((m) => m.name.text === "place")?.type.getText().match(/\w+/g);
+  const writes = { Session: fieldsOf(types.get("CoreRecord")).filter((f) => !place?.includes(f)), MemoryPlace: place };
+  for (const [name, { file, holds, max }] of Object.entries(CORE)) {
+    const seen = [classes.get(name), ...holds.map((t) => fieldsOf(types.get(t)).length), ...(name in writes ? [writes[name]?.length] : [])];
+    const now = seen.reduce((a, b) => a + b, 0);
+    if (seen.some((x) => !x)) bad.push(`${file}: состояния класса ${name} не видно — поправь CORE в tools/gate/gate.mjs`);
+    else if (now > max) bad.push(`${file}: состояния у ${name} — ${now}, предел ${max}: новое поле — в свою часть, предел поднимают тем же слиянием, с причиной`);
+  }
+  return bad;
+}
+
 /** Таблица «действие → фича» против страницы: чего в таблице нет и что в ней лишнее. */
 const USES = "protocol/src/contracts/analytics.ts";
 function uses(base, read) {
@@ -249,7 +296,7 @@ function imports(rel, text, pkg, uses) {
 export function check(base = root) {
   const bad = [];
   const read = (rel) => fs.readFileSync(path.join(base, rel), "utf8");
-  bad.push(...uses(base, read));
+  bad.push(...uses(base, read), ...core(base, read));
   for (const rel of files(base, "tools", /\.(ts|mjs)$/)) if (among(LIVE, rel)) bad.push(...waits(rel, read(rel)));
   const sheets = new Map(files(base, "web/src", /\.css$/).map((css) => [css, classesOf(read(css))]));
   for (const css of sheets.keys()) if (!STYLES[css]) bad.push(`${css}: чьи это стили, не сказано — впиши хозяина в STYLES`);

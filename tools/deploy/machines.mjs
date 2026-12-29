@@ -13,7 +13,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const BUILD_MS = 15 * 60_000; // предел сборки и загрузки
 const ROLL_MS = 10 * 60_000; // предел ожидания, пока машины встанут на новую сборку
 const BACK_MS = 3 * 60_000; // предел ожидания, пока сессии вернутся после подмены Host
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Команда до конца, не занимая цикл событий: код выхода (null — снята по пределу opts.timeout) и вывод, если он взят в трубу.
  *  Синхронный запуск держал бы цикл, пока сервер закрывает простаивающее соединение общего клиента, — следующий запрос ушёл бы в закрытое. */
@@ -48,7 +48,7 @@ export const fell = (events, build, want) => events.find((e) => assignedParts(wa
 export class Unmet extends Error {}
 
 /** Чтения флота на время ожидания: провод оборвался — ответа нет, и то же чтение идёт снова, до предела. Отказ словом — сразу. */
-const again = (call, { wait = sleep, limit = ROLL_MS } = {}, end = Date.now() + limit) => async (type, fields) => {
+export const again = (call, { wait = sleep, limit = ROLL_MS } = {}, end = Date.now() + limit) => async (type, fields) => {
   for (; ; await wait(2000))
     try { return await call(type, fields); } catch (e) { if (!NO_REPLY.has(e.word) || Date.now() > end) throw e; }
 };

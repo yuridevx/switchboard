@@ -50,7 +50,7 @@ export function make(): Module {
 
   /** Замечания к странице сайта глазами человека: меры — одни с проверкой памяти проекта, место замечания — блок страницы. */
   const notesOf = async ({ path, file }: { path: string; file: string }): Promise<Array<{ path: string; note: Note }>> =>
-    siteNotes(await readFile(file, "utf8"), path).map(({ sign, text, section }) => ({ path, note: { sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) } }));
+    siteNotes(await readFile(file, "utf8"), path).map(({ sign, text, section }) => ({ path, note: { sign, text, ...(section === undefined ? {} : { block: section }) } }));
 
   /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
   const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);

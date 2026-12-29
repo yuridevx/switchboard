@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { type Broken, cutOf, HIDDEN, KILLED, loneAfter, missed, passed, twice, worth, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -16,7 +16,8 @@ import { Events } from "./events.ts";
 import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
 import { type Holder, HISTORY, Inputs, type Look } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import { type After, begun, type CoreRecord, type Old, type Own, recordOf, type Seen, type Task, type Turn, uncarried, type Waiting, unseen } from "./store.ts";
+import { MemoryPlace, type PlaceMemo } from "./session/memory-place.ts";
+import { type After, begun, type CoreRecord, type Own, type Owner, recordOf, type Seen, type Task, type Turn, uncarried, type Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -58,8 +59,7 @@ type Renewal = "spawn" | "resume";
 /** Правка записи перед новым процессом; ответ — как его поднимать, когда это решает сама правка. */
 type Patch = () => Renewal | void;
 /** Поля записи, которые правка перед новым процессом меняет, а несостоявшаяся — возвращает разом. */
-const MEMO = ["spec", "cwd", "sessionId", "ran", "old", "view", "open", "fork", "upto", "replaced"] as const;
-export type Memo = Pick<CoreRecord, (typeof MEMO)[number]>;
+type Memo = Pick<CoreRecord, "spec" | "cwd"> & PlaceMemo;
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
   | { t: "stop"; halt: Halt }
@@ -136,8 +136,10 @@ async function able<T>(run: () => Promise<T> | T): Promise<T> {
 
 export class Session {
   /** запись: правит её только сама сессия, прочие читают её как rec. Обрыв и она пишет одним входом — broke */
-  private readonly own: Own<Exclude<keyof CoreRecord, "broken">, "broken">;
+  private readonly own: Own<Exclude<keyof CoreRecord, Owner["place"] | "broken">, Owner["place"] | "broken">;
   private readonly broke: (b?: Broken) => void;
+  private readonly place: MemoryPlace;
+  readonly memory: Pick<MemoryPlace, "source" | "ends">;
   state: SessionState;
   private k: Kernel;
   private run: Run | null = null;
@@ -219,6 +221,7 @@ export class Session {
     this.k = k;
     this.own = rec;
     this.broke = (b) => void (rec.broken = b);
+    this.memory = this.place = new MemoryPlace(rec);
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
     // отпущенную знает её запись: Host могли обновить раньше, чем новая машина попросит её убрать
@@ -556,14 +559,9 @@ export class Session {
       run.phase = "ready";
       this.falls = [];
       this.undo = null;
-      // подключение к живому папки не называет: у разговора, начатого прежней сборкой, она — папка сессии
-      rec.ran = run.kind === "attach" ? (rec.ran ?? rec.cwd) : rec.cwd;
       // разговор продолжил новый харнес: отметка — когда он встал, раньше первого взятого им сообщения
-      const { open } = rec;
-      if (open) {
-        rec.open = undefined;
-        this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...open });
-      }
+      const open = this.place.stood(run.kind === "attach");
+      if (open) this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...open });
       this.judge(run);
       this.broke(worth(rec.broken));
       this.rising?.ok();
@@ -698,31 +696,19 @@ export class Session {
     return has !== false;
   }
 
-  /** Как начать разговор — одно правило на любой запуск: своя память есть, и место её не откачено, — продолжить её и дать записи после места;
-   *  нет — новый разговор харнеса и вид с начала. Место не отмечено — память дошла до последней записи, давать нечего. past — записи вида:
-   *  текст из них строит show, когда известно окно модели. История не ответила — запуск отказывает словом, а не встаёт пустым. */
+  /** Как начать разговор, говорит место памяти; память харнеса и записи читает сессия. past — записи вида: текст из них строит show, когда известно
+   *  окно модели. История не ответила — запуск отказывает словом, а не встаёт пустым. */
   private async plan(run: Run): Promise<{ start: Launch; past?: TalkRecord[] }> {
     const { k, own: rec } = this, { kind } = run;
     if (kind === "attach") return { start: kind };
-    let start = kind;
-    if (kind === "resume" && !(await this.remembers())) start = rec.fork ? "fork" : "spawn";
-    const pending = unseen(rec) ? rec.view : undefined;
-    const after = start === "spawn" ? 0 : start === "resume" ? pending?.after : undefined;
-    if (after === undefined) return { start };
-    const { records, stale } = rec.talk && (rec.seq ?? 0) > after ? await k.past(rec.talk, { after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) }) : { records: [], stale: false };
+    const { start, gap } = this.place.plan(kind, kind !== "resume" || (await this.remembers()));
+    if (!gap) return { start };
+    const got = rec.talk && (rec.seq ?? 0) > gap.after ? await k.talk.past(rec.talk, gap) : { records: [], stale: false };
     // запуск вытеснен, пока читалась история: запись правит тот, кто вытеснил
     if (this.run !== run) return { start: kind };
-    if (stale) start = "spawn";
-    const past = records.some((r) => r.kind !== "mark") ? records : undefined;
-    // память прежнего номера откачена или пропала — номер новый; у номера, под который память ещё только заводится, пропадать нечему
-    if (start === "spawn" && kind === "resume" && pending?.after !== 0 && (past || stale)) {
-      const said = records.findLast((r) => r.kind === "out" && !!r.harness), was = said?.kind === "out" ? said.harness : undefined;
-      if (!pending) rec.open = { ...(was && was !== this.harness ? { was } : {}), by: this.cause.by ?? this.callsign };
-      this.turnTo(randomUUID());
-    }
-    rec.view = past && { after: start === "spawn" ? 0 : after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) };
+    const begins = this.place.from(kind, start, got, this.cause.by ?? this.callsign);
     this.save();
-    return { start, ...(past ? { past } : {}) };
+    return begins;
   }
 
   /** Вид разговора — вложением в очередь ввода: модель возьмёт его с первым сообщением. room — окно модели: знаков в виде не больше, чем в нём
@@ -733,8 +719,7 @@ export class Session {
     if (!past) return;
     const v = transcript(past, Math.min(room ?? ROOM, this.engine.room ?? Infinity), (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
-    else rec.view = undefined;
-    if (rec.open && !v.gist && v.of) rec.open = { ...rec.open, carried: { records: v.records, of: v.of } };
+    this.place.shown(v);
     this.save();
   }
 
@@ -915,12 +900,15 @@ export class Session {
 
   /** Поля записи, какие они сейчас: с ними правка отменяется. */
   memo(): Memo {
-    return Object.fromEntries(MEMO.map((f) => [f, this.own[f]])) as unknown as Memo;
+    const { spec, cwd } = this.own;
+    return { spec, cwd, ...this.place.memo() };
   }
 
   /** Правка не состоялась: поля записи — прежние. */
-  restore(memo: Memo): void {
-    Object.assign(this.own, memo);
+  restore({ spec, cwd, ...place }: Memo): void {
+    this.own.spec = spec;
+    this.own.cwd = cwd;
+    this.place.restore(place);
   }
 
   /** Процесс на новой записи не встал: запись — прежняя, сессия идёт дальше на своей памяти, модели и очереди. false — возвращать нечего.
@@ -1225,68 +1213,40 @@ export class Session {
     run.held?.ack(x.seq);
   }
 
-  /** Сессия ведёт другой разговор харнеса. Прежний остаётся на диске до её удаления — с местом, до которого дошла его память: вид, который
-   *  модель ещё не взяла, в ней не стоит. Источник копии и место обрезки к новому не относятся: запуск до первого хода начнёт его пустым,
-   *  а не копией снова. */
-  private turnTo(id: string): void {
-    const { own: rec } = this;
-    const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
-    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}), ...(rec.upto ? { upto: rec.upto } : {}) }];
-    rec.sessionId = id;
-    rec.fork = rec.upto = rec.replaced = rec.unfit = rec.ran = undefined;
-  }
-
-  /** Память сессии у харнеса, который вёл её раньше: последний его разговор с известным местом. */
-  private former(harness: string): Old | undefined {
-    const last = this.own.old?.findLast((o) => o.key && this.k.engine({ key: o.key }).harness === harness);
-    return last?.seq ? last : undefined;
-  }
-
   /** Сессия переходит в папку cwd: харнес и разговор те же. */
   goTo(spec: Spec, cwd: string): void {
-    const { own: rec } = this;
-    // разговор остановленной сессии, начатый прежней сборкой, шёл в прежней папке
-    Object.assign(rec, { spec, cwd, ran: rec.ran ?? rec.cwd });
+    this.place.leaves();
+    this.own.spec = spec;
+    this.own.cwd = cwd;
   }
 
-  /** Разговор продолжает харнес документа spec: прежняя память встаёт в old со своим местом, его собственная — если он уже вёл эту сессию —
-   *  возвращается оттуда. Годна ли она и что ей дать, решает запуск. */
   handOver(spec: Spec, cwd: string, by: string): Renewal {
-    const { own: rec } = this, was = this.harness, own = this.former(this.k.engine(spec).harness);
-    this.turnTo(own?.id ?? randomUUID());
-    Object.assign(rec, { spec, cwd, ran: own?.ran, upto: own?.upto, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
-    return own ? "resume" : "spawn";
+    const kind = this.place.handOver(spec, by);
+    this.own.spec = spec;
+    this.own.cwd = cwd;
+    return kind;
   }
 
-  /** Просить ли прежнюю модель записать суть: харнесу документа spec достанутся записи, которых ни одна сводка не пересказала. Решает хвост файла
-   *  разговора; начала в нём нет или оно в исходном разговоре копии — просить. */
+  /** Просить ли прежнюю модель записать суть раньше, чем разговор продолжит харнес документа spec. */
   untold(spec: Spec): boolean {
-    const { talk, seq = 0 } = this.own, after = this.former(this.k.engine(spec).harness)?.seq ?? 0;
-    if (!talk || seq <= after) return false;
-    const tail = this.k.talk.after(talk, after), first = tail?.[0];
-    if (!tail) return true;
-    const v = transcript(visible(tail));
-    return v.untold > 0 || (!v.gist && after === 0 && first?.kind === "mark" && first.what === "open" && !!first.from);
+    return this.place.untold(spec, (talk, after) => this.k.talk.after(talk, after));
   }
 
   private apply(run: Run, step: Step): void {
     if (step.queued !== undefined && run.phase === "open") step.queued ? this.events.disarm("stage") : this.timed(run);
     if (step.records.length || step.live.length || step.state) this.cutoffs = 0;
     if (step.conversation && step.conversation !== this.own.sessionId) {
-      this.turnTo(step.conversation);
+      this.place.another(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка; прошлого новому разговору не нужно
       if (step.cleared && run.phase !== "open") {
         this.inputs.forget();
-        this.own.view = undefined;
+        this.place.cleared();
         this.record({ kind: "mark", what: "clear" });
       }
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
-    if ((this.own.upto || this.own.replaced) && step.moved) {
-      this.own.upto = this.own.replaced = undefined;
-      this.save();
-    }
+    if (step.moved && this.place.moved()) this.save();
     // итог хода, который сам называет взятое, хода не начинает
     const turn = this.own.turn ?? (!step.ended && (step.answered || step.taken?.some((id) => this.inputs.rows.get(id)?.rec)) ? this.turn() : undefined);
     for (const id of step.back ?? []) this.inputs.back(id);
@@ -1305,7 +1265,7 @@ export class Session {
       const given = w.opts?.attach ? [{ name: w.opts.attach, text: String(w.content) }] : (w.carry ?? []);
       for (const a of given) this.k.log.info("attach", { callsign: this.callsign, name: a.name, message: id, size: a.text.length, seq: this.own.seq ?? 0 });
       // вид взят: память харнеса с этого сообщения полна
-      if (this.own.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.own.view = { after: this.own.view.after, msg: id };
+      if (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY)) this.place.took(id);
       // к служебному ходу или приказу присоединилось чьё-то сообщение — ход уже его
       if (w.rec && turn) (turn.service = turn.order = undefined), this.inputs.over();
       this.save();
@@ -1335,13 +1295,10 @@ export class Session {
   /** Конец хода в разговоре, который не помещается в окно: ход, сорванный этим, считается; ход без сбоя счёт снимает. Дошли до предела — слова
    *  причины: дальше решает человек. Счёт остаётся и после них: поднятая без перемен сессия встанет на первом же таком ходе. */
   private outgrown(step: Step): string | undefined {
-    const { own: rec } = this, end = step.records.find((r) => r.kind === "end"), why = rec.turn?.unfit;
-    if (!end || !rec.turn) return;
-    if (!why && end.stop === "done") rec.unfit = undefined;
-    if (!why || end.stop !== "error") return;
-    rec.unfit = (rec.unfit ?? 0) + 1;
-    this.save();
-    if (rec.unfit >= UNFIT_MAX) return `разговор больше окна модели, и сжать его не вышло ни в одном из последних ходов (${why}): нужна модель с окном больше, очистка или откат разговора`;
+    const { turn } = this.own, end = step.records.find((r) => r.kind === "end"), why = turn?.unfit;
+    const times = turn && end ? this.place.outgrown(end.stop, !!why) : 0;
+    if (times) this.save();
+    if (times >= UNFIT_MAX) return `разговор больше окна модели, и сжать его не вышло ни в одном из последних ходов (${why}): нужна модель с окном больше, очистка или откат разговора`;
   }
 
   // ───────────────────────── запросы: желаемое в запись, исход — своим переходом ─────────────────────────
@@ -1518,25 +1475,13 @@ export class Session {
     return this.own.turn?.stopped ?? (this.want !== "run" ? this.own.halt : undefined) ?? { why: "harness", by: `@${this.k.machine}` };
   }
 
-  /** Откат разговора до сообщения id: процесс снимается и поднимается на памяти, которая кончается местом kept, — её обрезает харнес при
-   *  запуске. С сообщением пришёл вид — он даётся снова, до места отката. Места в памяти нет (сообщение брал другой харнес или оно в ней
-   *  первое) — разговор харнеса новый, вид с начала до места отката. Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти
-   *  следующим сообщением — второго прерывания нет. */
+  /** Откат разговора до сообщения id: процесс снимается и поднимается на памяти, которая кончается местом kept. Ход уже прерван halt(): итог хода
+   *  пришёл, а состояние idle может прийти следующим сообщением — второго прерывания нет. */
   async rewind(kept: string | undefined, id: string, at: number, by: string): Promise<void> {
-    const { own: rec } = this, upto = at - 1;
     await this.renew(by, () => {
-      const { view } = rec;
       // процесс умер, пока ход прерывали ради отката: того хода в разговоре больше нет
       this.broke();
-      if (kept === undefined) {
-        this.turnTo(randomUUID());
-        rec.view = { after: 0, upto };
-        return "spawn";
-      }
-      rec.upto = kept;
-      if (view?.msg === id) rec.view = { after: view.after, upto };
-      else if (view && upto < view.after) rec.view = undefined;
-      return "resume";
+      return this.place.cutTo(kept, id, at);
     });
   }
 

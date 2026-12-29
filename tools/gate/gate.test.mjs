@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { check } from "./gate.mjs";
+import { check, CORE } from "./gate.mjs";
 
 /** Дерево репо во временной папке: файлы по относительным путям. */
 function tree(files) {
@@ -284,4 +284,39 @@ test("порядок папок страницы: нижняя зовёт вер
     `web/src/shell/NewSession.tsx: зовёт верхнюю папку (web/src/screens/Work.tsx) — ${why}`,
   ]);
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: дизайн d-session-core, раздел «Предел роста»; факт: состояния у сессии было 28 полей 1 дек. и 63 — 29 дек.
+test("ядро сессии: лишнее поле в классе, в его типе или в записи, ввоз сессии в часть и правка записи мимо типа — красные; ровно предел, своя правка и посадка — нет", () => {
+  const n = (k, how) => Array.from({ length: k }, (_, i) => how(i)).join(" ");
+  const { Session, Inputs, MemoryPlace } = CORE;
+  const clean = {
+    [Session.file]: `type Run = { kind: string; wire?: string };\nexport class Session { ${n(Session.max - 6, (i) => `private f${i} = 0;`)}\n  edit() { this.own.by = "x"; Object.assign(this.run, { kind: "x" }); }\n}\n`,
+    [Inputs.file]: `export class Inputs { ${n(Inputs.max - 1, (i) => `private f${i} = 0;`)}\n  edit(id) { Object.assign(this.own.get(id)!, { at: 1 }); }\n}\n`,
+    [MemoryPlace.file]: `import type { Own } from "../store.ts";\nexport class MemoryPlace { ${n(MemoryPlace.max - 2, (i) => `private f${i} = 0;`)} }\n`,
+    "host/src/core/store.ts": 'export type CoreRecord = { by: string; turn?: Turn; old?: string; view?: string };\nexport type Owner = { place: "old" | "view" };\nexport type Turn = { since?: number };\nexport type Waiting = { at: number };\nconst read = (t) => JSON.parse(t) as CoreRecord;\n',
+    "host/src/core/broken.ts": "export type Broken = { why: string };\n",
+    "host/src/core/engine/codex.ts": "type Turn = { id: string; status: string };\n",
+    "host/src/core/sessions.ts": 'export const seen = (s) => Object.assign({}, s.rec);\n',
+  };
+  const red = (rel, from, to) => {
+    const base = tree({ ...clean, [rel]: clean[rel].replace(from, to) }), bad = check(base);
+    fs.rmSync(base, { recursive: true, force: true });
+    return bad;
+  };
+  const over = ({ file, max }, name) => [`${file}: состояния у ${name} — ${max + 1}, предел ${max}: новое поле — в свою часть, предел поднимают тем же слиянием, с причиной`];
+  assert.deepEqual(red(Session.file, "", ""), []);
+  assert.deepEqual(red(Session.file, "Session {", "Session { readonly x = new Map();"), over(Session, "Session"));
+  assert.deepEqual(red(Session.file, "wire?", "handed?: Set<string>; wire?"), over(Session, "Session"));
+  assert.deepEqual(red("host/src/core/store.ts", "by: string;", "by: string; fresh?: true;"), over(Session, "Session"));
+  assert.deepEqual(red("host/src/core/store.ts", "at: number", "at: number; cmd?: true"), over(Inputs, "Inputs"));
+  assert.deepEqual(red(MemoryPlace.file, "MemoryPlace {", "MemoryPlace { private x?: string;"), over(MemoryPlace, "MemoryPlace"));
+  const brings = (rel, to) => [`${rel}: часть сессии ввозит host/src/core/${to} — что ей нужно, сессия отдаёт аргументом`];
+  assert.deepEqual(red(MemoryPlace.file, "import type { Own }", 'import type { Session } from "../session.ts";\nimport type { Own }'), brings(MemoryPlace.file, "session.ts"));
+  assert.deepEqual(red(Inputs.file, "export", 'type K = import("./kernel.ts").Kernel;\nexport'), brings(Inputs.file, "kernel.ts"));
+  const assign = "Object.assign в запись сессии — чьё поле, компилятор тут не проверяет: пиши поля по одному";
+  assert.deepEqual(red(Session.file, 'this.own.by = "x"', "Object.assign(this.own, { broken })"), [`${Session.file}:3: ${assign}`]);
+  assert.deepEqual(red("host/src/core/sessions.ts", "{}, s.rec", "s.rec.turn!, {}"), [`host/src/core/sessions.ts:1: ${assign}`]);
+  assert.deepEqual(red("host/src/core/sessions.ts", "Object.assign({}, s.rec)", "(s.rec as unknown as CoreRecord)"), ["host/src/core/sessions.ts:1: приведение к CoreRecord — запись правит хозяин поля, а не приведение типа"]);
+  assert.deepEqual(red(Session.file, "class Session", "class Other"), [`${Session.file}: состояния класса Session не видно — поправь CORE в tools/gate/gate.mjs`]);
 });
