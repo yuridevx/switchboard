@@ -114,6 +114,8 @@ describe("тёплая сессия и близкий сброс", () => {
   it("«все сюда» нажали 10 ч назад: до сброса недели час нажатия в лестнице есть, после сброса — нет", () => {
     const at = (hours: number) => fact({ ...record({ week: 0.2, hours }), channels: { other: { mode: "auto", pull: T0 - 10 * HOUR } } }, "other", T0).pull;
     expect([at(12), at(165)]).toEqual([T0 - 10 * HOUR, undefined]);
+    // нетронутая неделя Gemini идёт с первого вызова, а он пришёл через минуту после нажатия: нажали об этой неделе
+    expect(at(158 + 1 / 60)).toBe(T0 - 10 * HOUR);
   });
 });
 

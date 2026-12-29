@@ -196,13 +196,14 @@ const channelPressure = (a: AccountSeen, channel: Channel, now: number): number 
 export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / longMs(channel));
 
 /** Факты канала аккаунта на час now: режим, давление, «закрыт до» (0 — час неизвестен; поля нет — открыт), «остынет в» и час «все сюда».
- *  Нажатие «все сюда» — о неделе, в которую нажали: началась следующая — его в лестнице нет. */
+ *  Нажатие «все сюда» — о неделе, в которую нажали: началась следующая — его в лестнице нет. Десять минут — нетронутой неделе Gemini: она
+ *  начинается с первого вызова, а он приходит уже после нажатия. */
 export function channelFact(a: AccountSeen, channel: Channel, now: number): LadderChannel {
   const use = channelUse(a, channel), hot = channelHotUntil(a, channel, now), resets = liveWindow(a, WINDOWS[channel].long, now)?.resets ?? 0;
   return {
     mode: use.mode, pressure: channelPressure(a, channel, now),
     ...(channelOpen(a, channel, now) ? {} : { until: channelUsableAt(a, channel, now), ...(channelKept(a, channel, now) ? { kept: true as const } : {}) }),
-    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull && use.pull >= resets - longMs(channel) ? { pull: use.pull } : {}),
+    ...(hot > now ? { hotUntil: hot } : {}), ...(use.pull && use.pull >= resets - longMs(channel) - 10 * 60_000 ? { pull: use.pull } : {}),
   };
 }
 
