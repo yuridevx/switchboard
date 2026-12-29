@@ -75,8 +75,7 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       const no = status < 200 || status > 299 ? refusalText({}, Buffer.from(body)) : undefined;
       if (barred(kind, status, no)) {
         o.keys.refused(name, key.tail);
-        const out = o.ladder.current()?.accounts.find((a) => a.name === name)?.ok === false;
-        return await o.ladder.dead({ account: name, kind, tail: key.tail, project, who: { probe: true } }, status, no, out);
+        return await o.ladder.dead({ account: name, kind, tail: key.tail, project, who: { probe: true } }, status, no, o.ladder.current()?.accounts.find((a) => a.name === name)?.ok === false);
       }
       if (status < 200 || status > 299) throw new Error(`${who} ответил о квоте ${status}${no ? `: ${no}` : ""}`);
       const fresh: Record<string, LimitWindow> = {};
