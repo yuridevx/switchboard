@@ -2,10 +2,10 @@
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
 import { KeeperState, MachinePart, Run, ShellRunIn, ShellRunRef } from "../wire.ts";
 
-/* ===== Точки на машине (host-points) ===== */
+/* ===== Точка сессии ===== */
 
 export const pointsSave = request("points.save", {
-  owner: "host-points", target: "session",
+  owner: "host", target: "session",
   tool: "Сохранить сессию в архив сейчас: сама она сохраняется не позже двух минут после перемены. Ответ: point — номер точки.", example: {"to":"site@laptop"}, hidden: ["move"],
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается. Зовёт машина, куда сессия едет */
   input: z.object({ to: Callsign, move: z.boolean().optional() }),

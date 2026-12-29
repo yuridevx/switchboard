@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Refusal } from "@sb/protocol";
-import type { MemoryFile } from "../contract.ts";
+import type { MemoryFile } from "./engine.ts";
 
 type Piece = { path: string; talk: string; id: string };
 const NAME = /-([0-9a-f-]{36})(?:_([0-9a-f-]{36}))?\.jsonl$/;
