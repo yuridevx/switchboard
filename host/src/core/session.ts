@@ -206,8 +206,8 @@ export class Session {
   private account: string | undefined;
   /** разговор открыт с прошлым: откуда — до первого запуска процесса */
   private past: { talk: string; upto?: number } | undefined;
-  /** перенесена сюда и ещё не поднялась */
-  private landing = false;
+  /** перенесена сюда и ещё не поднялась: снимок, с которого она села, в архиве есть, своего у неё нет */
+  landing = false;
   /** посредник применяет снимок без этой сессии: её процесса больше нет. Остановка и удаление не закончены, пока он не ответил */
   private gone: Promise<void> = Promise.resolve();
   private views = new Map<Module, SessionApi>();
@@ -237,11 +237,6 @@ export class Session {
 
   get callsign(): string {
     return this.own.callsign;
-  }
-
-  /** Перенесена сюда и ещё не поднялась: снимок, с которого она села, в архиве есть, своего у неё нет. */
-  get landing(): boolean {
-    return this.moving && !this.rec.stopped;
   }
 
   /** Сессия — в списке ядра: ещё не убрана и уже заведена. */
