@@ -1074,8 +1074,8 @@ export class Kernel {
     const s = this.sessions.get(callsign);
     if (s?.rec.serial !== serial) throw new Refusal("not_found", `${callsign}: сессии уже нет — снимать нечего`);
     const { rec } = s, files = this.files(serial);
-    // последнюю точку убираемой пишет уборка: снятая раньше неё звала бы поднять сессию, которой уже нет
-    if (rec.remove !== undefined) throw new Refusal("not_found", `${callsign}: сессию убирают`);
+    // убирают посреди переноса: точка отсюда встала бы в архиве новее той, с которой сессия идёт на другой машине
+    if (s.moving && rec.remove !== undefined) throw new Refusal("not_found", `${callsign}: сессию убирают`);
     return shoot({ session: rec, section: this.disk.sections(rec.serial), input: this.disk.inputs(rec.serial) }, { owner, engine: this.engine(rec.spec), home: this.o.home, files, kids: s.moving && s.state === "stopped" }, work);
   }
   /** Раздел модуля по постоянному номеру сессии. Живая она или убранная, решает миг обращения: убрать её могли посреди работы. */
