@@ -84,36 +84,36 @@ const isCopy = (x) => existsSync(join(x, "host", "stand", "tape.ts"));
 const tapesOf = async (x) => read(isCopy(x) ? await record(x, join(x, "dist", "tape")) : x);
 const [old, fresh] = await Promise.all([a, b].map(tapesOf));
 
-/** Расхождения: лента и поток → виды потока у прежней и у новой сборки. */
-const off = new Map();
+/** Расхождения: лента и поток → виды потока у прежней и у новой сборки. Ленты у одной из них нет — разошлась вся лента. */
+const off = new Map(), ALL = "вся лента";
+const look = (tapes, tape, s) => (!tapes.has(tape) ? "ленты нет" : s === ALL ? "лента есть" : text(tapes.get(tape), s));
 let loose = 0;
-for (const [tape, x] of old) {
-  const y = fresh.get(tape);
-  if (!y) continue;
-  for (const s of new Set([...x.streams.keys(), ...y.streams.keys()])) {
-    if (text(x, s) === text(y, s)) continue;
-    if (LOOSE.some(([test, stream]) => tape.startsWith(test) && s.startsWith(stream))) loose++;
-    else off.set(`${tape}\t${s}`, { tape, s, test: x.test, was: new Set([text(x, s)]), now: new Set([text(y, s)]) });
+for (const tape of new Set([...old.keys(), ...fresh.keys()])) {
+  const x = old.get(tape), y = fresh.get(tape), test = (x ?? y).test;
+  for (const s of x && y ? new Set([...x.streams.keys(), ...y.streams.keys()]) : [ALL]) {
+    const was = look(old, tape, s), now = look(fresh, tape, s);
+    if (was === now) continue;
+    if (LOOSE.some(([name, stream]) => tape.startsWith(name) && s.startsWith(stream))) loose++;
+    else off.set(`${tape}\t${s}`, { tape, s, test, was: new Set([was]), now: new Set([now]) });
   }
 }
 let shaky = 0;
 for (let round = 1; round <= ROUNDS && off.size && isCopy(a) && isCopy(b); round++) {
-  const left = [...off.values()], tests = [...new Set(left.map((x) => x.test))];
+  const tests = [...new Set([...off.values()].map((d) => d.test))];
   if (tests.length > MANY) { console.log(`разошлось эталонов ${tests.length}: заново не идут`); break; }
   const [x, y] = (await Promise.all([a, b].map((c) => record(c, join(c, "dist", "tape-again"), tests)))).map(read);
+  const ran = new Set([...x.values(), ...y.values()].map((t) => t.test));
   for (const [k, d] of off) {
-    // эталон шёл заново не весь — его лента обязана быть
-    if (x.has(d.tape)) d.was.add(text(x.get(d.tape), d.s));
-    if (y.has(d.tape)) d.now.add(text(y.get(d.tape), d.s));
+    if (!ran.has(d.test)) continue;
+    // ленты нет у обеих — её писал не этот эталон: сосед вышел за предел и поднимал свои стенды уже под его именем
+    d.was.add(look(x, d.tape, d.s)), d.now.add(look(y, d.tape, d.s));
     if ([...d.now].some((v) => d.was.has(v))) off.delete(k), shaky++;
   }
 }
 
 const apart = new Map();
-for (const d of off.values()) apart.set(d.tape, [...(apart.get(d.tape) ?? []), `  ${d.s} · ${first([...d.was][0], [...d.now][0])}`]);
-for (const [tape, lines] of [...apart].sort(([p], [q]) => (p < q ? -1 : 1))) console.log(`${old.get(tape).test} · ${tape}\n${lines.join("\n")}`);
-const lone = (x, y, word) => { const l = [...x].filter(([f]) => !y.has(f)).map(([f]) => f).sort(); if (l.length) console.log(`только ${word}: ${l.length}\n${l.map((f) => `  ${f}`).join("\n")}`); return l.length; };
-const alone = lone(old, fresh, "в прежней") + lone(fresh, old, "в новой");
-console.log(`лент ${old.size}: разошлось ${apart.size} · только в одной ${alone} · потоков сошлось повтором ${shaky}, пропущено по списку ${loose}`);
+for (const d of off.values()) apart.set(d.tape, [...(apart.get(d.tape) ?? [`${d.test} · ${d.tape}`]), `  ${d.s} · ${first([...d.was][0], [...d.now][0])}`]);
+for (const [, lines] of [...apart].sort(([p], [q]) => (p < q ? -1 : 1))) console.log(lines.join("\n"));
+console.log(`лент ${old.size}: разошлось ${apart.size} · потоков сошлось повтором ${shaky}, пропущено по списку ${loose}`);
 if (failed.size) console.log(`эталоны красные:\n${[...failed].map((t) => `  ${t}`).join("\n")}`);
-process.exit(apart.size || alone ? 1 : failed.size ? 2 : 0);
+process.exit(apart.size ? 1 : failed.size ? 2 : 0);
