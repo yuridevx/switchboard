@@ -1,12 +1,14 @@
 // План тестов v2, модули машины: отказы словом и ожидаемые ветки, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», graceful shutdown) и код (помечено «чьё: код»).
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
-import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -143,8 +145,8 @@ describe("план v2: точки сами", () => {
     await until(() => files().length === 3, "точка правки");
   });
 
-  // чьё: вопрос выкладки, 22 дек. — после обновления снимка ждут все сессии машины разом, и в ту же минуту сверяют, что они живы
-  it("срок пришёл у многих сессий разом — снимки идут по одному, короткие раньше; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
+  // чьё: код, 30 дек. — короткие шли вперёд, и на полной очереди самые длинные ждали снимка до 52 минут
+  it("срок пришёл у многих сессий разом — снимки идут по одному в порядке срока, длинная вперёд короткой не пропускает; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
     st = await stand({ modules: [points()] });
     accept();
     const names = ["a", "b", "c", "d"];
@@ -156,7 +158,7 @@ describe("план v2: точки сами", () => {
     // память у «a» самая длинная, у «c» — самая короткая
     for (const [n, lines] of [["a", 9], ["b", 5], ["c", 1], ["d", 7]] as const) {
       writeFileSync(fileOf(st.kernel.sessions.get(`${n}@laptop`)!), line(1).repeat(lines));
-      // длину помнит прошлая точка: она с этой памятью уже снята, а перемена — после неё
+      // точка с этой памятью уже снята, а перемена — после неё
       expect((await st.request("points.save", { to: `${n}@laptop` })).ok).toBe(true);
       await st.turn(`${n}@laptop`);
     }
@@ -166,7 +168,7 @@ describe("план v2: точки сами", () => {
     await until(() => begun.length === 1, "первый снимок");
     const asked = st.request("points.save", { to: "d@laptop" });
     await until(() => begun.length === 2, "снимок по просьбе");
-    expect(begun).toEqual(["c@laptop", "d@laptop"]);
+    expect(begun).toEqual(["a@laptop", "d@laptop"]);
     free[1]!();
     expect((await asked).ok).toBe(true);
     free[0]!();
@@ -177,6 +179,28 @@ describe("план v2: точки сами", () => {
     free[2]!();
     await down;
     expect(begun).toHaveLength(3);
+  });
+
+  // чьё: код, 30 дек. — у большой сессии больше половины снимка уходило на блоки, которые грузились друг за другом
+  it("блоки точки грузятся не по одному: второй уходит, пока хранилище не ответило о первом", async () => {
+    const held: ServerResponse[] = [], store = createServer((req, res) => void req.resume().on("end", () => (held.push(res), signal())));
+    await new Promise<void>((r) => store.listen(0, "127.0.0.1", r));
+    try {
+      st = await stand({ modules: [points()] });
+      accept();
+      const { s } = await st.open("site");
+      await until(() => st!.journal().some((l) => l.msg === "point"), "точка при открытии");
+      writeFileSync(fileOf(s), line(1));
+      const url = `http://127.0.0.1:${(store.address() as AddressInfo).port}`;
+      st.services.handlers["points.put"] = (f) => (f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/${h}`])), done: false });
+      const saving = st.request("points.save", { to: CS });
+      await until(() => held.length === 2, "оба блока — разговор и строки сессии — в пути");
+      for (const res of held) res.end();
+      expect((await saving).ok).toBe(true);
+    } finally {
+      store.closeAllConnections();
+      store.close();
+    }
   });
 
   // чьё: приёмка очереди, 23 дек. — ушедшая сессия стояла в очереди первой, и снимки без просьбы вставали у всей машины
