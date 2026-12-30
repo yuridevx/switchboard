@@ -29,7 +29,8 @@ export function useShop(room: Room): Shop {
   return useMemo(() => {
     const boards = got.data?.boards ?? [], tickets = ticketsOf(boards), numbers = book?.numbers ?? [];
     const rows = new Map(room.sessions.map((x) => [x.s.callsign, x.s]));
-    const word = (key: string): string => {
+    const word = (wait: string): string => {
+      const key = wait.split(" — ")[0]; // за ссылкой — ответ проверки или числа
       const pr = prOf(key);
       return tickets.get(key)?.title ?? (pr ? `запрос ${pr.split("#")[1]}` : key.startsWith("number:") ? `число: ${numbers.find((n) => numberLink(n.name) === key)?.title ?? key.slice(7)}`
         : key.startsWith("check:") ? def?.def.checks[key.slice(6)]?.title ?? "проверка" : key);
