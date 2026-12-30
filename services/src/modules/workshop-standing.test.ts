@@ -131,12 +131,13 @@ describe("кому говорить о стоящем", () => {
     expect(steps(held(1, 40, "coder"), [session("coder", { callsign: "coder@asleep" }), session("lead")])).toEqual([{ to: "holder" }, { to: "owner" }]);
   });
 
-  it("роль-хозяин: работников ещё нет — откроет побудка, её машина не на связи — нет; хватает одного живого, с которым не работает человек", () => {
+  it("роль-хозяин: работников ещё нет — откроет побудка, её машина не на связи — нет; хватает одного живого, и занятый с человеком тоже слышит", () => {
     expect(steps(t(1, 40), [])).toEqual([{ to: "owner" }]);
     expect(steps(t(1, 40, [], { board: "away" }), [])).toEqual([{ to: "owner", why: "машина gone не на связи" }]);
     const pair = t(1, 40, [], { board: "pair" }), his = session("twin", {}, { human: "~yuri@example.com" });
     expect(steps(pair, [his, session("twin-2")])).toEqual([{ to: "owner" }]);
-    expect(steps(pair, [his, session("twin-2", { state: "stopped" })])).toEqual([{ to: "owner", why: "с сессией работает человек" }]);
+    expect(steps(pair, [his, session("twin-2", { state: "stopped" })])).toEqual([{ to: "owner" }]);
+    expect(steps(pair, [session("twin", { state: "failed" }), session("twin-2", { state: "stopped" })])).toEqual([{ to: "owner", why: "сессия упала" }]);
   });
 });
 

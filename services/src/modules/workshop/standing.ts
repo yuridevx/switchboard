@@ -8,7 +8,7 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Открытый тикет глазами счёта. answered — когда последний раз сменился ответ проверки, которую он ждёт; asker —
  *  кто поручил: номер сессии. */
 export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & Waits & { answered?: number; asker?: string };
-/** На ком стоящий: держатель, у поручения за ним поручившая, потом роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
+/** На ком стоящий: держатель, у поручения за ним поручившая, потом роль-хозяин доски; человек — последний и здесь не назван. why — почему говорить некому. */
 export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
  *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку; due — раньше этого часа тикет не кончится. */
@@ -84,11 +84,11 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
     const s = bySerial(sessions, serial), why = !s ? (kindOf(serial) === "person" ? "держит человек" : "сессии нет") : (away(s) ?? (s.ask ? "ждёт ответа на свой вопрос" : s.wait ? "ждёт сброса лимита аккаунта" : undefined));
     return [{ to, ...(why ? { why } : {}) }];
   };
-  /** Работников роли ещё нет — её откроет побудка; есть — нужен живой, с которым не работает человек. */
+  /** Работников роли ещё нет — её откроет побудка; есть — нужен живой. */
   const owner = (t: Open): Step[] => {
     const role = def.boards[t.board]?.owner, r = role && role !== HUMAN ? def.roles[role] : undefined;
     if (!r) return [];
-    const crew = roleSessions(role!, r).flatMap((c) => sessions.find((s) => s.callsign === c) ?? []), whys = crew.map((s) => away(s) ?? (s.spec.human ? "с сессией работает человек" : undefined));
+    const crew = roleSessions(role!, r).flatMap((c) => sessions.find((s) => s.callsign === c) ?? []), whys = crew.map(away);
     const why = crew.length ? (whys.includes(undefined) ? undefined : whys[0]) : online(machineOf(r.at)!) ? undefined : `машина ${machineOf(r.at)} не на связи`;
     return [{ to: "owner", ...(why ? { why } : {}) }];
   };

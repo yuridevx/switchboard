@@ -1,13 +1,13 @@
 // О том, что стоит, говорят по очереди: на ком тикет → кто поручил → хозяин его доски → человек. Кто стоит, с какого часа и кого держит, решает
-// standing.ts; здесь — кому и когда сказать. Каждому — один раз, пока тикет не тронут, человеку — раз в сутки; кончается очередь всегда
-// человеком. Кто услышать не может — остановлен, без связи, занят человеком, — пропущен сразу, и строка ждать его не кладётся: она
-// копилась бы каждый проход.
+// standing.ts; здесь — кому и когда сказать. Каждому — один раз, пока тикет не тронут, человеку — раз в сутки. Кончается очередь человеком,
+// когда за тикетом ждут или сказать больше некому; тикет, за которым никто не ждёт, — очередь, а не остановка: её видно на досках. Кто
+// услышать не может — остановлен, без связи, — пропущен сразу, и строка ждать его не кладётся: она копилась бы каждый проход.
 import { bySerial, errFields, HUMAN, shopPath } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
 import { history, holderName, idOf, NAME, peopleOf, said, type Shop, type Stored } from "./base.ts";
 import type { Step } from "./standing.ts";
-import { poke, readyOf, type Worker, workerOf } from "./wake.ts";
+import { letter, poke, readyOf, withHuman, type Worker, workerOf } from "./wake.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Сколько тикетов называет одна побудка и одно уведомление: об остальных скажет следующий проход. */
@@ -29,7 +29,7 @@ function lineOf(sh: Shop, r: Root, step: number, who: string | undefined, why: s
 }
 
 /** Сказать о стоящих тем, чья очередь. Первому — сразу, как тикет встал; следующему — через предел, человеку после хозяина доски — через
- *  сутки. Одному адресату — одна побудка: сверху то, за чем ждут больше. Адресаты слышат разом: молчащая машина держит запрос две минуты —
+ *  сутки. Хозяину доски, занятому с человеком, — письмом, которое хода не начинает. Одному адресату — одна побудка: сверху то, за чем ждут больше. Адресаты слышат разом: молчащая машина держит запрос две минуты —
  *  весь предел прохода. Не принял — в этот же проход следующему. */
 export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void> {
   if (!roots.length) return;
@@ -53,21 +53,26 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
     for (const { to, why: no } of r.steps) {
       if (STEP[to] <= (was?.step ?? 0)) continue;
       const ear = no ? undefined : await earOf(r, to, was?.step);
-      if (ear) return { r, step: STEP[to], word: to as string, ear, why };
+      if (ear) return { r, step: STEP[to], word: to as string, ear, quiet: to === "owner" && withHuman(ear), why };
       why ||= no ?? "";
     }
-    return was && was.step >= STEP.owner && now - was.at < DAY ? null : { r, step: PERSON, word: "human", ear: undefined, why };
+    if (was && was.step >= STEP.owner && now - was.at < DAY) return null;
+    // никто не ждёт, а хозяин доски слышал или на месте — человеку знать не о чем
+    if (!r.chain.length && (was?.step === STEP.owner || r.steps.some((x) => x.to === "owner" && !x.why) && await readyOf(sh, sh.def.boards[r.t.board]!.owner, (x) => deaf.has(x.callsign)))) return null;
+    return { r, step: PERSON, word: "human", ear: undefined, quiet: false, why };
   };
   type Turn = NonNullable<Awaited<ReturnType<typeof next>>>;
+  /** Кому и как: занятый с человеком о своих тикетах слышит побудкой, а о тикетах своей доски — письмом. */
+  const heardBy = ({ ear, quiet }: Turn) => (ear ? [`${ear.callsign} ${quiet}`] : []);
   const people: Turn[] = [];
   let left = [...roots].sort((a, b) => b.chain.length - a.chain.length || a.stands - b.stands), heard = false, off = false;
   while (left.length) {
     const turns = (await Promise.all(left.map(next))).filter((x) => x !== null);
     people.push(...turns.filter((x) => !x.ear));
     const refused: Root[] = [];
-    await Promise.all([...new Set(turns.flatMap((x) => x.ear?.callsign ?? []))].map(async (to) => {
-      const all = turns.filter((x) => x.ear?.callsign === to), mine = all.slice(0, LINES_MAX), lines = mine.map((x) => lineOf(sh, x.r, x.step, x.r.t.holder ? holderName(x.r.t.holder, sessions) : undefined, x.why, now));
-      const got = await poke(sh, mine[0]!.ear!, "stand", { lines, marks: mine.map((x) => mark(x.r.t.n, x.step)) });
+    await Promise.all([...new Set(turns.flatMap(heardBy))].map(async (key) => {
+      const all = turns.filter((x) => heardBy(x)[0] === key), { quiet, ear } = all[0]!, to = ear!.callsign, mine = all.slice(0, LINES_MAX), lines = mine.map((x) => lineOf(sh, x.r, x.step, x.r.t.holder ? holderName(x.r.t.holder, sessions) : undefined, x.why, now));
+      const aside = { lines, marks: mine.map((x) => mark(x.r.t.n, x.step)) }, got = await (quiet ? letter(sh, ear!, aside) : poke(sh, ear!, "stand", aside));
       if (got.sent) {
         heard = true;
         for (const [i, x] of mine.entries()) await log(x.r, x.word, to, lines[i]!);
