@@ -4,7 +4,7 @@ import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects, sessionsOf } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, said, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
@@ -59,6 +59,15 @@ export async function numberSaid(env: Env, w: Outside, fleet: string, project: s
     if (!r.failed) woken.push(r.to);
   }
   return woken;
+}
+
+/** Число книги в цели и держится до часа till — соседу по службам: до него тикеты со ссылкой link ждут. Без till — ждать нечего: число ушло,
+ *  вернулось или мера сказала «рано». */
+export async function numberHolds(env: Env, w: Outside, fleet: string, project: string, link: string, till?: number): Promise<void> {
+  const p = placeOf(env, w, fleet, project);
+  const [moved] = await p.d.batch([till === undefined ? ["DELETE FROM facts WHERE link = ? RETURNING link", link]
+    : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, 'holds', ?2) ON CONFLICT (n, link) DO UPDATE SET at = ?2 WHERE at <> ?2 RETURNING link", link, till]]);
+  if (moved!.length) await said(p);
 }
 
 /** Строка службы в открытые тикеты со ссылкой link — соседу по службам: что случилось с тем, на что тикет ссылается (у числа сменили

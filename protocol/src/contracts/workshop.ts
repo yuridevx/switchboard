@@ -93,6 +93,8 @@ export const NumberDef = z.strictObject({
   check: Command.optional(), goal: Goal, every: Term, board: Name.optional(), main: z.literal(true).optional(),
   /** число говорит, сколько ждёт прода самое старое слитое: по нему книга называет час прода; такое одно, единица цели — ч или дн */
   prod: z.literal(true).optional(),
+  /** сколько подряд число пробудет в цели, чтобы считаться вернувшимся; не названо — вернулось первым же снимком в цели */
+  hold: Term.optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
 /** Проверка проекта: команда на машине, чьё «да» (код выхода 0) — факт «сделано» у тикета со ссылкой check:имя. title — имя для людей.

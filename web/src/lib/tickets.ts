@@ -14,20 +14,22 @@ export const waitWord = ({ waits = [], term, root }: Pick<WsRow, "waits" | "term
   const on = root ?? waits[0], title = titles?.get(on);
   return `ждёт${title || !say ? `: ${title ?? on}` : ` ${say(on)}`}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}`;
 };
-/** Ожидание словами человека, а не ссылкой: мера — её имя из определения и ответ. Тикета нет среди открытых своего проекта — он в другом. */
-export const waitHuman = (w: string, checks: Record<string, { title?: string }> = {}): string => {
+/** Имена проверок и чисел — из определения мастерской. */
+type Names = Partial<Record<"checks" | "numbers", Record<string, { title?: string }>>>;
+/** Ожидание словами человека, а не ссылкой: мера и число — именем из определения и ответом. Тикета нет среди открытых своего проекта — он в другом. */
+export const waitHuman = (w: string, names: Names = {}): string => {
   const { kind, name } = linkOf(w);
   if (kind === "pr") return `запрос на слияние ${name.slice(name.indexOf("#"))}`;
   if (kind === "ticket") return "тикет другого проекта";
-  if (kind === "number") return `число «${name}»`;
-  const [, check = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [], title = checks[check]?.title;
+  const [, id = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [], title = names[kind === "number" ? "numbers" : "checks"]?.[id]?.title;
+  if (kind === "number") return `число «${title ?? id}»${said ? ` — ${said.replace(/^рано: /, "")}` : ""}`;
   return (title ? `меру «${title}»` : "проверку проекта") + (said ? ` — ${said}` : "");
 };
 /** Держатель, который дела сам не продолжит, — причина стоянки: фразой и, где имя уже стоит рядом, одним словом. */
 export const DOWN: Partial<Record<St, { why: string; brief: string }>> = { stopped: { why: "держит остановленная сессия", brief: "остановлена" }, failed: { why: "держит упавшая сессия", brief: "упала" }, off: { why: "держит сессия без связи", brief: "нет связи" } };
 /** Почему тикет стоит: чего ждёт; ожиданий нет — что с держателем (seat); не названо ничего — так и сказано. */
-export const whyStands = (t: WsRow, titles: Titles, o: { checks?: Parameters<typeof waitHuman>[1]; seat?: St } = {}): string =>
-  waitWord(t, titles, (w) => waitHuman(w, o.checks)) || (t.state !== "taken" ? "никто не взял" : ((o.seat && DOWN[o.seat]?.why) ?? "дела по нему нет, а чего ждёт, держатель не сказал"));
+export const whyStands = (t: WsRow, titles: Titles, o: { def?: Names; seat?: St } = {}): string =>
+  waitWord(t, titles, (w) => waitHuman(w, o.def)) || (t.state !== "taken" ? "никто не взял" : ((o.seat && DOWN[o.seat]?.why) ?? "дела по нему нет, а чего ждёт, держатель не сказал"));
 
 /** Что с тикетом в руках у сессии. Стоит ли он сейчас, уже решил тот, кто раскладывал (handsOf): держатель взялся — не стоит, хотя доска ещё помнит. */
 const heldWord = (t: WsRow, stuck: boolean, titles: Titles, seat?: St): string => (stuck ? `стоит${t.stands ? ` с ${resetWord(t.stands)}` : ""}: ${whyStands(t, titles, { seat })}` : waitWord(t, titles, (w) => waitHuman(w)));

@@ -1,6 +1,6 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
-import { boardGet, HUMAN, forHuman, isHuman, linkOf, memoryBook, OUTCOME_WORD, peopleList, personOf, sitesFresh, type WsTicket } from "@sb/protocol";
+import { boardGet, HUMAN, forHuman, isHuman, linkOf, memoryBook, OUTCOME_WORD, peopleList, personOf, sitesFresh, type WorkshopDef, type WsTicket } from "@sb/protocol";
 import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
@@ -28,12 +28,12 @@ const hostOf = (u: string) => u.replace(/^https?:\/\//, "").replace(/^([\w-]+?)-
 
 const Node = ({ x }: { x: Item }) => <Link to={`../${x.t.id}`} relative="path" className={`ch-node ${x.fate}`} data-ticket={x.t.id}><i className={`tmk ${x.fate}`} /><span className="clamp2">{x.t.title}</span></Link>;
 /** Цепочка: чего ждёт — это дело — кто ждёт за ним. */
-function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: Item; s: Shop; checks: Record<string, { title: string }> }) {
+function Chain({ t, me, s, def, human }: { human: boolean; t: WsTicket; me: Item; s: Shop; def: WorkshopDef }) {
   const parts = new Set(t.pieces?.all ?? me.t.pieces?.all ?? []), after = s.open.filter((x) => x.t.waits?.includes(t.id)), all = Math.max(t.behind ?? 0, after.length), I = { check: IconRuler2, pr: IconGitPullRequest, number: IconRuler2, ticket: IconClock };
   const waits: ReactNode[] = t.term ? [<span key="term" className="ch-node hour"><IconClock size={16} stroke={1.8} /><span><b>{resetWord(t.term.at, s.now)}</b> {t.term.or}</span></span>] : [];
   for (const w of t.waits ?? []) {
     const { kind } = linkOf(w), x = s.items.get(w), Sign = I[kind];
-    if (x) { if (!parts.has(w)) waits.push(<Node key={w} x={x} />); } else waits.push(<span key={w} className="ch-node hour"><Sign size={16} stroke={1.8} /><span>{waitHuman(w, checks)}</span></span>);
+    if (x) { if (!parts.has(w)) waits.push(<Node key={w} x={x} />); } else waits.push(<span key={w} className="ch-node hour"><Sign size={16} stroke={1.8} /><span>{waitHuman(w, def)}</span></span>);
   }
   if (!waits.length && !after.length) return null;
   return (
@@ -64,7 +64,7 @@ function Deed({ project, id }: { project: string; id: string }) {
   const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), told = (t.refs ?? []).flatMap((r) => docs?.find((d) => !d.shared && r === `page/${d.id}`) ?? []).slice(0, 3), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), asker = t.asker ?? me.t.asker, from = asker ?? t.by;
   const live = t.outcome === "done" && liveWord({ ...me, t }, s);
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
-  const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, seat }) : "";
+  const because = closed || human ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { def, seat }) : "";
   return (
     <RoutePage home={home} whole wide title={t.title}>
       <Peek s={s}>
@@ -86,7 +86,7 @@ function Deed({ project, id }: { project: string; id: string }) {
           </div>
           {(spoken || (closed && t.fact)) && <blockquote><Words text={spoken?.text ?? t.fact!} />{spoken && <cite>{nameOf(spoken.by, s.me)}, {lasts(spoken.at, s.now)}</cite>}</blockquote>}
           {links.length + told.length > 0 && <div className="tp-links">{told.map((d) => <Link key={d.id} to={docsPath(project, `page/${d.id}`)}><IconFileText size={15} stroke={1.8} />{d.title}</Link>)}{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{sites?.find((x) => x.url.startsWith(u))?.title ?? hostOf(u)}</a>)}</div>}
-          {!closed && <Chain t={t} me={me} s={s} checks={def.checks} human={human} />}
+          {!closed && <Chain t={t} me={me} s={s} def={def} human={human} />}
           {parts.length > 0 && <section><h3>{left.length ? `${done.length} из ${done.length + left.length} частей сделано` : done.length ? "Все части сделаны" : "Части сняты"}</h3>{[...left, ...done, ...cut].map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}</section>}
           {(t.gist || t.ready) && <div className="tp-what">{t.gist && <section><h3>Суть</h3><p><Words text={t.gist} /></p></section>}{t.ready && <section><h3>Готово, когда</h3><p><Words text={t.ready} /></p></section>}</div>}
           {shown.length > 0 && <section>

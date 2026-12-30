@@ -26,12 +26,13 @@ export const goalUnit = (goal: string): string => goalOf(goal).unit;
 export const numberLink = (name: string): string => `number:${name}`;
 
 /** Число книги глазами читателя. main — главное число проекта: в ответе стоит первым. value и at — последний снимок: значение и когда снято; out — снимок вне цели. silent — мера после
- *  снимка не ответила или сказала «рано»: когда спрашивали и почему — значение рядом прежнее, со своим временем. ticket — открытый
+ *  снимка не ответила или сказала «рано»: когда спрашивали и почему — значение рядом прежнее, со своим временем. holds — число
+ *  вернулось в цель и держится: до какого часа, чтобы книга сочла его вернувшимся (hold определения). ticket — открытый
  *  тикет о числе, holder — кто его держит. */
 export const BookNumber = z.object({
   name: z.string(), title: z.string(), owner: z.string(), goal: z.string(), every: z.string(), board: z.string().optional(), main: z.boolean().optional(),
   value: z.number().optional(), at: z.number().optional(), out: z.boolean().optional(),
-  silent: z.object({ at: z.number(), why: z.string() }).optional(), ticket: z.string().optional(), holder: z.string().optional(),
+  silent: z.object({ at: z.number(), why: z.string() }).optional(), holds: z.number().optional(), ticket: z.string().optional(), holder: z.string().optional(),
 });
 export type BookNumber = z.infer<typeof BookNumber>;
 
@@ -42,7 +43,7 @@ export type BookConnection = z.infer<typeof BookConnection>;
 
 export const bookGet = request("book.get", {
   owner: "book", target: "service", reads: true,
-  tool: "Книга метрик проекта: числа с хозяевами (owner — роль), целями и снимками. value и at — последний снимок и когда снят (мс); out: true — вне цели; silent — мера после снимка не ответила или сказала «рано» (at, why): значение рядом — прежнее, не свежее. ticket — открытый тикет о числе, holder — кто его держит: пока он взят, число ведёт взявший; тикет со ссылкой number:имя книга закрывает «сделано», когда число в цели. У подключения к базе at — когда последний раз ответило мере, silent — последняя мера по нему не ответила. now — время ответа; prod — слитое раньше этого часа уже в проде. Завести или поправить число — workshop.json, форма и готовые меры — в справке fleet://guide/workshop. project — номер проекта (сессии не нужен).",
+  tool: "Книга метрик проекта: числа с хозяевами (owner — роль), целями и снимками. value и at — последний снимок и когда снят (мс); out: true — вне цели; silent — мера после снимка не ответила или сказала «рано» (at, why): значение рядом — прежнее, не свежее. holds — в цели и держится до этого часа: раньше тикет не закроется. ticket — открытый тикет о числе, holder — кто его держит: пока он взят, число ведёт взявший; тикет со ссылкой number:имя книга закрывает «сделано», когда число в цели. У подключения к базе at — когда последний раз ответило мере, silent — последняя мера по нему не ответила. now — время ответа; prod — слитое раньше этого часа уже в проде. Завести или поправить число — workshop.json, форма и готовые меры — в справке fleet://guide/workshop. project — номер проекта (сессии не нужен).",
   example: {},
   input: z.object({ project: z.string().optional() }),
   /** prod — всё, что слито раньше этого часа, уже в проде: час снимка минус значение числа с отметкой prod */
