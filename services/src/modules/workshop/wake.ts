@@ -226,7 +226,10 @@ export async function letter(sh: Shop, me: Worker, { lines, marks }: Aside): Pro
   const to = me.callsign;
   if (await paused(sh.d)) return { to };
   const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "message", to, text: lines.join("\n"), priority: "quiet" });
-  if (!r.ok) return { to, failed: r.why };
+  if (!r.ok) {
+    sh.w.log.warn("письмо сессии не дошло", { module: NAME, fleet: sh.fleet, project: sh.project, callsign: to, why: r.why });
+    return { to, failed: r.why };
+  }
   await sh.d.batch(marks);
   return { to, sent: true };
 }

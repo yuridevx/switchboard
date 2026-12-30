@@ -95,7 +95,7 @@ describe("о стоящем говорят по очереди", () => {
   });
 
   // чьё: та же неделя — у 67 строк из 95 причиной было «с сессией работает человек»
-  it("хозяин доски занят с человеком: слышит письмом «к сведению», одним на все тикеты и один раз; о своём тикете — побудкой; письма машина не приняла — человеку", async () => {
+  it("хозяин доски занят с человеком: слышит письмом «к сведению», одним на все тикеты и один раз; о своём тикете — побудкой; письма машина не приняла — человеку, а причина — в журнале", async () => {
     const s = await ready(), t0 = Date.now(), ids = [await post(s, "coder@laptop", "Первый"), await post(s, "coder@laptop", "Второй")], own = await take(s, "move-owner@laptop", "Свой");
     human(s, "move-owner@laptop");
     await at(s, t0 + 62 * MIN);
@@ -109,8 +109,11 @@ describe("о стоящем говорят по очереди", () => {
     const answer = s.state.answer, third = await post(s, "coder@laptop", "Третий");
     await movedAt(s, third, t0 + 31 * HOUR);
     s.state.answer = (f) => (f.type === "message" ? fail(f.id!, "offline", "сессия не отвечает") : answer ? answer(f) : null);
-    await at(s, t0 + 32 * HOUR + 2 * MIN);
+    const w = outside(s), logged: object[] = [];
+    w.log = { ...w.log, warn: (msg: string, fields?: object) => void logged.push({ msg, ...fields }) };
+    await fire(s.env, s.fleet, w, t0 + 32 * HOUR + 2 * MIN);
     expect(texts(s)[0]).toMatch(/Стоит без движения: 1[\s\S]*«Третий»/);
+    expect(logged).toMatchObject([{ msg: "письмо сессии не дошло", callsign: "move-owner@laptop", why: "offline: сессия не отвечает" }]);
   });
 
   // чьё: договоры «Работа не встаёт молча» и «Поручение» — между держателем и хозяином доски стоит та, что поручила
