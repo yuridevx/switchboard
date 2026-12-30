@@ -80,7 +80,7 @@ export function workerOf(sh: Shop, row: SessionRow | undefined): Worker | undefi
 }
 /** С работником говорит человек (отметка записи сессии): он занят, пока человек не скажет «дальше сама», — побудки роли (новое на
  *  досках, стук роли, событие на её адрес) идут мимо него. Строки своих тикетов держатель получает и с отметкой: они его, а не роли. */
-const withHuman = (x: Worker) => !!x.row?.spec?.human;
+export const withHuman = (x: Worker) => !!x.row?.spec?.human;
 /** Свободен — ход не идёт и человек с ним не работает: такого будят первым. */
 const free = (x: Worker) => x.row?.state === "idle" && !withHuman(x);
 /** Работника остановили: запускает его только просьба по имени. События роли и его тикетов его не будят — ждут его запуска. */
@@ -103,10 +103,10 @@ const able = (team: Worker[]): Worker | undefined => {
 };
 /** Кому из роли отдать поручение, кроме but; сессию под поручение не открывают — держать его под именем роли некому. */
 export const handsIn = async (sh: Shop, role: string, but: string | null): Promise<SessionRow | undefined> => able((await byLoad(sh, role)).filter((x) => x.row?.serial !== but))?.row;
-/** Кто из роли услышит прямо сейчас, кроме but; живых нет вовсе — тот, кого откроет побудка. Все живые с человеком или остановлены — никто. */
+/** Кто из роли услышит прямо сейчас, кроме but: сперва те, с кем не работает человек; живых нет вовсе — тот, кого откроет побудка. Все остановлены — никто. */
 export async function readyOf(sh: Shop, role: string, but: (x: Worker) => boolean): Promise<Worker | undefined> {
   const team = (await byLoad(sh, role)).filter((x) => !but(x));
-  return able(team) ?? (team.some(alive) ? undefined : team.find((x) => !stopped(x) && !x.taken));
+  return able(team) ?? team.find((x) => alive(x) && x.row!.state !== "stopping") ?? (team.some(alive) ? undefined : team.find((x) => !stopped(x) && !x.taken));
 }
 
 /* ===== Ящик ===== */
@@ -221,6 +221,15 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
 /** Названному по имени — держателю тикета, просившей разбудить: занятому — только его ящик и строки его тикетов: новое на досках остаётся
  *  свободному работнику роли. Сессии нет — её откроет машина, и ждавшее роль придёт ей. */
 export const poke = (sh: Shop, me: Worker, source: string, aside = NONE): Promise<Woken> => wake(sh, me, source, free(me) || !me.row, aside);
+/** Работнику, с которым говорит человек, — письмо «к сведению»: хода оно не начинает, он прочтёт его в ближайшем. */
+export async function letter(sh: Shop, me: Worker, { lines, marks }: Aside): Promise<Woken> {
+  const to = me.callsign;
+  if (await paused(sh.d)) return { to };
+  const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "message", to, text: lines.join("\n"), priority: "quiet" });
+  if (!r.ok) return { to, failed: r.why };
+  await sh.d.batch(marks);
+  return { to, sent: true };
+}
 /** Событие роли: text — строка, которой нет в тикете, — ложится в её ящик, и будят одного работника: свободного, из свободных — держащего
  *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама»; said — это и сказал человек: ждать нечего. */
 export async function rouse(sh: Shop, role: string, source: string, text?: string, said = false): Promise<Woken> {

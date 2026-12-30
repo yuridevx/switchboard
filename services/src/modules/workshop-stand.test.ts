@@ -1,9 +1,9 @@
 // Эталоны прохода, 8–15 договора «Работа не встаёт молча» (page/d-deadlock): о стоящем говорят по очереди — держателю,
-// хозяину доски, человеку. чьё: 8 — факт 20 дек.: корень цепочки 18 часов лежал свободным; остальные — дизайн, принятый по умолчанию.
+// хозяину доски, а человеку — когда за тикетом ждут или сказать больше некому (page/d-workshop-next, правка 2). чьё: 8 — факт 20 дек.: корень цепочки 18 часов лежал свободным; остальные — дизайн, принятый по умолчанию.
 // Кто стоит и с какого часа, проверяет workshop-standing.test.ts; здесь — кому, когда и сколько раз.
 import { describe, expect, it } from "vitest";
 import { fail, ok, type SessionRow } from "@sb/protocol";
-import { act, ANYA, apply, as, DEF, MIN, notes, nudges, phones, post, refused, session, shop, WORKERS, YURI } from "../../test/coders.ts";
+import { act, ANYA, apply, as, DEF, MIN, notes, nudges, phones, post, refused, sent, session, shop, WORKERS, YURI } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { phone } from "../../test/push.ts";
 import { movedAt, outside } from "../../test/workshop.ts";
@@ -29,6 +29,12 @@ const take = async (s: Stand, who: string, title: string, more: Record<string, u
   nudges(s);
   return id;
 };
+/** Письма мастерской сессиям — и сброс того же счёта. */
+const letters = (s: Stand) => {
+  const got = sent(s, "message").map((f) => ({ to: f.to, from: f.from, priority: f.priority, lines: f.text!.split("\n") }));
+  s.seen.delivered.length = 0;
+  return got;
+};
 const texts = (s: Stand) => notes(s).map(([, text]) => text);
 
 describe("о стоящем говорят по очереди", () => {
@@ -38,7 +44,7 @@ describe("о стоящем говорят по очереди", () => {
     const ask = async (title: string) => ((await act(s, "coder@laptop", { do: "post", board: "human", title, in: "3d", or: "делаю сама" })).result as { id: string }).id;
     const ids = [await ask("Первый"), await ask("Второй")];
     expect(await got()).toMatchObject(ids.map((id) => ({ kind: "ask", subject: id, path: `/workshop/site/t/${id}` })));
-    await take(s, "coder@laptop", "Дверь арены");
+    await post(s, "coder-2@laptop", "Бой за дверью", { links: [await take(s, "coder@laptop", "Дверь арены")] });
     for (const h of [2, 4, 30]) await at(s, t0 + h * HOUR);
     expect((await got()).at(-1)).toMatchObject({ kind: "alert", subject: "stand/site", path: "/workshop/site" });
   });
@@ -56,25 +62,55 @@ describe("о стоящем говорят по очереди", () => {
     expect(nudges(s)).toEqual([]);
   });
 
-  it("эталон 9 · взят, держатель молчит: через час — держателю, ещё через час — хозяину доски, через сутки — человеку; тикет тронут — счёт заново", async () => {
-    const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены");
+  it("эталон 9 · взят, держатель молчит: через час — держателю, ещё через час — хозяину доски, через сутки — человеку: за тикетом ждут; тикет тронут — счёт заново", async () => {
+    const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены"), next = await post(s, "coder-2@laptop", "Бой за дверью", { links: [id] });
+    nudges(s);
     await at(s, t0 + 62 * MIN);
-    expect(nudges(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${id} «Дверь арены», и он стоит 1 ч. Продолжи, отдай на доску (give) или назови час — board_do {do: "add", ticket, in, or}`] }]);
+    expect(nudges(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${id} «Дверь арены», и он стоит 1 ч; за ним 1: ${next}. Продолжи, отдай на доску (give) или назови час — board_do {do: "add", ticket, in, or}`] }]);
     await at(s, t0 + 100 * MIN);
     expect(nudges(s)).toEqual([]);
     await at(s, t0 + 123 * MIN);
-    expect(nudges(s)).toEqual([{ to: "move-owner@laptop", lines: [expect.stringContaining(`— стоит 2 ч: ${id} «Дверь арены», держит coder@laptop. Возьми`)] }]);
+    expect(nudges(s)).toEqual([{ to: "move-owner@laptop", lines: [expect.stringContaining(`— стоит 2 ч: ${id} «Дверь арены», держит coder@laptop; за ним 1: ${next}. Возьми`)] }]);
     await at(s, t0 + 20 * HOUR);
     expect([nudges(s), notes(s)]).toEqual([[], []]);
     await at(s, t0 + 27 * HOUR + MIN);
     expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
-    expect(texts(s)[0]).toMatch(/Стоит без движения: 1[\s\S]*27 ч — «Дверь арены»/);
+    expect(texts(s)[0]).toMatch(/Стоит без движения: 1[\s\S]*27 ч — «Дверь арены», за ним 1/);
     // тронут после сказанного: снова сперва держатель
     await movedAt(s, id, t0 + 28 * HOUR);
     await at(s, t0 + 28 * HOUR + 30 * MIN);
     expect(nudges(s)).toEqual([]);
     await at(s, t0 + 29 * HOUR + 2 * MIN);
     expect(nudges(s).map((w) => w.to)).toEqual(["coder@laptop"]);
+  });
+
+  // чьё: неделя POE2, 22–29 дек. — 81 строка из 95 была о тикетах, за которыми никто не ждёт, и в первый час не сдвинулась ни одна
+  it("за тикетом никто не ждёт: держатель и хозяин доски слышат по разу, человек — нет, сколько бы тот ни стоял; встал за ним другой — человек слышит", async () => {
+    const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены"), heard: string[] = [];
+    for (const h of [1.1, 2.2, 27, 51, 75]) { lively(s, t0 + h * HOUR); await at(s, t0 + h * HOUR); heard.push(...nudges(s).map((w) => w.to)); }
+    expect([heard, notes(s)]).toEqual([["coder@laptop", "move-owner@laptop"], []]);
+    await post(s, "coder-2@laptop", "Бой за дверью", { links: [id] });
+    await at(s, t0 + 76 * HOUR);
+    expect(texts(s)[0]).toMatch(/Стоит без движения: 1[\s\S]*«Дверь арены», за ним 1/);
+  });
+
+  // чьё: та же неделя — у 67 строк из 95 причиной было «с сессией работает человек»
+  it("хозяин доски занят с человеком: слышит письмом «к сведению», одним на все тикеты и один раз; о своём тикете — побудкой; письма машина не приняла — человеку", async () => {
+    const s = await ready(), t0 = Date.now(), ids = [await post(s, "coder@laptop", "Первый"), await post(s, "coder@laptop", "Второй")], own = await take(s, "move-owner@laptop", "Свой");
+    human(s, "move-owner@laptop");
+    await at(s, t0 + 62 * MIN);
+    const got = s.seen.delivered.slice();
+    expect(nudges(s)).toEqual([{ to: "move-owner@laptop", lines: [expect.stringContaining(`держишь ${own}`)] }]);
+    s.seen.delivered.push(...got);
+    expect(letters(s)).toEqual([{ to: "move-owner@laptop", from: ".workshop", priority: "quiet", lines: ids.map((id) => expect.stringContaining(`— стоит 1 ч: ${id}`)) }]);
+    for (const h of [3, 30]) await at(s, t0 + h * HOUR);
+    expect([letters(s), notes(s)]).toEqual([[], []]);
+
+    const answer = s.state.answer, third = await post(s, "coder@laptop", "Третий");
+    await movedAt(s, third, t0 + 31 * HOUR);
+    s.state.answer = (f) => (f.type === "message" ? fail(f.id!, "offline", "сессия не отвечает") : answer ? answer(f) : null);
+    await at(s, t0 + 32 * HOUR + 2 * MIN);
+    expect(texts(s)[0]).toMatch(/Стоит без движения: 1[\s\S]*«Третий»/);
   });
 
   // чьё: договоры «Работа не встаёт молча» и «Поручение» — между держателем и хозяином доски стоит та, что поручила
@@ -100,13 +136,15 @@ describe("о стоящем говорят по очереди", () => {
   });
 
   // чьё: приёмка code-5, 22 дек. — «пропускается тот, кому только что сказано»
-  it("поручившая — она же хозяйка доски: слышит один раз, следующий — человек", async () => {
+  it("поручившая — она же хозяйка доски: слышит один раз; человек — только если за поручением ждут", async () => {
     const s = await ready(), t0 = Date.now();
-    expect(refused(await act(s, "move-owner@laptop", { do: "post", board: "problems", title: "Снять замер", ready: "замер снят", to: "coder@laptop" }))).toBe("ok");
+    const { id } = (await act(s, "move-owner@laptop", { do: "post", board: "problems", title: "Снять замер", ready: "замер снят", to: "coder@laptop" })).result as { id: string };
     nudges(s);
     const heard: string[][] = [];
     for (const m of [62, 123, 184]) { await at(s, t0 + m * MIN); heard.push(nudges(s).map((w) => w.to)); }
-    expect(heard).toEqual([["coder@laptop"], ["move-owner@laptop"], []]);
+    expect([heard, notes(s)]).toEqual([[["coder@laptop"], ["move-owner@laptop"], []], []]);
+    await post(s, "coder-2@laptop", "Разобрать замер", { links: [id] });
+    await at(s, t0 + 245 * MIN);
     expect(texts(s)[0]).toContain("«Снять замер»");
   });
 
@@ -162,14 +200,14 @@ describe("о стоящем говорят по очереди", () => {
     expect(nudges(live).flatMap((w) => w.lines)).toEqual([expect.stringContaining(alone)]);
   });
 
-  it("эталон 13 · кто услышать не может — пропущен, и строка ждать его не кладётся: держатель остановлен, с хозяином доски говорит человек — сразу человеку, с причиной", async () => {
+  it("эталон 13 · кто услышать не может — пропущен, и строка ждать его не кладётся: держатель и хозяин доски остановлены — сразу человеку, с причиной, хотя за тикетом никто не ждёт", async () => {
     const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены");
     row(s, "coder@laptop", { state: "stopped" });
-    human(s, "move-owner@laptop");
+    row(s, "move-owner@laptop", { state: "stopped" });
     await at(s, t0 + 62 * MIN);
     expect(nudges(s)).toEqual([]);
     expect(texts(s)[0]).toMatch(/1 ч — «Дверь арены»: .*остановлена/);
-    // запущен и освобождён: накопленных строк о стоящем нет
+    // оба запущены: накопленных строк о стоящем нет
     s.state.sessions = [...WORKERS];
     expect(await as(s, "coder-2@laptop", "role.knock", { role: "move-owner", text: "посмотри доску" })).toMatchObject({ ok: true });
     expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "проверь" })).toMatchObject({ ok: true });
@@ -177,7 +215,7 @@ describe("о стоящем говорят по очереди", () => {
     expect(id).toBeTruthy();
   });
 
-  it("эталон 13 · машина держателя не на связи — строка хозяину с причиной; держатель и хозяин — одна сессия — слышит один раз, следующий — человек", async () => {
+  it("эталон 13 · машина держателя не на связи — строка хозяину с причиной; держатель и хозяин — одна сессия — слышит один раз, человеку не говорят", async () => {
     const s = await ready(DEF, [...WORKERS, session("design@laptop", 5)]), t0 = Date.now(), away = await take(s, "design@laptop", "Чертёж");
     row(s, "design@laptop", { callsign: "design@server" });
     s.machines.find((m) => m.name === "server")!.online = false;
@@ -190,8 +228,7 @@ describe("о стоящем говорят по очереди", () => {
     await at(s, t0 + 2 * HOUR + 5 * MIN);
     expect(nudges(s)).toEqual([{ to: "move-owner@laptop", lines: [expect.stringContaining(`держишь ${own}`)] }]);
     await at(s, t0 + 3 * HOUR + 10 * MIN);
-    expect(nudges(s)).toEqual([]);
-    expect(texts(s)[0]).toContain("«Свой тикет»");
+    expect([nudges(s), notes(s)]).toEqual([[], []]);
   });
 
   it("побудку машина не приняла — в тот же проход говорят следующему, и ступень считается за ним", async () => {
@@ -206,7 +243,7 @@ describe("о стоящем говорят по очереди", () => {
 
   it("эталон 14 · человеку — одно уведомление на проект в сутки: дошедшее позже идёт в следующем; список call не назван — всем участникам, назван — ему", async () => {
     const s = await ready({ ...DEF, call: ["~yuri@example.com"] }), t0 = Date.now();
-    for (const who of ["coder@laptop", "coder-2@laptop", "move-owner@laptop"]) human(s, who);
+    row(s, "move-owner@laptop", { state: "stopped" });
     await post(s, "coder@laptop", "Первый");
     await at(s, t0 + 62 * MIN);
     expect(notes(s).map(([chat, text]) => [chat, text.includes("«Первый»")])).toEqual([[YURI, true]]);
