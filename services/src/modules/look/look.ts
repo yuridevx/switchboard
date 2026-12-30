@@ -1,7 +1,7 @@
 // «Глаза» сессии: настоящая страница в браузере Cloudflare, ответ — картинка. Пропуска у браузера нет. Запросы страницы останавливаются здесь и идут входом служб с правами
 // просящего — только чтения; вместо соединения с флотом страница получает его картину одним кадром. Второй отрисовки нет: что нарисовала страница, то и на снимке.
 import type { ElementHandle, HTTPRequest, Page } from "@cloudflare/puppeteer";
-import { contract, fail, fleetList, type Frame, kindOf, newId, ok, type OutputOf, pageLook, parseFrame, READ_MS, Refusal, within } from "@sb/protocol";
+import { boardGet, contract, fail, fleetList, type Frame, kindOf, newId, ok, type OutputOf, pageLook, parseFrame, READ_MS, Refusal, within } from "@sb/protocol";
 import { type Ctx, handle, type Module } from "../../env.ts";
 import { projectFor } from "../../project.ts";
 
@@ -16,8 +16,8 @@ const BLANK: Record<string, unknown> = { "prefs.get": { values: {} }, "site.db":
 async function replyTo(f: Frame, ctx: Ctx) {
   if (f.type in BLANK) return ok(f.id!, BLANK[f.type]);
   const def = contract.request(f.type);
-  // служба машины помнит, кто дождался запуска; снимок в снимке не нужен
-  return def?.reads && def.target !== "keeper" && def.name !== pageLook.name ? ctx.ask({ ...f, trace: ctx.trace }) : fail(f.id!, "forbidden", "снимок только читает");
+  // служба машины помнит, кто дождался запуска; снимок в снимке не нужен. Доски сессия читает коротким списком, а страница рисует сами доски — полный ответ
+  return def?.reads && def.target !== "keeper" && def.name !== pageLook.name ? ctx.ask({ ...f, ...(f.type === boardGet.name ? { full: true } : {}), trace: ctx.trace }) : fail(f.id!, "forbidden", "снимок только читает");
 }
 
 /** До первого скрипта страницы: пропуск-пустышка — по нему она знает флот — и соединение, которое отдаёт картину. Рамке в ней и чужой странице картины не дают. Строкой, а не функцией: в неё сборка вписывает своё. */
