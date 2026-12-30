@@ -159,10 +159,12 @@ describe("points", () => {
     expect(puts[0]).toMatchObject({ sid: s.rec.sessionId, callsign: "site@laptop", files: [{ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(text) }, { path: "session.json" }] });
     expect(puts[1].commit).toBe(true);
     expect(store.seen).toHaveLength(2);
-    expect(store.seen[0]).toMatchObject({ method: "PUT", url: `/b/${puts[0].files[0].blocks[0]}` });
+    // блоки идут разом: какой придёт первым, не сказано
+    const talk = store.seen.find((x) => x.url === `/b/${puts[0].files[0].blocks[0]}`)!;
+    expect(talk.method).toBe("PUT");
     // блок уходит в хранилище сжатым и распаковывается в то же содержимое
-    expect(store.seen[0]!.body.subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]));
-    expect(gunzipSync(store.seen[0]!.body).toString("utf8")).toBe(text);
+    expect(talk.body.subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]));
+    expect(gunzipSync(talk.body).toString("utf8")).toBe(text);
 
     // подъём копией: файлы точки — по ссылкам, сессия открыта от разговора точки
     const hash = puts[0].files[0].blocks[0] as string;
