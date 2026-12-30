@@ -1,10 +1,11 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
+import { boardGet, contract, type Note, toolText, type WsBoard, type WsBrief, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { basePassword, FILE, movedAt, type Repo, repoFleet, serviceLine, shopDb } from "../../test/workshop.ts";
+import { alike, basePassword, FILE, movedAt, type Repo, repoFleet, serviceLine, shopDb } from "../../test/workshop.ts";
+import { toolContent } from "./mcp/mcp.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -30,7 +31,7 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
 }
 const act = (s: Stand, callsign: string | null, fields: Record<string, unknown>) => (callsign ? as(s, callsign, "board.do", fields) : s.ask("board.do", fields));
 const post = async (s: Stand, title: string, more: Record<string, unknown> = {}) => ((await as(s, "coder@laptop", "board.do", { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
-const boards = async (s: Stand) => ((await as(s, "coder@laptop", "board.get")).result as { boards: WsBoard[] }).boards;
+const boards = async (s: Stand) => ((await s.ask("board.get", { project: "site" })).result as { boards: WsBoard[] }).boards;
 type Posted = { id: string; count?: number; similar?: WsRow[]; notes?: Note[] };
 /** Вопрос человеку: до какого часа открыт и что сессия делает без ответа. */
 const TERM = { in: "1d", or: "выкладываю в пятницу" };
@@ -580,6 +581,32 @@ describe("мастерская: доски и тикет", () => {
       await close(s, b);
       await close(s, deed);
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
+    });
+
+    // чьё: дизайн «Мастерская после недели POE2», правка 3 — «доска отвечает тем, что берут»: Neon видел её без середины в 63 % чтений
+    it("сессии — один короткий список: что можно брать, срочные впереди, потом ждущие, потом взятые; странице — доски; длинный — без хвоста и с cut", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const taken = await post(s, "Дверь арены"), waiting = await post(s, "Засов арены", { links: [taken] }), free = await post(s, "Звонок"), hot = await post(s, "Пожар", { urgent: true });
+      const asked = await post(s, "Какой цвет?", { board: "human", ...TERM });
+      await act(s, "coder-2@laptop", { do: "take", ticket: taken });
+      const get = async (more: Record<string, unknown> = {}) => (await as(s, "coder@laptop", "board.get", more)).result as { boards?: WsBoard[]; tickets: WsBrief[] };
+      const { boards: none, tickets } = await get(), board = "problems";
+      expect(none).toBeUndefined();
+      expect(tickets).toEqual([
+        { id: hot, title: "Пожар", urgent: true, board }, { id: free, title: "Звонок", board }, { id: waiting, title: "Засов арены", waits: [taken], board },
+        { id: asked, title: "Какой цвет?", term: expect.any(Number), board: "human" }, { id: taken, title: "Дверь арены", holder: "coder-2@laptop", behind: 1, board },
+      ]);
+      // доска названа — в строке её нет; найденное закрытое — с исходом
+      expect((await get({ board })).tickets.map((t) => [t.id, t.board])).toEqual([hot, free, waiting, taken].map((id) => [id, undefined]));
+      await close(s, hot);
+      expect((await get({ find: "Пожар" })).tickets.at(-1)).toEqual({ id: hot, title: "Пожар", urgent: true, outcome: "done", board });
+      expect((await get({ full: true })).boards).toHaveLength(2);
+      expect(row(await read(s), taken)).toMatchObject({ state: "taken", since: expect.any(Number) });
+      const urgent = await post(s, "Второй пожар", { urgent: true });
+      await alike(s, free, Array.from({ length: 200 }, (_, i) => `Мелочь ${i}`));
+      const [part] = toolContent(await get(), boardGet, { type: "board.get" }, 10_000), { text } = part as { text: string }, told = JSON.parse(text) as { cut?: boolean; tickets: WsBrief[] };
+      expect([told.cut, told.tickets[0]!.id, told.tickets.some((t) => t.holder), new TextEncoder().encode(JSON.stringify(text)).length <= 10_000]).toEqual([true, urgent, false, true]);
     });
 
     // чьё: приёмка договора 24 дек. — «кусок закрытого дела может ссылаться из открытого», закрытое больше суток назад не в счёт, сессиям поле не отдаётся

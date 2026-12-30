@@ -63,6 +63,13 @@ it("страница читает с правами просящего, а пи�
   expect([got["prefs.get"].result, s.seen.delivered, s.seen.fleetCalls.map((c) => c.frame.type)]).toEqual([{ values: {} }, [], ["fleet.list", "whoami"]]);
   expect(contract.request("session.watch")!.reads).toBeUndefined();
 });
+// чьё: код — сессии доски идут одним списком, а страница и на её снимке рисует сами доски
+it("доски на снимке сессии — досками, а не её коротким списком", async () => {
+  const s = yard();
+  asks = [{ type: "board.get", id: "1", project: "arena" }];
+  expect((await s.ask("page.look", {}, "klaptop", "site@laptop")).ok).toBe(true);
+  expect(got["board.get"].result).toMatchObject({ boards: [{ name: "human", tickets: [] }] });
+});
 it("картина — та, что объект флота отдал просящему; чужой проект — отказ, и браузер не поднят", async () => {
   const s = yard();
   await s.ask("page.look", { project: "olegs" }, "koleg1");
