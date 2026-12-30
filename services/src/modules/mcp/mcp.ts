@@ -94,7 +94,8 @@ function fitted(result: Record<string, unknown>, long: NonNullable<RequestDef["l
   // читают назад, от старых к новым: старые — в начале
   const head = !!long.oldFirst && (input.after === undefined || input.before !== undefined);
   let from = 0, to = rows.length;
-  while (over > 0 && to - from > 1) over -= size(rows[head ? from++ : --to]) + 1;
+  // с пределом харнеса строка измерена вместе с кавычками вложенного JSON, а в ответе они одни на всех: уходит на 2 меньше
+  while (over > 0 && to - from > 1) over -= size(rows[head ? from++ : --to]) + (room ? -1 : 1);
   const kept = rows.slice(from, to) as Array<{ seq?: number }>, by = long.beside, aside = by ? result[by] : undefined;
   const near = (x: { after: number }) => x.after >= (head ? kept[0]!.seq! : 0) && x.after <= kept.at(-1)!.seq!;
   return { ...result, [long.list]: kept, ...(by && Array.isArray(aside) ? { [by]: aside.filter(near) } : {}), cut: true };

@@ -1,6 +1,6 @@
 // Чтение досок и панели работы: своих записей у них нет — всё складывается в момент вопроса.
 import { SERVICE } from "@memory/core";
-import { boardGet, crewOf, forHuman, hasWords, HUMAN, kindOf, panelGet, type PanelRow, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
+import { boardGet, crewOf, forHuman, hasWords, HUMAN, kindOf, panelGet, type PanelRow, pileOf, prOf, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsBrief, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
 import { applied, AWAITS, bare, boardIn, CLOSED_OF, full, holderName, idOf, LINE, ownOf, parse, paused, type Place, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
@@ -73,6 +73,13 @@ const lineOf = (project: string, sessions: SessionRow[], errands: ReadonlyMap<nu
   };
 };
 
+/** Доски сессии одним списком: сначала то, что можно брать, потом свободные, которые чего-то ждут, потом взятые, за ними закрытые; срочные — впереди
+ *  своих, прочий порядок прежний. Тикет на доске человека без срока ждёт его. named — спрошена не одна доска. */
+export function briefOf(rows: WsRow[], boards: WorkshopDef["boards"], named: boolean): WsBrief[] {
+  const rank = (t: WsRow) => (t.state === "closed" ? 3 : t.state === "taken" ? 2 : pileOf(t) === "ready" && boards[t.board]?.owner !== HUMAN ? 0 : 1) - (t.urgent ? 0.5 : 0);
+  return [...rows].sort((a, b) => rank(a) - rank(b)).map(({ id, title, holder, urgent, waits, behind, stands, asker, outcome, term, board }) => ({ id, title, holder, urgent, waits, term: term?.at, behind, stands, asker, outcome, ...(named ? { board } : {}) }));
+}
+
 export const readHandlers: Bound[] = [
   handle(boardGet, async (said, ctx) => {
     const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
@@ -95,6 +102,17 @@ export const readHandlers: Bound[] = [
     }
     const { def } = await applied(ctx.env, ctx.fleet, project);
     if (i.board !== undefined) boardIn({ def }, i.board);
+    // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
+    const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, me = sessions.find((x) => x.callsign === ctx.who.addr)?.serial;
+    // чужое ожидание — не дело спросившей: по номеру оно читается, а в списке его видит страница
+    const here = (s: Row) => (i.board === undefined || s.board === i.board) && (!!i.full || !own(errands.get(s.n)) || s.holder === me);
+    const live = open.filter(here);
+    // поиск: слова сверяет правило договора, а не база — кириллицу без регистра она не сравнит; номер — и коротким, и полным
+    const q = i.find?.replaceAll(`${project}-`, ""), found = q === undefined ? undefined : (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' OR NOT ${AWAITS} ORDER BY moved DESC`)).filter((s) => here(s) && hasWords(`${s.title} ${s.gist} w${s.n}`, q)).slice(0, FOUND_MAX);
+    if (kindOf(ctx.who.addr) === "session" && !i.full) {
+      const rest = await paused(d);
+      return { tickets: briefOf((found ?? live).map(lineOf(project, sessions, errands, all, new Map(), undefined)), def.boards, i.board === undefined), ...(rest ? { paused: rest } : {}) };
+    }
     // странице — и закрытое: за двое суток и куски открытых дел, сколько бы им ни было; списку проектов — только чем оно кончилось: дела за сутки и час последнего.
     // Номера недавних называет тот же счёт: второй проход по закрытым удвоил бы цену чтения
     const page = i.full && i.find === undefined, whole = (kindOf(ctx.who.addr) === "device" || i.full) && i.board === undefined && i.find === undefined, now = Date.now();
@@ -103,13 +121,7 @@ export const readHandlers: Bound[] = [
       `SELECT board, outcome, sum(c) AS c, max(late) AS late, max(past) AS past, max(self) AS self FROM (SELECT board, outcome, count(*) AS c, json_group_array(n) FILTER (WHERE moved > ?) AS late,
           ${page && whole ? `json_group_array(json_array(n, moved, iif(outcome = 'done' AND key IS NULL AND moved > ${now - USUAL_MS}, links, '[]')))` : "NULL"} AS past, NULL AS self FROM tickets WHERE state = 'closed' GROUP BY board, outcome
         UNION ALL SELECT board, outcome, -count(*), NULL, NULL, json_group_array(n) FROM tickets WHERE +state = 'closed' AND ${AWAITS} GROUP BY board, outcome) GROUP BY board, outcome HAVING sum(c) > 0`, now - ENDED_MS);
-    // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
-    const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open } = all, me = sessions.find((x) => x.callsign === ctx.who.addr)?.serial;
-    // чужое ожидание — не дело спросившей: по номеру оно читается, а в списке его видит страница
-    const here = (s: Row) => (i.board === undefined || s.board === i.board) && (!!i.full || !own(errands.get(s.n)) || s.holder === me);
-    const rounds = await roundsOf(d, open.map((s) => s.n)), live = open.filter(here);
-    // поиск: слова сверяет правило договора, а не база — кириллицу без регистра она не сравнит; номер — и коротким, и полным
-    const q = i.find?.replaceAll(`${project}-`, ""), found = q === undefined ? undefined : (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' OR NOT ${AWAITS} ORDER BY moved DESC`)).filter((s) => here(s) && hasWords(`${s.title} ${s.gist} w${s.n}`, q)).slice(0, FOUND_MAX);
+    const rounds = await roundsOf(d, open.map((s) => s.n));
     const kin = page ? [...(await deedsOf(p, open, all, rounds)).values()].flatMap((x) => x.all ?? []) : [];
     const ended = whole || page ? (await d.all<Linked>(`SELECT ${ROW}, links FROM tickets WHERE ${CLOSED_OF} AND NOT ${AWAITS} ORDER BY moved DESC`, JSON.stringify([...kin, ...closed.flatMap((c) => JSON.parse(c.late) as number[])]))).filter(here) : [];
     const rows = found ?? live, deeds = await deedsOf(p, [...rows, ...ended], all, rounds), more = i.full ? await pageOf(p, def, [...rows, ...ended], sessions, deeds) : undefined;

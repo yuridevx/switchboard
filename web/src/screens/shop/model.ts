@@ -100,7 +100,7 @@ export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, pa
     return [...by.values()].sort((a, b) => rank(b) - rank(a) || Number(b.hot) - Number(a.hot));
   };
   /** Мера — своими последними словами: чем она называется, скажет страница тикета. */
-  const say = (w: string) => { const said = /^check:\S+ — (?:рано:? ?)*(.*)$/s.exec(w)?.[1]; return said ? `меру: ${said.replace(/ *\([^)]*\)/g, "")}` : waitHuman(w, def?.checks); };
+  const say = (w: string) => { const said = /^check:\S+ — (?:рано:? ?)*(.*)$/s.exec(w)?.[1]; return said ? `меру: ${said.replace(/ *\([^)]*\)/g, "")}` : waitHuman(w, def); };
   const why = (x: Item): string => {
     if (x.down) return x.down.hold === "off" ? `${x.down.brief} ${lasts(x.down.since!, now)}` : x.t.holder ? `${nameOf(x.t.holder, me)}${x.down.hold === "stopped" ? ` ${x.down.brief}` : ""}` : x.down.hold === "stopped" ? "сессии остановлены" : "никто не взял";
     if (x.t.round && x.t.state !== "closed") return `круг ${x.t.round}: ${why({ ...x, t: { ...x.t, round: undefined } }) || FATE_WORD[x.fate]}`;

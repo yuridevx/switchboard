@@ -182,8 +182,8 @@ describe("план v2: точки сами", () => {
   });
 
   // чьё: код, 30 дек. — у большой сессии больше половины снимка уходило на блоки, которые грузились друг за другом
-  it("блоки точки грузятся не по одному: второй уходит, пока хранилище не ответило о первом", async () => {
-    const held: ServerResponse[] = [], store = createServer((req, res) => void req.resume().on("end", () => (held.push(res), signal())));
+  it("блоки точки грузятся не по одному: второй уходит, пока хранилище не ответило о первом; первый не дошёл — снимок ждёт второго и отказывает причиной первого", async () => {
+    const held: ServerResponse[] = [], store = createServer((req, res) => void req.resume().on("end", () => (req.url === "/own" ? res.end() : (held.push(res), signal()))));
     await new Promise<void>((r) => store.listen(0, "127.0.0.1", r));
     try {
       st = await stand({ modules: [points()] });
@@ -195,8 +195,20 @@ describe("план v2: точки сами", () => {
       st.services.handlers["points.put"] = (f) => (f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/${h}`])), done: false });
       const saving = st.request("points.save", { to: CS });
       await until(() => held.length === 2, "оба блока — разговор и строки сессии — в пути");
-      for (const res of held) res.end();
+      for (const res of held.splice(0)) res.end();
       expect((await saving).ok).toBe(true);
+
+      writeFileSync(fileOf(s), line(1) + line(2));
+      let over = false;
+      const lost = st.request("points.save", { to: CS }).finally(() => (over = true));
+      await until(() => held.length === 2, "оба блока снова в пути");
+      held[0]!.writeHead(500).end();
+      // свой запрос ушёл после отказа и вернулся: отказ у ядра уже есть
+      await (await fetch(`${url}/own`)).text();
+      expect(over).toBe(false);
+      held[1]!.end();
+      expect(await lost).toMatchObject({ ok: false, error: "store_failed", why: expect.stringContaining("500") });
+      expect(st.services.of("points.put").at(-1)).not.toHaveProperty("commit");
     } finally {
       store.closeAllConnections();
       store.close();

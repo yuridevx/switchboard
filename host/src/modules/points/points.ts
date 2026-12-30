@@ -134,7 +134,11 @@ export function make(): Module {
     const first = await host.call(pointsPut, frame);
     if (!first.done) {
       const need = Object.entries(first.upload);
-      while (need.length) await Promise.all(need.splice(0, UPLOADS).map(async ([hash, url]) => storePut(url, await zip(await blocks.get(hash)!()))));
+      while (need.length) {
+        // сбой одного блока ждёт остальных: они читают копию файла, которую сотрут, как только снимок откажет
+        const failed = (await Promise.allSettled(need.splice(0, UPLOADS).map(async ([hash, url]) => storePut(url, await zip(await blocks.get(hash)!()))))).find((x) => x.status === "rejected");
+        if (failed) throw failed.reason;
+      }
       const second = await host.call(pointsPut, { ...frame, commit: true });
       if (!second.done) throw new Refusal("store_failed", `${who.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }

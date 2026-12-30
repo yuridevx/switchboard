@@ -216,6 +216,107 @@ describe("книга метрик", () => {
     expect(await ticket(s, job)).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 5 при цели ≤ 7.7 в час" });
   });
 
+  describe("число держит цель (hold): вернулось, когда пробыло в цели столько подряд", () => {
+    // чьё: дизайн «Мастерская после недели POE2», правка 1 — из 233 закрытых касанием цели 199 снова ушли за сутки
+    const HELD = { ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, hold: "1h" } } };
+    const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    /** Проходы числа по четверти часа: ответ меры → момент прохода. */
+    async function held(def: unknown = HELD, files?: Record<string, string>) {
+      const { s, base, repo } = await shop(def, files);
+      await apply(s);
+      let t = Date.now() + 1000;
+      const pass = async (value: number | "рано" | "молчит") => {
+        base.answer = () => (value === "молчит" ? new Response("Timeout exceeded", { status: 500 }) : value === "рано" ? rows([null, 0, 0]) : rows([value, 1, 1]));
+        await fire(s.env, s.fleet, outside(s), (t += STEP));
+        return t;
+      };
+      const waits = async () => (await board(s)).tickets.map((x) => x.waits);
+      return { s, base, repo, pass, waits };
+    }
+
+    it("в цели — тикет ждёт до часа; ушло снова — тот же тикет без «повтора», отсчёт заново; пробыло час — закрыт", async () => {
+      const { s, pass, waits } = await held();
+      await pass(9);
+      const first = await pass(6);
+      expect(await number(s)).toMatchObject({ value: 6, holds: first + HOUR, ticket: "site-w1" });
+      expect(await waits()).toEqual([[`number:deaths — рано: до ${utc(first + HOUR)}: в цели, держится`]]);
+      await pass(6);
+      await pass(9);
+      expect(await number(s)).toEqual(expect.not.objectContaining({ holds: expect.anything() }));
+      expect(await waits()).toEqual([undefined]);
+      const again = await pass(6);
+      for (let i = 0; i < 3; i++) await pass(6);
+      expect((await number(s)).holds).toBe(again + HOUR);
+      expect(await ticket(s, "site-w1")).toMatchObject({ state: "free", count: 1, lines: [{ text: "ушло от цели: 9 при цели ≤ 7.7 в час" }] });
+      expect(await pass(6)).toBe(again + HOUR);
+      expect(await ticket(s, "site-w1")).toMatchObject({ state: "closed", outcome: "false" });
+      expect(await number(s)).toEqual(expect.not.objectContaining({ holds: expect.anything(), ticket: expect.anything() }));
+      // машинам переходов два: ушло и вернулось
+      expect(s.sent("host").filter((b) => b.frame.from === ".book").map((b) => b.frame.what)).toEqual(["book/site", "book/site"]);
+      // вернулось — новый уход снова тикет
+      await pass(9);
+      expect((await board(s)).tickets.map((x) => x.id)).toEqual(["site-w2"]);
+    });
+
+    it("«рано» начинает отсчёт заново, молчание меры — нет: закрывает всё равно свежий снимок в цели", async () => {
+      const { s, pass, waits } = await held();
+      await pass(9);
+      await pass(6);
+      await pass("рано");
+      expect(await waits()).toEqual([undefined]);
+      const from = await pass(6);
+      for (const x of [6, "молчит", "молчит", "молчит"] as const) await pass(x);
+      expect(await number(s)).toMatchObject({ holds: from + HOUR, ticket: "site-w1", silent: { why: expect.stringContaining("Timeout") } });
+      await pass(6);
+      expect((await ticket(s, "site-w1")).state).toBe("closed");
+    });
+
+    it("смена цели начинает отсчёт заново", async () => {
+      const { s, repo, pass } = await held();
+      await pass(9);
+      for (let i = 0; i < 3; i++) await pass(6);
+      repo.files[FILE] = JSON.stringify({ ...HELD, numbers: { deaths: { ...HELD.numbers.deaths, goal: "≤ 8 в час" } } });
+      expect(await apply(s)).toMatchObject({ ok: true });
+      const from = await pass(6);
+      expect((await number(s)).holds).toBe(from + HOUR);
+      for (let i = 0; i < 3; i++) await pass(6);
+      expect((await ticket(s, "site-w1")).state).toBe("free");
+      await pass(6);
+      expect((await ticket(s, "site-w1")).state).toBe("closed");
+    });
+
+    it("тикет с двумя числами не закрыт, пока второе держится", async () => {
+      const two = { ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, board: undefined }, falls: { ...HELD.numbers.deaths, title: "Падений в час", query: "numbers/falls.sql", board: undefined } } };
+      const { s, pass } = await held(two, { "numbers/deaths.sql": SQL, "numbers/falls.sql": "SELECT falls AS value FROM journal_hour" });
+      const id = ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title: "Арена: выживаемость и падения", links: ["number:deaths", "number:falls"] })).result as { id: string }).id;
+      await pass(9);
+      for (let i = 0; i < 4; i++) await pass(6);
+      expect((await ticket(s, id)).state).toBe("free");
+      await pass(6);
+      expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
+    });
+
+    // снимки live-route-flicker рабочего флота за 24 дек. 2026, раз в 10 минут: x — вне цели. Из одинаковых
+    // подряд идут те, что могут что-то решить: первый, а в цели — и последний
+    it("число, дрожавшее сутки, — один тикет и одна побудка роли", async () => {
+      const DAY = "..xxxx.xxxxxxxx.xxx...xxx...xxxxxxxxxx.x.........xxxx..xxxxx.xxxxxx...x.xxxxxx.xxxxxxxxxxxxxxxx.xxxxxxx.x.xxx";
+      const { s, base } = await shop({ ...DEF, roles: { fight: { ...ROLE, wake: { numbers: ["deaths"] } } }, numbers: { deaths: { ...DEF.numbers.deaths, every: "10m", hold: "6h" } } });
+      s.state.sessions = [{ callsign: "fight@laptop", serial: "s-00000000-0000-4000-8000-000000000001", state: "idle", spec: { name: "fight", cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 }];
+      await apply(s);
+      s.seen.delivered.length = 0;
+      let t = Date.now() + 1000;
+      for (const [i, x] of [...DAY].entries()) {
+        t += 10 * 60_000;
+        if (x === DAY[i - 1] && (x === "x" || x === DAY[i + 1])) continue;
+        base.answer = () => rows([x === "x" ? 9 : 6, 1, 1]);
+        await fire(s.env, s.fleet, outside(s), t);
+      }
+      expect(await board(s)).toMatchObject({ tickets: [{ id: "site-w1", count: 1 }], closed: {} });
+      const said = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { text: string })[]).filter((f) => f.text.split("\n").some((l) => !STOOD.test(l)));
+      expect(said).toHaveLength(1);
+    });
+  });
+
   it("цель числа сменили в определении: в открытом тикете числа строка «цель сменена», этот проход его не закрывает", async () => {
     const { s, base, repo } = await shop();
     base.answer = () => rows([8.6, 43, 5]);

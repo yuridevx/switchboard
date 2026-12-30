@@ -6,6 +6,8 @@
 // со своим временем, рядом — когда спрашивали и почему: старое число свежим не выдаётся.
 // Число перешло из цели вне цели — пост по ключу числа на его доску: один тикет на уход. Пока число вне цели, тикет не трогается:
 // значение сейчас — в снимке. Число в цели — открытые тикеты со ссылкой на него закрываются «сделано» с фактом «число в цели».
+// У числа есть выдержка (hold) — вернулось оно, когда пробыло в цели столько подряд. До того для книги оно не возвращалось: ушло снова — тот же
+// уход, ни строки «повтор», ни побудки. Снимок вне цели, «рано» и смена цели начинают отсчёт заново; мера не ответила — отсчёт идёт.
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
@@ -18,7 +20,7 @@ import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
 import { password } from "../secrets/contract.ts";
-import { applied, byLink, lined, MEASURES, named, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
+import { applied, byLink, lined, MEASURES, named, numberHolds, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -39,6 +41,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
   // «было» открытого тикета со ссылкой на число: значение, когда ссылка легла; числа тогда ещё не мерили — NULL
   "CREATE TABLE IF NOT EXISTS befores (name TEXT NOT NULL, ticket TEXT NOT NULL, value REAL, PRIMARY KEY (name, ticket))",
+  // число снова в цели, но ещё не вернулось: since — с какого часа в цели подряд; NULL — отсчёт прервало «рано», начнёт его следующий снимок в цели
+  "CREATE TABLE IF NOT EXISTS holds (name TEXT PRIMARY KEY, since INTEGER)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
@@ -124,6 +128,7 @@ on(PASS, async (env, fleet, input, w) => {
   if (!x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
   const d = db(env, fleet, project);
   const was = await d.first<Stored>("SELECT * FROM numbers WHERE name = ?", name);
+  const hold = await d.first<{ since: number | null }>("SELECT since FROM holds WHERE name = ?", name), away = !!was?.out || !!hold, link = numberLink(name);
   const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
   let crossed = false;
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
@@ -131,15 +136,23 @@ on(PASS, async (env, fleet, input, w) => {
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
   if (!("value" in got)) {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
+    if ("early" in got && hold) {
+      await d.run("UPDATE holds SET since = NULL WHERE name = ?", name);
+      await numberHolds(env, w, fleet, project, link);
+    }
     // строка истории — на смену: замолчала или стало «рано»; что заговорила, скажет строка снимка
     const kind = "early" in got ? "early" : "silent";
     if (quietOf(was) !== kind) await history(kind, got.why);
   } else {
     const out = !inGoal(got.value, x.goal);
-    crossed = out !== !!was?.out;
-    const words = `${shown(got.value)} при цели ${x.goal}`, link = numberLink(name);
+    const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
+    // в цели подряд с этого часа; till — раньше него число не вернулось
+    const since = out || !away ? undefined : (moved ? undefined : hold?.since) ?? w.now, end = since === undefined || !x.hold ? undefined : since + termMs(x.hold), till = end !== undefined && end > w.now ? end : undefined;
+    const still = out || till !== undefined;
+    crossed = still !== away;
+    const words = `${shown(got.value)} при цели ${x.goal}`;
     let ticket: string | undefined;
-    if (out && !was?.out && x.board)
+    if (out && !away && x.board)
       ticket = (await post(env, w, fleet, project, link, {
         by: BOOK, board: x.board, links: [link], title: `${x.title}: вне цели ${x.goal}`, // без значения: заголовок живёт дольше снимка, нынешнее скажет книга
         gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
@@ -147,22 +160,23 @@ on(PASS, async (env, fleet, input, w) => {
       })).id;
     // условие побудки: на переходе роль будят, дальше — строка к её следующей побудке; в цели — строка снята
     const woken = out
-      ? await numberSaid(env, w, fleet, project, name, { line: `— число «${x.title}» ${was?.out ? "вне цели" : "ушло от цели"}: ${words} · ответ меры: ${got.raw.length > SAID_MAX ? `${got.raw.slice(0, SAID_MAX)}…` : got.raw}`, wake: !was?.out })
+      ? await numberSaid(env, w, fleet, project, name, { line: `— число «${x.title}» ${away ? "вне цели" : "ушло от цели"}: ${words} · ответ меры: ${got.raw.length > SAID_MAX ? `${got.raw.slice(0, SAID_MAX)}…` : got.raw}`, wake: !away })
       : was?.out ? await numberSaid(env, w, fleet, project, name, {}) : [];
     // цель сменили в определении: строка в открытые тикеты числа. Этот проход их не закрывает — закрывает число, а не правка цели
-    const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
     if (moved) await lined(env, w, fleet, project, BOOK, { link, line: `цель сменена: ${goal} → ${x.goal}` });
     // «было» тикета — снимок, при котором легла ссылка: между проходами он один, и первый проход после неё его ещё видит; у тикета, который
     // книга завела сейчас, — нынешнее значение
     const tied = (await byLink(env, w, fleet, project, link)).filter((t) => t.links.includes(link)).map((t) => t.id);
     if (tied.length) await d.batch(tied.map((id): Op => ["INSERT INTO befores (name, ticket, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", name, id, id === ticket ? got.value : was?.value ?? null]));
     const before = new Map((await d.all<{ ticket: string; value: number }>("SELECT ticket, value FROM befores WHERE name = ? AND value IS NOT NULL", name)).map((b) => [b.ticket, `${shown(b.value)} → `]));
-    // тикет с несколькими числами закрыт, когда в цели все: число вне цели и число без снимка его держат
-    const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL)", name)).map((n) => numberLink(n.name));
-    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: (id) => `число в цели: ${before.get(id) ?? ""}${words}`, fact: (id) => `число в цели: ${x.title} — ${before.get(id) ?? ""}${words}`, source: NAME, held });
+    // тикет с несколькими числами закрыт, когда вернулись все: число вне цели, число без снимка и то, что ещё держится, его держат
+    const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL OR name IN (SELECT name FROM holds))", name)).map((n) => numberLink(n.name));
+    const closed = still || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: (id) => `число в цели: ${before.get(id) ?? ""}${words}`, fact: (id) => `число в цели: ${x.title} — ${before.get(id) ?? ""}${words}`, source: NAME, held });
+    if (x.hold) await numberHolds(env, w, fleet, project, link, till);
     await d.batch([
       ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0],
       ["INSERT INTO goals (name, goal) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET goal = ?2", name, x.goal],
+      till === undefined ? ["DELETE FROM holds WHERE name = ?", name] : ["INSERT INTO holds (name, since) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET since = ?2", name, since!],
       ["DELETE FROM befores WHERE name = ? AND ticket NOT IN (SELECT value FROM json_each(?))", name, JSON.stringify(tied.filter((id) => !closed.includes(id)))],
     ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
@@ -185,6 +199,7 @@ onApply(async (ctx, project, def, from) => {
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM befores WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ["DELETE FROM holds WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло
@@ -202,13 +217,13 @@ export const book: Module = {
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;
       const a = await applied(ctx.env, ctx.fleet, project);
-      const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
+      const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored & { since: number | null }>("SELECT n.*, h.since FROM numbers n LEFT JOIN holds h ON h.name = n.name"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));
         return {
           name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), ...(x.main ? { main: true } : {}),
           ...(s && s.value !== null ? { value: s.value, at: s.at!, ...(s.out ? { out: true } : {}) } : {}),
-          ...(s && s.asked !== null ? { silent: { at: s.asked, why: s.why ?? "" } } : {}), ...(t ? { ticket: t.id, ...(t.holder ? { holder: t.holder } : {}) } : {}),
+          ...(s && s.asked !== null ? { silent: { at: s.asked, why: s.why ?? "" } } : {}), ...(x.hold && s && s.since !== null ? { holds: s.since + termMs(x.hold) } : {}), ...(t ? { ticket: t.id, ...(t.holder ? { holder: t.holder } : {}) } : {}),
         };
       });
       // подключение: когда последний раз ответило мере (снимок или «рано») и не молчит ли сейчас — из записей его чисел, в момент чтения

@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, termMs, utcOf, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
+import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, prOf, Refusal, roleOf, type SessionRow, termMs, utcOf, utcWord, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -35,6 +35,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keys (key TEXT PRIMARY KEY, n INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
   // исход запроса на слияние — у запроса, а не у тикета: merged — слит, closed — закрыт без слияния; строки нет — запрос открыт. n — 0; у прежних строк — номер тикета, он ничего не значит
+  // holds — слово книги о своём числе: в цели, держится до часа at; строки нет — ждать нечего
   "CREATE TABLE IF NOT EXISTS facts (n INTEGER NOT NULL, link TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (n, link))",
   "CREATE INDEX IF NOT EXISTS facts_link ON facts (link)",
   // срок тикета: до часа at он ждёт, в час случится text (or). Новый срок заменяет прежний; сменились держатель, состояние или доска — срока нет
@@ -262,27 +263,27 @@ export async function holding(d: Db, project: string, def: WorkshopDef): Promise
   return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, t) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
 }
 
-/** Ожидания тикета: открытые ссылки и срок. till — час, раньше которого не ответит проверка: ожидание → час; ни одна не назвала — поля нет. */
+/** Ожидания тикета: открытые ссылки и срок. till — час, раньше которого не ответит проверка или не вернётся число: ожидание → час; ни одна не назвала — поля нет. */
 export type Waits = { waits: string[]; term?: WsTerm; till?: Record<string, number> };
 /** Последний ответ проверки о тикете: at — когда он сменился. */
 type Answer = { n: number; name: string; word: string; text: string; at: number };
-/** Час в начале слов «рано» — тем видом, каким службы пишут сроки: «до 2026-12-24 14:50 UTC: прошло 4 ч из 24». */
-const TILL = /(?<=^check:.* — рано: )до \d{4}-\d\d-\d\d \d\d:\d\d UTC(: |$)/;
+/** Час в начале слов «рано» проверки и числа — тем видом, каким службы пишут сроки: «до 2026-12-24 14:50 UTC: прошло 4 ч из 24». */
+const TILL = /(?<=^(?:check|number):.* — рано: )до \d{4}-\d\d-\d\d \d\d:\d\d UTC(: |$)/;
 /** Слова ожидания без часа — там, где он сказан числом. */
 export const bare = (wait: string): string => wait.replace(TILL, "").replace(/: $/, "");
 /** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
- *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
+ *  не спрошена или отвечает «рано», число книги, пока оно в цели и держится, и срок. Число вне цели и проверка без расписания — условие готовности: закрывают, но не держат. Правило
  *  одно доске, панели, такту и «сделано». answer — последний ответ проверки по её имени. */
 export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits & { answer(name: string): Answer | undefined; /** когда последний раз сменился ответ «рано» */ answered?: number }>> {
   if (!held.length) return new Map();
   const ns = JSON.stringify(held.map((t) => t.n)), mine = "WHERE n IN (SELECT value FROM json_each(?))";
   const [facts, terms, answers] = await d.batch([
-    ["SELECT link FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(held.flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => linkOf(l).name)))], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text, at FROM answers ${mine}`, ns],
+    ["SELECT link, at FROM facts WHERE link IN (SELECT value FROM json_each(?))", JSON.stringify(held.flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l)))], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text, at FROM answers ${mine}`, ns],
   ]);
   const lastOf = new Map((answers as Answer[]).map((a) => [`${a.n} ${a.name}`, a])), early = new Map<number, number>();
   for (const a of answers as Answer[]) if (a.word === "early") early.set(a.n, Math.max(a.at, early.get(a.n) ?? 0));
   const termOf = new Map((terms as { n: number; at: number; text: string }[]).map((x) => [x.n, { at: x.at, or: x.text }]));
-  const decided = new Set((facts as { link: string }[]).map((f) => f.link));
+  const decided = new Map((facts as { link: string; at: number }[]).map((f) => [f.link, f.at]));
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ring)
   const alive = held.some((t) => t.links !== "[]") ? await holding(d, project, def) : new Map<string, string[]>();
   return new Map(held.map((t) => {
@@ -290,6 +291,7 @@ export async function waiting(d: Db, project: string, def: WorkshopDef, held: { 
       const { kind, name } = linkOf(l), a = kind === "check" ? answer(name) : undefined;
       // «нет» и сбой запуска проверки — не ожидание: дело за держателем
       if (kind === "check") return !def.checks[name]?.every || (a && a.word !== "early") ? [] : [a ? `${l} — рано${a.text ? `: ${a.text}` : ""}` : l];
+      if (kind === "number") return def.numbers[name]?.hold && decided.has(l) ? [`${l} — рано: до ${utcWord(decided.get(l)!)}: в цели, держится`] : [];
       return (kind === "pr" ? !decided.has(name) : alive.has(l)) ? [l] : [];
     });
     const till = Object.fromEntries(waits.flatMap((w) => { const at = utcOf(TILL.exec(w)?.[0] ?? ""); return at === undefined ? [] : [[w, at]]; }));
