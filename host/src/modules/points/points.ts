@@ -5,7 +5,6 @@
 // Блок — часть файла до 1 МиБ под именем SHA-256 своего содержимого; разговор режется по переводу строки. Тело блока идёт в хранилище сжатым (gzip), имя — хэш несжатого.
 import { type FileHandle, open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
@@ -16,20 +15,19 @@ import { download } from "./files.ts";
 
 const NAME = "host-points";
 const BLOCK = 1 << 20;
+/** Столько блоков точки грузится разом: время загрузки — ожидание хранилища. */
+const UPLOADS = 8;
 /** Сессия изменилась — снимок не позже этого времени; не удался — следующий через него же. */
 export const SAVE_MS = 2 * 60_000;
 const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
-/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — отпечаток памяти в ней, без строк сессии, size — сколько в этой памяти байт;
+/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — отпечаток памяти в ней, без строк сессии;
  *  error — причина сбоя последней точки. */
-type Mark = { point?: string; digest?: string; seq?: number; error?: string; saved?: string; size?: number };
-/** Память точки — файлы харнеса и модулей: отпечаток — пути, размеры и блоки — и сколько в ней байт. */
-const memoOf = (files: PointFile[]) => {
-  const memory = files.filter((f) => f.path !== SESSION_FILE);
-  return { saved: sha256(Buffer.from(JSON.stringify(memory.map((f) => [f.path, f.size, f.blocks]).sort()))), size: memory.reduce((n, f) => n + f.size, 0) };
-};
+type Mark = { point?: string; digest?: string; seq?: number; error?: string; saved?: string };
+/** Отпечаток памяти точки — файлов харнеса и модулей: пути, размеры и блоки. */
+const memoOf = (files: PointFile[]) => sha256(Buffer.from(JSON.stringify(files.filter((f) => f.path !== SESSION_FILE).map((f) => [f.path, f.size, f.blocks]).sort())));
 /** Имя точки; same — прошлая несёт то же, и новая не записана. */
 type Written = { point: string; same?: boolean };
 
@@ -89,30 +87,26 @@ export type PointsApi = { save(s: SessionApi): Promise<unknown> };
 export function make(): Module {
   let host: HostApi;
   let down = false;
-  /** сессии, которые изменились и ждут снимка: с какого часа, таймер, пришёл ли срок */
-  type Due = { at: number; timer?: unknown; ripe?: true };
+  /** сессии, которые изменились и ждут снимка: с какого часа и таймер */
+  type Due = { at: number; timer?: unknown };
   const due = new Map<string, Due>();
-  /** снимки, о которых не просили, идут по одному на машину, короткие раньше: после выкладки их ждут все сессии разом */
+  /** снимки, о которых не просили, идут по одному на машину в порядке срока: короткие вперёд — и длинные при полной очереди не дождутся (30 дек. 2026: до 52 минут) */
   let line = Promise.resolve();
   /** точки одной сессии идут по очереди: постоянный номер → последняя недописанная. Сессию убрали — её точка всё ещё здесь */
   const queue = new Map<string, Promise<unknown>>();
   const written = () => Promise.allSettled(queue.values());
   const markOf = (s: { serial: string }) => host.note<Mark>(s.serial);
 
-  const sizeOf = (s: SessionApi) => markOf(s).get()?.size ?? Infinity;
   /** Сессия изменилась: снимок — через ms от первой несохранённой перемены; пока он ждёт очереди машины, второй срок не ставится. */
   function changed(s: SessionApi, ms = SAVE_MS): void {
     const { callsign } = s;
     if (down || due.has(callsign)) return;
     const mine: Due = { at: host.clock.now() };
-    const turn = () => {
-      mine.ripe = true;
-      // срок у многих приходит в один миг: выбирают, когда он назван всем. Длина — у прошлой точки; точки нет — последней
-      line = line.then(() => nextTurn()).then(() => {
-        const [next] = [...due].flatMap(([name, d]) => (d.ripe ? (host.session(name) ?? calm(name) ?? []) : [])).sort((a, b) => sizeOf(a) - sizeOf(b));
-        return next && auto(next);
-      });
-    };
+    // к очереди сессию могли снять по просьбе или убрать
+    const turn = () => void (line = line.then(() => {
+      const next = due.get(callsign) === mine && (host.session(callsign) ?? calm(callsign));
+      return next ? auto(next) : undefined;
+    }));
     due.set(callsign, mine);
     if (ms) mine.timer = host.clock.setTimeout(turn, ms);
     else turn();
@@ -132,18 +126,19 @@ export function make(): Module {
     const rows = sha256(image.rows);
     blocks.set(rows, () => image.rows);
     files.push({ path: SESSION_FILE, size: image.rows.length, blocks: [rows] });
-    const digest = sha256(Buffer.from(JSON.stringify(files))), memory = memoOf(files);
-    if (was?.point && (was.digest === digest || (image.removed && was.saved === memory.saved))) return { point: was.point, same: true };
+    const digest = sha256(Buffer.from(JSON.stringify(files))), saved = memoOf(files);
+    if (was?.point && (was.digest === digest || (image.removed && was.saved === saved))) return { point: was.point, same: true };
     // имена точек только растут: по ним архив отличает новую от прежней. Часы ушли назад — имя следующее за прежним
     const point = `p${Math.max(Date.now(), was?.point ? parseInt(was.point.slice(1), 36) + 1 : 0).toString(36)}`;
     const frame = { ...who, cwd: tildePath(who.cwd, homedir()), ...(who.spec.project ? { project: who.spec.project } : {}), point, files };
     const first = await host.call(pointsPut, frame);
     if (!first.done) {
-      for (const [hash, url] of Object.entries(first.upload)) await storePut(url, await zip(await blocks.get(hash)!()));
+      const need = Object.entries(first.upload);
+      while (need.length) await Promise.all(need.splice(0, UPLOADS).map(async ([hash, url]) => storePut(url, await zip(await blocks.get(hash)!()))));
       const second = await host.call(pointsPut, { ...frame, commit: true });
       if (!second.done) throw new Refusal("store_failed", `${who.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }
-    markOf(who).update((m) => ({ ...m, point, digest, seq: who.seq ?? 0, ...memory }));
+    markOf(who).update((m) => ({ ...m, point, digest, seq: who.seq ?? 0, saved }));
     return { point };
   }
 
@@ -211,7 +206,7 @@ export function make(): Module {
     return {
       who, point: who.point, ...(gone ? { gone } : {}), remembers: memory.length > 0,
       // файлы точки глазами отметки: архив их и отдал
-      note: { point: who.point, ...memoOf(got.files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks.map((b) => b.hash) }))) } satisfies Mark,
+      note: { point: who.point, saved: memoOf(got.files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks.map((b) => b.hash) }))) } satisfies Mark,
       rows: async () => rows && (JSON.parse((await download([rows])).get(SESSION_FILE)!.toString("utf8")) as unknown),
       memory: () => download(memory),
       files: async () => new Map([...(await download(got.files.filter((f) => f.path.startsWith(HOST_DIR))))].map(([path, data]) => [path.slice(HOST_DIR.length), data])),
