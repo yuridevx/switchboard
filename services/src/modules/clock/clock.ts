@@ -74,16 +74,15 @@ export async function drop(env: Env, fleet: string, o: { id: string } | { prefix
   await arm(d);
 }
 
-/** Срок пришёл: взять правила, чей срок пришёл, отдать их в send и после этого поставить каждому следующий срок, а объекту — будильник.
- *  send упал — сроки не тронуты: будильник повторит Cloudflare. Ответ — сколько правил ушло. d — записи часов: у будильника объекта они свои. */
+/** Срок пришёл: взять правила, чей срок пришёл, отдать их в send отправками и после каждой поставить её правилам следующий срок, а объекту — будильник.
+ *  send упал — сроки неотправленных не тронуты: будильник повторит Cloudflare, и уйдут только они. Ответ — сколько правил ушло. d — записи часов: у будильника объекта они свои. */
 export async function fire(env: Env, fleet: string, now: number, send: (ticks: Tick[]) => Promise<unknown>, d: Db = db(env, fleet)): Promise<number> {
   const due = await d.all<Stored>("SELECT * FROM timers WHERE at <= ? ORDER BY at", now);
-  if (due.length) {
-    await send(due.map((t) => ({ fleet, id: t.id, kind: t.kind, ...(t.input ? { input: JSON.parse(t.input) } : {}), now, late: now - t.at })));
-    await d.batch(
-      // следующий срок — от now, а не от прошлого срока: пропущенное не догоняется. Работа уже могла поставить своему правилу новый срок — он остаётся
-      due.map((t): Op => (t.every ? ["UPDATE timers SET at = ? WHERE id = ? AND at = ?", now + t.every, t.id, t.at] : ["DELETE FROM timers WHERE id = ? AND at = ?", t.id, t.at])),
-    );
+  let from = 0;
+  for (const some of batches(due.map((t) => ({ fleet, id: t.id, kind: t.kind, ...(t.input ? { input: JSON.parse(t.input) } : {}), now, late: now - t.at })))) {
+    await send(some);
+    // следующий срок — от now, а не от прошлого срока: пропущенное не догоняется. Работа уже могла поставить своему правилу новый срок — он остаётся
+    await d.batch(due.slice(from, (from += some.length)).map((t): Op => (t.every ? ["UPDATE timers SET at = ? WHERE id = ? AND at = ?", now + t.every, t.id, t.at] : ["DELETE FROM timers WHERE id = ? AND at = ?", t.id, t.at])));
   }
   await arm(d);
   return due.length;
@@ -107,7 +106,7 @@ export async function work(env: Env, t: Tick, w: Outside): Promise<void> {
 /** Пределы одной отправки в очередь у Cloudflare: сто сообщений и 256 КБ на все. */
 const BATCH = 100, BATCH_BYTES = 200_000;
 /** Пришедшие правила — отправками в пределах очереди: разом их бывает больше ста. */
-export function batches(ticks: Tick[]): Tick[][] {
+function batches(ticks: Tick[]): Tick[][] {
   const out: Tick[][] = [];
   let size = 0;
   for (const t of ticks) {
@@ -119,7 +118,7 @@ export function batches(ticks: Tick[]): Tick[][] {
   return out;
 }
 // срок будильника объекта: правила уходят в очередь, работы здесь нет
-onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, Date.now(), async (ticks) => { for (const some of batches(ticks)) await env.CLOCK.sendBatch(some.map((body) => ({ body }))); }, local(SCHEMA))));
+onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, Date.now(), (ticks) => env.CLOCK.sendBatch(ticks.map((body) => ({ body }))), local(SCHEMA))));
 
 /** Получатель очереди сроков: платформа и сеть — настоящие, запроса здесь нет. Сообщение не повторяется: сбой работы уже в журнале. */
 export async function ticks(batch: MessageBatch<Tick>, env: Env, deps: Deps = {}): Promise<void> {

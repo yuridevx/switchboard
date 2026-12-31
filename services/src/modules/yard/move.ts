@@ -1,11 +1,11 @@
-// Переезд с мастерской. Сначала модель проекта — с этого мига события соседей ложатся уже делами, — потом открытая работа: прочитать, положить делами, закрыть там. Закрывают
-// только то, что прочитали: сменилось — читают снова, и тикет, заведённый посреди, не остаётся там, где его никто не увидит. Дело ложится по прежнему номеру (was), поэтому
-// повтор после обрыва ничего не удваивает.
+// Переезд с мастерской. Сначала модель проекта: с этого мига доски отказывают, а события соседей ложатся уже делами. Потом открытая работа: прочитать, положить делами, закрыть
+// там. Кто-то дописал начатое раньше — читают снова и дела кладут заново: по прочитанному прежде доделывали бы закрытое. Последним — определение Верфи (define.ts): до него не
+// работает и она. Поэтому обрыв на любом шаге оставляет одно состояние — «проект переезжает»: взять и сдать нельзя нигде, а повтор кончает начатое.
 import { bySerial, caseId, caseOf, isUp, numberLink, type ReadyLine, Refusal, sessionName, TOP, WORKSHOP, YARD, type YardMove } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { active, become, former, type Leaving, type Past } from "../work/contract.ts";
-import { add, BUMP, type Case, type Fresh, NAME, OPEN, type Yard } from "./base.ts";
+import { active, become, former, type Held, type Leaving, type Past } from "../work/contract.ts";
+import { addOps, BUMP, type Case, type Fresh, NAME, OPEN, type Yard } from "./base.ts";
 import { landed } from "./events.ts";
 import { isEdit, termsOf } from "./tree.ts";
 
@@ -35,23 +35,23 @@ async function summed(y: Yard, from: Pick<Leaving, "open" | "held" | "paused">, 
 
 /** Перевезти проект. */
 export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
-  if ((await active(ctx.env, ctx.fleet, y.project)) !== NAME) await become(ctx, y.project, NAME);
-  const all: Leaving = { open: [], held: [], paused: false, seal: "" }, seen = new Set<string>();
+  // прежнее определение Верфи осталось бы с прошлого раза, и она взялась бы за дела посреди переезда
+  if ((await active(ctx.env, ctx.fleet, y.project)) !== NAME) { await y.d.run("DELETE FROM def"); await become(ctx, y.project, NAME); }
+  const held = new Map<string, Held>();
   for (let i = 0; i < 9; i++) {
     const from = await former().leaving(ctx, y.project), moved = await take(y, from, boards);
-    all.open.push(...from.open.filter((x) => !seen.has(x.from) && seen.add(x.from)));
-    for (const h of from.held) if (!seen.has(h.key)) { seen.add(h.key); all.held.push(h); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
-    all.paused ||= from.paused;
-    if (await former().close(ctx, y.project, from.seal, moved)) return summed(y, all, boards);
+    for (const h of from.held) if (!held.has(h.key)) { held.set(h.key, h); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
+    if (await former().close(ctx, y.project, from.seal, moved)) return summed(y, { ...from, held: [...held.values()] }, boards);
   }
-  throw new Refusal("changed", "на досках мастерской всё время что-то меняется: прочитанное закрыть не вышло. Уже перенесённое цело — повтори yard_apply {move: true}");
+  throw new Refusal("changed", "на досках мастерской ещё дописывают начатое раньше: закрыть прочитанное не вышло. Перенесённое цело, новых правок доски уже не берут — повтори yard_apply {move: true}");
 }
-/** Взять открытое делами. Кто держит — та и делает: дело названо ей, хода это не прерывает. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше
- *  первой руки. Ответ — новый номер каждой прежней. */
-async function take(y: Yard, { open }: Pick<Leaving, "open">, boards: Record<string, string>): Promise<Map<string, string>> {
-  const now = Date.now(), sessions = await y.sessions(), out = new Map((await y.d.all<{ n: number; was: string }>(`SELECT n, was FROM cases WHERE was IS NOT NULL AND ${OPEN}`)).map((x) => [x.was, caseId(y.project, x.n)])), { quiet } = termsOf(y.tree.top), had = new Set(out.keys());
+/** Дела прежнего круга и оборванного переезда. Закрытое самим переездом второй раз не прочесть: его дело остаётся. */
+const STALE = `n IN (SELECT n FROM cases WHERE was IS NOT NULL AND ${OPEN} AND was NOT IN (SELECT value FROM json_each(?)))`;
+/** Взять открытое делами — одной пачкой, на место положенных раньше. Кто держит — та и делает: дело названо ей, хода это не прерывает. Свободное отложено на час тишины: ведущая
+ *  поправит строки и порядок раньше первой руки. Ответ — новый номер каждого прежнего. */
+async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, string>): Promise<Map<string, string>> {
+  const now = Date.now(), sessions = await y.sessions(), { quiet } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
   for (const i of open) {
-    if (had.has(i.from)) continue;
     const errand = isErrand(i), holder = i.holder ?? null, asker = i.asker ?? null, row = bySerial(sessions, holder), term = i.term ? { till: i.term.at, or: i.term.or, ...(i.term.when ? { cond: i.term.when } : {}) } : {}, person = holder?.startsWith("~") ?? false;
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
       title: i.title, gist: i.gist, by: i.by, since: i.since, was: i.from, links: i.links.filter((l) => isEdit(l) || caseOf(l)), urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
@@ -60,13 +60,14 @@ async function take(y: Yard, { open }: Pick<Leaving, "open">, boards: Record<str
     };
     // уже отвезено: задача у неё в разговоре под прежним номером, новый назовёт отказ её первого вызова
     const task: Fresh[] = i.human || person ? [{ kind: "ask", who: "human", by: asker ?? YARD, text: i.title, ...term }] : holder ? [{ kind: "do", who: holder, by: asker ?? YARD, text: errand ? i.title : "доделай: ты его держала", ...term }] : [];
-    const made = await add(y, c, { tasks: task, lines: [{ text: `переехало с мастерской: ${i.from}${row ? `, держит ${row.callsign}` : ""}`, by: YARD, sys: true }] }, now);
-    if ("n" in made) out.set(i.from, caseId(y.project, made.n));
+    at.push(ops.length);
+    ops.push(...addOps(c, { tasks: task, lines: [{ text: `переехало с мастерской: ${i.from}${row ? `, держит ${row.callsign}` : ""}`, by: YARD, sys: true }] }, now));
   }
+  const made = await y.d.batch([...ops, BUMP]), out = new Map(open.map((i, k) => [i.from, caseId(y.project, Number(made[at[k]!]![0]!.n))]));
   // отвезено то, что уже в руках, — и вопросы, на которые людей уже звали; строки — когда номера есть у всех: тикет ждал и того, кто старше его, и того, кто моложе
   await y.d.batch([
     ["UPDATE tasks SET sent = at WHERE sent IS NULL AND n IN (SELECT n FROM cases WHERE was IS NOT NULL)"],
-    ...open.flatMap((i): Op[] => (isErrand(i) || had.has(i.from) ? [] : [["UPDATE cases SET ready = ? WHERE was = ?", JSON.stringify(readyFrom(y, i, out)), i.from]])), BUMP,
+    ...open.flatMap((i): Op[] => (isErrand(i) ? [] : [["UPDATE cases SET ready = ? WHERE n = ?", JSON.stringify(readyFrom(y, i, out)), caseOf(out.get(i.from)!)!.n]])), BUMP,
   ]);
   return out;
 }

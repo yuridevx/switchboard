@@ -1,4 +1,4 @@
-// Эталоны машины для Верфи: задача дела приходит с номером и один раз, остановленную самой Верфью она же и поднимает, правила и отказы — о делах, а не о досках.
+// Эталоны машины для Верфи: задача дела приходит с номером и один раз, остановленную поднимает только запуск по имени, правила и отказы — о делах, а не о досках.
 // чьё: 11 — слово владельца о сроках; остальное — дизайн page/d-workshop-lead, «Машина», принятый словом «делай».
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,7 +41,7 @@ describe("Верфь зовёт сессию", () => {
     expect(p.inputs).toHaveLength(1);
   });
 
-  it("эталон 12 · остановила Верфь — новая задача поднимает тот же разговор; остановил человек — отказ, и она стоит", async () => {
+  it("эталон 12 · остановленной ввода не дать, кто бы её ни остановил; Верфь запустила её по имени — задача приходит в тот же разговор", async () => {
     const { open, task, row } = await yard();
     await open();
     await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
@@ -49,6 +49,8 @@ describe("Верфь зовёт сессию", () => {
     const { serial } = row(), talk = st.kernel.sessions.get(CS)!.rec.sessionId;
     expect((await st.request("session.stop", { to: CS }, YARD)).ok).toBe(true);
     expect(row()).toMatchObject({ state: "stopped", halt: { by: YARD } });
+    expect(await task(2, "«нет»: блокер")).toMatchObject({ ok: false, error: "stopped" });
+    expect((await st.request("session.start", { to: CS }, YARD)).ok).toBe(true);
     expect(await task(2, "«нет»: блокер")).toMatchObject({ ok: true, result: { callsign: CS, serial } });
     await until(() => st.proc(CS).inputs.length === 1, "задача у нового процесса");
     expect([lastInput(st.proc(CS)), st.kernel.sessions.get(CS)!.rec.sessionId]).toEqual([expect.stringContaining("«нет»: блокер"), talk]);

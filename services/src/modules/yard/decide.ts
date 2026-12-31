@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, isUp, numberLink, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, editOps, type Full, goalOf, nameOf, overOp, taskOp } from "./base.ts";
+import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, taskOp, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -18,8 +18,8 @@ export type Plan = {
   ops: Op[]; calls: { id: string; input: Record<string, unknown> }[]; news: News[]; logs: { kind: string; n: number; text: string; data: Record<string, unknown> }[]; till: number;
   /** обратиться наружу, если такое же обращение не в пути */
   call(id: string, input: Record<string, unknown>): void;
-  /** слова сессии: ведущей или спросившей */
-  say(who: string, text: string): void;
+  /** слова сессии: ведущей или спросившей. k — о какой задаче: те же слова о другой — не повтор */
+  say(who: string, k: number, text: string): void;
   soon(at: number): void;
   log(kind: string, n: number, text: string, data?: Record<string, unknown>): void;
 };
@@ -27,7 +27,7 @@ export function decide(w: World): Plan {
   const { now } = w, p: Plan = {
     ops: [], calls: [], news: [], logs: [], till: Infinity,
     call(id, input) { const went = w.calls.get(id); if (went !== undefined && now - went < FLIGHT_MS) return p.soon(went + FLIGHT_MS); p.ops.push(["INSERT OR REPLACE INTO calls (id, at) VALUES (?, ?)", id, now]); p.calls.push({ id, input }); },
-    say(who, text) { if (!who.startsWith("~") && !who.startsWith(".")) p.call(`say/${who}/${text}`, { who, text }); },
+    say(who, k, text) { if (!who.startsWith("~") && !who.startsWith(".")) p.call(`say/task/${k}`, { who, text }); },
     soon(at) { p.till = Math.min(p.till, Math.max(at, now)); },
     log(kind, n, text, data = {}) { p.logs.push({ kind, n, text, data }); },
   };
@@ -35,7 +35,8 @@ export function decide(w: World): Plan {
   w.open = w.open.filter((f) => f.c.over === null);
   hands(w, p);
   for (const f of w.open) carry(w, f, p);
-  for (const c of w.unsaid) p.call(`report/${c.n}`, { n: c.n });
+  // спросившую остановил человек — ответ ждёт её запуска
+  for (const c of w.unsaid) { const row = bySerial(w.sessions, c.asker); if (!row || isUp(row.state) || laid(row)) p.call(`report/${c.n}`, { n: c.n }); }
   sweep(w, p);
   brief(w, p);
   return p;
@@ -54,7 +55,7 @@ function step(w: World, f: Full, p: Plan): void {
     if (c.tag === null) { c.over = now; p.soon(now); return; }
   }
   // остановила её не Верфь — поднимать не ей: решает ведущая
-  if (!lost && row?.state === "stopped" && row.halt?.by !== YARD) p.news.push({ goal: goalOf(w.tree, c.tag), key: `halt:${c.n}`, stands: true, text: `${id} «${c.title}»: ${row.callsign} остановлена не Верфью и сама не поднимется` });
+  if (!lost && row?.state === "stopped" && !laid(row)) p.news.push({ goal: goalOf(w.tree, c.tag), key: `halt:${c.n}`, stands: true, text: `${id} «${c.title}»: ${row.callsign} остановлена не Верфью и сама не поднимется` });
   if (c.tag === null) errand(w, f, p); else put(p, c.n, walk(w, f, p), now);
 }
 /** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием. */
@@ -65,7 +66,7 @@ function errand(w: World, { c, tasks }: Full, p: Plan): void {
     c.over = now;
     put(p, c.n, { set: { over: now, end: "done", answer: human ? `человек не возразил — делай, как сказала: ${t.or}` : `час пришёл: ${t.or}` }, ops: [overOp(t.k, "done", t.or, now)], lines: [{ text: `${human ? "возражений нет" : "час пришёл"}: ${t.or}`, by: YARD, sys: true }] }, now);
     p.soon(now);
-  } else if (t.till !== null) { put(p, c.n, { ops: [dueOp(t, now)] }, now); Object.assign(t, { till: null, heard: now, sent: null }); }
+  } else if (t.till !== null) put(p, c.n, { ops: [dueOp(t, now)] }, now);
   else if (!human && !mine) { if (now < late) p.soon(late); else p.news.push({ goal: w.tree.top, key: `silent:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${nameOf(t.who!, w.sessions)} молчит по поручению от ${nameOf(c.asker ?? "", w.sessions)}` }); }
 }
 
@@ -98,21 +99,26 @@ function carry(w: World, f: Full, p: Plan): void {
   if (!t || t.sent !== null || (c.tag === null && c.asker === t.who)) return;
   // только что решённая ещё без номера: её отвезёт следующий проход, он уже позван
   if (!t.k) return p.soon(now);
+  const row = t.who ? bySerial(w.sessions, t.who) : undefined;
+  // остановил её человек — ведущая это уже слышит
+  if (row?.state === "stopped" && !laid(row)) return;
   p.call(`send/${t.k}`, { n: c.n, k: t.k });
   if (now - t.at > FLIGHT_MS && t.kind !== "ask") p.news.push({ goal: goalOf(w.tree, c.tag), key: `open:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${t.who ? "задача не доходит" : "сессия не открывается"}${t.line ? `: ${t.line}` : ""}` });
 }
 
-/** Молчащих остановить, ненужных убрать — только открытых службами. Ведущих не трогают никогда, а с кем говорит человек — пока он говорит. */
+/** Молчащих остановить, ненужных убрать — только открытых службами. Ведущих не трогают никогда, с кем говорит человек — пока он говорит, а кого он остановил — тех вовсе.
+ *  Нужна сессия, пока открыто её дело, пока ей не ответили и пока под ней стоит другая. */
 function sweep(w: World, p: Plan): void {
-  const { now, tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : []))), needed = new Map<string, Full["c"]>();
+  const { now, tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
+  const needed = new Map<string, Full["c"] | undefined>([...sessions.map((s) => s.spec.under), ...[...w.unsaid, ...open.map((f) => f.c)].map((c) => c.asker)].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   for (const s of sessions) {
     if (!s.serial || s.spec.project !== w.project || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) continue;
-    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !c && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
+    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у остановленной хода нет
-    if (!type || (up && (s.state !== "idle" || awake(s, now)))) continue;
-    const at = !up ? 0 : Math.max(last + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet), s.humanAt === undefined ? 0 : s.humanAt + quiet);
-    if (now < at) p.soon(at); else p.call(`leave/${s.serial}`, { to: s.callsign, type });
+    if (!type || (up && (s.state !== "idle" || awake(s, now))) || (s.state === "stopped" && !laid(s))) continue;
+    const at = Math.max(withHuman(s, quiet), up ? last + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet) : 0);
+    if (now < at) p.soon(at); else p.call(`leave/${s.serial}`, { to: s.callsign, type, state: s.state, last });
   }
   // у цели своя ведущая, а сессии нет — открыть; остановленную не поднимают: остановил её человек
   for (const g of tree.of.values()) if (g.up && g.own.lead && !w.lead(g)) p.call(`lead/${g.tag}`, { tag: g.tag });

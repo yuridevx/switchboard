@@ -3,7 +3,7 @@
 import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, termMs, utcWord, type workGive, type WsDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { keyless, notesOf, similar, spoken } from "../work/contract.ts";
+import { keyless, notesOf, sameMachine, similar, spoken } from "../work/contract.ts";
 import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, deskOf, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
@@ -40,14 +40,15 @@ async function load({ sh }: Call, n: number, name: string): Promise<Stored> {
   if (s.state === "closed") throw new Refusal("closed", `тикет ${name} закрыт (${OUTCOME_WORD[s.outcome!]}): заведите новый — board_do {do: "post"}`);
   return s;
 }
-/** Кто пришёл: человек (с устройства или своим Claude) либо сессия. asker — запрос шлёт машина от имени открывшей сессии: та бывает и на другой
- *  машине. */
+/** Кто пришёл: человек (с устройства или своим Claude) либо сессия. asker — запрос шлёт машина дочери от имени открывшей сессии: та бывает и на другой
+ *  машине, но всегда из этого же проекта. */
 function callerOf({ i, ctx, sh, sessions }: Pick<Call, "i" | "ctx" | "sh" | "sessions">): Caller {
   const { addr, person } = ctx.who, kind = kindOf(addr);
   if (i.asker !== undefined && kind !== "machine") throw bad("asker называет только машина: поручение — от того, кто зовёт board_do");
   if (i.asker === undefined && (kind === "person" || kind === "device")) return { addr: person, human: true, holder: person };
   const row = sessions.find((s) => s.callsign === (i.asker ?? addr)), role = roleIn(sh.def, sh.project, row);
-  if (i.asker !== undefined && !row?.serial) throw new Refusal("not_given", `сессии ${i.asker} в картине нет: поручать не от кого`);
+  if (i.asker !== undefined) sameMachine(ctx, i.to);
+  if (i.asker !== undefined && (!row?.serial || row.spec.project !== sh.project)) throw new Refusal("not_given", `сессии ${i.asker} в проекте нет: поручать не от кого`);
   return { addr: i.asker ?? addr, human: false, holder: row?.serial ?? null, ...(role ? { role } : {}) };
 }
 const actorOn = ({ sh, me }: Call, board: string): Actor => ({ serial: me.human ? null : me.holder, human: me.human, owner: me.role === ownerOf(sh, board) });
@@ -304,7 +305,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const set = { ...turn.set, ...rest.set, ...free.set, ...reply?.set }, is = { ...was, ...set }, { to } = turn;
   // тикет ушёл не её действием: держательница доделывала бы снятое, поручившая ждала бы ответа, спросившая — часа, которого больше нет
   const lost = (who: string | null | undefined, word: string) => { if (who !== me.holder) ctx.after(toHolder(sh, who, "ticket", { text: `— ${id} «${was.title}» ${word}: ${turn.lines![0]!.text}` })); };
-  const lines = [...(spoke ? [{ by: spoke.by, text: spoke.text, sys: LINE.words }] : []), ...[turn, rest, free, reply].flatMap((x) => x?.lines ?? []), ...(term ? [termLine(term)] : [])];
+  const lines = [...(spoke ? [{ by: spoke.by, text: spoke.text, sys: LINE.words }] : []), ...[turn, rest, free, reply].flatMap((x): Line[] => x?.lines ?? []), ...(term ? [termLine(term)] : [])];
   // поручение вернули, а принять некому: на доску его положили правила, а не держатель — вопроса человеку он не задавал
   if (term || !errand || is.state !== "free" || me.human || me.holder === errand.asker) mayTerm(c, is, c.question.asker);
   const asker = what === "move" || (what === "give" && is.state === "free" && (term || spoke)) ? askerOf(c, is.board) : undefined;

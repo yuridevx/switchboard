@@ -120,6 +120,18 @@ describe("часы флота", () => {
     expect(await timers(s)).toEqual([]);
   });
 
+  // чьё: замечание совета 1 янв. 2027 — после отказа посреди первая сотня сроков уходила дважды
+  it("вторая отправка отказала: будильник повторит только неотправленное", async () => {
+    const s = stand(), t = Date.now() + 3600_000, ids = Array.from({ length: 250 }, (_, i) => `part${i}`), sent: Tick[] = [];
+    let calls = 0;
+    const send = async (some: Tick[]) => { if (++calls === 2) throw new Error("очередь не приняла"); sent.push(...some); };
+    await set(s.env, s.fleet, ids.map((id) => ({ id, kind: "test.ring", at: t })));
+    await expect(due(s.env, s.fleet, t, send)).rejects.toThrow("очередь не приняла");
+    expect([sent.length, (await timers(s)).length]).toEqual([100, 150]);
+    expect(await due(s.env, s.fleet, t, send)).toBe(150);
+    expect([sent.map((x) => x.id).sort(), await timers(s)]).toEqual([[...ids].sort(), []]);
+  });
+
   // чьё: код — попытка сменить вход ставит себе следующий час первым делом, и получатель очереди бывает быстрее, чем часы отметят прошлый срок
   it("работа поставила своему правилу новый срок раньше, чем часы отметили прошлый: новый срок остаётся", async () => {
     const s = stand(), t = Date.now(), next = { id: "again", kind: "test.ring", at: t + 60_000 };

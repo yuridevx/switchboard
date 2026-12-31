@@ -47,12 +47,12 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       if (c.who) { give({ kind: move.kind, who: c.who, text: wordsFor(c, move), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
     } else if (move.do === "due" || move.do === "lapse") {
       const t = f.tasks.find((x) => x.over === null)!, l = d.ready.find((x) => x.text === t.row);
-      if (t.kind !== "ask") { ops.push(dueOp(t, now)); Object.assign(t, { till: null, heard: now, sent: null }); break; }
+      if (t.kind !== "ask") { ops.push(dueOp(t, now)); break; }
       // человек не возразил: готовое принято, на вопрос — названное умолчание; без него решает спросившая
       const by = move.do === "due" ? `возражений нет: ${t.or}` : "возражений нет", how = l || move.do === "due" ? "done" as const : "lost" as const;
       ops.push(overOp(t.k, how, by, now));
       Object.assign(t, { over: now, end: how, line: by });
-      if (l) put(l, "yes", by); else plan.say(t.by, `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`);
+      if (l) put(l, "yes", by); else plan.say(t.by, t.k, `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`);
       continue;
     } else if (move.do === "good") { change({ good: now }); line("готово: каждая строка — «да»"); plan.log("good", c.n, c.title, { tag: c.tag, since: c.since }); continue; }
     else if (move.do === "over") { change({ over: now, end: "done" }); line("сделано"); plan.log("over", c.n, c.title, { tag: c.tag, since: c.since }); plan.soon(now); }
@@ -62,8 +62,13 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
 export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: false, over: null, end: null, line: null, ...t });
-/** Срок задачи пришёл: её отвезут снова — словами срока. */
-export const dueOp = (t: Pick<Task, "k" | "or">, now: number): NonNullable<Edit["ops"]>[number] => ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, `Срок пришёл: ${t.or ?? ""}`, t.k];
+const DUE = "Срок пришёл: ";
+/** Срок задачи пришёл: её отвезут снова — словами срока. С этого мига она новая и для памяти прохода: иначе в нём же сказали бы, что она давно не доходит. */
+export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
+  Object.assign(t, { text: `${DUE}${t.or ?? ""}`, till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
+  return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
+}
+export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
 
 /** Что сказать работнику: слова ведущей, иначе — «нет» его строки, иначе сделать дело или написать замысел. */
 export const wordsFor = (c: Case, move: { kind: "plan" | "do"; line?: Line; words?: string }): string => c.bid
