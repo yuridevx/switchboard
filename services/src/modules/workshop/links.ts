@@ -1,27 +1,15 @@
 // Ссылки тикета и факты о них: что можно положить в ссылки, где они замыкают кольцо, чем кончился запрос на слияние и что ответила проверка —
 // и факт, с которым сессия закрывает тикет «сделано». О записи тикета модуль не знает.
-import { checkOutcome, checkRun, type Command, fill, linkOf, OUTCOME_WORD, prOf, Refusal, WORKSHOP, WorkshopDef } from "@sb/protocol";
-import type { Ctx, Outside } from "../../env.ts";
-import { ask } from "../../machine.ts";
+import { type Command, fill, linkOf, OUTCOME_WORD, prOf, Refusal, WORKSHOP, WorkshopDef } from "@sb/protocol";
+import type { Ctx } from "../../env.ts";
+import { ran, told } from "../../machine.ts";
 import type { Db, Op } from "../../records.ts";
 import { type PrEnd, prOutcome } from "../github/contract.ts";
+import { loop } from "../work/contract.ts";
 import { checksOf, CLOSED_OF, cut, holding, idOf, numberOf, ownOf, type Shop, type Stored, waiting } from "./base.ts";
-import { loop } from "./standing.ts";
-
-/** Запуск команды о тикете на её машине — один проверке проекта, и «сделано» держателя, и проходу по расписанию, и команде срока. Ответ — итог
- *  запуска, чем он кончился словами (end) и непустые строки вывода; машина не ответила — why. */
-export async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, c: Command): Promise<{ why: string } | { word: "pass" | "early" | "fail"; end: string; out: string[] }> {
-  const r = await ask(w, fleet, trace, WORKSHOP, { type: "shell.run", ...checkRun(c) });
-  if (!r.ok) return { why: r.why };
-  const got = r.result as { state: string; code?: number; out?: string };
-  return { word: checkOutcome(c, got).word, end: got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state, out: (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean) };
-}
 
 /** Проверка проекта о тикете: в её команду подставлены номер тикета и позывной держателя. */
 export const about = <C extends Command>(c: C, project: string, n: number, holder: string): C => ({ ...c, run: fill(c.run, { id: idOf(project, n), holder }) });
-/** Первые строки вывода одной строкой. */
-export const told = (out: string[]): string => out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ");
-
 /** Кольцо ожиданий, которое замкнула бы ссылка тикета self: путь по ссылкам открытых тикетов от него и обратно; кольца нет — null. Ссылка
  *  на себя — тоже кольцо. gone — тикет, который этим же действием закрывается (дубль при слиянии): через него путь не идёт. holds — тикет этим
  *  действием начинает держать: вопрос человеку взяли или унесли с его доски. */
@@ -126,7 +114,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   for (const check of new Set(checksOf(links))) {
     const c = def.checks[check];
     if (!c) throw no(`проверки ${check} в определении мастерской нет${Object.keys(def.checks).length ? `: есть ${Object.keys(def.checks).join(", ")}` : ""}`);
-    const r = await ran(ctx, ctx.fleet, ctx.trace, about(c, project, t.n, holder));
+    const r = await ran(ctx, ctx.fleet, ctx.trace, WORKSHOP, about(c, project, t.n, holder));
     if ("why" in r) throw no(`проверка «${c.title}» не запущена: ${r.why}`);
     const { word, end, out } = r;
     if (word !== "pass")
@@ -143,6 +131,3 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   if (accept) return { fact: accept, way: "owner" };
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }
-
-/** Сколько первых строк вывода идёт в отказ проверки и в побудку команды срока. */
-const CHECK_LINES = 5;

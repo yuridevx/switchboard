@@ -372,18 +372,18 @@ describe("место прав и обязанностей не даёт", () => 
 
   it("задача своей — открытой и стоящей под открывшей, и копии тоже, — поручение; открытой в папку и в корень — сообщение", async () => {
     await fleet();
-    st!.services.handlers["board.do"] = () => ({ id: "site-w7", state: "taken", board: "code" });
+    st!.services.handlers["work.give"] = () => ({ id: "site-w7" });
     for (const n of ["boss", "side"]) await st!.open(n, { project: "site" }, PULT);
     expect(await open("kid", { prompt: "проверь" }, at("boss"))).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: at("side") }, prompt: "проверь" }, at("boss"))).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
-    expect(st!.services.of("board.do")).toMatchObject([{ to: at("kid"), asker: at("boss") }, { to: at("copy"), asker: at("boss") }]);
+    expect(st!.services.of("work.give")).toMatchObject([{ to: at("kid"), asker: at("boss") }, { to: at("copy"), asker: at("boss") }]);
     for (const [name, place] of [["foldered", { under: at("side") }], ["free", { under: null }]] as const) {
       const r = await open(name, { place, prompt: "проверь" }, at("boss"));
       expect(r).toMatchObject({ ok: true });
       expect(r.result).not.toHaveProperty("ticket");
       await until(() => st!.proc(at(name)).inputs.length === 1, "задача сообщением");
     }
-    expect(st!.services.of("board.do")).toHaveLength(2);
+    expect(st!.services.of("work.give")).toHaveLength(2);
   });
 });
 

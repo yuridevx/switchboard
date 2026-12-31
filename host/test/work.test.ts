@@ -35,7 +35,7 @@ const away = (s: Stand, ...names: string[]) => {
 /** Сессия design проекта site, вне ролей мастерской: за ней ничего не числится. */
 const design = (s: Stand) => {
   projects(s);
-  s.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
+  s.services.handlers["work.owes"] = () => ({ held: [] });
   away(s);
   return s.open("design", { project: "site" });
 };
@@ -51,9 +51,9 @@ describe("сессия убирает себя", () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await design(st);
     await st.open("probe", { project: "site" }, "design@laptop");
-    const job = { id: "site-w7", board: "code", title: "Обзор: куски у кодеров", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] };
-    let panel: unknown[] = [{ callsign: "design@laptop", state: "busy", tickets: [job] }];
-    st.services.handlers["panel.get"] = () => ({ project: "site", workers: panel });
+    const job = { id: "site-w7", title: "Обзор: куски у кодеров", how: "отдай со строкой, что сделано и что мешает: board_do give" };
+    let owes: object = { held: [job] };
+    st.services.handlers["work.owes"] = () => owes;
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: "design@laptop", after_turn: true } });
     // эталон 1: держит дело — отказ называет его словами, сессия жива
     const a = await remove();
@@ -62,7 +62,7 @@ describe("сессия убирает себя", () => {
     expect(lines(st).filter((l) => l.kind === "owes")).toHaveLength(1);
     expect(st.kernel.sessions.has("design@laptop")).toBe(true);
     // эталон 2: дело отдано, дочерняя сессия убрана — вызов идёт
-    panel = [];
+    owes = { held: [] };
     await st.request("session.remove", { to: "probe@laptop" });
     expect((await remove()).deny).toBeUndefined();
     // с сессией работает человек — отказ словом «с человеком», что бы за ней ни числилось; отметка снята — вызов идёт
@@ -70,11 +70,11 @@ describe("сессия убирает себя", () => {
     expect((await remove()).deny).toMatch(/^Сессия не убрана: с тобой работает человек ~yuri@example\.com\./);
     await st.request("session.update", { to: "design@laptop", patch: { human: null } });
     expect((await remove()).deny).toBeUndefined();
-    // работник роли с делом уходит: его дела вернутся на доску сами
-    panel = [{ role: "designer", callsign: "design@laptop", state: "busy", tickets: [job] }];
+    // открытая самой моделью работы уходит и с делом: что с ним дальше, решит модель
+    owes = { staff: true, held: [job] };
     expect((await remove()).deny).toBeUndefined();
     // картина флота не ответила — остаток не сверен: отказ словом, сессия жива
-    panel = [];
+    owes = { held: [] };
     st.services.handlers["fleet.list"] = () => {
       throw new Refusal("offline", "службы не на связи");
     };
@@ -87,12 +87,12 @@ describe("сессия убирает себя", () => {
   it("за сессией ничего не числится — вызов идёт; убирают другую сессию — точка не спрашивает служб", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await design(st);
-    st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
+    st.services.handlers["work.owes"] = () => ({ held: [] });
     const remove = (to: string) => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to } });
     expect((await remove("design@laptop")).deny).toBeUndefined();
-    const asked = st.services.of("panel.get").length;
+    const asked = st.services.of("work.owes").length;
     expect((await remove("other@laptop")).deny).toBeUndefined();
-    expect(st.services.of("panel.get")).toHaveLength(asked);
+    expect(st.services.of("work.owes")).toHaveLength(asked);
   });
 
   // чьё: слово владельца 12 дек. (та же секция: «живые дочерние сессии», «действует: сессии вне ролей») и сверка проверяющей 22 дек.
@@ -102,7 +102,7 @@ describe("сессия убирает себя", () => {
   ] as const)("живая дочь держит сессию %s — и на этой машине, и на другой: отказ называет позывные; убраны — вызов идёт", async (_where, spec) => {
     st = await stand({ modules: [chat(), work()] });
     projects(st);
-    st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
+    st.services.handlers["work.owes"] = () => ({ held: [] });
     const { proc } = await st.open("design", spec);
     await st.open("near", spec, "design@laptop");
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
@@ -179,10 +179,10 @@ describe("сессия убирает себя", () => {
     const asking = new Promise<void>((r) => (asked = r));
     let answer!: () => void;
     const held = new Promise<void>((r) => (answer = r));
-    st.services.handlers["panel.get"] = async () => {
+    st.services.handlers["work.owes"] = async () => {
       asked();
       await held;
-      return { project: "site", workers: [{ callsign: "design@laptop", state: "busy", tickets: [{ id: "site-w7", board: "code", title: "Обзор", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] }] }] };
+      return { held: [{ id: "site-w7", title: "Обзор", how: "отдай" }] };
     };
     const end = proc.point("Stop", { stop_hook_active: false });
     await asking;
@@ -225,10 +225,10 @@ describe("сессия убирает себя", () => {
     const at = await design(st), { proc, s } = at;
     await running(at);
     expect((await st.request("session.remove", LEAVE, "design@laptop")).result).toEqual({ after_turn: true });
-    st.services.handlers["panel.get"] = () => new Promise<never>(() => {});
-    const asked = st.services.of("panel.get").length;
+    st.services.handlers["work.owes"] = () => new Promise<never>(() => {});
+    const asked = st.services.of("work.owes").length;
     const leaving = proc.point("Stop", { stop_hook_active: false });
-    await until(() => st!.services.of("panel.get").length > asked, "вопрос службам ушёл");
+    await until(() => st!.services.of("work.owes").length > asked, "вопрос службам ушёл");
     // предел точки, который держит харнес, — 30 с
     st.clock.advance(25_000);
     expect((await leaving).back).toMatch(/^Сессия не убрана: не удалось узнать, что за тобой числится, — timeout: службы не ответили за 25 с\. /);

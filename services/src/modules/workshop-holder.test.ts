@@ -2,7 +2,7 @@
 // держателя снова свободен — по картине флота, панель собирается из картины флота и досок, своей копии не хранит.
 import { describe, expect, it } from "vitest";
 import { fail, ok, type SessionRow } from "@sb/protocol";
-import { serviceEvent } from "./workshop/contract.ts";
+import { serviceEvent } from "./workshop/events.ts";
 import { act, apply, as, busy, DEF, github, HUMAN, MIN, post, refused, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { FILE, movedAt, outside, serviceLine, storedDef } from "../../test/workshop.ts";
@@ -342,7 +342,8 @@ describe("мастерская: держатель ушёл", () => {
     const { s } = await shop();
     await apply(s);
     const q = await post(s, "move-owner@laptop", "Сервер арены падает ночью"), id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
-    await act(s, "coder@laptop", { do: "take", ticket: id, links: [q, "team/site#7"] });
+    // со сроком слитый запрос тикета сам не закроет, в каком бы порядке события ни пришли: будят в обоих
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [q, "team/site#7"], in: "9h", or: "проверю дверь" });
     busy(s, "coder@laptop");
     wakes(s);
     await Promise.all([s.ask("board.do", { do: "close", ticket: q, outcome: "done" }), github(s, 7, true)]);

@@ -6,7 +6,7 @@ import { fail, ok, type Reply, type WsBoard } from "@sb/protocol";
 import { act, apply, as, DEF, github, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { carried, outside } from "../../test/workshop.ts";
-import { settle } from "./workshop/contract.ts";
+import { settle } from "./workshop/events.ts";
 
 const HOUR = 60 * MIN;
 type Answer = Stand["state"]["answer"];

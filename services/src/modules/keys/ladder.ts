@@ -5,7 +5,7 @@ import { projects } from "../../project.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { drop, list, on, set } from "../clock/contract.ts";
-import { serviceEvent } from "../workshop/contract.ts";
+import { event } from "../work/contract.ts";
 import { cured, inLogin, joined, pausedUntil, pauseOf, refuse } from "./login.ts";
 import { type Out } from "./out.ts";
 import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, markOf, marksOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
@@ -66,7 +66,7 @@ async function silent(ctx: Out, s: Stored, c: Cure): Promise<void> {
 /** Вход аккаунта умер — строка журнала и событие проекту сессии, которая это услышала: проекта нет или доски событий у него нет — остаётся журнал. */
 async function fell(ctx: Out, name: string, why: string, project: string | undefined, by: string): Promise<void> {
   ctx.log.error("account.token", { module: NAME, account: name, word: "bad_token", why });
-  if (project) await serviceEvent(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, key: `account/${name}`, text: why, by, trace: ctx.trace ?? newId("t") })
+  if (project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, key: `account/${name}`, text: why, by, trace: ctx.trace ?? newId("t") })
     .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: name, project, ...errFields(e) }));
 }
 on(CURE, async (env, fleet, input, w) => {

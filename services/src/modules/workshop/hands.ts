@@ -6,7 +6,7 @@ import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP 
 import { ask } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, roleIn, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";
@@ -146,4 +146,10 @@ export async function turn(p: Place, i: { serial: string; gone?: string }, machi
   if (!words) return {};
   p.after(Promise.all(r.say.map((id) => history(p, { msg: "ticket", kind: "bounce", who, text: "ход кончался без решения по поручению — возвращён", data: { ticket: id, board: of.get(id)!.board, state: "taken", by: who, holder: i.serial } }))));
   return { words };
+}
+/** Что числится за сессией, которая убирает себя: взятые тикеты. Работник роли сдавать их не должен: держит дело роль. */
+export async function owes(p: Place, serial: string): Promise<{ staff?: boolean; held: { id: string; title: string; how: string }[] }> {
+  const sessions = await crew(p), { def } = await applied(p.env, p.fleet, p.project);
+  if (roleIn(def, p.project, bySerial(sessions, serial))) return { staff: true, held: [] };
+  return { held: (await p.d.all<{ n: number; title: string }>("SELECT n, title FROM tickets WHERE state = 'taken' AND holder = ? ORDER BY urgent DESC, since, n", serial)).map((t) => ({ id: idOf(p.project, t.n), title: t.title, how: "отдай со строкой, что сделано и что мешает: board_do give" })) };
 }

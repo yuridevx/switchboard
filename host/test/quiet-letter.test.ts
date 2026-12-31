@@ -23,7 +23,7 @@ async function fleet(home?: Pick<Stand, "home" | "holders">): Promise<Stand> {
   h["keys.list"] = () => ({ keys: KEYS.map((k) => ({ ...k, at: 1, tail: "tail" })) });
   h["keys.models"] = (f: any) => ({ models: [MODELS[f.name]] });
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
-  h["board.turn"] = () => ({ words: WORDS });
+  h["work.turn"] = () => ({ words: WORDS });
   await st.kernel.start();
   return st;
 }

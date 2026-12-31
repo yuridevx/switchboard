@@ -3,7 +3,7 @@
 // Чего ждёт тикет и чем он закрывается — workshop-facts.test.ts; держатель тикета и панель работы — workshop-holder.test.ts.
 import { describe, expect, it } from "vitest";
 import { fail, type Frame, type Reply, type SessionRow, type WsPause } from "@sb/protocol";
-import { exact } from "./workshop/wake.ts";
+import { exact } from "./keys/contract.ts";
 import { act, ANYA, apply, as, busy, DEF, github, hook, HUMAN, MIN, notes, phones, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS, YURI } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { FILE, outside, storedKnock } from "../../test/workshop.ts";

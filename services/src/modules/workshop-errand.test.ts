@@ -326,6 +326,19 @@ describe("поручение: конец хода", () => {
     expect(notices(s)).toMatchObject([{ to: KID, kind: "task", from: LEAD }]);
   });
 
+  // чьё: код — машина спрашивает о работе одним входом, как бы она у проекта ни была устроена; board.turn и asker у board.do — для машин, закреплённых на прежней сборке
+  it("общий вход машины: задача дочери, конец хода и остаток уходящей — те же ответы, что у досок; у работника роли остатка нет; сессии — отказ", async () => {
+    const s = await errands(), host = async (type: string, i: object) => (await s.ask(type, { project: "site", ...i }, "klaptop", "@laptop")).result;
+    const { id } = (await host("work.give", { to: SIDE, asker: LEAD, title: "Проверь правку двери", text: "замер на десяти смертях" })) as { id: string };
+    expect(notices(s)).toMatchObject([{ to: SIDE, kind: "task", from: LEAD, ticket: id }]);
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: SIDE, asker: LEAD, machine: "замер на десяти смертях" });
+    expect(await host("work.owes", { serial: serial(4) })).toEqual({ held: [{ id, title: "Проверь правку двери", how: expect.stringContaining("board_do give") }] });
+    expect((await host("work.turn", { serial: serial(4) }) as { words?: string }).words).toContain(id);
+    await give(s, LEAD, KID);
+    expect(await host("work.owes", { serial: serial(1) })).toEqual({ staff: true, held: [] });
+    expect(refused(await as(s, SIDE, "work.turn", { project: "site", serial: serial(4) }))).toBe("forbidden");
+  });
+
   it("поручение на доске человека — дело держателя: держит ссылающихся, вопросом не закрывается", async () => {
     const s = await errands();
     busy(s, KID2);

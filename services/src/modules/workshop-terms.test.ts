@@ -6,7 +6,7 @@ import { act, apply, as, busy, github, HUMAN, MIN, notes, NUMBERED, phones, post
 import { fire, type Stand } from "../../test/stand.ts";
 import { outside } from "../../test/workshop.ts";
 import { drop } from "./clock/contract.ts";
-import { post as servicePost } from "./workshop/contract.ts";
+import { post as servicePost } from "./workshop/events.ts";
 
 const HOUR = 60 * MIN;
 const tick = (s: Stand, at: number) => fire(s.env, s.fleet, outside(s), at);

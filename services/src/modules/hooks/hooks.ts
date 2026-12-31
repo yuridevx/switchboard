@@ -1,15 +1,16 @@
 // Входы: адрес с секретом для событий снаружи. Дело одно — удостовериться в отправителе и отдать событие
-// «Мастерской» — роли с таким адресом.
+// работе проекта — тому, кто назвал такой адрес.
 // Секрет — 32 случайных байта в самом адресе /h/<флот>/<секрет>; в записях — только его хэш. У имени один действующий адрес:
-// новый отзывает прежний. Ролей модуль не знает: есть ли у проекта такое имя, отвечает мастерская.
+// новый отзывает прежний. Чей это адрес, модуль не знает: есть ли у проекта такое имя, отвечает его работа.
 // События приложения GitHub флота приходят сюда же — на /github/<флот>: подпись сверяет и событие разбирает служба GitHub; событие
-// о запросе на слияние идёт «Мастерской» — строкой в тикеты с этим запросом.
+// о запросе на слияние идёт работе каждого проекта — в то, что его ждёт.
 import { b64url, errFields, hookUrl, MAX_FRAME, newId, Refusal, sha256hex } from "@sb/protocol";
 import { log, handle, outbound, type Deps, type Env, type Module, type Outside } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { eventsPath, received } from "../github/contract.ts";
-import { hookable, hooked, prEvent } from "../workshop/contract.ts";
+import { hookable, hooked, prEvent } from "../work/contract.ts";
 
 const NAME = "hooks";
 /** От чьего имени событие встаёт в тикет. */
@@ -86,7 +87,7 @@ export async function githubHook(req: Request, env: Env, deps: Deps, fleet: stri
     // отправитель удостоверен — событие принято: отказ мастерской не вина GitHub, он идёт в журнал и в строку истории причиной, а не ответом 500
     let failed: string | undefined;
     if (e)
-      await prEvent(env, w, fleet, e, newId("t")).catch((x: unknown) => {
+      await projects(w, fleet).then((all) => prEvent(env, w, fleet, all.map((p) => p.id), e, newId("t"))).catch((x: unknown) => {
         w.log.error("вход: событие GitHub не дошло до мастерской", { path, event: kind, pr: e.pr, ...errFields(x) });
         failed = errFields(x).why;
       });

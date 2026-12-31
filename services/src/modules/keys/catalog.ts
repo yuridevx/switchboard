@@ -1,7 +1,6 @@
 // Каталоги моделей: служба спрашивает провайдера на каждый запрос и копии не держит.
 import { type AccountKind, ANTIGRAVITY, BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, isProvider, keysModels, KIMI, KIND_WORD, type Model, type Protocol, Refusal, versioned } from "@sb/protocol";
-import { type Bound, handle } from "../../env.ts";
-import { catalogBy } from "../workshop/contract.ts";
+import { type Bound, type Env, handle, type Outside } from "../../env.ts";
 import { granted, visible } from "./ladder.ts";
 import { current, ownGpt } from "./login.ts";
 import { type Ask, inTime, out, type Out, OUT_MS } from "./out.ts";
@@ -162,16 +161,16 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   }
   throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
 }
-/** Каталог провайдера «Мастерской» — тот же ответ, что у запроса keys.models: по нему она ставит работникам роли последнюю модель её
- *  семейства. Строки истории о выходе аккаунта дописываются до ответа: у работы вне запроса «после ответа» нет. Отказы — те же слова. */
-catalogBy(async (env, w, fleet, name) => {
+/** Каталог провайдера службе — тот же ответ, что у запроса keys.models: по нему сессиям работы ставят последнюю модель семейства.
+ *  Строки истории о выходе аккаунта дописываются до ответа: у работы вне запроса «после ответа» нет. Отказы — те же слова. */
+export async function modelsOf(env: Env, w: Outside, fleet: string, name: string): Promise<Model[]> {
   const later: Promise<unknown>[] = [];
   try {
     return (await catalogOf({ env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (work) => void later.push(work) }, name)).models;
   } finally {
     await Promise.all(later);
   }
-});
+}
 
 export const catalogHandlers: Bound[] = [
   handle(keysModels, (i, ctx) => inTime(ctx, catalogOf(ctx, i.name), (s) => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${s} с`))),

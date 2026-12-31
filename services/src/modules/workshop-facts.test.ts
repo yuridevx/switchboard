@@ -1,7 +1,7 @@
 // Эталоны «Мастерской»: чего ждёт тикет и какой факт его закрывает — запрос на слияние, проверка, число книги, другой тикет, слитый дубль.
 import { describe, expect, it, vi } from "vitest";
 import { fail, ok, utcWord, type WsBoard, type WsTicket } from "@sb/protocol";
-import { post as event } from "./workshop/contract.ts";
+import { post as event } from "./workshop/events.ts";
 import { act, apply, as, DEF, github, hook, MIN, nudges, NUMBERED, post, refused, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire } from "../../test/stand.ts";
 import { alike, movedAt, outside } from "../../test/workshop.ts";

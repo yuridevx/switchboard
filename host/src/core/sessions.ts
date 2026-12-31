@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, type InRecord, inTurn, isHuman, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, type InRecord, inTurn, isHuman, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within, workGive } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, ownKid, type SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -401,7 +401,7 @@ export function coreModule(k: Kernel): CoreModule {
         const { project } = s.rec.spec, by = bySession ? await mother() : undefined;
         if (project && by && ownKid(s.rec, by)) {
           await k.known(s);
-          return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text, ...(word ? { word } : {}) }, { trace: ctx.trace })).id;
+          return (await k.call(workGive, { project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, text, ...(word ? { word } : {}) }, { trace: ctx.trace })).id;
         }
         // ключ из задачи ляжет в сейф от имени самой сессии: флот должен её уже знать
         if (title !== prompt) await k.known(s);
