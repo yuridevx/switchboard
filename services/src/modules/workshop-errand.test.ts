@@ -320,7 +320,7 @@ describe("поручение: конец хода", () => {
 
   it("машина поручает от имени сессии; такой сессии нет — отказ называет её, тикета нет", async () => {
     const s = await errands(), by = (asker: string) => s.ask("board.do", { project: "site", do: "post", board: "problems", title: "Проверь правку двери", ready: "готово", to: KID, asker }, "klaptop", "@laptop");
-    expect(await by("ghost@laptop")).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("сессии ghost@laptop в картине нет") });
+    expect(await by("ghost@laptop")).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("сессии ghost@laptop в проекте нет") });
     expect(notices(s)).toEqual([]);
     expect(await by(LEAD)).toMatchObject({ ok: true, result: { state: "taken" } });
     expect(notices(s)).toMatchObject([{ to: KID, kind: "task", from: LEAD }]);
@@ -347,6 +347,16 @@ describe("поручение: конец хода", () => {
     expect(await Promise.all([word("work.owes", side, "klaptop", "@laptop"), word("work.owes", side, "kserver", "@server"), word("work.turn", side, "kserver", "@server")])).toEqual(["ok", "forbidden", "forbidden"]);
     expect(await Promise.all([word("work.owes", side, "kolegm", "@oleg-mac"), word("work.turn", side, "kolegm", "@oleg-mac"), word("work.give", task, "kolegm", "@oleg-mac")])).toEqual(["forbidden", "forbidden", "forbidden"]);
     expect(await word("work.owes", { ...side, project: "ghost" }, "klaptop", "@laptop")).toBe("no_project");
+  });
+
+  // чьё: стоп совета 1 янв. 2027 — участник одного проекта мог дать задачу сессии другого. Верфь — в yard.test.ts
+  it("задача дочери: о ней говорит её машина, и обе — из этого проекта", async () => {
+    const s = await errands(), alien = { ...session("alien@laptop", 5), spec: { name: "alien", cwd: "~", project: "other" } };
+    s.state.sessions = [...s.state.sessions, alien, session("far@server", 6)];
+    const word = async (i: object, key = "klaptop", from = "@laptop") => refused(await s.ask("work.give", { project: "site", asker: LEAD, title: "Проверь дверь", text: "замер", ...i }, key, from));
+    expect(await Promise.all([word({ to: "alien@laptop" }), word({ to: SIDE, asker: "alien@laptop" }), word({ to: "far@server" }), word({ to: SIDE }, "kserver", "@server")])).toEqual(["not_given", "not_given", "forbidden", "forbidden"]);
+    expect(notices(s)).toEqual([]);
+    expect(await word({ to: "far@server" }, "kserver", "@server")).toBe("ok");
   });
 
   it("поручение на доске человека — дело держателя: держит ссылающихся, вопросом не закрывается", async () => {

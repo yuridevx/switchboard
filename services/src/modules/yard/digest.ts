@@ -1,6 +1,6 @@
 // Сводка ведущей — чистое правило: что сказать, кому и когда. Повод — новое и вставшее; без повода сводки нет. Новое скажут раз, вставшее повторят в первой
 // сводке суток, а стоит дольше early — слышит и ведущая выше; над верхней — человек. Вставшее в сводке всё, в работе и дальше по порядку — по пять.
-import { type Goal, leadOf, type Tree } from "./tree.ts";
+import { type Goal, leadOf } from "./tree.ts";
 
 const DAY = 86_400_000, SHOWN = 5;
 /** Повод: goal — чья цель; key — чем он отличается от других; stands — стоит, пока его не решат: повторяют и поднимают выше. rank — порядок в сводке. */
@@ -32,6 +32,3 @@ export function digestText(head: string, news: News[], live: string[], next: str
   const stands = news.filter((n) => n.stands).map((n) => `— ${n.text}`), fresh = news.filter((n) => !n.stands).map((n) => `— ${n.text}`);
   return [head, ...(stands.length ? ["Ждёт твоего решения — задача (task), правка строк (edit) или «не нужно» (drop):", ...stands] : []), ...(fresh.length ? ["Новое:", ...fresh] : []), ...some("В работе", live), ...some("Дальше по порядку", next)].join("\n");
 }
-
-/** Поводы с целью: чьи они сейчас. Тег убрали из определения — его поводы у проекта. */
-export const newsIn = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;

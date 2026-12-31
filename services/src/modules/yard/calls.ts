@@ -8,10 +8,11 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, history, lineOps, NAME, nameOf, overOp, type Place, placeOf, type Task, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, history, laid, lastOf, lineOps, NAME, nameOf, overOp, type Place, placeOf, type Task, type Yard, yardOf } from "./base.ts";
 import { answered, opened } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, sentBy, workText } from "./words.ts";
+import { isDue } from "./walk.ts";
 import { sentAt } from "./world.ts";
 
 /** Удалось: записи итога; pass — итог меняет решения: проход нужен сейчас. Не удалось — почему: отметка «в пути» стоит. */
@@ -32,38 +33,52 @@ async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "work
   const tags = tagsFor(hand, o.g, o.seat), above = o.who === "lead" ? undefined : (await y.leads(sessions))(o.g)?.serial;
   return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: cut(o.title, NAME_FITS - 1), ...(above ? { under: above } : {}) } };
 }
-/** Дорога к сессии одна: нет — машина откроет её по документу; остановила Верфь — поднимет; ввод — задачей дела ticket или сводкой. */
-async function knock(y: Yard, to: string, name: string, text: string, o: { spec?: object; ticket?: string; key: string }): Promise<{ serial?: string; callsign: string } | { why: string }> {
-  const { key, ...rest } = o, r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: "role.wake", to, name, text, uuid: await uuidOf(`${y.fleet}/${y.project}/${key}`), ...rest });
-  await history(y, { msg: "wake", kind: r.ok ? (o.ticket ? "task" : "digest") : "failed", who: `${name}${to}`, text: r.ok ? text : r.why, ...(o.ticket ? { data: { case: o.ticket } } : {}) });
+/** Ввод сессии, которая есть, — запрос frame её машине от имени from. Остановленной машина ввода не даёт: ту, что уложила сама Верфь, её дело сперва поднимает, а кого
+ *  остановил человек, тех не поднимают — отказ и придёт. */
+async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string, unknown> & { type: string; to: string }): ReturnType<typeof toMachine> {
+  const up = laid(s) ? await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign }) : { ok: true as const };
+  return up.ok ? toMachine(y.w, y.fleet, y.trace, from, frame) : up;
+}
+/** Позвать от имени Верфи: сессии нет — машина откроет её по документу spec; ввод — задачей дела ticket или сводкой. */
+async function knock(y: Yard, to: SessionRow | { at: string; name: string; spec: object }, text: string, o: { ticket?: string; key: string }): Promise<{ serial?: string; callsign: string } | { why: string }> {
+  const here = "callsign" in to, at = here ? `@${machineOf(to.callsign)}` : to.at, name = here ? sessionName(to.callsign) : to.name;
+  const frame = { type: "role.wake", to: at, name, text, uuid: await uuidOf(`${y.fleet}/${y.project}/${o.key}`), ...(o.ticket ? { ticket: o.ticket } : {}), ...(here ? {} : { spec: to.spec }) };
+  const r = here ? await reach(y, to, YARD, frame) : await toMachine(y.w, y.fleet, y.trace, YARD, frame);
+  await history(y, { msg: "wake", kind: r.ok ? (o.ticket ? "task" : "digest") : "failed", who: `${name}${at}`, text: r.ok ? text : r.why, ...(o.ticket ? { data: { case: o.ticket } } : {}) });
   return r.ok ? (r.result as { serial?: string; callsign: string }) : { why: r.why };
 }
-const at = (s: SessionRow) => [`@${machineOf(s.callsign)}`, sessionName(s.callsign)] as const;
+/** Поручение и ответ на него — от имени той, кто дала или ответила; человека и ушедшую машина не знает — от Верфи. */
+const hand = async (y: Yard, s: SessionRow, by: string, what: { kind: "task" | "result"; ticket: string; text: string }, key: string) =>
+  reach(y, s, kindOf(by) === "session" ? by : YARD, { type: "notice", to: s.callsign, ...what, uuid: await uuidOf(`${y.fleet}/${y.project}/${key}`) });
 
 /** Отвезти задачу дела: работнику, чужой сессии, названной сессии, человеку. */
 async function send(y: Yard, f: Full, t: Task): Promise<Done> {
+  // не дошло: почему — у задачи, а отметка «в пути» стоит, и проход обратится снова
+  const late = (why: string): Done => ({ why, ops: [["UPDATE tasks SET line = ? WHERE k = ?", why, t.k]] });
   const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone: Op = ["UPDATE tasks SET sent = ?, heard = ? WHERE k = ? AND sent IS NULL", now, now, t.k], key = `${t.k}/${t.at}`;
   if (t.kind === "ask") {
     const text = [t.row ? c.title : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
-    await summon(y, y.def.call, { title: t.row ? t.text : c.tag === null ? c.title : t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, c.by);
+    await summon(y, y.def.call, { title: t.row ? t.text : c.tag === null ? c.title : t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
     return { ops: [gone] };
   }
   const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), line = t.row ? deedOf(y.tree, f).ready.find((l) => l.text === t.row) : undefined;
   // поручение и дело, названное сессии: ввод от имени той, кто дала
   if (c.tag === null || (c.who && t.kind !== "judge")) {
     const first = t.text === c.title || c.tag !== null, text = c.tag === null ? (first ? errandText(id, c.title, c.gist, c.machine) : `${id} «${c.title}» — ${t.text}`) : workText(id, c, titleOf(g), t.text, deedOf(y.tree, f).ready, []);
-    const r = had ? await toMachine(y.w, y.fleet, y.trace, t.by.startsWith("~") || !bySerial(sessions, t.by) ? YARD : nameOf(t.by, sessions), { type: "notice", to: had.callsign, kind: "task", ticket: id, text, uuid: await uuidOf(`${y.fleet}/${y.project}/${key}`) }) : { ok: false as const, why: "сессии нет" };
+    const r = had ? await hand(y, had, nameOf(t.by, sessions), { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет" };
     if (r.ok) return { ops: [gone] };
+    // задачу она уже взяла и назвала ей срок
+    if (had && isDue(t)) return late(r.why);
     // держать её некому: та, кто дала, узнаёт сразу; дело — у ведущей
     return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
   }
   const judge = t.kind === "judge", before = judge && had ? f.answers.get(t.row!) : undefined, name = had ? sessionName(had.callsign) : `${id}${judge ? `-judge${judges(f, t.row!)}` : ""}`;
-  const text = judge ? judgeText(id, c, line ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), before?.word === "no" ? before.text : undefined) : had && t.text.startsWith("Срок пришёл") ? `${id}: ${t.text}` : workText(id, c, titleOf(g), t.text, deedOf(y.tree, f).ready, had ? [] : await pastOf(y, c), had ? "" : await machineText(y, c));
-  if (had) { const got = await knock(y, ...at(had), text, { ticket: id, key }); return "why" in got ? { why: got.why, ops: [["UPDATE tasks SET line = ? WHERE k = ?", got.why, t.k]] } : { ops: [gone] }; }
+  const text = judge ? judgeText(id, c, line ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), before?.word === "no" ? before.text : undefined) : had && isDue(t) ? `${id}: ${t.text}` : workText(id, c, titleOf(g), t.text, deedOf(y.tree, f).ready, had ? [] : await pastOf(y, c), had ? "" : await machineText(y, c));
+  if (had) { const got = await knock(y, had, text, { ticket: id, key }); return "why" in got ? late(got.why) : { ops: [gone] }; }
   const a = judge && line ? askerOf(line.ask) : undefined, made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
-  const got = "why" in made ? made : await knock(y, made.to, name, text, { ticket: id, spec: made.spec, key }), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
+  const got = "why" in made ? made : await knock(y, { at: made.to, name, spec: made.spec }, text, { ticket: id, key }), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
   if (serial) return { ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, line = NULL WHERE k = ?", serial, now, now, t.k]] };
-  return { why: "why" in got ? got.why : "машина не назвала номера сессии", ops: [["UPDATE tasks SET line = ? WHERE k = ?", "why" in got ? got.why : "машина не назвала номера сессии", t.k]] };
+  return late("why" in got ? got.why : "машина не назвала номера сессии");
 }
 /** Которая по счёту приёмка у дела: вторая строка чужой сессии — вторая сессия. */
 const judges = (f: Full, row: string): string => { const rows = [...new Set(f.tasks.flatMap((t) => (t.kind === "judge" ? t.row! : [])))], i = rows.indexOf(row); return i > 0 ? `-${i + 1}` : ""; };
@@ -111,24 +126,23 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   async report(y, i) {
     const [f] = await casesBy(y, "n = ?", i.n as number);
     if (!f?.c.answer) return {};
-    const { c } = f, id = caseId(y.project, c.n), row = c.asker ? bySerial(await y.sessions(), c.asker) : undefined, last = f.tasks.findLast((t) => t.over !== null), ops: Op[] = [["UPDATE cases SET answer = NULL WHERE n = ?", c.n]];
+    const { c } = f, id = caseId(y.project, c.n), sessions = await y.sessions(), row = c.asker ? bySerial(sessions, c.asker) : undefined, last = f.tasks.findLast((t) => t.over !== null), ops: Op[] = [["UPDATE cases SET answer = NULL WHERE n = ?", c.n]];
     if (!row) return { ops };
-    const by = last?.who && last.who !== c.asker && last.who !== "human" ? nameOf(last.who, await y.sessions()) : YARD, r = await toMachine(y.w, y.fleet, y.trace, kindOf(by) === "session" ? by : YARD, { type: "notice", to: row.callsign, kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}`, uuid: await uuidOf(`${y.fleet}/${y.project}/report/${c.n}/${c.over}`) });
-    return done(r, ops);
+    return done(await hand(y, row, last?.who && last.who !== c.asker ? nameOf(last.who, sessions) : YARD, { kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}` }, `report/${c.n}/${c.over}`), ops);
   },
   async say(y, i) {
     const row = bySerial(await y.sessions(), i.who as string);
     if (!row) return {};
     // к сведению — письмом: хода оно не начинает
     if (i.quiet) { await toMachine(y.w, y.fleet, y.trace, YARD, { type: "message", to: row.callsign, text: i.text, priority: "quiet" }); return {}; }
-    return done(await knock(y, ...at(row), i.text as string, { key: i.id }));
+    return done(await knock(y, row, i.text as string, { key: i.id }));
   },
   async lead(y, i) {
     const g = y.tree.of.get(i.tag as string), sessions = await y.sessions();
     if (!g || (await y.leads(sessions))(g)) return {};
     const made = await specFor(y, sessions, { g, who: "lead", name: g.tag, title: `ведущая: ${titleOf(g)}` });
     if ("why" in made) return made;
-    return done(await knock(y, made.to, g.tag, leadText(titleOf(g)), { spec: made.spec, key: `lead/${g.tag}/${y.row.at}` }));
+    return done(await knock(y, { at: made.to, name: g.tag, spec: made.spec }, leadText(titleOf(g)), { key: `lead/${g.tag}/${y.row.at}` }));
   },
   async digest(y, i) {
     const { who, keys, count, text } = i as Input & { who: string; keys: string[]; count: number; text: string }, now = Date.now(), ops: Op[] = [["UPDATE told SET at = ? WHERE who = ? AND key IN (SELECT value FROM json_each(?))", now, who, JSON.stringify(keys)]];
@@ -136,10 +150,13 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if (!who) { await summon(y, y.def.call, { title: `Ждёт решения: ${count}`, text, kind: "alert", subject: `yard/${y.project}`, path: shopPath(y.project) }); return { ops }; }
     const g = y.tree.of.get(who), row = g && (await y.leads(await y.sessions()))(g);
     if (!row || !isUp(row.state)) return {};
-    const got = await knock(y, ...at(row), text, { key: `digest/${who}/${keys.join()}/${Math.floor(now / 60_000)}` });
+    const got = await knock(y, row, text, { key: `digest/${who}/${keys.join()}/${Math.floor(now / 60_000)}` });
     return done(got, ops);
   },
   async leave(y, i) {
+    // решено по картине прохода; тем временем ей написали — решит следующий
+    const s = (await y.sessions()).find((x) => x.callsign === i.to);
+    if (!s || s.state !== i.state || lastOf(s) !== i.last) return {};
     const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: i.type as string, to: i.to as string });
     return done(r);
   },

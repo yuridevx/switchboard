@@ -2,7 +2,7 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YardDef, type YardEnd } from "@sb/protocol";
+import { bySerial, caseId, changedWhat, errFields, isUp, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -79,11 +79,17 @@ export const yardWith = (p: Place, def: YardDef, row: Saved): Yard => {
 };
 /** Верфь по записям; определение ещё не применено — null. */
 export async function yardOf(p: Place): Promise<Yard | null> { const own = await savedIn(p.d, YardDef, p.project, "old_yard", "yard_apply"); return own && yardWith(p, own.def, own.row); }
+/** Верфь, которая уже действует. Определение ложится последним: нет его — проект ещё переезжает, и отказ у всех один. */
+export async function acting(p: Place): Promise<Yard> {
+  const y = await yardOf(p);
+  if (!y) throw new Refusal("no_yard", `проект ${p.project} переезжает с мастерской: повтори через минуту. Стоит дольше — переезд оборвался, его кончает yard_apply {move: true}`);
+  return y;
+}
 /** Верфь проекта запроса: названного или проекта сессии. Проект на мастерской — отказ с именем её инструментов. */
 export async function yardIn(ctx: Ctx, named?: string): Promise<Yard> {
-  const { id } = await projectFor(ctx, named), on = (await active(ctx.env, ctx.fleet, id)) === NAME, y = on ? await yardOf(placeIn(ctx, id)) : null;
-  if (!y) throw new Refusal("no_yard", on ? `проект ${id} переезжает: повтори yard_apply {move: true}` : `проект ${id} — на мастерской: board_get и board_do. Перевести на Верфь — yard_apply, порядок — fleet://guide/yard`);
-  return y;
+  const { id } = await projectFor(ctx, named);
+  if ((await active(ctx.env, ctx.fleet, id)) !== NAME) throw new Refusal("no_yard", `проект ${id} — на мастерской: board_get и board_do. Перевести на Верфь — yard_apply, порядок — fleet://guide/yard`);
+  return acting(placeIn(ctx, id));
 }
 /** Верфь для работы, которую никто не ждёт с ответом: прежняя форма — строка журнала, а не отказ. */
 export const quietly = (p: Place, lost: string): Promise<Yard | null> => yardOf(p).catch((e: unknown) => {
@@ -161,6 +167,14 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 
 export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is Seated => !!s?.serial && s.spec.project === p.project;
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
+/** Остановила сама Верфь — за тишину: своим делом она её и поднимает, и убирает. Кого остановил человек, того не трогает. */
+export const laid = (s: Pick<SessionRow, "state" | "halt">): boolean => s.state === "stopped" && s.halt?.by === YARD;
+/** Дойдёт ли до сессии ввод: работает или уложена Верфью. */
+export const reached = (s: Pick<SessionRow, "state" | "halt">): boolean => isUp(s.state) || laid(s);
+/** Когда сессия работала последний раз. */
+export const lastOf = (s: Pick<SessionRow, "last" | "since">): number => s.last ?? s.since;
+/** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
+export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
 
 /* ===== Вести ===== */
 

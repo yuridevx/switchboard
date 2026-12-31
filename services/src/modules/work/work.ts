@@ -1,6 +1,6 @@
 // Работа проекта: какая у него модель — мастерская или Верфь — и один вход для тех, кому модель не важна: соседи по службам, машина, страница, сервер
 // инструментов. Модель у проекта одна; нигде больше это не записано. Модели записывают себя сюда при загрузке — ни о них, ни они друг о друге не знают.
-import { bySerial, changedWhat, type Dictionary, type InputOf, kindOf, machineOf, type OutputOf, Refusal, type WsWhen, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
+import { bySerial, changedWhat, type Dictionary, errFields, type InputOf, kindOf, machineOf, type OutputOf, Refusal, type WsWhen, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
 import { changed, type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, sessionsOf } from "../../project.ts";
@@ -29,8 +29,8 @@ export type Past = {
 };
 /** Событие, ждавшее побудки роли: тикета у него нет. */
 export type Held = { key: string; text: string };
-/** Открытое прежней модели разом; seal — метка прочитанного: закрыть можно только его. */
-export type Leaving = { open: Past[]; held: Held[]; paused: boolean; seal: string };
+/** Открытое прежней модели разом; gone — номера, которые переезд уже закрыл; seal — метка прочитанного: закрыть можно только его. */
+export type Leaving = { open: Past[]; held: Held[]; gone: string[]; paused: boolean; seal: string };
 
 /** Число снято: was — прежний снимок, raw — ответ меры целиком. */
 export type Counted = { name: string; was: { value: number | null; out: boolean } | null; value: number; out: boolean; raw: string; now: number };
@@ -96,7 +96,12 @@ export async function here(env: Env, fleet: string, project: string, name: Model
 /* ===== Соседям по службам ===== */
 
 export const event = async (env: Env, w: Outside, fleet: string, e: ServiceEvent) => (await of(env, fleet, e.project)).event(env, w, fleet, e);
-export const worked = async (env: Env, w: Outside, fleet: string, e: Worked): Promise<void> => (await of(env, fleet, e.project)).worked?.(env, w, fleet, e);
+/** Событие идёт после записи работы: сбой её не отменяет и ответом автору не становится — строка журнала; повторов нет. */
+export const worked = async (env: Env, w: Outside, fleet: string, e: Worked): Promise<void> => {
+  try { await (await of(env, fleet, e.project)).worked?.(env, w, fleet, e); } catch (x) {
+    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });
+  }
+};
 export const hooked = async (env: Env, w: Outside, fleet: string, e: HookEvent) => (await of(env, fleet, e.project)).hooked(env, w, fleet, e);
 /** Адрес с секретом: пришедший — участник проекта, и адрес с таким именем у проекта есть. */
 export async function hookable(ctx: Ctx, named: string | undefined, name: string): Promise<string> {
@@ -140,7 +145,7 @@ export const shots = (env: Env, fleet: string, project: string): Promise<Map<str
 
 /** О сессии говорит её машина; у убранной позывного в картине уже нет. */
 export function sameMachine(ctx: Ctx, callsign: string | undefined): void {
-  if (callsign && machineOf(callsign) !== machineOf(ctx.who.addr)) throw new Refusal("forbidden", `о ходе ${callsign} говорит её машина`);
+  if (callsign && machineOf(callsign) !== machineOf(ctx.who.addr)) throw new Refusal("forbidden", `о сессии ${callsign} говорит её машина`);
 }
 
 export const work: Module = {
@@ -150,7 +155,8 @@ export const work: Module = {
     handle(workDictionary, async (i, ctx) => { const { id } = await projectFor(ctx, i.project); return (await of(ctx.env, ctx.fleet, id)).dictionary(ctx.env, outside(ctx), ctx.fleet, id); }),
     // спрашивают на каждом ходе, а картину модель читает, только когда за сессией что-то есть: чью сессию назвали, сверяет она (sameMachine)
     handle(workTurn, async (i, ctx) => (await of(ctx.env, ctx.fleet, i.project)).turn(ctx, i)),
-    handle(workGive, async (i, ctx) => { const { id } = await projectFor(ctx, i.project); return (await of(ctx.env, ctx.fleet, id)).give(ctx, i); }),
+    // задачу дочери даёт её машина; что обе из этого проекта, сверяет модель: картину она читает сама
+    handle(workGive, async (i, ctx) => { const { id } = await projectFor(ctx, i.project); sameMachine(ctx, i.to); return (await of(ctx.env, ctx.fleet, id)).give(ctx, i); }),
     handle(workOwes, async (i, ctx) => { const { id } = await projectFor(ctx, i.project); sameMachine(ctx, bySerial(await sessionsOf(ctx, ctx.fleet), i.serial)?.callsign); return (await of(ctx.env, ctx.fleet, id)).owes(ctx, i); }),
   ],
 };

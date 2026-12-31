@@ -1,11 +1,11 @@
 // Действие на Верфи — yard.do: завести дело, дать задачу, сдать, сказать, переписать, снять. Вызов пишет только своё — дело и задачи; что из этого следует, решает
 // проход: его зовут следом.
-import { askerOf, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
+import { askerOf, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, answerOp, callOut, callPass, type Case, casesBy, cut, edit, type Edit, type Fresh, type Full, goalOf, history, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
+import { add, answerOp, callOut, callPass, type Case, casesBy, cut, edit, type Edit, type Fresh, type Full, goalOf, history, laid, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { type Goal, isEdit, numbersIn, seatOf, upward, wantsEdit } from "./tree.ts";
@@ -46,12 +46,12 @@ const mine = (c: Call, f: Full, word = false): Task | undefined => f.tasks.findL
 /** Слово тем, чью задачу сняли: иначе доделывали бы её впустую. heir — кто делает дальше: ему придёт новая. */
 const released = (c: Call, held: Task[], text: string, heir?: string | null) => held.flatMap((t) => (t.over === null && t.who && t.who !== c.me.who && t.who !== heir && t.who !== "human" ? [{ who: t.who, text }] : []));
 
-/** Кому дают задачу: живой сессии проекта, не ведущей. */
+/** Кому дают задачу: сессии проекта, которая работает или уложена самой Верфью, не ведущей. */
 function doer(c: Call, to: string): string {
   const row = c.sessions.find((s) => s.callsign === to);
   if (kindOf(to) !== "session") throw bad(`to — позывной сессии проекта${c.i.do === "task" ? " или human" : ""}: ${to} — не он`);
   if (!ours(c.y, row)) throw new Refusal("not_given", `${to}: такой сессии в проекте нет`);
-  if (row.state === "stopped" || row.state === "stopping" || row.state === "failed") throw new Refusal("not_given", `${to}: она ${row.state === "failed" ? "упала" : "остановлена"}`);
+  if (!laid(row) && !takesMessages(row.state)) throw new Refusal("not_given", `${to}: она ${row.state === "failed" ? "упала" : "остановлена"}`);
   const led = [c.y.tree.top, ...c.y.tree.of.values()].find((g) => row.serial !== c.me.who && (g === c.y.tree.top || g.own.lead) && c.lead(g)?.serial === row.serial);
   if (led) throw new Refusal("not_given", `${to} ведёт цель «${led.tag}», задач она не берёт: заведи дело в её цели — do "case", tag: "${led.tag}"`);
   return row.serial;

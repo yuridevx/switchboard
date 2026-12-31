@@ -1,7 +1,7 @@
 // Эталоны переезда с мастерской на Верфь, 19–21 (page/d-workshop-lead): всё открытое переезжает один раз и со своим; посреди переезда ничего не теряется, оборвался —
 // повтор его кончает; у проекта одна модель. Чьё: слово владельца — «отдельная модель рядом с мастерской, и проект можно было мигрировать».
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_WRITERS, type YardMove } from "@sb/protocol";
+import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
 import { act, DEF } from "../../test/coders.ts";
 import { cut, HOUR, MIN, number, session, site, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
@@ -106,35 +106,79 @@ describe("переезд", () => {
     await x.db().run("DELETE FROM def");
     expect(x.need<{ writers: string[] }>(await x.s.ask("work.dictionary", { project: "site" })).writers).toEqual(MEMORY_WRITERS);
   });
-  it("эталон 20 · тикет, заведённый посреди переезда, и правка прежнего переезжают со всеми", async () => {
-    const x = await shop(), first = await post(x, "root@laptop", { title: "Обойти столб" }), sessions = x.s.platform.sessions;
-    let calls = 0, late = "";
-    // второй раз картину флота переезд читает уже после досок: в этот миг доски и меняются
+  // чьё: стоп совета 1 янв. 2027 — доски принимали правки и после смены модели: закрытое там «сделано» становилось «снято», а дело оставалось открытым
+  it("эталон 20 · доски отказывают с первого мига переезда; начатое раньше доходит: заведённое и взятое переезжает как есть, закрытое «сделано» им и остаётся", async () => {
+    const x = await shop(), first = await post(x, "root@laptop", { title: "Обойти столб" }), done = await post(x, "root@laptop", { title: "Открыть дверь" }), sessions = x.s.platform.sessions, refused: Reply[] = [];
+    const gate = () => { let open = () => {}; return { wait: new Promise<void>((r) => (open = r)), open: () => open() }; };
+    // трое начали до переезда и стоят на чтении картины флота, пока переезд не прочёл доски
+    const all3 = gate(), go = gate(), ours: Promise<Reply>[] = [];
+    let calls = 0;
     x.s.platform.sessions = async (f) => {
-      if (++calls === 2) { late = await post(x, "coder@laptop", { title: "Заведён посреди" }); x.need(await act(x.s, "root@laptop", { do: "add", ticket: first, line: "и ещё одно слово" })); }
+      const n = ++calls;
+      if (n <= 3) { if (n === 3) all3.open(); await go.wait; }
+      // переезд читает картину дважды за круг: перед досками и, прочитав их, — перед делами
+      if (n === 5) { go.open(); await Promise.all(ours); refused.push(await act(x.s, "root@laptop", { do: "add", ticket: first, line: "после" }), await x.s.ask("board.get", { project: "site" })); }
       return sessions(f);
     };
-    x.need(await x.apply({ move: true }));
+    ours.push(act(x.s, "coder@laptop", { do: "post", board: "problems", title: "Заведён посреди" }), act(x.s, "coder@laptop", { do: "take", ticket: first }), x.s.ask("board.do", { project: "site", do: "close", ticket: done, outcome: "done", line: "починено" }));
+    await all3.wait;
+    // первый круг читает картину четвёртым и пятым
+    const { moved } = x.need<{ moved: YardMove }>(await x.apply({ move: true }));
     x.s.platform.sessions = sessions;
-    expect(late).not.toBe("");
-    expect((await all(x)).map((c) => c.was)).toEqual([first, late]);
-    expect((await x.get(first)).lines.map((l) => l.text).join()).toContain("и ещё одно слово");
+    const [late, taken, closed] = (await Promise.all(ours)) as [Reply, Reply, Reply];
+    expect([late, taken, closed, ...refused]).toMatchObject([{ ok: true }, { ok: true }, { ok: true }, { ok: false, error: "other_model" }, { ok: false, error: "other_model" }]);
+    expect([moved.cases, (await all(x)).map((c) => c.was)]).toEqual([2, [first, (late.result as { id: string }).id]]);
+    expect(await x.get(first)).toMatchObject({ state: "go", who: "coder@laptop" });
+    expect(await x.get(done)).toMatchObject({ id: done, state: "over", step: "сделано" });
   });
 
-  it("эталон 20 · обрыв на любой записи: повтор кончает переезд, у каждого тикета одно дело", async () => {
-    let n = 0;
-    for (; n < 40; n++) {
-      const x = await shop(), one = await post(x, "root@laptop", { title: "Обойти столб" }), two = await post(x, "root@laptop", { title: "Открыть дверь" });
+  // чьё: стоп совета 1 янв. 2027 — после обрыва проект жил в двух моделях разом: книга падала, задачу дочери не принимали, доски работали
+  it.each([0, 1, 2, 3])("эталон 20 · обрыв на любой записи: до повтора проект у всех один — на мастерской, переезжает или на Верфи; повтор кончает переезд, и всё при своём (четверть %i)", async (part) => {
+    const met = new Set<string>();
+    let n = part;
+    for (; n < 60; n += 4) {
+      const x = await shop(), one = await post(x, "root@laptop", { title: "Обойти столб", ready: "обходит" }), two = await post(x, "root@laptop", { title: "Открыть дверь", links: [one] }), three = await post(x, "root@laptop", { board: undefined, to: "coder@laptop", title: "Посчитай прогоны", ready: "число" }), at = `обрыв на записи ${n}`;
       x.need(await act(x.s, "coder@laptop", { do: "take", ticket: two }));
       cut.after = n;
       const r = await x.apply({ move: true });
       cut.after = Infinity;
-      if (!r.ok) x.need(await x.apply({ move: true }));
-      expect((await all(x)).map((c) => c.was), `обрыв на записи ${n}`).toEqual([one, two]);
-      expect(await x.get(two), `обрыв на записи ${n}`).toMatchObject({ state: "go", who: "coder@laptop" });
+      if (!r.ok) {
+        const [board, own, book, give, back] = [await x.s.ask("board.do", { project: "site", do: "add", ticket: one, line: "слово" }), await x.s.ask("yard.get", { project: "site" }), await x.s.ask("book.get", { project: "site" }),
+          await x.s.ask("work.give", { project: "site", to: "coder-2@laptop", asker: "root@laptop", title: "Задача дочери", text: "" }, "klaptop"), await x.s.ask("work.dictionary", { project: "site" })];
+        const on = own.ok ? "Верфь" : own.why!.includes("переезжает") ? "переезжает" : "мастерская";
+        met.add(on);
+        expect([own.error ?? "", board.error ?? "", book.error ?? "", give.error ?? "", back.ok], at).toEqual([...{ Верфь: ["", "other_model", "", ""], переезжает: ["no_yard", "other_model", "no_yard", "no_yard"], мастерская: ["no_yard", "", "", ""] }[on], true]);
+        if (on === "мастерская") x.need(await x.s.ask("board.do", { project: "site", do: "close", ticket: (give.result as { id: string }).id, outcome: "dropped", line: "проба" }));
+        x.need(await x.apply({ move: true }));
+      }
+      expect((await all(x)).map((c) => c.was), at).toEqual([one, two, three]);
+      const [a, b, c] = [await x.get(one), await x.get(two), await x.get(three)];
+      expect(a, at).toMatchObject({ state: "wait", ready: [{ text: "обходит", ask: "session" }] });
+      expect(b, at).toMatchObject({ state: "go", who: "coder@laptop", ready: [{ ask: a.id }] });
+      expect(c, at).toMatchObject({ state: "go", who: "coder@laptop", asker: "root@laptop" });
+      expect(await act(x.s, "coder@laptop", { do: "give", ticket: two, line: "сдала" }), at).toMatchObject({ error: "other_model", why: expect.stringContaining(b.id) });
+      // держащую переезд не будит
+      x.heard();
+      await x.run();
+      expect(x.heard().filter((h) => h.to === "coder@laptop"), at).toEqual([]);
       if (r.ok) break;
     }
-    expect(n).toBeGreaterThan(5);
-    expect(n).toBeLessThan(40);
+    expect(n).toBeLessThan(60);
+    expect(met).toContain("переезжает");
   }, 180_000);
+
+  it("вернулись на мастерскую и переезжают снова: прежнее определение Верфи посреди переезда не действует", async () => {
+    const x = await shop();
+    x.need(await x.apply({ move: true }));
+    x.need(await x.s.ask("workshop.apply", { project: "site" }));
+    const id = await post(x, "root@laptop", { title: "Обойти столб" }), sessions = x.s.platform.sessions;
+    let calls = 0, mid: Reply | undefined;
+    x.s.platform.sessions = async (f) => { if (++calls === 2) mid = await x.s.ask("yard.get", { project: "site" }); return sessions(f); };
+    x.need(await x.apply({ move: true }));
+    x.s.platform.sessions = sessions;
+    expect(mid).toMatchObject({ ok: false, error: "no_yard", why: expect.stringContaining("переезжает") });
+    expect(await x.get(id)).toMatchObject({ was: id, state: "wait" });
+    // номер чужого проекта своим тикетом не прикидывается
+    expect(await x.s.ask("yard.get", { project: "site", ticket: "poe2-w1" })).toMatchObject({ ok: false, error: "no_ticket" });
+  });
 });

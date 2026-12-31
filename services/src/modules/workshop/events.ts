@@ -1,5 +1,5 @@
 // Что приходит мастерской от соседей по службам и снаружи: пост службы, число книги, запрос на слияние, событие на адрес роли, работа автора.
-import { errFields, HUMAN, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
+import { HUMAN, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { sessionsOf } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
@@ -142,16 +142,11 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
 
 /** Событие работы автора — положена запись памяти, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
- *  сообщение ему. Роль автора своей работой не будят. Событие идёт после записи работы: сбой
- *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
+ *  сообщение ему. Роль автора своей работой не будят. */
 export async function worked(env: Env, w: Outside, fleet: string, e: Worked): Promise<void> {
-  try {
-    const sh = await shopIn(env, w, fleet, e.project, e.trace), { roles: all } = sh.def;
-    const roles = Object.entries(all).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(all, e.author) !== name);
-    for (const [role] of roles) await rouse(sh, role, e.when, `— ${e.text} Автор: ${e.author}.`);
-  } catch (x) {
-    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });
-  }
+  const sh = await shopIn(env, w, fleet, e.project, e.trace), { roles: all } = sh.def;
+  const roles = Object.entries(all).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(all, e.author) !== name);
+  for (const [role] of roles) await rouse(sh, role, e.when, `— ${e.text} Автор: ${e.author}.`);
 }
 
 /** Событие легло на доску тикетом по ключу: заголовок — из части для людей, а без неё первая строка текста; весь текст — часть для машин; пока тикет ключа открыт,
