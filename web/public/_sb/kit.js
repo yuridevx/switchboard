@@ -94,8 +94,8 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 [data-to]:hover:not(svg *) { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
 :root:not(.sb-map) svg [data-to]:hover > :is(rect, circle) { stroke: var(--sb-fg) !important; stroke-width: 2.4; }
 [data-live]:not([data-set]) { display: none !important; }
-@media (max-width: 699px) { svg[data-sheet]:has(+ svg[data-narrow]) { display: none !important; } }
-@media (min-width: 700px) { svg[data-narrow] { display: none !important; } }
+@media (max-width: 819px) { :root:not(.sb-map) svg[data-sheet]:has(+ svg[data-narrow]) { display: none !important; } }
+@media (min-width: 820px) { :root:not(.sb-map) svg[data-narrow] { display: none !important; } }
 `;
   document.head.append(style);
 
