@@ -23,3 +23,4 @@ export { strategy } from "./strategy/strategy.ts";
 export { look } from "./look/look.ts";
 export { work } from "./work/work.ts";
 export { workshop } from "./workshop/workshop.ts";
+export { yard } from "./yard/yard.ts";

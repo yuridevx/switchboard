@@ -1,4 +1,4 @@
-// Точное имя модели по словам её семейства и уровню усилия: им открывают работников ролей.
+// Точное имя модели по словам её семейства и уровню усилия: им открывают работников мастерская и Верфь.
 import { effortPick, effortsOf, latestModels, type Model, modelFamily, modelFits, modelVersion, say } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { modelsOf } from "./catalog.ts";

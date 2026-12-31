@@ -1,0 +1,125 @@
+// Ход дела: эталоны 1–6 и 14 дизайна «Верфь» (page/d-workshop-lead), что решаются без записей, и перебор всех состояний — тупика быть не должно.
+// чьё: 1, 2, 14 — слово владельца; 6 — факт, 28 дел об одном числе; остальное — дизайн, принятый словом «делай».
+import { describe, expect, it } from "vitest";
+import { type Answer, answered, type Deed, type Line, next, seen, type Step, type Task } from "./yard/flow.ts";
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const terms = { quiet: HOUR, beat: 30 * MIN, early: DAY, watch: 3 * DAY, rounds: 3 };
+let k = 0;
+const task = (o: Partial<Task> = {}): Task => ({ k: ++k, kind: "do", row: null, who: "s-1", at: 0, heard: 0, till: null, or: null, over: null, end: null, line: null, ...o });
+const done = (over: number, o: Partial<Task> = {}): Task => task({ over, end: "done", ...o });
+const line = (text: string, ask = "pr", o: Partial<Line> = {}): Line => ({ text, ask, ...o });
+const said = (word: Answer["word"], o: Partial<Answer> = {}): Answer => ({ word, text: "", at: 100, since: 100, noes: word === "no" ? 1 : 0, ...o });
+const deed = (o: Partial<Omit<Deed, "answers">> & { answers?: Record<string, Answer> } = {}): Deed => ({ ready: [], tasks: [], after: null, decided: 0, good: null, terms, ...o, answers: new Map(Object.entries(o.answers ?? {})) });
+const A = line("в стволе"), B = line("приёмка", "session"), N = line("число в цели", "number:crash");
+
+describe("ход дела", () => {
+  it("не начато — работнику; со строкой замысла — сперва замысел; отложено — ждёт часа", () => {
+    expect(next(deed({ ready: [A] }), 5).move).toEqual({ do: "give", kind: "do" });
+    expect(next(deed({ ready: [line("замысел", "session", { plan: true }), A] }), 5).move).toEqual({ do: "give", kind: "plan" });
+    expect(next(deed({ after: 50 }), 5).move).toEqual({ do: "wait", till: 50 });
+  });
+  it("эталон 2 · готово — только когда каждая строка «да» после последней правки; строк нет — как только сдано", () => {
+    expect(next(deed({ tasks: [done(50)] }), 60).move).toEqual({ do: "good" });
+    expect(next(deed({ ready: [A, B], tasks: [done(50)], answers: { [A.text]: said("yes") } }), 200).move).toEqual({ do: "ask", line: B });
+    expect(next(deed({ ready: [A, B], tasks: [done(50)], answers: { [A.text]: said("yes"), [B.text]: said("yes") } }), 200).move).toEqual({ do: "good" });
+    // правка позже ответов — спрашивают снова с первой
+    expect(next(deed({ ready: [A, B], tasks: [done(50), done(150)], answers: { [A.text]: said("yes"), [B.text]: said("yes") } }), 200).move).toEqual({ do: "ask", line: A });
+  });
+  it("эталон 3 · «нет» — задача со словами «нет»; третье на ту же строку — ведущей; решила — счёт новый", () => {
+    const of = (noes: number, decided = 0) => next(deed({ ready: [A], tasks: [done(50)], decided, answers: { [A.text]: said("no", { text: "красные проверки", noes }) } }), 200);
+    expect(of(1).move).toEqual({ do: "give", kind: "do", line: A, words: "красные проверки" });
+    expect(of(2).move.do).toBe("give");
+    expect(of(3)).toEqual({ move: { do: "stuck" }, tell: { why: "rounds", text: "красные проверки", line: A } });
+    let a: Answer | undefined;
+    for (const word of ["no", "yes", "no", "early", "no"] as const) a = answered(a, word, "", 10, 0);
+    expect(a!.noes).toBe(3);
+  });
+  it("эталон 4 · «рано» никого не будит и спрашивается раз в beat; через early — слово ведущей; час «рано» считается от сдачи", () => {
+    const of = (now: number, a: Partial<Answer> = {}) => next(deed({ ready: [N], tasks: [done(50)], answers: { [N.text]: said("early", a) } }), now);
+    expect(of(200)).toEqual({ move: { do: "wait", till: 100 + 30 * MIN } });
+    expect(of(100 + 30 * MIN)).toEqual({ move: { do: "ask", line: N } });
+    expect(of(100 + DAY).tell).toMatchObject({ why: "early", line: N });
+    // событие ставит at в ноль — спросить сейчас, а час «рано» прежний
+    expect(of(200, { at: 0 })).toEqual({ move: { do: "ask", line: N } });
+    expect(answered(said("early", { at: 0 }), "early", "снимка нет", 900, 50)).toMatchObject({ at: 900, since: 100 });
+    expect(answered(said("early"), "early", "", 900, 500).since).toBe(900);
+  });
+  it("эталон 5 · верхняя не «да» — следующую не спрашивают; замысел раньше всех и один раз", () => {
+    const P = line("замысел принят", "session", { plan: true }), ready = [P, A];
+    expect(next(deed({ ready: [A, B], tasks: [done(50)], answers: { [A.text]: said("early") } }), 200).move.do).toBe("wait");
+    expect(next(deed({ ready, tasks: [done(50, { kind: "plan" })] }), 200).move).toEqual({ do: "ask", line: P });
+    expect(next(deed({ ready, tasks: [done(50, { kind: "plan" })], answers: { [P.text]: said("no", { text: "не то" }) } }), 200).move).toEqual({ do: "give", kind: "plan", line: P, words: "не то" });
+    expect(next(deed({ ready, tasks: [done(50, { kind: "plan" })], answers: { [P.text]: said("yes") } }), 200).move).toEqual({ do: "give", kind: "do" });
+    expect(next(deed({ ready, tasks: [done(50, { kind: "plan" }), done(150)], answers: { [P.text]: said("yes") } }), 200).move).toEqual({ do: "ask", line: A });
+  });
+  it("эталон 6 · под присмотром число ушло — то же дело снова в работе; не ушло — кончено в свой час; строки-числа нет — сразу; watch 0 — сразу", () => {
+    const of = (now: number, word: Answer["word"], o: Partial<Deed> = {}) => next({ ...deed({ ready: [N], tasks: [done(50)], good: 150, answers: { [N.text]: said(word, { text: "7 при цели 5" }) } }), ...o }, now).move;
+    expect(of(200, "yes")).toEqual({ do: "wait", till: 150 + 3 * DAY });
+    expect(of(200, "no")).toEqual({ do: "give", kind: "do", line: N, words: "7 при цели 5" });
+    expect(of(150 + 3 * DAY, "yes")).toEqual({ do: "over" });
+    expect(of(200, "yes", { terms: { ...terms, watch: 0 } })).toEqual({ do: "over" });
+    expect(next(deed({ ready: [A], tasks: [done(50)], good: 150, answers: { [A.text]: said("yes") } }), 200).move).toEqual({ do: "over" });
+  });
+  it("вернулась без решения — ведущей; решила — работнику снова", () => {
+    const tasks = [task({ over: 50, end: "no", line: "нет доступа" })];
+    expect(next(deed({ tasks }), 60)).toEqual({ move: { do: "stuck" }, tell: { why: "back", text: "нет доступа" } });
+    expect(next(deed({ tasks: [task({ over: 50, end: "lost" })] }), 60).move.do).toBe("stuck");
+    expect(next(deed({ tasks, decided: 55 }), 60).move).toEqual({ do: "give", kind: "do" });
+  });
+  it("задача открыта: ждут её; назвала час — до него; молчит дольше early — слово ведущей", () => {
+    expect(next(deed({ tasks: [task({ heard: 10 })] }), 60).move).toEqual({ do: "wait", till: 10 + DAY });
+    expect(next(deed({ tasks: [task({ till: 500, or: "проверю CI" })] }), 60).move).toEqual({ do: "wait", till: 500 });
+    expect(next(deed({ tasks: [task({ till: 500 })] }), 500).move).toMatchObject({ do: "due" });
+    expect(next(deed({ tasks: [task({ heard: 10 })] }), 10 + DAY)).toMatchObject({ move: { do: "wait", till: 10 + 2 * DAY }, tell: { why: "silent" } });
+  });
+  it("эталон 14 · человек молчит дольше early: готовое принято, замысел — нет", () => {
+    const P = line("замысел", "human", { plan: true }), H = line("посмотрел", "human");
+    expect(next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row: H.text, who: "~a@b.c" })] }), DAY).move.do).toBe("lapse");
+    expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: P.text, who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "silent", line: P } });
+  });
+  it("словами: кто сейчас занят делом и чего оно ждёт", () => {
+    const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
+    expect(of({ ready: [A] })).toEqual(["next", "work", undefined]);
+    expect(of({ ready: [A], tasks: [task()] })).toEqual(["go", "work", undefined]);
+    expect(of({ ready: [B], tasks: [done(50), task({ kind: "judge", row: B.text })] })).toEqual(["go", "judge", B.text]);
+    expect(of({ ready: [B], tasks: [done(50), task({ kind: "ask", row: B.text })] })).toEqual(["you", "judge", B.text]);
+    expect(of({ ready: [N], tasks: [done(50)], answers: { [N.text]: said("early") } })).toEqual(["wait", "judge", N.text]);
+    expect(of({ ready: [A], tasks: [done(50)], answers: { [A.text]: said("no", { noes: 3 }) } })).toEqual(["stuck", "judge", A.text]);
+    expect(of({ ready: [N], tasks: [done(50)], good: 150, answers: { [N.text]: said("yes") } })).toEqual(["watch", "watch", undefined]);
+  });
+});
+
+describe("эталон 1 · перебор состояний: тупика нет", () => {
+  const P = line("замысел", "session", { plan: true }), H = line("человек", "human"), LINES = [[], [A], [P, A], [A, B], [A, N], [P, A, H, N]];
+  const NOW = 10 * DAY, HOURS = [NOW - 5 * DAY, NOW - HOUR, NOW];
+  const works = (kind: "plan" | "do") => HOURS.slice(0, 2).flatMap((over) => (["done", "no", "lost"] as const).map((end) => task({ kind, over, end })));
+  const live = (row: string | null) => (["plan", "do", "judge", "ask"] as const).flatMap((kind) => HOURS.flatMap((heard) => [null, NOW - 1, NOW + 1].map((till) => task({ kind, row, heard, till }))));
+  const answers = HOURS.flatMap((at) => [said("yes", { at }), ...HOURS.map((since) => said("early", { at, since })), said("no", { at, noes: 1 }), said("no", { at, noes: 3 }), said("early", { at: 0, since: at })]);
+  /** Все дела: строки × последние задачи × открытая × ответ на каждую строку × отложено × решала ли ведущая × готово. */
+  function* all(): Generator<Deed> {
+    for (const ready of LINES) {
+      const pasts: Task[][] = [[], ...works("do").map((t) => [t]), ...(ready[0]?.plan ? works("plan").flatMap((p) => [[p], ...(p.end === "done" ? works("do").map((t) => [p, t]) : [])]) : [])];
+      for (const past of pasts) for (const open of [undefined, ...live(ready.at(-1)?.text ?? null)]) for (const a of [undefined, ...answers]) for (const first of [undefined, answers[0]]) for (const decided of [0, NOW]) for (const good of open ? [null] : [null, ...HOURS]) for (const after of past.length ? [null] : [null, NOW + 1, NOW - 1])
+        yield { ready, tasks: [...past, ...(open ? [open] : [])], answers: new Map(ready.flatMap((l, i) => { const x = i ? a : first ?? a; return x ? [[l.text, x]] : []; })), after, decided, good, terms };
+    }
+  }
+  /** Ход есть: ждать — только названного часа впереди, ждать ведущую — только со словом ей. */
+  const alive = ({ move, tell }: Step, now: number) => (move.do === "wait" ? Number.isFinite(move.till) && move.till > now : move.do !== "stuck" || !!tell);
+  it("у каждого состояния есть ход либо названный час; слова о нём складываются", () => {
+    let n = 0;
+    const dead: Deed[] = [], did = new Set<string>();
+    for (const d of all()) {
+      n++;
+      const step = next(d, NOW);
+      did.add(step.move.do);
+      if (!alive(step, NOW) || !seen(d, NOW).state) dead.push(d);
+    }
+    expect(dead.slice(0, 1)).toEqual([]);
+    expect(n).toBeGreaterThan(50_000);
+    expect([...did].sort()).toEqual(["ask", "due", "give", "good", "lapse", "over", "stuck", "wait"]);
+  });
+  it("та же сверка падает, когда час забыт", () => {
+    expect([alive({ move: { do: "wait", till: NaN } }, 0), alive({ move: { do: "wait", till: 5 } }, 5), alive({ move: { do: "stuck" } }, 0)]).toEqual([false, false, false]);
+  });
+});

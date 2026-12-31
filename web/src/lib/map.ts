@@ -63,8 +63,6 @@ export function stepTo(chain: string, to: string, top: string): string {
   if (sheet) put(`~${sheet}`, on.findLastIndex((s) => s[0] !== "~") + 1);
   return on.join("");
 }
-/** Стоит ли лист chain над листом from: к нему возвращаются. */
-export const isAbove = (chain: string, from: string) => from !== chain && from.startsWith(chain) && (!chain || /[/.~]/.test(from[chain.length]));
 /** Адрес листа на карте проекта. */
 export const mapPath = (project: string, chain = "") => shopPath(project) + (chain && `?${new URLSearchParams({ at: chain })}`);
 /** Главный лист записи — на карте под своей областью; запись о самом месте — его лист. */

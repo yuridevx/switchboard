@@ -1,12 +1,12 @@
 // Карта — весь экран проекта: слева лист, справа разговор с корневой сессией. Лист рисует сессия: рамка сайта записей показывает его целиком, приближает и говорит, куда ведёт
 // нажатое. Здесь — где мы (цепочка листов в адресе), живые числа с досок, слово о листе корневой сессии и дорога наверх.
 import { useComputedColorScheme } from "@mantine/core";
-import { docsSite, type WorkshopDef } from "@sb/protocol";
+import { docsSite, isAbove, type WorkshopDef } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconMessageCircle, IconTarget, IconX } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Failed, useWide } from "../../common.tsx";
-import { isAbove, isPlace, leafOf, mapPath, stepsOf, stepTo } from "../../lib/map.ts";
+import { isPlace, leafOf, mapPath, stepsOf, stepTo } from "../../lib/map.ts";
 import { usePages } from "../../lib/thumb.ts";
 import { Chat, docsPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";

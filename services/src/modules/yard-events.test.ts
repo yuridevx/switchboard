@@ -1,0 +1,152 @@
+// Эталоны Верфи о том, что приходит со стороны и что бывает разом: слова GitHub и CI, два прохода, оборванный Worker, большой проект, список инструментов (page/d-workshop-lead).
+// чьё: 16 — слово владельца («метрик может быть 100+»); остальное — дизайн, принятый словом «делай».
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fail, RULES, YARD_RULES } from "@sb/protocol";
+import { DEF, github, hook } from "../../test/coders.ts";
+import { cut, MIN, moored, number, session, site, type Site } from "../../test/yard.ts";
+import { fire } from "../../test/stand.ts";
+import { records } from "../records.ts";
+import { drop } from "./clock/contract.ts";
+import { placeOf } from "./yard/base.ts";
+import { pass } from "./yard/pass.ts";
+
+afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
+const W = "site-y1@laptop", PR = { text: "правка слита", ask: "pr", code: true };
+const link = async (x: Site, name: string) => x.need<{ url: string }>(await x.s.ask("hook.url", { project: "site", name })).url;
+
+describe("слова GitHub и CI", () => {
+  it("эталон 5 · упали проверки запроса — работнику сразу: и до сдачи, и после неё — строка отвечает «нет»", async () => {
+    const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), red = { text: "проверки team/site#7: failure\nжурнал", links: ["team/site#7"] };
+    const id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, links: ["team/site#7"] });
+    x.heard();
+    expect((await hook(x.s, url, red)).ok).toBe(true);
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringContaining("проверки team/site#7: failure") }]);
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "wait", ready: [{ word: "early" }] });
+    x.heard();
+    expect((await hook(x.s, url, red)).ok).toBe(true);
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringContaining("«нет»: проверки team/site#7: failure") }]);
+    // дела с этой правкой нет — событие само становится делом цели с этим адресом; повтор — строка в нём
+    const one = await hook(x.s, url, { text: "ночная сборка упала", key: "nightly" }), two = await hook(x.s, url, { text: "ночная сборка упала", key: "nightly" });
+    expect(await one.json()).toEqual(await two.json());
+  });
+
+  it("запрос слит — строку спрашивают сразу, а не через полчаса; «Закрывает:» в описании называет дело само", async () => {
+    const x = await moored({ ready: [PR] });
+    const id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "wait", step: expect.stringContaining("открыт team/site#7") });
+    for (const n of [7, 9]) x.prs.set(n, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+    expect(await github(x.s, 9, true, "closed", `Закрывает: ${id}`)).toBe(200);
+    await x.run();
+    expect((await x.get(id)).links).toEqual(["team/site#7", "team/site#9"]);
+    expect(await x.get(id)).toMatchObject({ end: "done" });
+  });
+
+  // чьё: приёмка запроса, 31 дек. 2026 — кто заметит правку, сданную как «правки не было»
+  it("сдали как «правки не было», а слитый запрос дело закрывает: слышит ведущая, один раз", async () => {
+    const x = await moored({ ready: [PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "поправила настройку", links: [] });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+    x.heard();
+    for (let i = 0; i < 2; i++) { expect(await github(x.s, 9, true, "closed", `Закрывает: ${id}`)).toBe(200); await x.run(); }
+    expect(x.heard()).toEqual([{ to: "root@laptop", text: expect.stringContaining("сдали как «правки не было», а запрос team/site#9 его закрывает") }]);
+  });
+
+  it("ожидание себе со ссылкой на запрос: слит — будят раньше часа и напоминают, что было на срок", async () => {
+    const x = await moored({}, [session("a@laptop", 5)]);
+    await x.does("a@laptop", { do: "task", to: "a@laptop", title: "жду слияния", in: "9h", or: "выложу", links: ["team/site#7"] });
+    await x.run();
+    expect(x.heard()).toEqual([]);
+    expect(await github(x.s, 7, true)).toBe(200);
+    await x.run();
+    expect(x.heard()).toEqual([{ to: "a@laptop", text: expect.stringMatching(/team\/site#7 слит.*на срок было: выложу/) }]);
+  });
+});
+
+describe("проход", () => {
+  it("эталон 22 · два прохода разом: пишет один, руки сверх предела не открыты; сорок событий — не сорок проходов", async () => {
+    const x = await moored({ pace: { size: 1 } }), p = placeOf(x.s.env, x.outside, x.s.fleet, "site");
+    for (let i = 0; i < 40; i++) await x.does("root@laptop", { do: "case", title: `Дело ${i}` });
+    await Promise.all([pass(p), pass(p), pass(p)]);
+    expect(await x.db().all("SELECT n FROM tasks")).toHaveLength(1);
+    const ran = await x.run();
+    expect(ran).toBeLessThan(8);
+    expect(x.s.state.sessions.filter((s) => s.by === ".yard")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Worker умер, не успев обратиться к машине", async (x: Site) => { await drop(x.s.env, x.s.fleet, { prefix: "yard/site/call/" }); }],
+    ["машина сделала, а ответ до служб не дошёл", async (x: Site) => { const { answer } = x.s.state; x.s.state.answer = (f) => { const r = answer(f); return f.type === "role.wake" ? fail(f.id!, "timeout") : r; }; await x.run(); x.s.state.answer = answer; }],
+  ])("эталон 22 · %s: через предел проход обращается снова — сессия одна, номер ввода тот же", async (_name, fall) => {
+    const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await fire(x.s.env, x.s.fleet, x.outside, Date.now() + 1);
+    await fall(x);
+    expect((await x.get(id)).who).toBeUndefined();
+    await x.run(Date.now() + 13 * MIN);
+    expect(await x.get(id)).toMatchObject({ state: "go", who: W });
+    expect(x.s.state.sessions.filter((s) => s.callsign === W)).toHaveLength(1);
+    expect(new Set(x.sent("role.wake").filter((f) => f.name === "site-y1").map((f) => f.uuid)).size).toBe(1);
+  });
+
+  it("эталон 16 · 245 чисел, 128 красных, 40 целей: открыто ровно восемь дел, у прочих красных дел нет; ответ сессии короче 10 КБ и не растёт", async () => {
+    const tags = Array.from({ length: 40 }, (_, i) => ({ name: `g${i}`, title: `Цель номер ${i}: пройти без смертей`, place: `system/a${i % 10}${i >= 10 ? `.p${i}` : ""}` }));
+    const numbers = Object.fromEntries(Array.from({ length: 245 }, (_, i) => [`n${i}`, number({ title: `Число ${i}: сколько раз герой застрял за сутки`, tag: `g${i % 40}`, every: "30d", ...(i < 40 ? { main: true } : {}) })]));
+    const x = await moored({ places: [{ path: "system", title: "Бот" }], tags, numbers }), at = Date.now();
+    // снимки кладутся книге прямо: 245 мер по одной — работа книги, а не Верфи
+    await records(x.s.env, x.s.fleet, "book", [], "site").batch(Array.from({ length: 245 }, (_, i) => ["UPDATE numbers SET value = ?, at = ?, out = ? WHERE name = ?", i % 2 ? 0 : 5, at, i % 2 || i >= 256 ? 0 : 1, `n${i}`]));
+    await x.does("root@laptop", { do: "say", ticket: await x.does("root@laptop", { do: "case", title: "Повод прохода" }), line: "ещё" });
+    await x.run();
+    const { goals, cases } = await x.page();
+    expect(goals).toHaveLength(41);
+    expect(cases.filter((c) => c.state === "go")).toHaveLength(8);
+    expect(cases).toHaveLength(8);
+    const text = JSON.stringify((await x.as("root@laptop", "yard.get", {})).result);
+    expect(new TextEncoder().encode(text).length).toBeLessThan(10_240);
+    expect(text).toContain("целей под этой ещё");
+  }, 60_000);
+});
+
+describe("что видит сессия", () => {
+  type Tools = { result: { tools: { name: string }[]; instructions: string } };
+  const rpc = (x: Site, method: string, params: object = {}, extra: Record<string, string> = {}) => x.s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${x.s.key("klaptop")}`, "x-sb-as": "root@laptop", ...extra }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const names = async (x: Site) => (await (await rpc(x, "tools/list")).json<Tools>()).result.tools.map((t) => t.name).filter((n) => /^(board|yard|workshop|panel|role|book)_/.test(n)).sort();
+
+  it("эталон 21 · инструменты и правила — своей модели; переезд посреди разговора: первый же вызов доски приносит «список изменился»", async () => {
+    const x = await site();
+    x.repo.files["workshop.json"] = JSON.stringify(DEF);
+    x.need(await x.s.ask("workshop.apply", { project: "site" }));
+    expect(await names(x)).toEqual(["board_do", "board_get", "book_get", "panel_get", "role_knock", "workshop_apply", "workshop_get", "workshop_pause", "yard_apply"]);
+    const mine = (await rpc(x, "initialize")).headers.get("mcp-session-id")!, call = () => rpc(x, "tools/call", { name: "board_get", arguments: {} }, { accept: "application/json, text/event-stream", "mcp-session-id": mine });
+    expect((await call()).headers.get("content-type")).toContain("application/json");
+    x.need(await x.apply({ move: true }));
+    const after = await call();
+    expect([after.headers.get("content-type"), await after.text()]).toEqual(["text/event-stream", expect.stringMatching(/tools\/list_changed[^]*yard_get и yard_do/)]);
+    expect(await names(x)).toEqual(["workshop_apply", "yard_apply", "yard_do", "yard_get"]);
+    expect((await (await rpc(x, "initialize")).json<Tools>()).result.instructions).toBe(YARD_RULES);
+  });
+
+  // чьё: приёмка запроса, 31 дек. 2026 — без этого сессия любого проекта встала бы без инструментов флота
+  it("записи не сказали, какая у проекта модель: инструменты обеих и правила мастерской, а не отказ", async () => {
+    const x = await site(), real = x.s.env.RECORDS, mute = real.idFromName(`${x.s.fleet}/work`).toString();
+    x.s.env.RECORDS = { idFromName: (n: string) => real.idFromName(n), get: (id: DurableObjectId) => (id.toString() === mute ? { run: () => Promise.reject(new Error("записи не ответили")) } : real.get(id)) } as unknown as typeof real;
+    expect((await (await rpc(x, "initialize")).json<Tools>()).result.instructions).toBe(RULES);
+    expect(await names(x)).toEqual(expect.arrayContaining(["board_do", "board_get", "yard_do", "yard_get"]));
+  });
+
+  it("поиск — по словам и у законченных; номер дела и прежние слова находят его", async () => {
+    const x = await moored(), one = await x.does("root@laptop", { do: "case", title: "Герой стоит у двери", gist: "арена" }), two = await x.does("root@laptop", { do: "case", title: "Потери предметов" });
+    await x.does("root@laptop", { do: "drop", ticket: two, line: "не нужно" });
+    const found = async (find: string) => x.need<{ cases: { id: string }[] }>(await x.s.ask("yard.get", { project: "site", find })).cases.map((c) => c.id);
+    expect([await found("ДВЕРИ"), await found("арена герой"), await found("предметов"), await found("y1"), await found("нет такого")]).toEqual([[one], [one], [two], [one], []]);
+  });
+});

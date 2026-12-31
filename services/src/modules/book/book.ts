@@ -4,7 +4,8 @@
 // Проход — по расписанию числа, без модели: запрос к базе по HTTP только на чтение и с пределом времени — настройками самого ClickHouse,
 // либо команда на машине той же дорогой, что проверка тикета. Мера не ответила или сказала «рано» — снимок прежний,
 // со своим временем, рядом — когда спрашивали и почему: старое число свежим не выдаётся.
-// Что следует из снимка — тикет, побудка, закрытие, — решает модель работы проекта: книга говорит ей «число снято» и сама о досках не знает.
+// Что следует из снимка — тикет, побудка, закрытие, рука, — решает модель работы проекта: книга говорит ей «число снято» и сама ни досок, ни дел не знает.
+// Число с each — одно и то же у многих: мера отдаёт строки «значение, предмет», снимок лежит по предметам, а само число — сколько из них в цели.
 // Каждый проход — строка истории флота.
 import { BOOK, bookGet, bookHistory, changedWhat, CHECK_EARLY, errFields, goalUnit, inGoal, type MeasureDef, newId, PROD_UNITS, Refusal, termMs, type BookConnection, type BookNumber } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
@@ -30,20 +31,25 @@ const SCHEMA = [
   // query — текст запроса числа из файла определения (у меры-команды его нет). value, at, out — последний снимок: значение, когда снят,
   // вне цели ли. asked и why — мера после снимка не ответила или сказала «рано»: когда спрашивали и почему
   "CREATE TABLE IF NOT EXISTS numbers (name TEXT PRIMARY KEY, query TEXT, value REAL, at INTEGER, out INTEGER, asked INTEGER, why TEXT)",
+  // предметы числа с each: последний снимок каждого
+  "CREATE TABLE IF NOT EXISTS parts (name TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, at INTEGER NOT NULL, out INTEGER NOT NULL, PRIMARY KEY (name, key))",
+  // когда число последний раз переходило через цель
+  "CREATE TABLE IF NOT EXISTS crossings (name TEXT PRIMARY KEY, at INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
 
 /** Что сказала мера: значение и ответ целиком; «рано» — данных мало, судить нечего; не ответила — почему. */
-type Measured = { value: number; raw: string } | { early: true; why: string } | { failed: true; why: string };
+type Measured = { value: number; raw: string; /** строки ответа: значение и предмет */ rows: [value: unknown, key: unknown][] } | { early: true; why: string } | { failed: true; why: string };
 const EARLY = "мера сказала «рано»";
 /** Чем кончился последний спрос, если значения он не дал: «рано» или молчание; значение было — пусто. */
 const quietOf = (r: Pick<Stored, "asked" | "why"> | null): "early" | "silent" | undefined => (!r || r.asked === null ? undefined : (r.why ?? "").startsWith(EARLY) ? "early" : "silent");
 
 /** Значение — первое слово ответа меры; не число — мера не ответила. */
-function valueOf(first: unknown, raw: string): Measured {
-  const value = typeof first === "number" ? first : typeof first === "string" && first.trim() ? Number(first.trim().replace(",", ".")) : NaN;
-  return Number.isFinite(value) ? { value, raw: raw.slice(0, RAW_MAX) } : { failed: true, why: `значение меры — не число: «${String(first ?? "").slice(0, 80)}»` };
+const numberOf = (x: unknown): number => (typeof x === "number" ? x : typeof x === "string" && x.trim() ? Number(x.trim().replace(",", ".")) : NaN);
+function valueOf(rows: [unknown, unknown][], raw: string): Measured {
+  const value = numberOf(rows[0]?.[0]);
+  return Number.isFinite(value) ? { value, raw: raw.slice(0, RAW_MAX), rows } : { failed: true, why: `значение меры — не число: «${String(rows[0]?.[0] ?? "").slice(0, 80)}»` };
 }
 
 /** Мера-запрос: база подключения — либо, у готовой меры без подключения, история флота доступом служб; только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
@@ -76,7 +82,7 @@ async function query(env: Env, w: Outside, fleet: string, { def, workers, measur
   }
   const first = got.data?.[0]?.[0];
   if (first === null || first === undefined) return { early: true, why: `${EARLY}: в ответе запроса нет значения` };
-  return valueOf(first, JSON.stringify({ columns: got.meta?.map((m) => m.name), rows: got.data }));
+  return valueOf(got.data!.map((r) => [r[0], r[1]]), JSON.stringify({ columns: got.meta?.map((m) => m.name), rows: got.data }));
 }
 
 /** Мера-команда: на её машине, той же дорогой и с тем же пределом, что проверка тикета. Код 0 — первое слово первой
@@ -85,7 +91,7 @@ async function run(w: Outside, fleet: string, c: NonNullable<MeasureDef["check"]
   const r = await ran(w, fleet, newId("t"), BOOK, c);
   if ("why" in r) return { failed: true, why: r.why };
   if (r.word !== "pass") return r.word === "early" ? { early: true, why: `${EARLY}: код ${CHECK_EARLY}` } : { failed: true, why: r.text };
-  return valueOf(r.out[0]?.split(/\s+/)[0], r.raw);
+  return valueOf(r.out.map((l) => { const [value, ...key] = l.split(/\s+/); return [value, key.join(" ")]; }), r.raw);
 }
 
 /** Как менялись числа проекта: за HISTORY_DAYS — последний снимок каждого отрезка, отрезков HISTORY_POINTS. Строки служб лежат без имени
@@ -118,31 +124,45 @@ on(PASS, async (env, fleet, input, w) => {
     const kind = "early" in got ? "early" : "silent";
     if (quietOf(was) !== kind) await history(kind, got.why);
   } else {
-    const { value } = got, out = !inGoal(value, x.goal);
-    const store = () => d.run("INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, value, w.now, out ? 1 : 0);
+    const parts = x.each ? got.rows.flatMap(([v, key]) => { const value = numberOf(v), of = String(key ?? "").trim(); return Number.isFinite(value) && of ? [{ key: of, value, out: !inGoal(value, x.goal) }] : []; }) : [];
+    const value = x.each ? parts.filter((p) => !p.out).length : got.value, out = x.each ? parts.some((p) => p.out) : !inGoal(value, x.goal);
+    const store = () => d.batch([
+      ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, value, w.now, out ? 1 : 0],
+      ...(x.each ? [["DELETE FROM parts WHERE name = ?", name] as Op, ...parts.map((p): Op => ["INSERT OR REPLACE INTO parts (name, key, value, at, out) VALUES (?, ?, ?, ?, ?)", name, p.key, p.value, w.now, p.out ? 1 : 0])] : []),
+      ...(was && was.out !== null && !!was.out !== out ? [["INSERT OR REPLACE INTO crossings (name, at) VALUES (?, ?)", name, w.now] as Op] : []),
+    ]);
     const said = await own.counted({ name, was: was && { value: was.value, out: !!was.out }, value, out, raw: got.raw, now: w.now }, store);
     crossed = said.crossed;
-    await history("snapshot", `${shown(value)} при цели ${x.goal}`, { value, out, ...said.data });
+    await history("snapshot", `${shown(value)}${x.each ? ` из ${parts.length}` : ""} при цели ${x.goal}`, { value, out, ...said.data });
   }
   // машинам — только переход через цель: по нему просыпается сессия, которая его ждёт
   await changed({ platform: w.platform, fleet }, NAME, crossed ? changedWhat("book", project) : undefined);
 });
 
-/** Снимки проекта — модели его работы. */
-shotsBy(async (env, fleet, project) => new Map((await db(env, fleet, project).all<Stored>("SELECT * FROM numbers")).map((r): [string, Shot] => [r.name, r.value === null ? {} : { value: r.value, out: !!r.out }])));
+/** Снимки проекта — модели его работы; предметы — от худшего: цель «не меньше» — с малых, «не больше» — с больших. */
+shotsBy(async (env, fleet, project) => {
+  const [rows, parts, crossed] = await db(env, fleet, project).batch([["SELECT * FROM numbers"], ["SELECT * FROM parts ORDER BY value"], ["SELECT * FROM crossings"]]) as unknown as [Stored[], { name: string; key: string; value: number; at: number; out: number }[], { name: string; at: number }[]];
+  const at = new Map(crossed.map((c) => [c.name, c.at]));
+  return new Map(rows.map((r): [string, Shot] => {
+    const mine = parts.filter((p) => p.name === r.name), first = mine[0], last = mine.at(-1);
+    // вне цели большие — цель «не больше»: худшие в конце
+    if (last?.out && !first?.out) mine.reverse();
+    return [r.name, { ...(r.value === null ? {} : { value: r.value, at: r.at!, out: !!r.out }), ...(at.has(r.name) ? { crossed: at.get(r.name)! } : {}), ...(r.asked === null ? {} : { quiet: r.why ?? "" }), ...(mine.length ? { parts: mine.map((p) => ({ key: p.key, value: p.value, at: p.at, out: !!p.out })) } : {}) }];
+  }));
+});
 
 // определение проекта применяется: тексты запросов читаются из его папки — файла нет, определение не принято; числа, которых
 // в определении больше нет, уходят со снимками и сроками; число получает срок по своему расписанию
-onApply(async (ctx, project, def, from) => {
+onApply(async (ctx, project, def, from, bad) => {
   // пароль подключения — секрет своего проекта: в сейфе его нет — определение не принято
   for (const [name, c] of Object.entries(def.connections))
     await password(ctx.env, ctx.fleet, project, c.key).catch((e: unknown) => {
-      throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
+      throw e instanceof Refusal ? new Refusal(bad, `connections.${name}.key: ${e.why}`) : e;
     });
   const names = Object.keys(def.numbers);
-  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => [name, await named(ctx, from, `numbers.${name}.query`, x.query!)])));
+  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => [name, await named(ctx, from, `numbers.${name}.query`, x.query!, bad)])));
   await db(ctx.env, ctx.fleet, project).batch([
-    ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ...["numbers", "parts", "crossings"].map((t): Op => [`DELETE FROM ${t} WHERE name NOT IN (SELECT value FROM json_each(?))`, JSON.stringify(names)]),
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло
@@ -163,7 +183,7 @@ export const book: Module = {
       const numbers = Object.entries(def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name);
         return {
-          name, title: x.title, owner: x.owner ?? "", goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), ...(x.main ? { main: true } : {}),
+          name, title: x.title, owner: x.owner ?? x.tag ?? "", goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), ...(x.main ? { main: true } : {}),
           ...(s && s.value !== null ? { value: s.value, at: s.at!, ...(s.out ? { out: true } : {}) } : {}),
           ...(s && s.asked !== null ? { silent: { at: s.asked, why: s.why ?? "" } } : {}), ...open.get(name),
         };

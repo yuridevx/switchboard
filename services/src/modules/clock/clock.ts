@@ -12,8 +12,8 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** Когда: один раз в срок или каждые столько миллисекунд. */
-export type When = { at: number } | { every: number };
+/** Когда: один раз в срок, каждые столько миллисекунд или первый раз в срок, а дальше каждые. */
+export type When = { at: number; every?: number } | { every: number };
 /** Правило времени: имя, вид (кого позвать) и ввод хозяину вида. */
 export type Timer = { id: string; kind: string; input?: unknown } & When;
 type Stored = { id: string; at: number; every: number | null; kind: string; input: string | null };
@@ -33,15 +33,22 @@ async function arm(d: Db): Promise<void> {
   await d.alarm(r?.at ?? null);
 }
 
-/** Поставить правило или заменить одноимённое. */
-export async function set(env: Env, fleet: string, t: Timer, now = Date.now()): Promise<void> {
-  if ("every" in t && !(t.every > 0)) throw new Refusal("bad_input", `правило ${t.id}: срок «каждые» должен быть больше нуля`);
-  const at = "at" in t ? t.at : now + t.every;
+const rowOf = (t: Timer, now: number): [string, number, number | null, string, string | null] => {
+  if (t.every !== undefined && !(t.every > 0)) throw new Refusal("bad_input", `правило ${t.id}: срок «каждые» должен быть больше нуля`);
+  return [t.id, "at" in t ? t.at : now + t.every, t.every ?? null, t.kind, t.input === undefined ? null : JSON.stringify(t.input)];
+};
+const PUT = "INTO timers (id, at, every, kind, input) VALUES (?, ?, ?, ?, ?)";
+/** Поставить правила или заменить одноимённые. */
+export async function set(env: Env, fleet: string, t: Timer | Timer[], now = Date.now()): Promise<void> {
+  const all = [t].flat(), d = db(env, fleet);
+  if (!all.length) return;
+  await d.batch(all.map((x): Op => [`INSERT OR REPLACE ${PUT}`, ...rowOf(x, now)]));
+  await arm(d);
+}
+/** Поставить правило или подвинуть одноимённое ближе: стоявший срок раньше — остаётся он. Сколько бы раз ни позвали, сработает оно один раз. */
+export async function soon(env: Env, fleet: string, t: Timer, now = Date.now()): Promise<void> {
   const d = db(env, fleet);
-  await d.run(
-    "INSERT OR REPLACE INTO timers (id, at, every, kind, input) VALUES (?, ?, ?, ?, ?)",
-    t.id, at, "every" in t ? t.every : null, t.kind, t.input === undefined ? null : JSON.stringify(t.input),
-  );
+  await d.run(`INSERT ${PUT} ON CONFLICT (id) DO UPDATE SET at = min(at, excluded.at), every = excluded.every, input = excluded.input`, ...rowOf(t, now));
   await arm(d);
 }
 

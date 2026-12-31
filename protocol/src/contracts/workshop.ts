@@ -304,11 +304,14 @@ export const roleKnock = request("role.knock", {
  *  открыть по нему; остановлена — поднять. Сессию вне ролей — без spec: её нет или она остановлена — отказ, событие её не поднимает:
  *  остановил и убрал её человек. Затем ввод тегом вида wake.
  *  Ход не прерывается: побудка ждёт его конца в очереди ввода, и новая дописывает свои строки в ждущую — после хода сводка одна.
- *  Зовёт только служба «Мастерская». text — строки сводки. */
+ *  Зовут только службы «Мастерская» и «Верфь». text — строки сводки. ticket — это задача дела с таким номером: ввод идёт тегом вида task и сам по себе, с
+ *  ждущей побудкой не складывается. Остановленную Верфью она же этим и поднимает: разговор тот же. */
 export const roleWake = request("role.wake", {
   owner: "host-work", target: "machine", wakes: true,
-  input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1) }),
-  output: z.object({ callsign: Callsign, queued: z.boolean() }),
+  /** uuid — номер ввода: ответ потерялся — служба шлёт то же с тем же номером, и сессия получает его один раз */
+  input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1), ticket: z.string().optional(), uuid: z.uuid().optional() }),
+  /** serial — постоянный номер разбуженной */
+  output: z.object({ callsign: Callsign, queued: z.boolean(), serial: Serial.optional() }),
 });
 
 /* ===== Адрес с секретом ===== */

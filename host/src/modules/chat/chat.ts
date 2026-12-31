@@ -20,7 +20,7 @@ const MODEL_COMMAND = /^\/model(?:\s+([\s\S]*))?$/;
 const MODELS_SHOWN = 12;
 
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
-type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
+type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow; /** когда человек последний раз сказал ей слово */ humanAt?: number };
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
@@ -262,9 +262,9 @@ export function make(): Module {
     // отметка «с человеком» — ключ записи сессии: ставит этот модуль по сообщению человека, снимает сессия (patch { human: null })
     spec: { human() {} },
     row(s) {
-      const { unread = [], result, now } = part(s);
+      const { unread = [], result, now, humanAt } = part(s);
       const step = isBusy(s.state) ? doing.get(s.callsign)?.text : undefined;
-      return { ask: ask.first(s.callsign) ?? gone(s), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
+      return { ask: ask.first(s.callsign) ?? gone(s), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(humanAt ? { humanAt } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
       async message({ to, text: said, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
@@ -286,18 +286,17 @@ export function make(): Module {
         const person = personOf(from)!;
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
-        merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
+        merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from, humanAt: host.clock.now() });
         // сказано голосом — тегом: сессия знает, что ответ слушают
         const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, uuid ?? randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
         s.sync();
         return r;
       },
 
-      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — поручение, с которым они пришли. */
-      notice({ to, kind, text, ticket }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string }, ctx: Ctx) {
+      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — дело или поручение, с которым они пришли. */
+      notice({ to, kind, text, ticket, uuid }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string; uuid?: string }, ctx: Ctx) {
         const s = session(to);
-        admit(s, ctx.from);
-        return accept(s, ctx.from, kind, text, { ticket });
+        return admit(s, ctx.from, uuid) ?? accept(s, ctx.from, kind, text, { ticket, uuid });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */
@@ -362,6 +361,7 @@ export function make(): Module {
         // ответ ложится отметкой в разговор — слова человека в нём идут тем же путём, что сообщение. Поля формы — не слова сессии: их ждёт сервер
         const own = isHuman(ctx.from) && !ask.fields(to, id);
         ask.answer(to, id, own ? await safe(session(to), answer, ctx.trace) : answer, ctx.from);
+        if (isHuman(ctx.from)) merge(session(to), { humanAt: host.clock.now() });
         return {};
       },
     },
