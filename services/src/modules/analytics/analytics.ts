@@ -46,13 +46,13 @@ const TALK = "sb2_talk";
 /** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
  *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
  *  Колонка usage — счёт вызова модели из той же записи ответа, пусто — счёта нет: расход за неделю складывает её, а не читает записи целиком.
- *  Индексы _parts — куски слова: поиск читает только записи, где они есть; слов короче куска договор не ищет.
- *  Готовой таблице колонку и индекс даёт агент (ALTER TABLE … ADD, затем MATERIALIZE) до выкладки служб. */
+ *  Индексы _parts — куски слова: поиск читает только записи, где они есть; слов короче куска договор не ищет. Гранула 128 КБ, а не 10 МБ:
+ *  ради одной записи база распаковывает её целиком. Колонку и индекс готовой таблице даёт агент (ALTER TABLE … ADD, затем MATERIALIZE), гранулу — перелив. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
   think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)'),
-  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(${FIND_FROM}), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, talk, seq)`;
+  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(${FIND_FROM}), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, talk, seq) SETTINGS index_granularity_bytes = 131072`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
