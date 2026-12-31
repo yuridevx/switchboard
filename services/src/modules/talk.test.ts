@@ -45,12 +45,14 @@ function clickhouse(s: Stand) {
     const thinkOf = (r: Row) => (r.kind === "out" ? ((JSON.parse(String(r.data)) as { parts?: Array<{ t: string; text?: string }> }).parts ?? []).filter((x) => x.t === "think").map((x) => x.text ?? "").join("\n") : "");
     const inText = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
     if (q.includes("GROUP BY talk")) {
-      const has = (r: Row) => inText(r) || (!!word && q.includes("lowerUTF8(think) LIKE") && thinkOf(r).toLowerCase().includes(word));
-      const seen = mine.filter((r) => listed().includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
+      // отбор индексом: в тексте есть все куски слова по три знака, а самого слова может и не быть
+      const all3 = (t: string) => !!word && [...word].slice(2).every((_, i) => t.toLowerCase().includes(word.slice(i, i + 3))), rough = q.includes("hasAllTokens(");
+      const has = (r: Row) => (rough ? all3(String(r.text)) || (q.includes("lowerUTF8(think)") && all3(thinkOf(r))) : inText(r) || (!!word && q.includes("lowerUTF8(think) LIKE") && thinkOf(r).toLowerCase().includes(word)));
+      const seen = mine.filter((r) => (!q.includes("talk IN ('") || q.includes(`'${r.talk}'`)) && listed().includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
       const data = [...new Set(seen.map((r) => String(r.talk)))].map((t) => {
         const rows = seen.filter((r) => r.talk === t).sort((a, b) => Number(a.seq) - Number(b.seq));
         return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: rows.at(-1)!.seq, first: rows.find((r) => r.kind === "in")?.seq ?? 0, hit: rows.find(has)?.seq ?? 0 };
-      }).filter((r) => !word || r.hit).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
+      }).filter((r) => !word || r.hit).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get(rough ? "param_near" : "param_limit")));
       return Response.json({ data });
     }
     if (q.includes("(talk, seq) IN (")) {
@@ -223,13 +225,20 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(String(asked.init!.body)).toContain("(talk, seq) IN (('t-1',1),('t-1',5))");
     await find({ q: "100%_\\" });
     expect(new URL(s.seen.net.at(-1)!.url).searchParams.get("param_like")).toBe("%100\\\\%\\\\_\\\\\\\\%");
+    // чьё: замер 31 дек. — частое слово ждали 6–9 с: текст читается у новейших разговоров, где есть все его куски; слова там нет — у всех
+    const wide = () => s.seen.net.filter((n) => String(n.init?.body).includes("INNER JOIN") && !String(n.init?.body).includes("talk IN ('")).length;
+    await find({ q: "Барсук-41", limit: 1 });
+    expect(wide()).toBe(0);
+    for (const n of [3, 4]) await write(s, turn(`t-${n}`, 1, "барсу арсук рсук-4 сук-41").map((r) => ({ ...r, at: r.at + n * 1000 })), n * 4096);
+    expect((await find({ q: "Барсук-41", limit: 1 })).map((t) => t.talk)).toEqual(["t-1"]);
+    expect(wide()).toBe(1);
     // чьё: замер 31 дек. — две буквы читали всю переписку 22,6 с: до базы такое слово не доходит, пробелы не в счёт
     const asks = s.seen.net.length;
     expect(await s.ask("talk.find", { q: " ёж " }, "kyura1")).toMatchObject({ ok: false, error: "bad_input", why: "q: слово — от 3 знаков; весь список — без q" });
     expect(s.seen.net).toHaveLength(asks);
     // каталог без слов: админ видит оба разговора, новые первыми; Аня до машины Олега не достаёт
-    expect((await find({})).map((t) => t.talk)).toEqual(["t-2", "t-1"]);
-    expect((await find({}, "kanya1")).map((t) => t.talk)).toEqual(["t-1"]);
+    expect((await find({})).map((t) => t.talk)).toEqual(["t-2", "t-4", "t-3", "t-1"]);
+    expect((await find({}, "kanya1")).map((t) => t.talk)).toEqual(["t-4", "t-3", "t-1"]);
     expect((await find({ session: "bot@oleg-mac" })).map((t) => t.talk)).toEqual(["t-2"]);
     expect(await stand().ask("talk.find", {})).toMatchObject({ ok: false, error: "analytics_unavailable" });
   });
