@@ -107,14 +107,14 @@ function carry(w: World, f: Full, p: Plan): void {
 }
 
 /** Молчащих остановить, ненужных убрать — только открытых службами. Ведущих не трогают никогда, с кем говорит человек — пока он говорит, а кого он остановил — тех вовсе.
- *  Нужна сессия, пока открыто её дело, пока ей не ответили и пока под ней стоит другая. */
+ *  Нужна сессия, пока открыто её дело, пока ей не ответили, пока под ней стоит другая и пока её не отпустил человек: пометку «с человеком» снимают, когда он отпустил. */
 function sweep(w: World, p: Plan): void {
   const { now, tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
   const needed = new Map<string, Full["c"] | undefined>([...sessions.map((s) => s.spec.under), ...[...w.unsaid, ...open.map((f) => f.c)].map((c) => c.asker)].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   for (const s of sessions) {
     if (!s.serial || s.spec.project !== w.project || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) continue;
-    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
+    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у остановленной хода нет
     if (!type || (up && (s.state !== "idle" || awake(s, now))) || (s.state === "stopped" && !laid(s))) continue;
     const at = Math.max(withHuman(s, quiet), up ? last + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet) : 0);

@@ -253,6 +253,17 @@ describe("сессии", () => {
       await x.run(at + 102 * MIN);
       expect(x.row(W)).toBeUndefined();
     });
+    // чьё: замечание совета 1 янв. 2027, второй круг
+    it("с ней говорил человек и не отпустил — уложена через час тишины, а не убрана; отпустил — ушла", async () => {
+      const { x, at } = await ended(async (y) => y.put(W, { humanAt: Date.now(), last: Date.now(), spec: { ...y.row(W)!.spec, human: YURI } })), spec = x.row(W)!.spec;
+      await x.run(at + 50 * MIN);
+      expect(x.row(W)?.state).toBe("idle");
+      await x.run(at + 3 * HOUR);
+      expect(x.row(W)?.state).toBe("stopped");
+      x.put(W, { spec: { ...spec, human: undefined } });
+      await x.run(at + 3 * HOUR + 11 * MIN);
+      expect(x.row(W)).toBeUndefined();
+    });
     it("под ней стоит дочь — уложена, а не убрана; дочери не стало — ушла", async () => {
       const { x, at } = await ended(async (y) => { y.s.state.sessions = [...y.s.state.sessions, session("kid@laptop", 8, { by: W, spec: { name: "kid", cwd: "~", under: y.row(W)!.serial } })]; }), rows = () => x.s.state.sessions;
       expect(x.row(W)?.state).toBe("idle");
