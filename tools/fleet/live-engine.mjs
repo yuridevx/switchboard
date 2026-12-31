@@ -648,10 +648,7 @@ await check(async (t) => {
       return `отказ с причиной: ${short(no, 160)}`;
     }
     // команда стоит на воротах, которых проверка не открывает: кончить её может только остановка
-    const g = t.gate(machine, act.cwd);
-    const { records } = await act.turn(script(H.background(g.command()), say("запустила-" + tag)));
-    const call = callOf(records, "фоновой команды", (c) => c.kind === "command" && String(c.input.command).includes(g.id));
-    if (call.input.run_in_background === false) throw new Strayed("команда запущена не в фоне");
+    const { call } = await act.behind();
     await act.idle();
     const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works(act)).find((l) => l.call === call.id));
     const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
