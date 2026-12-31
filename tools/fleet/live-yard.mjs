@@ -1,7 +1,7 @@
 // Живая проверка «Верфь»: node tools/fleet/live-yard.mjs [флот] [устройство] [машина]
 // Поток между четырьмя частями: определение в git, службы (проход от часов), машина (открыла работника с задачей, конец хода, уборка) и страница. Проект начинает на мастерской и
-// переезжает: свободный тикет становится делом, его берёт пришедший работник, сдаёт и уходит; ждущую ответа Верфь останавливает, а ответ её поднимает; потом красное число само
-// становится делом, работник чинит, проверка и свежий снимок отвечают «да». Сроки у пробы — секунды: те же, что в бою часы. Работник исполняет сценарий: он лежит в части тикета для машин и в строке «готово» цели.
+// переезжает: свободный тикет становится делом, его берёт пришедший работник, сдаёт и уходит; потом красное число само становится делом, работник чинит, проверка и свежий снимок
+// отвечают «да»; ждущую ответа дольше тишины Верфь останавливает, а ответ её поднимает. Сроки у пробы — секунды: те же, что в бою часы. Работник исполняет сценарий: он лежит в части тикета для машин и в строке «готово» цели.
 // Проект у проверки свой: его запись и папка уходят с ней.
 import { check, Failed, TOOLS } from "./harness.mjs";
 import { commit } from "./memory-repo.mjs";
@@ -55,6 +55,17 @@ await check(async (t) => {
     return id;
   });
 
+  await t.step("красное число само стало делом: работник починил, проверка и свежий снимок сказали «да»; второго дела о нём нет", async () => {
+    let page;
+    const { id } = await t.wait("дело о числе", async () => (page = await all()).cases.find((c) => c.tag === "bad"), () => JSON.stringify(page?.goals.map((g) => [g.tag, g.state])));
+    const { ready } = await over(id);
+    if (ready.some((r) => r.word !== "yes")) throw new Failed(`не все строки — «да»: ${JSON.stringify(ready.map((r) => [r.ask, r.word, r.note]))}`);
+    page = await all();
+    const cell = page.cells.find((c) => c.number === "bad"), open = page.cases.filter((c) => c.tag === "bad").length;
+    if (cell?.value !== 0 || cell.out || open !== 1) throw new Failed(`число или счёт дел не те: ${JSON.stringify({ cell, open })}`);
+    return `${id} · ${ready.map((r) => r.ask).join(", ")}`;
+  });
+
   await t.step("ждёт ответа дольше тишины — Верфь её остановила; ответ человека её поднял и дошёл, и дело она сдала", async () => {
     const title = `Вопрос пробы ${t.tag}`, ask = TOOLS.fleet("yard_do", { do: "task", to: "human", title, in: "1h", or: "не делаю" });
     const { id } = await t.must("yard.do", { project: P, do: "case", title: `Дело с вопросом ${t.tag}`, machine: script(ask, say("жду")) });
@@ -66,17 +77,6 @@ await check(async (t) => {
     const { tasks } = await over(id);
     if (!tasks.some((x) => x.line === "ответ получен")) throw new Failed(`сдача не та: ${JSON.stringify(tasks)}`);
     return id;
-  });
-
-  await t.step("красное число само стало делом: работник починил, проверка и свежий снимок сказали «да»; второго дела о нём нет", async () => {
-    let page;
-    const { id } = await t.wait("дело о числе", async () => (page = await all()).cases.find((c) => c.tag === "bad"), () => JSON.stringify(page?.goals.map((g) => [g.tag, g.state])));
-    const { ready } = await over(id);
-    if (ready.some((r) => r.word !== "yes")) throw new Failed(`не все строки — «да»: ${JSON.stringify(ready.map((r) => [r.ask, r.word, r.note]))}`);
-    page = await all();
-    const cell = page.cells.find((c) => c.number === "bad"), open = page.cases.filter((c) => c.tag === "bad").length;
-    if (cell?.value !== 0 || cell.out || open !== 1) throw new Failed(`число или счёт дел не те: ${JSON.stringify({ cell, open })}`);
-    return `${id} · ${ready.map((r) => r.ask).join(", ")}`;
   });
 
   await t.step("страница: цели проекта; законченное дело открывается по адресу", async () => {
