@@ -173,11 +173,11 @@ describe("карта", () => {
     await waitFor(() => expect(document.querySelector(".nw")).toBeNull());
   });
   // чьё: 13 из 44 вопросов владельца о ходе sbdev за 10–23 дек. — «это уже в проде?»
-  // и свежий взгляд 24 дек.: новость называет день, а не час — в день самой выкладки ещё неизвестно, вошла ли она
-  it("новое — «ещё не в проде», пока его день не кончился раньше выкладки; прода проект не назвал — ни слова", async () => {
-    const DAY = 86_400_000, today = Math.floor(Date.now() / DAY) * DAY, at = (prod?: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, news: { ...d.news, at: today - (d.id === "rewind" ? 2 : 0) * DAY } } : d)) } : r);
+  // и pmx6r0757-w1714: новость называет день, а час даёт правка записи — до неё выложено всё, значит, и новое там
+  it("новое — «ещё не в проде», пока выложенное не дошло до правки записи или до конца дня новости; прода проект не назвал — ни слова", async () => {
+    const DAY = 86_400_000, today = Math.floor(Date.now() / DAY) * DAY, edit = today + 100, at = (prod?: number) => (def: string, r: any) => (def === "book.get" ? { ...r, prod } : def === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.news ? { ...d, at: edit, news: { ...d.news, at: today - (d.id === "rewind" ? 2 : 0) * DAY } } : d)) } : r);
     const soon = async () => { await screen.findByRole("region", { name: "Новое за неделю" }); await still(); return Object.fromEntries(all(".nw a[data-page]").map((x) => [x.dataset.page, x.querySelector("small")!.textContent === "ещё не в проде"])); };
-    for (const [prod, want] of [[today - DAY / 2, { "work-list": true, rewind: false }], [today - 1.5 * DAY, { "work-list": true, rewind: true }], [Date.now(), { "work-list": true, rewind: false }], [undefined, { "work-list": false, rewind: false }]] as const) {
+    for (const [prod, want] of [[today - DAY / 2, { "work-list": true, rewind: false }], [today - 1.5 * DAY, { "work-list": true, rewind: true }], [edit - 1, { "work-list": true, rewind: false }], [edit, { "work-list": false, rewind: false }], [undefined, { "work-list": false, rewind: false }]] as const) {
       reads.clear();
       served(at(prod));
       const p = open("/workshop/arena/deeds");
