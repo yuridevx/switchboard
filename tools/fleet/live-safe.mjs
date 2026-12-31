@@ -8,7 +8,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { answerOf, check, Failed, LIVE_PROJECT, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, LIVE_PROJECT, LIVE_PROJECT_OTHER, TOOLS } from "./harness.mjs";
 import { mark, say, turn as script } from "./turn.mjs";
 
 /** Папка коробки и её база истории: у живого флота их нет. */
@@ -94,6 +94,22 @@ await check(async (t) => {
     const row = (await t.must("secret.list", { project: LIVE_PROJECT })).secrets.find((x) => x.name === name);
     if (ran.refused || !ran.text.includes(`поправлено: ${name}`) || row.until !== Date.UTC(2099, 2, 12) || !row.put) throw new Failed(`правка срока: ${ran.text.slice(0, 200)} · ${JSON.stringify(row)}`);
     return `до ${new Date(row.until).toISOString().slice(0, 10)}`;
+  });
+
+  // чьё: решение владельца 31 дек. 2026 — проект просит доступ к лежащему у другого; page/d-safe-share. Список сейфа шаг сессии не зовёт: в журнал прогона легли бы настоящие имена
+  await t.step("лежащее у другого проекта: сессия просит доступ, до слова человека значения нет, дал — команда его получила", async () => {
+    const same = { project: LIVE_PROJECT_OTHER, name: `${name}-there` }, here = `${name}-here`, words = { why: "проверка сейфа", without: "скажу, что не вышло" };
+    t.defer(`секрет ${same.name}`, (go) => go("secret.remove", same));
+    await t.must("secret.put", { ...same, about: `${about}: чужой`, vars: { LIVE_THERE: "Токен" }, values: { LIVE_THERE: value } });
+    const run = async () => answerOf((await s.turn(script(TOOLS.command(`sb secret run ${here} -- node ${s.cwd}/there.mjs`), say("готово")))).records, TOOLS.command("").tool, (i) => JSON.stringify(i).includes("sb secret run"));
+    await t.node(s.machine, `fs.writeFileSync(${JSON.stringify(`${s.cwd}/there.mjs`)}, ${JSON.stringify(`import { createHash } from "node:crypto";console.log("печать-" + createHash("sha256").update(process.env.LIVE_THERE ?? "").digest("hex").slice(0, 24));`)})`);
+    const got = answerOf((await s.turn(script(TOOLS.fleet("secret_ask", { name: here, same, ...words }), say("попросила")))).records, "secret_ask");
+    if (got.refused || JSON.parse(got.text).same?.name !== same.name) throw new Failed(`secret_ask с same: ${got.text.slice(0, 300)}`);
+    if ((await run()).text.includes(seal)) throw new Failed("значение отдано до слова человека");
+    await t.must("secret.put", { project: LIVE_PROJECT, name: here, same });
+    const ran = await run();
+    if (ran.refused || !ran.text.includes(seal)) throw new Failed(`команда значения не получила: ${ran.text.slice(0, 300).replaceAll(value, "ЗНАЧЕНИЕ")}`);
+    return `${same.project}/${same.name} → ${here}`;
   });
 
   // чьё: слово владельца 24 дек. 2026 — «сейфовое хранилище и передача секретов»; page/d-secrets, «Ключ, пришедший сообщением»

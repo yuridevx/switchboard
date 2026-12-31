@@ -1,10 +1,10 @@
 // Сейф: секреты проекта — токены, ключи, пароли, файлы входа. Значение кладёт человек со страницы, команда на машине из ввода или Host — ключ, пришедший
 // сообщением; отдаёт его один запрос, secret.value, и только пропуску машины. Чтение описаний столбца со значением не называет: строка сейфа собирается
-// без него. Чужому проекту — ни имени: «такого нет» одно и то же и у чужого, и у того, чего нет.
-import { bySerial, type InputOf, kindOf, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord } from "@sb/protocol";
+// без него. Лежащее у другого проекта сессия видит именем и словами и просит к нему доступ — даёт его человек; чего не видно, того «нет», как и несуществующего.
+import { alike, bySerial, CALL_MS, type InputOf, kindOf, lendable, machineOf, newId, notice, Refusal, secretAsk, secretDeny, secretList, secretPut, secretRemove, type SecretRow, secretValue, utcWord, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { member, projects, rootOf, sessionsOf } from "../../project.ts";
+import { belongs, member, projects, rootOf, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { drop, on, set } from "../clock/contract.ts";
 
@@ -13,7 +13,8 @@ const NAME = "secrets", FROM = `.${NAME}`;
 const UNTIL = "secrets.until", AHEAD_MS = 7 * 86_400_000, USES = 5;
 
 const SCHEMA = [
-  // vals — значения по переменным, JSON; у ссылки (same_*) их нет — они у источника, как и put и until. ask и no — просьба и отказ человека, JSON строки сейфа
+  // vals — значения по переменным, JSON. У ссылки (same_*) своё — только put_*, ask и no: слова, переменные, адрес, срок и значение — у источника, а здесь пусто.
+  // put_* у неё — кто и когда дал доступ; их нет — его просят или не дали. ask и no — просьба и отказ человека, JSON строки сейфа
   `CREATE TABLE IF NOT EXISTS secrets (project TEXT NOT NULL, name TEXT NOT NULL, about TEXT NOT NULL, vars TEXT NOT NULL, page TEXT, vals TEXT, same_project TEXT, same_name TEXT,
     put_by TEXT, put_at INTEGER, ask TEXT, no TEXT, until INTEGER, PRIMARY KEY (project, name))`,
   "CREATE INDEX IF NOT EXISTS secrets_same ON secrets (same_project, same_name) WHERE same_project IS NOT NULL",
@@ -23,22 +24,24 @@ const SCHEMA = [
 const db = (env: Env, fleet: string): Db => records(env, fleet, NAME, SCHEMA);
 /** Секрет и его источник: у ссылки o — тот, на кого она ведёт, у своего o пуст. */
 const FROM_SECRETS = "FROM secrets s LEFT JOIN secrets o ON o.project = s.same_project AND o.name = s.same_name";
-const COLUMNS = `s.project, s.name, s.about, s.vars, s.page, s.same_project, s.same_name, coalesce(o.put_by, s.put_by) AS put_by, coalesce(o.put_at, s.put_at) AS put_at, s.ask, s.no,
-  CASE WHEN o.name IS NULL THEN s.until ELSE o.until END AS until`;
+const COLUMNS = `s.project, s.name, coalesce(o.about, s.about) AS about, coalesce(o.vars, s.vars) AS vars, coalesce(o.page, s.page) AS page, s.same_project, s.same_name,
+  s.put_by, s.put_at, s.ask, s.no, coalesce(o.until, s.until) AS until`;
+/** Значение: до слова человека его нет и у ссылки. */
+const VALS = "CASE WHEN s.put_by IS NOT NULL THEN coalesce(o.vals, s.vals) END";
 type Stored = { project: string; name: string; about: string; vars: string; page: string | null; same_project: string | null; same_name: string | null; put_by: string | null; put_at: number | null; ask: string | null; no: string | null; until: number | null };
 /** Просьба в записи: serial — постоянный номер просившей: её переименовали или перенесли — новость всё равно её. by — имя на час просьбы. */
 type Ask = NonNullable<SecretRow["ask"]> & { serial?: string };
 const askOf = (json: string): SecretRow["ask"] => { const { serial: _serial, ...ask } = JSON.parse(json) as Ask; return ask; };
 
 const find = (d: Db, project: string, name: string): Promise<Stored | null> => d.first<Stored>(`SELECT ${COLUMNS} ${FROM_SECRETS} WHERE s.project = ? AND s.name = ?`, project, name);
-const rowOf = (s: Stored, used: SecretRow["used"] = []): SecretRow => ({
+const rowOf = (s: Stored, used: SecretRow["used"] = [], given: SecretRow["given"] = []): SecretRow => ({
   project: s.project, name: s.name, about: s.about, vars: JSON.parse(s.vars) as SecretRow["vars"], ...(s.page ? { where: s.page } : {}),
   ...(s.put_by ? { put: { by: s.put_by, at: s.put_at! } } : {}), ...(s.ask ? { ask: askOf(s.ask) } : {}), ...(s.no ? { no: JSON.parse(s.no) as SecretRow["no"] } : {}),
-  ...(s.same_project ? { same: { project: s.same_project, name: s.same_name! } } : {}), ...(s.until === null ? {} : { until: s.until }), ...(used.length ? { used } : {}),
+  ...(s.same_project ? { same: { project: s.same_project, name: s.same_name! } } : {}), ...(s.until === null ? {} : { until: s.until }), ...(used.length ? { used } : {}), ...(given.length ? { given } : {}),
 });
 /** Положен человеком — значение, слова и адрес меняет и убирает только человек: по этому адресу он пойдёт за новым ключом, и чужой адрес стал бы приманкой.
- *  Ссылку ставит только он. */
-const byHuman = (s: Stored): boolean => !!s.same_project || (!!s.put_by && kindOf(s.put_by) === "device");
+ *  И доступ к чужому даёт только он. */
+const byHuman = (s: Stored): boolean => !!s.put_by && kindOf(s.put_by) === "device";
 const keysOf = (vars: object): string => Object.keys(vars).sort().join(", ");
 /** Один ответ на чужое и на то, чего нет. */
 const none = (...names: (string | undefined)[]) => new Refusal("not_found", `в сейфе проекта нет: ${names.map((n) => n ?? "секрет без имени").join(", ")}`);
@@ -55,6 +58,16 @@ async function safeOf(ctx: Ctx, named?: string): Promise<string | undefined> {
   if (!named) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   if (kindOf(addr) === "device") return (await member(ctx, named)).id;
   return (await ctx.platform.sessions(ctx.fleet)).some((s) => s.spec.project === named && machineOf(s.callsign) === machineOf(addr)) ? (await member(ctx, named)).id : undefined;
+}
+
+/** Лежащее у других проектов, что сессия этого проекта видит и может попросить. Видно, если каждый участник её проекта и так достаёт до того: имён, которых он не
+ *  мог прочесть сам, список ему не открывает. Уже открытого проекту здесь нет. */
+async function others(ctx: Ctx, d: Db, project: string): Promise<SecretRow[]> {
+  const [all, admins] = await Promise.all([projects(ctx, ctx.fleet), within(ctx.platform.admins(ctx.fleet), CALL_MS, "объект флота не назвал админов")]);
+  const { members } = all.find((p) => p.id === project)!, seen = all.filter((p) => members.every((m) => belongs(p, m, admins.includes(m)))).map((p) => p.id);
+  const rows = await d.all<Stored>(`SELECT ${COLUMNS} ${FROM_SECRETS} WHERE s.project IN (SELECT value FROM json_each(?1))
+    AND NOT EXISTS (SELECT 1 FROM secrets l WHERE l.project = ?2 AND l.same_project = s.project AND l.same_name = s.name AND l.put_by IS NOT NULL) ORDER BY s.project, s.name`, JSON.stringify(seen), project);
+  return rows.map((s) => rowOf(s)).filter((s) => lendable(s, project));
 }
 
 /** Весть сессии — после ответа: не дошла — строка журнала, секрет виден ей в списке. */
@@ -80,22 +93,22 @@ on(UNTIL, async (env, fleet, input, w) => {
 });
 
 /* ===== Положить и убрать ===== */
-/** Сам секрет и ссылки на него. */
-const HERE = "((project = ?1 AND name = ?2) OR (same_project = ?1 AND same_name = ?2))";
-/** Секрет ушёл, без имени — все секреты проекта: с ним запуски, срок и ссылки на него; ссылка, чьей замены просят, остаётся просьбой. */
-async function forget(env: Env, fleet: string, project: string, name: string | null = null): Promise<void> {
-  await db(env, fleet).batch([
-    ["DELETE FROM secrets WHERE (project = ?1 AND name = coalesce(?2, name)) OR (same_project = ?1 AND same_name = coalesce(?2, same_name) AND ask IS NULL)", project, name],
-    ["UPDATE secrets SET same_project = NULL, same_name = NULL WHERE same_project = ?1 AND same_name = coalesce(?2, same_name)", project, name],
+/** Сам секрет и данные ссылки на него: просьбу доступа новое значение не закрывает. */
+const HERE = "((s.project = ?1 AND s.name = ?2) OR (s.same_project = ?1 AND s.same_name = ?2 AND s.put_by IS NOT NULL))";
+/** Секрет ушёл, без имени — все секреты проекта: с ним запуски, срок, ссылки на него и просьбы о доступе. Ответ — что ушло и чего там просили. */
+async function forget(env: Env, fleet: string, project: string, name: string | null = null): Promise<{ name: string; ask: string | null }[]> {
+  const [gone] = await db(env, fleet).batch([
+    ["DELETE FROM secrets WHERE (project = ?1 AND name = coalesce(?2, name)) OR (same_project = ?1 AND same_name = coalesce(?2, same_name)) RETURNING name, ask", project, name],
     ["DELETE FROM uses WHERE NOT EXISTS (SELECT 1 FROM secrets s WHERE s.project = uses.project AND s.name = uses.name)"],
   ]);
   await drop(env, fleet, name === null ? { prefix: timer(project) } : { id: timer(project, name) });
+  return gone as { name: string; ask: string | null }[];
 }
 /** Имя ключу, пришедшему без имени: то же значение уже лежит — его имя; иначе по переменной, занятое — со следующим номером. */
 async function unnamed(d: Db, project: string, { values, vars, about, where, until, same: link }: InputOf<typeof secretPut>, by: string): Promise<string> {
   if (!values || !vars || !about || where || until !== undefined || link) throw new Refusal("bad_input", "ключу без имени — values, vars и about, и только они");
   const print = (vals: Record<string, string>) => JSON.stringify(Object.values(vals).sort());
-  const kept = await d.all<{ name: string; vals: string }>(`SELECT s.name, coalesce(o.vals, s.vals) AS vals ${FROM_SECRETS} WHERE s.project = ? AND coalesce(o.vals, s.vals) IS NOT NULL ORDER BY s.name`, project);
+  const kept = await d.all<{ name: string; vals: string }>(`SELECT s.name, ${VALS} AS vals ${FROM_SECRETS} WHERE s.project = ? AND ${VALS} IS NOT NULL ORDER BY s.name`, project);
   const same = kept.find((k) => print(JSON.parse(k.vals) as Record<string, string>) === print(values));
   if (same) return same.name;
   const base = Object.keys(vars)[0]!.toLowerCase().replaceAll("_", "-").slice(0, 36).replace(/-+$/, "");
@@ -107,10 +120,12 @@ async function unnamed(d: Db, project: string, { values, vars, about, where, unt
   }
 }
 
-/** Источник ссылки: сам секрет, а не другая ссылка; человек — участник и его проекта. */
-async function source(ctx: Ctx, d: Db, to: { project: string; name: string }): Promise<Stored> {
+/** Слова, переменные и адрес в строке ссылки: свои у неё не лежат, а столбцам пусто быть нельзя. */
+const NO_WORDS = ["", "{}", null];
+/** Источник ссылки; человек — участник и его проекта. */
+async function source(ctx: Ctx, d: Db, project: string, to: { project: string; name: string }): Promise<Stored> {
   const s = await find(d, (await member(ctx, to.project)).id, to.name);
-  if (!s?.put_by || s.same_project) throw none(to.name);
+  if (!s || !lendable(rowOf(s), project)) throw none(to.name);
   return s;
 }
 
@@ -121,29 +136,28 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   if (i.name === undefined) return unnamed(d, project, i, by);
   const { name } = i, was = await find(d, project, name);
   if (i.same && !human) throw new Refusal("forbidden", "секрет другого проекта даёт человек со страницы");
-  if (i.same && (i.values || i.until !== undefined || was?.put_by)) throw new Refusal("bad_input", `${name}: значение и срок ссылки — у секрета, на который она ведёт; положенный ссылкой не становится`);
+  if (i.same && (i.values || i.about || i.vars || i.where || i.until !== undefined || was?.put_by)) throw new Refusal("bad_input", `${name}: у ссылки всё — от секрета, на который она ведёт: называют только same; положенный ссылкой не становится`);
   if (was && !human && byHuman(was) && (i.values || i.about || i.vars || i.where)) throw new Refusal("forbidden", `секрет ${name} положил человек: сессия ставит ему только срок. Не подошёл — попроси новый: secret_ask с bad; нужны другие права или переменные — это другой секрет, под своим именем`);
   if (!was && !i.values && !i.same) throw none(name);
+  const from = i.same ? await source(ctx, d, project, i.same) : undefined, putting = !!i.values || !!from;
+  if (was?.same_project && !putting) throw new Refusal("bad_input", `${name}: слова, переменные, адрес и срок ссылки — у секрета, на который она ведёт`);
   const vars = i.vars ?? (was ? (JSON.parse(was.vars) as SecretRow["vars"]) : undefined), about = i.about ?? was?.about;
-  if (!vars || !about) throw new Refusal("bad_input", `${name}: новому секрету нужны about и vars`);
-  if (i.values && keysOf(i.values) !== keysOf(vars)) throw new Refusal("bad_input", `${name}: значения нужны переменным ${keysOf(vars)} — каждой и только им`);
-  if (!i.values && !i.same && i.vars && keysOf(i.vars) !== keysOf(JSON.parse(was!.vars) as object)) throw new Refusal("bad_input", `${name}: переменные меняют вместе со значением, без него — только их слова`);
-  const from = i.same ? await source(ctx, d, i.same) : undefined, putting = !!i.values || !!from;
-  if (from && keysOf(JSON.parse(from.vars) as object) !== keysOf(vars)) throw new Refusal("bad_input", `${name}: у секрета ${from.name} другие переменные — ${keysOf(JSON.parse(from.vars) as object)}`);
-  if (was?.same_project && !putting && i.until !== undefined) throw new Refusal("bad_input", `${name}: срок ссылки — у секрета, на который она ведёт`);
+  if (!from && (!vars || !about)) throw new Refusal("bad_input", `${name}: новому секрету нужны about и vars`);
+  if (i.values && keysOf(i.values) !== keysOf(vars!)) throw new Refusal("bad_input", `${name}: значения нужны переменным ${keysOf(vars!)} — каждой и только им`);
+  if (!putting && i.vars && keysOf(i.vars) !== keysOf(JSON.parse(was!.vars) as object)) throw new Refusal("bad_input", `${name}: переменные меняют вместе со значением, без него — только их слова`);
   // новое значение прежний срок снимает
-  const until = putting ? i.until ?? null : i.until === undefined ? (was!.same_project ? null : was!.until) : i.until, now = Date.now();
-  const words: Op = ["UPDATE secrets SET about = ?, vars = ?, page = ?, until = ? WHERE project = ? AND name = ?", about, JSON.stringify(vars), i.where ?? was?.page ?? null, until, project, name];
+  const until = putting ? i.until ?? null : i.until === undefined ? was!.until : i.until, now = Date.now();
+  const words: Op = ["UPDATE secrets SET about = ?, vars = ?, page = ?, until = ? WHERE project = ? AND name = ?", ...(from ? NO_WORDS : [about!, JSON.stringify(vars), i.where ?? was?.page ?? null]), until, project, name];
   // правило «положенное человеком меняет только он» сверяет и сама запись: между чтением и ею человек мог положить своё
-  const stop: Op = [`SELECT 1 ${FROM_SECRETS} WHERE s.project = ? AND s.name = ? AND coalesce(o.put_at, s.put_at) IS NOT ?`, project, name, was?.put_at ?? null];
+  const stop: Op = ["SELECT 1 FROM secrets WHERE project = ? AND name = ? AND put_at IS NOT ?", project, name, was?.put_at ?? null];
   const r = await d.batchUnless(stop, !putting ? [words] : [
-    ["INSERT INTO secrets (project, name, about, vars) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", project, name, about, JSON.stringify(vars)],
+    ["INSERT INTO secrets (project, name, about, vars) VALUES (?, ?, '', '{}') ON CONFLICT DO NOTHING", project, name],
     words,
     ["UPDATE secrets SET vals = ?, same_project = ?, same_name = ?, put_by = ?, put_at = ? WHERE project = ? AND name = ?",
-      i.values ? JSON.stringify(i.values) : null, from?.project ?? null, from?.name ?? null, from ? null : by, from ? null : now, project, name],
+      i.values ? JSON.stringify(i.values) : null, from?.project ?? null, from?.name ?? null, by, now, project, name],
     // новое значение — ответ и тем, кто просил замену по ссылке на него
-    [`SELECT name, about, vars, ask FROM secrets WHERE ask IS NOT NULL AND ${HERE}`, project, name],
-    [`UPDATE secrets SET ask = NULL, no = NULL WHERE ${HERE}`, project, name],
+    [`SELECT ${COLUMNS} ${FROM_SECRETS} WHERE s.ask IS NOT NULL AND ${HERE}`, project, name],
+    [`UPDATE secrets AS s SET ask = NULL, no = NULL WHERE ${HERE}`, project, name],
   ]);
   if ("stopped" in r) throw new Refusal("changed", `секрет ${name} сменили, пока шла правка: повтори`);
   if (until !== (was?.same_project ? null : was?.until ?? null)) await watch(ctx.env, ctx.fleet, project, name, until, now);
@@ -161,7 +175,7 @@ export async function keep(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<stri
 /* ===== Значение — единственные два места, где его читают наружу ===== */
 /** Значения секретов проекта по именам: у ссылки — источника. Нет такого или он ещё не положен — отказ словом. */
 async function valuesOf(d: Db, project: string, names: string[]): Promise<{ name: string; values: Record<string, string> }[]> {
-  const rows = new Map((await d.all<{ name: string; vals: string | null }>(`SELECT s.name, coalesce(o.vals, s.vals) AS vals ${FROM_SECRETS} WHERE s.project = ? AND s.name IN (SELECT value FROM json_each(?))`, project, JSON.stringify(names))).map((r) => [r.name, r.vals]));
+  const rows = new Map((await d.all<{ name: string; vals: string | null }>(`SELECT s.name, ${VALS} AS vals ${FROM_SECRETS} WHERE s.project = ? AND s.name IN (SELECT value FROM json_each(?))`, project, JSON.stringify(names))).map((r) => [r.name, r.vals]));
   const lost = names.filter((n) => !rows.has(n)), empty = names.filter((n) => rows.get(n) === null);
   if (lost.length) throw none(...lost);
   if (empty.length) throw new Refusal("not_found", `ещё не положено: ${empty.join(", ")} — просьба у человека или он отказал, это видно в secret_list`);
@@ -177,32 +191,43 @@ export async function password(env: Env, fleet: string, project: string, name: s
 export const secrets: Module = {
   name: NAME,
   // проект убран: его строки, ссылки на них, запуски и сроки
-  gone: (env, _w, fleet, project) => forget(env, fleet, project),
+  gone: async (env, _w, fleet, project) => void (await forget(env, fleet, project)),
   handlers: [
     handle(secretAsk, async (i, ctx) => {
       const by = ctx.who.addr;
       if (kindOf(by) !== "session") throw new Refusal("forbidden", "secret.ask — только сессии: человек кладёт секрет сам");
+      if (i.same ? i.about || i.vars || i.where || i.bad : !i.about || !i.vars) throw new Refusal("bad_input", `${i.name}: новому секрету нужны about и vars; доступу к лежащему — same вместо них, без where и bad`);
       const d = db(ctx.env, ctx.fleet), project = (await safeOf(ctx))!, was = await find(d, project, i.name), own = was && rowOf(was);
       // лежит, человек отказал или просьба уже у него — второй раз его не просят; просившей больше нет — просит эта
       const all = await sessionsOf(ctx, ctx.fleet), alive = was?.ask && bySerial(all, (JSON.parse(was.ask) as Ask).serial)?.spec.project === project;
       if (own && (own.no || (own.put && !i.bad) || alive)) return own;
-      const now = Date.now(), asked: Ask = { by, serial: all.find((x) => x.callsign === by)?.serial, at: now, why: i.why, without: i.without, ...(i.bad && own?.put ? { bad: i.bad } : {}) };
-      // у положенного человеком просьба несёт только своё: слова, переменные и адрес прежние
-      const words = was && byHuman(was) ? [was.about, was.vars, was.page] : [i.about, JSON.stringify(i.vars), i.where ?? was?.page ?? null];
-      await d.run("INSERT INTO secrets (project, name, about, vars, page, ask) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (project, name) DO UPDATE SET about = ?3, vars = ?4, page = ?5, ask = ?6 WHERE ask IS ?7 AND put_at IS ?8",
-        project, i.name, ...words, JSON.stringify(asked), was?.ask ?? null, was?.same_project ? null : was?.put_at ?? null);
+      const seen = await others(ctx, d, project), near = i.same ? [] : seen.filter((s) => alike(s, { vars: i.vars!, where: i.where }));
+      if (i.same && !seen.some((s) => s.project === i.same!.project && s.name === i.same!.name)) throw none(i.same.name);
+      if (near.length && !i.bad) throw new Refusal("alike", `уже лежит у другого проекта: ${near.map((s) => `${s.project}/${s.name} — «${s.about}»`).join("; ")}. Попроси доступ: та же просьба, same: {project, name} вместо about, vars и where. Не подходит — та же просьба с bad: чем`);
+      const now = Date.now(), asked: Ask = { by, serial: all.find((x) => x.callsign === by)?.serial, at: now, why: i.why, without: i.without, ...(i.bad && (own?.put || near.length) ? { bad: i.bad } : {}) };
+      const words = i.same ? NO_WORDS : [i.about!, JSON.stringify(i.vars), i.where ?? was?.page ?? null];
+      // у положенного человеком просьба несёт только своё: слова, переменные, адрес и ссылка прежние
+      await d.run(`INSERT INTO secrets (project, name, ask, about, vars, page, same_project, same_name) VALUES (?1, ?2, ?3, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (project, name) DO UPDATE
+        SET ask = ?3${was && byHuman(was) ? "" : ", about = ?6, vars = ?7, page = ?8, same_project = ?9, same_name = ?10"} WHERE ask IS ?4 AND put_at IS ?5`,
+        project, i.name, JSON.stringify(asked), was?.ask ?? null, was?.put_at ?? null, ...words, i.same?.project ?? null, i.same?.name ?? null);
       await changed(ctx, NAME);
       return rowOf((await find(d, project, i.name))!);
     }),
 
     handle(secretList, async (i, ctx) => {
-      const { addr, person } = ctx.who, d = db(ctx.env, ctx.fleet);
-      const own = kindOf(addr) === "device" && !i.project ? (await projects(ctx, ctx.fleet)).filter((p) => p.members.includes(person)).map((p) => p.id) : [await safeOf(ctx, i.project)].flatMap((p) => p ?? []);
-      const mine = JSON.stringify(own), [rows, uses] = await d.batch([
+      const { addr, person, admin } = ctx.who, d = db(ctx.env, ctx.fleet), human = kindOf(addr) === "device", all = human ? await projects(ctx, ctx.fleet) : [];
+      const own = human && !i.project ? all.filter((p) => p.members.includes(person)).map((p) => p.id) : [await safeOf(ctx, i.project)].flatMap((p) => p ?? []);
+      // кому открыт — человеку и только о проектах, до которых он сам достаёт: имени чужого строка не открывает, и забрать он сможет
+      const mine = JSON.stringify(own), reach = JSON.stringify(all.filter((p) => belongs(p, person, admin)).map((p) => p.id)), [rows, uses, links] = await d.batch([
         [`SELECT ${COLUMNS} ${FROM_SECRETS} WHERE s.project IN (SELECT value FROM json_each(?)) ORDER BY s.project, s.name`, mine],
         ["SELECT project, name, at, by, run FROM uses WHERE project IN (SELECT value FROM json_each(?)) ORDER BY at DESC, rowid DESC", mine],
-      ]) as unknown as [Stored[], { project: string; name: string; at: number; by: string; run: string }[]];
-      return { secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })))) };
+        ["SELECT project, name, put_by, put_at, same_project, same_name FROM secrets WHERE put_by IS NOT NULL AND same_project IN (SELECT value FROM json_each(?)) AND project IN (SELECT value FROM json_each(?)) ORDER BY put_at", mine, reach],
+      ]) as unknown as [Stored[], { project: string; name: string; at: number; by: string; run: string }[], Pick<Stored, "project" | "name" | "put_by" | "put_at" | "same_project" | "same_name">[]];
+      return {
+        secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })),
+          links.filter((l) => l.same_project === s.project && l.same_name === s.name).map((l) => ({ project: l.project, name: l.name, by: l.put_by!, at: l.put_at! })))),
+        ...(kindOf(addr) === "session" ? { others: (await others(ctx, d, ctx.who.project!)).map(({ project, name, about }) => ({ project, name, about })) } : {}),
+      };
     }),
 
     handle(secretPut, async (i, ctx) => ({ name: await keep(ctx, i) })),
@@ -221,8 +246,7 @@ export const secrets: Module = {
       if (!project || !was) throw none(i.name);
       // и отказ человека — его слово: убрав строку, сессия попросила бы снова
       if (kindOf(ctx.who.addr) !== "device" && (byHuman(was) || was.no)) throw new Refusal("forbidden", `секрет ${i.name} ${was.no ? "человек не дал: его отказ" : "положил человек: его"} убирает только он`);
-      await forget(ctx.env, ctx.fleet, project, i.name);
-      answer(ctx, was.ask, (a) => `Секрет ${i.name} убран вместе с твоей просьбой. Делай, как сказала в ней: ${a.without}.`);
+      for (const x of await forget(ctx.env, ctx.fleet, project, i.name)) answer(ctx, x.ask, (a) => `Секрет ${x.name} убран вместе с твоей просьбой. Делай, как сказала в ней: ${a.without}.`);
       await changed(ctx, NAME);
       return {};
     }),

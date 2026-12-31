@@ -1,7 +1,7 @@
 // Просьба секрета — карточкой: в ленте на месте вызова и в «Устройстве» проекта. Значение живёт только в поле: уходит из него в сейф и стирается;
 // в черновики страницы, в разговор и в сессию оно не попадает.
-import { type InputOf, peopleList, secretDeny, secretList, secretPut, type SecretRow, sessionName, shopPath } from "@sb/protocol";
-import { IconArrowUpRight, IconCircleCheck, IconEye, IconEyeOff, IconKey, IconKeyOff } from "@tabler/icons-react";
+import { alike, type InputOf, lendable, peopleList, secretDeny, secretList, secretPut, type SecretRow, sessionName, shopPath } from "@sb/protocol";
+import { IconArrowUpRight, IconCircleCheck, IconEye, IconEyeOff, IconKey, IconKeyOff, IconLock } from "@tabler/icons-react";
 import { type ReactNode, useState } from "react";
 import { act } from "../api.ts";
 import { NONE, useCall, usePress } from "../common.tsx";
@@ -39,22 +39,28 @@ export function Seal({ row, go, done, children }: { row: SecretRow; go: string; 
 /** Где секрет берут: домен виден целиком — человек решает, туда ли его ведут. */
 const Where = ({ to }: { to: string }) => { const u = new URL(to); return <a className="sec-where" href={to} target="_blank" rel="noreferrer"><b>{u.host}</b><span className="trunc">{u.pathname.length > 1 ? u.pathname : ""}</span><IconArrowUpRight size={15} stroke={1.8} /></a>; };
 
-const varsOf = (s: SecretRow) => Object.keys(s.vars).sort().join();
-
 export function SecretAsk({ row }: { row: SecretRow }) {
   const ask = row.ask!, all = useCall(secretList, {}).data?.secrets ?? NONE, names = useCall(peopleList, {}).data?.projects ?? NONE, no = usePress(() => act(secretDeny, { project: row.project, name: row.name }));
-  // такой же секрет уже лежит у другого проекта этого человека: второй раз его не вводят. Прежний не подошёл — предлагать нечего
-  const same = ask.bad ? [] : all.filter((s) => s.project !== row.project && s.put && !s.same && varsOf(s) === varsOf(row));
+  const nameOf = (id: string) => names.find((p) => p.id === id)?.name ?? id, give = (same: NonNullable<SecretRow["same"]>) => act(secretPut, { project: row.project, name: row.name, same });
+  // просят не новый, а доступ к лежащему: вводить нечего
+  const link = row.put ? undefined : row.same, yes = usePress(() => give(link!)), deny = <button type="button" {...no}>Не дам</button>;
+  // похожий уже лежит у другого проекта этого человека: второй раз его не вводят. Прежний свой не подошёл — предлагать нечего
+  const same = link || row.put ? [] : all.filter((s) => lendable(s, row.project) && alike(s, row));
   return (
-    <section className="sec-ask" data-open data-secret={row.name} aria-label={`Нужен секрет: ${row.about}`}>
+    <section className="sec-ask" data-open data-secret={row.name} aria-label={`${link ? "Нужен доступ" : "Нужен секрет"}: ${row.about}`}>
       <header className="sec-h">
         <IconKey size={18} stroke={1.7} /><b>{row.about}</b>
-        {ask.bad && <p className="sec-bad">Прежний не подошёл: {ask.bad}</p>}
+        {ask.bad && <p className="sec-bad">{row.put ? "Прежний" : "Лежащий"} не подошёл: {ask.bad}</p>}
         <p><b>{sessionName(ask.by)}</b>: {ask.why}. Без него — {ask.without}</p>
       </header>
-      {row.where && <Where to={row.where} />}
-      {same.map((same) => <button key={same.project + same.name} type="button" className="sec-same" onClick={() => void act(secretPut, { project: row.project, name: row.name, same: { project: same.project, name: same.name } })}><IconKey size={16} stroke={1.7} style={{ flex: "none" }} /><span>Дать тот, что уже лежит<small>{same.about} · {names.find((p) => p.id === same.project)?.name ?? same.project}</small></span></button>)}
-      <Seal row={row} go="Положить в сейф"><button type="button" {...no}>Не дам</button></Seal>
+      {link ? <>
+        <span className="sec-from"><IconLock size={16} stroke={1.7} /><span>Уже лежит у проекта <b>{nameOf(link.project)}</b></span></span>
+        <div className="sec-acts"><button type="button" className="sec-go" {...yes}>Дать доступ</button>{deny}</div>
+      </> : <>
+        {row.where && <Where to={row.where} />}
+        {same.map((same) => <button key={same.project + same.name} type="button" className="sec-same" onClick={() => void give({ project: same.project, name: same.name })}><IconKey size={16} stroke={1.7} style={{ flex: "none" }} /><span>Дать тот, что уже лежит<small>{same.about} · {nameOf(same.project)}</small></span></button>)}
+        <Seal row={row} go="Положить в сейф">{deny}</Seal>
+      </>}
     </section>
   );
 }
