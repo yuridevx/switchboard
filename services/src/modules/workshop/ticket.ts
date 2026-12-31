@@ -1,10 +1,10 @@
 // Запись тикета и её последствия: новый тикет и пост по ключу, правка прочитанного, событие о ссылке — и кому об этом сказать: страницам, людям,
 // держателю, тем, кто закрытого ждал.
-import { bySerial, errFields, forHuman, linkOf, newId, OUTCOME_WORD, prOf, ticketPath, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
+import { bySerial, forHuman, linkOf, newId, OUTCOME_WORD, prOf, ticketPath, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import type { PrEnd } from "../github/contract.ts";
-import { sendTo } from "../reach/contract.ts";
-import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, peopleOf, said, type Shop, type Stored, watched } from "./base.ts";
+import { summon } from "../work/contract.ts";
+import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, OPEN, said, type Shop, type Stored, watched } from "./base.ts";
 import { decide, lacks, ring } from "./links.ts";
 import { awoke, mention, toHolder } from "./wake.ts";
 
@@ -49,14 +49,10 @@ export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string
  *  отдаст. Тому, кто положил тикет сам, не шлют. У вопроса зов несёт час и
  *  то, что сессия делает без ответа. Не ушло — строка журнала. */
 export async function asked(sh: Shop, t: { n: number; board: string; title: string; gist?: string; by: string; holder?: string | null }, term?: WsTerm): Promise<void> {
-  const { env, w, fleet, project, def } = sh;
+  const { project, def } = sh;
   if (!forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) return;
   const id = idOf(project, t.n), text = [(t.gist ?? "").split("\n")[0]!.trim(), term ? `Ответа нет до ${utcWord(term.at)} — ${term.or}` : ""].filter(Boolean).join("\n");
-  for (const to of (await peopleOf(sh)).filter((to) => to !== t.by)) {
-    const miss = (why: Record<string, unknown>) => w.log.warn("человек не позван", { module: NAME, fleet, to, ticket: id, ...why });
-    await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: text ? `${text} — ${id}` : id, kind: "ask", subject: id, path: ticketPath(id), force: true })
-      .then((r) => void (r.devices.length || miss({ why: "устройств нет" })), (e: unknown) => miss(errFields(e)));
-  }
+  await summon(sh, def.call, { title: t.title, text: text ? `${text} — ${id}` : id, kind: "ask", subject: id, path: ticketPath(id) }, t.by);
 }
 
 /** Пост по ключу лёг на доску (keyed): о новом вопросе человеку зовут людей, в историю флота — строка с этим текстом, страницам — «изменилось». */

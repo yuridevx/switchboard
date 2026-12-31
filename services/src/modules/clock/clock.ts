@@ -97,8 +97,22 @@ export async function work(env: Env, t: Tick, w: Outside): Promise<void> {
   }
 }
 
-// срок будильника объекта: правила уходят в очередь одной пачкой, работы здесь нет
-onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, Date.now(), (ticks) => env.CLOCK.sendBatch(ticks.map((body) => ({ body }))), local(SCHEMA))));
+/** Пределы одной отправки в очередь у Cloudflare: сто сообщений и 256 КБ на все. */
+const BATCH = 100, BATCH_BYTES = 200_000;
+/** Пришедшие правила — отправками в пределах очереди: разом их бывает больше ста. */
+export function batches(ticks: Tick[]): Tick[][] {
+  const out: Tick[][] = [];
+  let size = 0;
+  for (const t of ticks) {
+    const n = new TextEncoder().encode(JSON.stringify(t)).length;
+    if (!out.length || out.at(-1)!.length >= BATCH || size + n > BATCH_BYTES) (out.push([]), (size = 0));
+    out.at(-1)!.push(t);
+    size += n;
+  }
+  return out;
+}
+// срок будильника объекта: правила уходят в очередь, работы здесь нет
+onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, Date.now(), async (ticks) => { for (const some of batches(ticks)) await env.CLOCK.sendBatch(some.map((body) => ({ body }))); }, local(SCHEMA))));
 
 /** Получатель очереди сроков: платформа и сеть — настоящие, запроса здесь нет. Сообщение не повторяется: сбой работы уже в журнале. */
 export async function ticks(batch: MessageBatch<Tick>, env: Env, deps: Deps = {}): Promise<void> {

@@ -45,3 +45,11 @@ export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
   if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   return member(ctx, project);
 }
+
+/** Кого из людей проекта зовут: список call определения, а не назван — все участники. Участников называет запись проекта в момент зова: кто из call проект
+ *  покинул — того не зовут. */
+export async function peopleIn(w: Pick<Outside, "platform" | "log">, fleet: string, project: string, call?: string[]): Promise<string[]> {
+  const members = (await projects(w, fleet)).find((p) => p.id === project)?.members ?? [], gone = (call ?? []).filter((to) => !members.includes(to));
+  if (gone.length) w.log.warn("человек не позван", { fleet, project, to: gone.join(", "), why: "не участник проекта" });
+  return call ? call.filter((to) => members.includes(to)) : members;
+}

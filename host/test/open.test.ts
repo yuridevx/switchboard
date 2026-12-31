@@ -314,7 +314,7 @@ describe("открытие из точки архива", () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", store = await blobs();
     st = await stand({ modules: [chat(), points(), work()] });
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
-    st.services.handlers["board.turn"] = () => ({});
+    st.services.handlers["work.turn"] = () => ({});
     const asked: string[] = [], files = await pointOf(store, { spec: { name: "docs", cwd: st.dir, project: "site" }, text });
     st.services.handlers["points.save"] = () => ({ point: "p9" });
     st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), {});
@@ -325,7 +325,7 @@ describe("открытие из точки архива", () => {
     (st.sdk as any).query = () => { throw new Error("программа не поднялась"); };
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("программа не поднялась") });
     expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
-    expect(st.services.of("board.turn")).toEqual([]);
+    expect(st.services.of("work.turn")).toEqual([]);
   });
 
   // чьё: проба совета 126-й выкладки, 29 дек. (pmx6r0757-w1611) — перенос отказан, а у живой сессии под тем же номером память и сводка были уже чужие

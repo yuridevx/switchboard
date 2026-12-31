@@ -1,10 +1,10 @@
 // Что приходит мастерской от соседей по службам и снаружи: пост службы, число книги, запрос на слияние, событие на адрес роли, работа автора.
-import { errFields, HUMAN, kindOf, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
-import type { Ctx, Env, Outside } from "../../env.ts";
-import { ask } from "../../machine.ts";
-import { projects, sessionsOf } from "../../project.ts";
+import { errFields, HUMAN, linkOf, prOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
+import type { Env, Outside } from "../../env.ts";
+import { sessionsOf } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, said, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import type { HookEvent, People, ServiceEvent, Worked } from "../work/contract.ts";
+import { applied, boardIn, cut, db, deskOf, holderName, idOf, LINE, NAME, OPEN, ownOf, placeOf, quietly, said, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
 import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
@@ -99,20 +99,17 @@ async function named(sh: Shop, pr: string, ids: string[]): Promise<void> {
   }
 }
 
-/** Событие запроса на слияние от приложения GitHub флота: строка-факт в открытые тикеты мастерских флота со ссылкой на этот запрос и
+/** Событие запроса на слияние от приложения GitHub флота: строка-факт в открытые тикеты мастерской проекта со ссылкой на этот запрос и
  *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт; «открыт снова» исход снимает, и делать держателю нечего — его не будят. Слитый
  *  запрос сам называет тикеты, которые закрывает: ссылки на него у них может ещё не быть. */
-export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
-  for (const p of await projects(w, fleet)) {
-    // определение прежней формы у одного проекта событие остальным не срывает
-    const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
-    if (!def) continue;
-    const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
-    const sh = shopOf(placeOf(env, w, fleet, p.id, trace), def);
-    // тикеты закрывает только слитый запрос
-    if (e.outcome === "merged") await named(sh, e.pr, closes(e.body));
-    await linked(sh, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { end: e.end ?? null }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
-  }
+export async function prEvent(env: Env, w: Outside, fleet: string, project: string, e: PrEvent, trace: string): Promise<void> {
+  // определение прежней формы у одного проекта событие остальным не срывает
+  const def = (await quietly(env, w, fleet, project, "событие запроса на слияние не дошло до мастерской"))?.def;
+  if (!def) return;
+  const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`, sh = shopOf(placeOf(env, w, fleet, project, trace), def);
+  // тикеты закрывает только слитый запрос
+  if (e.outcome === "merged") await named(sh, e.pr, closes(e.body));
+  await linked(sh, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { end: e.end ?? null }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
 }
 
 /** Роль с адресом name; нет — отказ. */
@@ -122,17 +119,13 @@ function hookRole(def: WorkshopDef, project: string, name: string): string {
   return role;
 }
 
-/** Адрес с секретом у роли: пришедший — участник проекта, и роль с таким адресом есть. Спрашивают «Входы» перед выдачей адреса. */
-export async function hookable(ctx: Ctx, named: string | undefined, name: string): Promise<string> {
-  const project = await shop(ctx, named);
-  hookRole((await applied(ctx.env, ctx.fleet, project)).def, project, name);
-  return project;
-}
+/** Есть ли у проекта роль с таким адресом: нет — отказ. Спрашивают «Входы» перед выдачей адреса. */
+export const hookable = async (env: Env, _w: Outside, fleet: string, project: string, name: string): Promise<void> => void hookRole((await applied(env, fleet, project)).def, project, name);
 
 /** Событие на адрес роли. Со ссылками (запрос на слияние, тикет) и без ключа — строка в открытые тикеты с такой ссылкой и побудка их
  *  держателей: так приходит исход проверок запроса из CI. Иначе событие будит роль; с ключом оно ещё и тикет по ключу на первой доске роли:
  *  повтор — строка со счётчиком в нём. Ответ — номер тикета, если событие легло в тикет. */
-export async function hooked(env: Env, w: Outside, fleet: string, e: { project: string; name: string; key?: string; text: string; links?: string[]; by: string; trace: string }): Promise<{ id?: string }> {
+export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent): Promise<{ id?: string }> {
   const sh = await shopIn(env, w, fleet, e.project, e.trace), role = hookRole(sh.def, e.project, e.name);
   const first = cut(e.text.split("\n")[0]!.trim() || `событие ${e.name}`, WS_TITLE_MAX - 1);
   if (!e.key && e.links?.length) {
@@ -151,7 +144,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
  *  сообщение ему. Роль автора своей работой не будят. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
-export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; trace: string }): Promise<void> {
+export async function worked(env: Env, w: Outside, fleet: string, e: Worked): Promise<void> {
   try {
     const sh = await shopIn(env, w, fleet, e.project, e.trace), { roles: all } = sh.def;
     const roles = Object.entries(all).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(all, e.author) !== name);
@@ -160,9 +153,6 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
     w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });
   }
 }
-
-/** Часть тикета для людей, которую событию даёт сама служба: заголовок, суть и условие готовности — без путей и имён секций. */
-export type People = { title: string; gist: string; ready: string };
 
 /** Событие легло на доску тикетом по ключу: заголовок — из части для людей, а без неё первая строка текста; весь текст — часть для машин; пока тикет ключа открыт,
  *  повтор — строка со счётчиком в нём. Роль role будит новое на доске; тикет ключа уже держит сессия проекта — событие идёт ей строкой её
@@ -189,7 +179,7 @@ async function landed(sh: Shop, o: { board: string; role?: string; key: string; 
  *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
  *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение прежней формы или events
  *  в нём не названа — отказ no_rule и строка журнала: сосед читает его как «события некому принять». */
-export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; people?: People; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+export async function serviceEvent(env: Env, w: Outside, fleet: string, e: ServiceEvent): Promise<{ id: string; note: boolean }> {
   const lost = (why?: string) => {
     w.log.warn("событие службы не легло на доску мастерской", { module: NAME, fleet, project: e.project, key: e.key, by: e.by, word: "no_rule", why });
     return new Refusal("no_rule", why);
@@ -203,23 +193,4 @@ export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { pro
   const owner = def.boards[board]!.owner;
   const { id, again } = await landed(shopOf(placeOf(env, w, fleet, e.project, e.trace), def), { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, people: e.people, by: e.by, source: "event" });
   return { id, note: again };
-}
-
-/** Просьба службы исполнителю to: сессии — одно сообщение от службы, заголовок первой строкой, ответ — номер сообщения; роли — тикет по
- *  ключу subject на её первой доске. Сессия сообщение не приняла (её нет, остановлена) или исполнитель не назван — тикет по ключу subject
- *  на доске событий; нет и её — отказ no_author. */
-export async function raise(env: Env, w: Outside, fleet: string, i: { project: string; to?: string; title: string; text: string; subject: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
-  const text = `${i.title}\n${i.text}`;
-  let lost = "исполнитель не назван";
-  if (kindOf(i.to) === "session") {
-    const r = await ask(w, fleet, i.trace, i.by, { type: "message", to: i.to!, text });
-    if (r.ok) return { id: (r.result as { uuid?: string } | undefined)?.uuid ?? i.trace, note: false };
-    lost = `сессия ${i.to} сообщение не приняла (${r.why})`;
-  }
-  try {
-    return await serviceEvent(env, w, fleet, { project: i.project, to: i.to, key: i.subject, text, by: i.by, trace: i.trace });
-  } catch (x) {
-    if (!(x instanceof Refusal) || x.word !== "no_rule") throw x;
-    throw new Refusal("no_author", `«${i.title}»: ${lost}, и на доску событий не легло — ${x.why}`);
-  }
 }

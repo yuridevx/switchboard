@@ -4,7 +4,7 @@ import { fail, type SessionRow } from "@sb/protocol";
 import { act, apply, as, DEF, github, MIN, NUMBERED, post, refused, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { outside } from "../../test/workshop.ts";
-import { settle } from "./workshop/contract.ts";
+import { settle } from "./workshop/events.ts";
 
 const DESIGN = "design@laptop", LEAD = "move-owner@laptop", KID = "coder@laptop", KID2 = "coder-2@laptop";
 const world = async (def: unknown = DEF) => {

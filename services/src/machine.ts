@@ -1,6 +1,6 @@
 // Дорога к машине одна: любой кадр служб машине уходит отсюда — и запрос, который принял вход, и просьба самой службы (мастерская, память
 // проекта, ключи, книга, ответ человека из Telegram). Здесь же адрес части машины по цели запроса и предел ожидания.
-import { CALL_MS, contract, deliverTo, errFields, type Frame, newId, Refusal, type Reply, within } from "@sb/protocol";
+import { CALL_MS, checkOutcome, checkRun, type Command, contract, deliverTo, errFields, type Frame, newId, Refusal, type Reply, within } from "@sb/protocol";
 import type { Outside } from "./env.ts";
 
 type To = Pick<Outside, "platform">;
@@ -55,3 +55,16 @@ export async function ask(w: To, fleet: string, trace: string, from: string, fra
     return { ok: false, why: e instanceof Refusal ? `${e.word}${e.why ? `: ${e.why}` : ""}` : errFields(e).why ?? String(e) };
   }
 }
+
+/** Команда определения на её машине от имени from: проверка проекта, мера числа, команда срока. Ответ — итог запуска, чем он кончился словами (end) и непустые
+ *  строки вывода; машина не ответила — why. */
+export async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, from: string, c: Command): Promise<{ why: string } | { word: "pass" | "early" | "fail"; end: string; out: string[]; /** вывод целиком */ raw: string; /** исход словами: у «нет» — чем кончилась и конец вывода */ text: string }> {
+  const r = await ask(w, fleet, trace, from, { type: "shell.run", ...checkRun(c) });
+  if (!r.ok) return { why: r.why };
+  const got = r.result as { state: string; code?: number; out?: string }, is = checkOutcome(c, got);
+  return { ...is, raw: (got.out ?? "").trim(), end: got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state, out: (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean) };
+}
+/** Сколько первых строк вывода и сколько знаков каждой идёт словами. */
+const LINES = 5, CHARS = 200;
+/** Первые строки вывода одной строкой. */
+export const told = (out: string[]): string => out.slice(0, LINES).map((l) => (l.length > CHARS ? `${l.slice(0, CHARS)}…` : l)).join(" · ");

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { asking } from "./workshop/base.ts";
 import { explore } from "../../test/errands-model.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, left, type Mine, oftenPassed, pass, turnEnd, turnWords, unfit } from "./workshop/errands.ts";
-import { loop } from "./workshop/standing.ts";
+import { loop } from "./work/contract.ts";
 
 const who = (serial: string | null, o: Partial<Actor> = {}): Actor => ({ serial, human: false, owner: false, ...o });
 const LEAD = who("lead"), KID = who("kid"), THIRD = who("third"), OWNER = who("owner", { owner: true }), PERSON = who(null, { human: true });

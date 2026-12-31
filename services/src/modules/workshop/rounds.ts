@@ -1,12 +1,13 @@
 // Часы мастерской: такт роли, проход по стоящим и срокам, проверки по расписанию, отложенный стук.
 import { bySerial, checkLink, errFields, HUMAN, kindOf, machineOf, Refusal, roleKnock, termMs, utcWord, WORKSHOP, type WorkshopDef, type WsWhen } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
+import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
 import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
 import { own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { about, lacks, ran, told } from "./links.ts";
+import { about, lacks } from "./links.ts";
 import { nudge } from "./stand.ts";
 import { standings } from "./standing.ts";
 import { change, closing } from "./ticket.ts";
@@ -103,7 +104,7 @@ on(CHECK, async (env, fleet, input, w) => {
   if (!open.length) return;
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const t of open) {
-    const id = idOf(project, t.n), r = await ran(w, fleet, trace, about(c, project, t.n, t.holder ? holderName(t.holder, sessions) : ""));
+    const id = idOf(project, t.n), r = await ran(w, fleet, trace, WORKSHOP, about(c, project, t.n, t.holder ? holderName(t.holder, sessions) : ""));
     const was = await d.first<{ word: string; rounds: number }>("SELECT word, rounds FROM answers WHERE n = ? AND name = ?", t.n, check);
     // незапущенная проверка не ответила: «рано» до неё остаётся последним ответом
     const early = was?.word === "early" || was?.word === "lost";
@@ -141,7 +142,7 @@ on(WHEN, async (env, fleet, input, w) => {
   if (!x) return drop(env, fleet, { id: w.id });
   const { due, json, self, ...t } = x, row = bySerial(await sh.sessions(), t.holder);
   if (!row || (!self && (await paused(sh.d)))) return;
-  const r = await ran(w, fleet, sh.trace, { ...(JSON.parse(json) as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
+  const r = await ran(w, fleet, sh.trace, WORKSHOP, { ...(JSON.parse(json) as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
   if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, ticket: idOf(project, n), why: r.why });
   if (r.word === "early") return;
   const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
