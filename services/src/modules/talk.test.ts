@@ -45,7 +45,7 @@ function clickhouse(s: Stand) {
     const thinkOf = (r: Row) => (r.kind === "out" ? ((JSON.parse(String(r.data)) as { parts?: Array<{ t: string; text?: string }> }).parts ?? []).filter((x) => x.t === "think").map((x) => x.text ?? "").join("\n") : "");
     const inText = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
     if (q.includes("GROUP BY talk")) {
-      const has = (r: Row) => inText(r) || (!!word && q.includes("(think, {q:String})") && thinkOf(r).toLowerCase().includes(word));
+      const has = (r: Row) => inText(r) || (!!word && q.includes("lowerUTF8(think) LIKE") && thinkOf(r).toLowerCase().includes(word));
       const seen = mine.filter((r) => listed().includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
       const data = [...new Set(seen.map((r) => String(r.talk)))].map((t) => {
         const rows = seen.filter((r) => r.talk === t).sort((a, b) => Number(a.seq) - Number(b.seq));
@@ -53,8 +53,8 @@ function clickhouse(s: Stand) {
       }).filter((r) => !word || r.hit).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
       return Response.json({ data });
     }
-    if (q.includes("IN {places:")) {
-      return Response.json({ data: mine.filter((r) => p.get("param_places")!.includes(`('${r.talk}',${r.seq})`)).map((r) => {
+    if (q.includes("(talk, seq) IN (")) {
+      return Response.json({ data: mine.filter((r) => q.includes(`('${r.talk}',${r.seq})`)).map((r) => {
         const said = inText(r) || !word ? String(r.text) : thinkOf(r), at = said.toLowerCase().indexOf(word ?? "");
         return { talk: r.talk, seq: r.seq, head: String(r.text).slice(0, 120), thought: inText(r) ? 0 : 1, line: said.slice(Math.max(0, at - 60), at + (word ?? "").length + 60) };
       }) });
@@ -218,6 +218,11 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(thought[0]!.hit.text).toContain("Initial impulse leans toward broad architectural");
     expect(await find({ q: "выдра-77" })).toEqual([]);
     expect((await find({ q: "Барсук-41" }))[0]!.hit).not.toHaveProperty("think");
+    // знаки отбора в слове — просто знаки; места найденного идут телом запроса: списку в адресе тесно
+    const asked = s.seen.net.at(-1)!;
+    expect(String(asked.init!.body)).toContain("(talk, seq) IN (('t-1',1),('t-1',5))");
+    await find({ q: "100%_\\" });
+    expect(new URL(s.seen.net.at(-1)!.url).searchParams.get("param_like")).toBe("%100\\\\%\\\\_\\\\\\\\%");
     // каталог без слов: админ видит оба разговора, новые первыми; Аня до машины Олега не достаёт
     expect((await find({})).map((t) => t.talk)).toEqual(["t-2", "t-1"]);
     expect((await find({}, "kanya1")).map((t) => t.talk)).toEqual(["t-1"]);

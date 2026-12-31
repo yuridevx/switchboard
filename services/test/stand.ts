@@ -129,7 +129,9 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
   const deps: Deps = {
     platform,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
+      let url = String(input instanceof Request ? input.url : input);
+      // чтение истории уходит телом, вставка — в адресе: подделка базы видит запрос на одном месте
+      if (String(init?.body).endsWith(" FORMAT JSON")) url += `${url.includes("?") ? "&" : "?"}query=${encodeURIComponent(String(init?.body))}`;
       seen.net.push({ url, init });
       return state.net(url, init);
     }),
