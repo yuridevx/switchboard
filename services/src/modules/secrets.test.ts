@@ -343,6 +343,30 @@ describe("лежащее у другого проекта", () => {
     expect(word(await s.ask("secret.list", {}, "kolegm", "guest@oleg-mac"))).toBe("forbidden");
   });
 
+  // чьё: находка совета 31 дек. — чужой номер проекта обходил проверку участника, и снятый видел имена секретов чужих проектов
+  it("чужой номер проекта общего списка не открывает: снятому с проекта — отказ на любой номер, участнику — пусто", async () => {
+    const s = await three(), lists = (as: string, pass?: string) => Promise.all([undefined, "arena", "infra", "net-takogo"].map(async (project) => await s.ask("secret.list", { project }, pass ?? "klaptop", as)));
+    members(s, "arena", [YURI]);
+    expect.soft((await lists(CODER)).map((r) => (r.result as { others?: object[] }).others?.length)).toEqual([2, 2, undefined, undefined]);
+    s.state.sessions.push(session("guest@oleg-mac", 6, "arena"));
+    expect.soft((await lists("guest@oleg-mac", "kolegm")).map(word)).toEqual(Array(4).fill("forbidden"));
+    // проект убран, а сессия ещё стоит в нём
+    s.state.projects = s.state.projects.filter((p) => p.id !== "arena");
+    expect.soft((await lists(CODER)).map(word)).toEqual(Array(4).fill("no_project"));
+  });
+
+  // чьё: находка совета 31 дек. — ссылка в никуда открыла бы новый секрет хозяина под тем же именем без слова человека
+  it("источник убрали, пока человек давал доступ, — отказ, и ссылки нет", async () => {
+    const s = await three(), real = s.env.RECORDS, bound = (o: object, k: PropertyKey) => (Reflect.get(o, k) as (...a: unknown[]) => unknown).bind(o);
+    s.env.RECORDS = new Proxy(real, { get: (o, k) => (k !== "get" ? bound(o, k) : (id: DurableObjectId) => { const stub = o.get(id) as object; return new Proxy(stub, { get: (_t, m) => async (...a: unknown[]) => {
+      // у пачки есть условие — это запись доступа: источник уходит перед самой ею
+      if (m === "run" && a[2]) { s.env.RECORDS = real; await s.ask("secret.remove", SAME); }
+      return (stub as Record<PropertyKey, (...a: unknown[]) => unknown>)[m]!(...a);
+    } }); }) });
+    expect(word(await give(s))).toBe("changed");
+    expect(await row(s, "night-hetzner")).toBeUndefined();
+  });
+
   it("в общем списке — проект, имя и слова, и только лежащее: ни ссылок, ни истёкших, ни ждущих, ни уже открытых; человеку — кому открыт, и только о проектах, до которых он достаёт", async () => {
     const s = await three();
     members(s, "arena", [YURI]);

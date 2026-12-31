@@ -53,7 +53,9 @@ async function safeOf(ctx: Ctx, named?: string): Promise<string | undefined> {
   if (kindOf(addr) === "session") {
     const own = ctx.who.project;
     if (!own) throw new Refusal("no_project", `${addr} вне проекта: сейф есть только у проекта`);
-    return named === undefined || named === own ? (await member(ctx, own)).id : undefined;
+    // участник ли — раньше, чем чужой ли номер: снятому с проекта отказ на любой
+    const { id } = await member(ctx, own);
+    return named === undefined || named === id ? id : undefined;
   }
   if (!named) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
   if (kindOf(addr) === "device") return (await member(ctx, named)).id;
@@ -148,8 +150,9 @@ async function put(ctx: Ctx, i: InputOf<typeof secretPut>): Promise<string> {
   // новое значение прежний срок снимает
   const until = putting ? i.until ?? null : i.until === undefined ? was!.until : i.until, now = Date.now();
   const words: Op = ["UPDATE secrets SET about = ?, vars = ?, page = ?, until = ? WHERE project = ? AND name = ?", ...(from ? NO_WORDS : [about!, JSON.stringify(vars), i.where ?? was?.page ?? null]), until, project, name];
-  // правило «положенное человеком меняет только он» сверяет и сама запись: между чтением и ею человек мог положить своё
-  const stop: Op = ["SELECT 1 FROM secrets WHERE project = ? AND name = ? AND put_at IS NOT ?", project, name, was?.put_at ?? null];
+  // правило «положенное человеком меняет только он» сверяет и сама запись: между чтением и ею человек мог положить своё, а источник — уйти
+  const stop: Op = ["SELECT 1 WHERE (SELECT put_at FROM secrets WHERE project = ? AND name = ?) IS NOT ? OR (SELECT put_at FROM secrets WHERE project = ? AND name = ?) IS NOT ?",
+    project, name, was?.put_at ?? null, from?.project ?? null, from?.name ?? null, from?.put_at ?? null];
   const r = await d.batchUnless(stop, !putting ? [words] : [
     ["INSERT INTO secrets (project, name, about, vars) VALUES (?, ?, '', '{}') ON CONFLICT DO NOTHING", project, name],
     words,
@@ -226,7 +229,7 @@ export const secrets: Module = {
       return {
         secrets: rows.map((s) => rowOf(s, uses.filter((u) => u.project === s.project && u.name === s.name).map(({ by, at, run }) => ({ by, at, run })),
           links.filter((l) => l.same_project === s.project && l.same_name === s.name).map((l) => ({ project: l.project, name: l.name, by: l.put_by!, at: l.put_at! })))),
-        ...(kindOf(addr) === "session" ? { others: (await others(ctx, d, ctx.who.project!)).map(({ project, name, about }) => ({ project, name, about })) } : {}),
+        ...(kindOf(addr) === "session" && own[0] ? { others: (await others(ctx, d, own[0])).map(({ project, name, about }) => ({ project, name, about })) } : {}),
       };
     }),
 
