@@ -11,7 +11,7 @@
 // в kill через ступень ожидания (строка stop_late журнала машины), и шаг покраснеет.
 import { CALL_REPLY } from "@sb/protocol";
 import { check, Failed, short } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { say, turn as script } from "./turn.mjs";
 
 /** Отказ, который значит «метода в этой версии нет», а не отказ по сути. */
 const MISSING = /is not a function|unsupported|unknown (control|request|subtype)|not supported|не умеет|мимо формы/i;
@@ -54,8 +54,7 @@ await check(async (t) => {
 
   await t.step("остановка с живой фоновой командой хода — процесс вышел сам, без kill", async () => {
     // фоновая команда стоит на воротах: к остановке она жива
-    const g = t.gate(t.machine, s.cwd);
-    await s.turn(script(tool("Bash", { command: g.command(), run_in_background: true }), say("запустила")));
+    const g = await s.behind();
     await t.must("session.stop", { to: s.callsign });
     // команду, пережившую kill процесса claude, отпускают ворота
     await g.open();
