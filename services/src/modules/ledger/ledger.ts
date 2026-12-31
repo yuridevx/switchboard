@@ -1,4 +1,4 @@
-// Журнал флота: выкладки, входы, сбои частей.
+// Журнал флота: выкладки, сессии открыты и убраны, обновления и сбои частей, заказанные компьютеры.
 import { failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal } from "@sb/protocol";
 import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records } from "../../records.ts";
