@@ -15,6 +15,9 @@ const About = z.string().min(1).max(120);
 /** Кто и когда. */
 const Mark = z.object({ by: z.string(), at: z.number() });
 
+/** Секрет другого проекта: чей и под каким именем. */
+const Of = z.object({ project: z.string(), name: SecretName });
+
 /** Строка сейфа — одна на все ответы. put — лежит; ask — просят; no — человек не дал. И лежит, и просят — прежний не подошёл (bad). */
 export const SecretRow = z.object({
   project: z.string(), name: SecretName,
@@ -22,20 +25,26 @@ export const SecretRow = z.object({
   /** в чём он приходит команде */ vars: Vars,
   /** где его берут и меняют */ where: Where.optional(),
   put: Mark.optional(),
-  ask: Mark.extend({ by: Callsign, why: z.string(), without: z.string(), bad: z.string().optional() }).optional(),
+  ask: Mark.extend({ by: Callsign, why: z.string(), without: z.string(), bad: z.string().optional(), /** просят не новый, а доступ к этому, лежащему */ same: Of.optional() }).optional(),
   no: Mark.optional(),
-  /** ссылка на секрет другого проекта этого человека: значение и срок — его; сменили или убрали там — так и здесь */ same: z.object({ project: z.string(), name: SecretName }).optional(),
+  /** ссылка на секрет другого проекта этого человека: значение и срок — его; сменили или убрали там — так и здесь */ same: Of.optional(),
+  /** кому этот секрет открыт: проект, имя секрета в нём, кто и когда дал */ given: z.array(Mark.extend(Of.shape)).optional(),
   /** до какого часа действует, мс — если это знают */ until: z.number().optional(),
   /** последние пять запусков, новые первыми */ used: z.array(Mark.extend({ run: z.string() })).optional(),
 });
 export type SecretRow = z.infer<typeof SecretRow>;
+
+/** Похож ли лежащий на тот, что просят: берут там же или переменные те же. Одно правило: службе — вернуть сессию к лежащему, странице — предложить его человеку.
+ *  15 карточек рабочего флота за 24–31 дек.: место узнало шесть повторов из шести, переменные — три. */
+export const alike = (a: Pick<SecretRow, "vars" | "where">, b: Pick<SecretRow, "vars" | "where">): boolean =>
+  (!!a.where && !!b.where && new URL(a.where).host === new URL(b.where).host) || Object.keys(a.vars).sort().join() === Object.keys(b.vars).sort().join();
 
 /** Попросить секрет у человека. Не ждёт: просьба лежит карточкой в ленте и в сейфе, положенный секрет придёт сессии новостью. */
 export const secretAsk = request("secret.ask", {
   owner: "secrets", target: "service",
   tool: "Попросить у человека секрет: токен, ключ, пароль, файл входа. Бери всегда, когда он нужен: сообщение остаётся в истории, и его читают другие сессии. Значения ты не увидишь: человек вводит его в закрытое поле, а твоя команда получает переменной — `sb secret run имя -- 'curl -H \"Authorization: Bearer $X\" …'` (кавычки одинарные: переменную раскроет запущенная оболочка, а не твоя); в её выводе на месте значения •••. name — имя; about — что это и с какими правами, словами человека; vars — переменные программы и подпись поля для человека: {\"GAME_LOGIN\": \"Логин\", \"GAME_PASSWORD\": \"Пароль\"}; why — зачем; without — что сделаешь без него: ход его не ждёт; where — страница, где его берут. Ответ сразу: put — лежит, бери; ask — человека просят: новость придёт той, кто просила первой (ask.by), а ты делай without; no — человек не дал. Лежащий не подошёл (сервис ответил 401) или прошёл текстом — та же просьба с bad: что случилось. Выпустил ключ сам — положи трубой: `… | sb secret put имя --about \"что это\" --var ПЕРЕМЕННАЯ`.",
   example: { name: "cloudflare-dns", about: "Токен Cloudflare: правка DNS зоны example.com", vars: { CLOUDFLARE_API_TOKEN: "Токен" }, why: "завести адрес для проверки выкладки", without: "выложу на служебный адрес", where: "https://dash.cloudflare.com/profile/api-tokens" },
-  input: z.object({ name: SecretName, about: About, vars: Vars, why: z.string().min(1).max(200), without: z.string().min(1).max(200), where: Where.optional(), bad: z.string().min(1).max(200).optional() }),
+  input: z.object({ name: SecretName, about: About.optional(), vars: Vars.optional(), same: Of.optional(), why: z.string().min(1).max(200), without: z.string().min(1).max(200), where: Where.optional(), bad: z.string().min(1).max(200).optional() }),
   output: SecretRow,
 });
 
@@ -45,7 +54,7 @@ export const secretList = request("secret.list", {
   tool: "Сейф проекта: какие секреты есть — имя, что это (about), переменные (vars), где берут (where), до какого часа действует (until), кто запускал (used); ask — ждёт человека, no — человек не дал. Значений нет. Бери перед работой с внешней службой. Запуск с секретом: `sb secret run имя -- команда`, в выводе на месте значения •••: прятать его самой не нужно; программе нужен файл — `--file ПЕРЕМЕННАЯ`. Нет нужного — secret_ask.",
   example: {},
   /** project не назван: сессии — её проект, человеку — все его проекты */
-  input: z.object({ project: z.string().optional() }), output: z.object({ secrets: z.array(SecretRow) }),
+  input: z.object({ project: z.string().optional() }), output: z.object({ secrets: z.array(SecretRow), /** сессии: что лежит у других проектов, до которых и так достаёт каждый участник её проекта */ others: z.array(Of.extend({ about: About, until: z.number().optional() })).optional() }),
 });
 
 /** Положить, сменить или поправить описание (без values). Не инструмент: значение через модель не идёт. Новому секрету нужны about и vars.
