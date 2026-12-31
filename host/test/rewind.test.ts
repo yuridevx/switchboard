@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { visible } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
+import type { Session } from "../src/core/session.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -27,13 +28,15 @@ function withTalk(s: Stand, said: unknown[]): void {
     },
   });
 }
+/** Слова человека — и записями разговора флота: их возвращает откат. */
+const told = (s: Session, said: ReturnType<typeof user>[]) => said.filter((m) => m.type === "user").forEach((m) => s.record({ kind: "in", id: m.uuid, from: PULT, text: String(m.message.content) }));
 const events = (s: Stand) => s.link.of("session.events").flatMap((f) => f.events as any[]);
 
 describe("откат разговора", () => {
   it("показ: уйдёт 2 хода и текст сообщения; разговор, процесс и файлы не тронуты", async () => {
     st = await stand({ modules: [chat()] });
-    const { q } = await st.open("site");
-    withTalk(st, SIX);
+    const { q, s } = await st.open("site");
+    withTalk(st, SIX), told(s, SIX);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", dry: true }, PULT);
     expect(r.result).toEqual({ gone: 2, text: "Теперь подвал" });
     expect(st.sdk.of(CS)).toHaveLength(1);
@@ -46,7 +49,8 @@ describe("откат разговора", () => {
     st = await stand({ modules: [chat()] });
     const { q, s } = await st.open("site");
     const sum = { ...user("sum", "This session is being continued from a previous conversation…"), isCompactSummary: true };
-    withTalk(st, [user("h1", "раз"), bot("a1", "раз"), user("h2", "два"), bot("a2", "два"), { type: "system", uuid: "b1", message: null }, sum, user("h3", "три"), bot("a3", "три"), user("h4", "четыре"), bot("a4", "четыре")]);
+    const after = [user("h3", "три"), bot("a3", "три"), user("h4", "четыре"), bot("a4", "четыре")];
+    withTalk(st, [user("h1", "раз"), bot("a1", "раз"), user("h2", "два"), bot("a2", "два"), { type: "system", uuid: "b1", message: null }, sum, ...after]), told(s, after);
     for (const dry of [true, false]) {
       const r = await st.request("session.rewind", { to: CS, upto: "h2", ...(dry ? { dry } : {}) }, PULT);
       expect(r).toMatchObject({ ok: false, error: "bad_input" });
@@ -67,7 +71,7 @@ describe("откат разговора", () => {
     st = await stand({ modules: [chat()] });
     const { q, s } = await st.open("site");
     const id = s.rec.sessionId;
-    withTalk(st, SIX);
+    withTalk(st, SIX), told(s, SIX);
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2" }, PULT);
     expect(r.result).toEqual({ gone: 2, text: "Теперь подвал" });
@@ -102,8 +106,8 @@ describe("откат разговора", () => {
 
   it("разговор и файлы: сначала показ, потом файлы возвращены у живого процесса, потом перезапуск; в следе — число файлов", async () => {
     st = await stand({ modules: [chat()] });
-    const { q } = await st.open("site");
-    withTalk(st, SIX);
+    const { q, s } = await st.open("site");
+    withTalk(st, SIX), told(s, SIX);
     (q as any).rewindFiles = async (...args: unknown[]) => (q.calls.push({ name: "rewindFiles", args }), { canRewind: true, filesChanged: ["/w/a.ts", "/w/b.ts", "/w/c.css"], insertions: 41, deletions: 17 });
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT);
@@ -141,8 +145,8 @@ describe("откат разговора", () => {
   // чьё: закреплённая секция «Не умеет — отказ с причиной, без обходов» (page/d-harness-parity) — отказ только о файлах, разговор откатывается
   it("снимка файлов нет — разговор откатан, причина о файлах в ответе и в отметке отката; возврата файлов не просили", async () => {
     st = await stand({ modules: [chat()] });
-    const { q } = await st.open("site");
-    withTalk(st, SIX);
+    const { q, s } = await st.open("site");
+    withTalk(st, SIX), told(s, SIX);
     (q as any).rewindFiles = async (...args: unknown[]) => (q.calls.push({ name: "rewindFiles", args }), { canRewind: false, error: "no checkpoint" });
     await st.request("session.watch", { to: CS }, PULT);
     const said = { gone: 2, text: "Теперь подвал", nofiles: "no checkpoint" };
@@ -267,6 +271,27 @@ describe("откат разговора", () => {
     const mark = st.talk().find((r) => r.kind === "mark");
     expect(mark).toMatchObject({ seq: 10, what: "open", upto: 3, way: "own", harness: "claude", by: PULT, text: "Откат к «Теперь подвал»" });
     expect(visible(st.talk()).map((r) => r.seq)).toEqual([1, 2, 3, 10]);
+  });
+
+  // чьё: код — pmx6r0757-w1669: память проекта уходит модели одним сообщением со словами человека, и в памяти харнеса они склеены
+  it("с сообщением ушло вложение — вернутся одни слова человека, и когда они сами начинаются с «<»; сообщение сессии и сказанное голосом не вернутся", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, proc } = await st.open("site");
+    const back = async (text: string, from: string, more = {}) => {
+      s.input(`<fleet kind="memory">\nпамять\n</fleet>`, { attach: "memory" });
+      const { uuid } = (await st!.request("message", { to: CS, text, ...more }, from)).result as { uuid: string };
+      await st!.settle(CS);
+      const given = proc.inputs.at(-1)!.message.content;
+      // вложение и слова — одним сообщением памяти харнеса
+      expect(given).toMatchObject([{ text: expect.stringContaining("память") }, { text: expect.stringContaining(text) }]);
+      await st!.turn(CS, [bot(`a-${uuid}`, "сделано")]);
+      withTalk(st!, [user(uuid, given), bot(`a-${uuid}`, "сделано")]);
+      return (await st!.request("session.rewind", { to: CS, upto: uuid, dry: true }, PULT)).result;
+    };
+    expect(await back("Почини меню", PULT)).toEqual({ gone: 1, text: "Почини меню" });
+    expect(await back("<div> съехал", PULT)).toEqual({ gone: 1, text: "<div> съехал" });
+    expect(await back("меню готово", "lead@laptop")).toEqual({ gone: 1 });
+    expect(await back("Почини подвал", PULT, { voice: {} })).toEqual({ gone: 1 });
   });
 
   it("сообщения с таким номером нет — not_found; номер ответа инструмента — bad_input; сессия работает дальше", async () => {
