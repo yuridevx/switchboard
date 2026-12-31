@@ -150,7 +150,7 @@ it("листали место, открыли запись и вернулись
 // чьё: свежий взгляд 24 дек. — страница сейфа под словами «Как сейчас» обещала то, чего на рабочем флоте ещё нет
 it("запись о том, чего в проде ещё нет: сказано над самой страницей, и в «О ней» второй раз не стоит", async () => {
   const real = apiModule.api.call.bind(apiModule.api), DAY = 86_400_000, day = (n: number) => Math.floor(Date.now() / DAY - n) * DAY;
-  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "book.get" ? { ...r, prod: day(1) } : def.name === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.id === "rewind" ? { ...d, drawn: Date.now(), news: { at: day(1), text: "ключ уходит сам" } } : d)) } : r; }) as never);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "book.get" ? { ...r, prod: day(1) } : def.name === "memory.book" ? { ...r, docs: r.docs.map((d: any) => (d.id === "rewind" ? { ...d, at: Date.now(), drawn: Date.now(), news: { at: day(1), text: "ключ уходит сам" } } : d)) } : r; }) as never);
   docs("/docs/arena/page/rewind");
   await waitFor(() => expect(one(".tuse")?.textContent).toBe("Ещё не в проде: ключ уходит сам"));
   expect(parts()).not.toContain("Новое за неделю");
