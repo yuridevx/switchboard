@@ -1,6 +1,6 @@
 // Контроллер машин на поддельном провайдере: заказ, сон, подъём сообщением, деньги, сверка. Провайдер — двойник драйвера address: список компьютеров в
 // памяти теста; время — часы теста: такт получает свой час. Номера эталонов — из договора «Машины и места», раздел «Эталоны».
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Frame, type hireGet, type MachineRow, ok, type OutputOf, fail, type Reply, type SessionRow } from "@sb/protocol";
 import { act, apply, serial, shop, ticket } from "../../test/coders.ts";
 import { records } from "../records.ts";
@@ -10,6 +10,11 @@ import { watchFleet } from "./obs/obs.ts";
 const CLOUD = "https://cloud.test/", MIN = 60_000, HOUR = 60 * MIN, YURI = "~yuri@example.com";
 const DEF = { kind: "address", url: CLOUD, key: "cloud", step: "hour", sizes: { small: { price: 0.1, cpu: 2, ram: 4 }, big: { price: 2, cpu: 16, ram: 64 } } };
 type Asked = { do: string; name?: string; size?: string; start?: { script: string; input: string } };
+
+/** День тестов: посреди месяца — предел месячный, у края счёт начался бы заново; в будущем — будильник записей настоящий, на прошедший срок он сработал бы сам. */
+const T = Date.parse("2050-12-10T12:00:00Z");
+beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: T }));
+afterEach(() => void vi.useRealTimers());
 
 /** Флот с провайдером cloud и пределом 100 $ в месяц. Компьютеры стоят у провайдера; join — компьютер вышел на связь, row — строка его сессии. */
 async function world(def: object = {}, limit: number | null = 100, s = stand(undefined, { env: { HIRE_PAID: "1" } })) {
@@ -21,7 +26,7 @@ async function world(def: object = {}, limit: number | null = 100, s = stand(und
     did: () => asked.filter((a) => a.do !== "list").map((a) => `${a.do} ${a.name}`),
     get now() { return now; },
     /** такт через ms после прошлого */
-    async tick(ms = MIN) { now = Math.max(now, Date.now()) + ms; await fire(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: quiet }, now); },
+    async tick(ms = MIN) { now += ms; await fire(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: quiet }, now); },
     machine: (name: string) => s.machines.find((m) => m.name === name),
     /** компьютер встал: Host и Keeper на связи */
     join(name: string) { Object.assign(w.machine(name)!, { online: true, since: now }); },
@@ -591,7 +596,7 @@ describe("сверка с провайдером", () => {
     await w.tick();
     expect((await w.get()).orders).toMatchObject([{ state: "asleep" }]);
   });
-  it.each<[string, string, Partial<SessionRow>]>([["ждёт сброса лимита", "work", { wait: 5 }], ["в непрерывном режиме", "work", { spec: { name: "site", cwd: "~", persist: Date.now() + 30 * 24 * HOUR } }], ["под задачу", "sessions", {}], ["навсегда", "always", {}]])("умер, а он %s — новый под тем же именем", async (_what, keep, more) => {
+  it.each<[string, string, Partial<SessionRow>]>([["ждёт сброса лимита", "work", { wait: 5 }], ["в непрерывном режиме", "work", { spec: { name: "site", cwd: "~", persist: T + 30 * 24 * HOUR } }], ["под задачу", "sessions", {}], ["навсегда", "always", {}]])("умер, а он %s — новый под тем же именем", async (_what, keep, more) => {
     const w = await world();
     await up(w, { keep });
     w.row("site@box", more);
