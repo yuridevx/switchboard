@@ -151,9 +151,9 @@ export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
 
 /** Ветка — в клон. Рядом заводят копию соседа, а git сверяет и её HEAD, ещё не дописанный; сессия зовёт git в своей копии, и ссылку ветки двигает он:
  *  получение отказано на этот миг — берётся снова. */
-async function pull(g: Run, r: Repo): Promise<void> {
+async function pull(g: Run, r: Repo, how: string[] = []): Promise<void> {
   for (let round = 1; ; round++) {
-    const got = await g(["fetch", END, "origin", r.branch]);
+    const got = await g(["fetch", ...how, END, "origin", r.branch]);
     if (got.code === 0) return;
     if (round === ROUNDS || !/bad object worktrees\/|cannot lock ref/.test(got.out)) throw new GitError("git fetch", got.out.trim());
   }
@@ -163,6 +163,14 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
   const g = git(r, r.clone, signal);
   await pull(g, r);
   return rev(g, tip(r));
+}
+
+/** Нынешний коммит ветки у удалённой стороны; чего в клоне нет — получено. Ссылок клона не трогает: идёт рядом с чужим получением и записью. */
+export async function head(r: Repo, signal?: AbortSignal): Promise<string> {
+  const g = git(r, r.clone, signal), commit = (await g.ok(["ls-remote", "--exit-code", END, "origin", `refs/heads/${r.branch}`])).raw.toString().split("\t")[0]!;
+  // ссылка клона встаёт, когда коммит в нём целиком; сам он виден и посреди чужого получения
+  if ((await g(["merge-base", "--is-ancestor", commit, tip(r)])).code) await pull(g, r, ["--refmap=", "--no-tags", "--no-write-fetch-head"]);
+  return commit;
 }
 
 /** Коммит ветки, какой её знает клон. */

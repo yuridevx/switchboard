@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { stand } from "../../test/stand.ts";
 
 /** Чего просят страница и рамка в ней и что им ответили; before — скрипт до первого своего, url — что открыто, leads — куда увело нажатие; stuck — браузер не поднимается. */
-let asks: Frame[], framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean, /** рамка листается сама; mute — молчит */ turns: boolean | "mute";
+let asks: Frame[], /** чтение, которого снимок не дождётся */ slow: Frame | undefined, framed: Frame[], after: { url: string; method: string }[], got: Record<string, any>, seen: { url: string; home: string; before: string; closed: number; view: object; pressed: string[]; past: string[] }, found: boolean, leads: string | undefined, stuck: boolean, /** рамка листается сама; mute — молчит */ turns: boolean | "mute";
 vi.mock("@cloudflare/puppeteer", () => ({
   launch: async () => {
     if (stuck) { seen.url = "поднимается"; await new Promise(() => {}); }
@@ -25,7 +25,7 @@ vi.mock("@cloudflare/puppeteer", () => ({
         return {
           setRequestInterception: async () => {}, on: (_: string, fn: typeof on) => (on = fn), mainFrame: () => main, frames: () => [main, card, inner, card], $$: async (css: string) => (css === "iframe[name]" ? [inner] : [card, inner, card]).map((f) => ({ contentFrame: async () => f })), url: () => seen.url,
           setViewport: async (v: object) => void (seen.view = v), emulateMediaFeatures: async () => {}, evaluateOnNewDocument: async (s: string) => void (seen.before = s), waitForNetworkIdle: async () => {},
-          goto: async (url: string) => { seen.url = seen.home = at = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); for (const f of framed) await send(api, "POST", inner, f); },
+          goto: async (url: string) => { seen.url = seen.home = at = url; const api = new URL("/call", url).href; for (const f of asks) await send(api, "POST", main, f); if (slow) void send(api, "POST", main, slow); for (const f of framed) await send(api, "POST", inner, f); },
           evaluate: async () => 3, createCDPSession: async () => ({ send: async (_: string, o: object) => (Object.assign(seen.view, o), { data: "iVBORw==" }) }),
         };
       },
@@ -33,7 +33,7 @@ vi.mock("@cloudflare/puppeteer", () => ({
     };
   },
 }));
-beforeEach(() => { asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = turns = false; seen = { url: "", home: "", before: "", closed: 0, view: {}, pressed: [], past: [] }; });
+beforeEach(() => { slow = undefined; asks = []; framed = []; after = []; got = {}; found = true; leads = undefined; stuck = turns = false; seen = { url: "", home: "", before: "", closed: 0, view: {}, pressed: [], past: [] }; });
 
 const row = (callsign: string, project?: string) => ({ callsign, state: "idle", since: 1, spec: { name: callsign.split("@")[0], cwd: "~", ...(project ? { project } : {}) } }) as unknown as SessionRow;
 const yard = (env: object = { BROWSER: {} }) => {
@@ -62,6 +62,14 @@ it("страница читает с правами просящего, а пи�
   expect(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v.ok ? "ок" : v.error]))).toEqual({ "board.do": "forbidden", whoami: "ок", "prefs.get": "ок", "session.stop": "forbidden", "session.watch": "ок" });
   expect([got["prefs.get"].result, s.seen.delivered, s.seen.fleetCalls.map((c) => c.frame.type)]).toEqual([{ values: {} }, [], ["fleet.list", "whoami"]]);
   expect(contract.request("session.watch")!.reads).toBeUndefined();
+});
+// чьё: факт 31 дек. (w1670) — карта ждала записи памяти дольше снимка, и пустой лист сошёл за настоящий
+it("чтение, которого страница не дождалась, ответ называет; отвеченного в нём нет", async () => {
+  const s = yard(), was = s.state.fleetAnswer!;
+  asks = [{ type: "prefs.get", id: "1" }];
+  slow = { type: "whoami", id: "2" };
+  s.state.fleetAnswer = (f, who) => (f.type === "whoami" ? (new Promise(() => {}) as never) : was(f, who));
+  expect((await s.ask("page.look", { project: "arena" })).result).toMatchObject({ screens: 3, unread: ["whoami"] });
 });
 // чьё: код — сессии доски идут одним списком, а страница и на её снимке рисует сами доски
 it("доски на снимке сессии — досками, а не её коротким списком", async () => {
