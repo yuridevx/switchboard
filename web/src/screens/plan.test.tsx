@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
+import { Fleet } from "./Fleet.tsx";
 import { Analytics } from "./Observe.tsx";
 import { worker } from "./sw-harness.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
@@ -51,10 +52,15 @@ describe("новая сессия", () => {
     // источник: чьё: код
     stub("keys.list", () => ({ keys: [] }));
     page(<><At /><NewForm /></>, AT);
-    // причина ведёт на вкладку, которая есть: аккаунты флота — «Флот → Аккаунты», ключи провайдеров — «Флот → Провайдеры» (shell/NewSession.tsx)
     const why = (await screen.findByRole("alert")).textContent ?? "";
-    expect(why).toMatch(/^У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → (Аккаунты|Провайдеры)»/);
+    expect(why).toMatch(/^У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → /);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию/ }).disabled).toBe(true);
+    // причина ведёт на вкладки, которые есть: слова сверяются с подписями экрана «Флот»
+    page(<Fleet />, "/fleet/providers", "/fleet/:tab");
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+    const named = [...why.matchAll(/«Флот → ([^»]+)»/g)].map((m) => m[1]);
+    expect(named).toHaveLength(2);
+    expect(tabs).toEqual(expect.arrayContaining(named));
   });
 
   it("6а · модель новой сессии обязательна: документ называет провайдера и точную модель; поля «Аккаунт» в форме нет", async () => {
