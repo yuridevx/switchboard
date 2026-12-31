@@ -1,0 +1,76 @@
+// Определение Верфи: yard.json сверен целиком и применён — дерево целей, числа, проход. Проект ещё на мастерской — ответ планом переезда, а с move — сам переезд (move.ts).
+// Сессий применение не открывает: ведущих поднимает проход, каждую своим обращением.
+import { askerOf, type Model, type Note, Refusal, type SessionDef, TOP, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
+import { type Bound, changed, type Ctx, handle } from "../../env.ts";
+import { exact } from "../keys/contract.ts";
+import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
+import { callPass, NAME, placeIn, yardWith } from "./base.ts";
+import { move, plan } from "./move.ts";
+import { treeOf } from "./tree.ts";
+
+/** Имя ведущей — позывной её сессии. */
+const LATIN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+export function check(text: string, project: string, fleet: Reach): YardDef {
+  const def = parsed(YardDef, text, YARD_FILE, "bad_yard"), errors = common(def, project, fleet), { of } = treeOf(def);
+  const session = (path: string, x?: SessionDef) => { if (x?.at) errors.push(...unreached(fleet, `${path}.at`, x.at)); for (const t of x?.tags ?? []) if (!def.tags.some((y) => y.name === t)) errors.push(`${path}.tags: тега ${t} нет в tags`); };
+  const ready = (path: string, all: YardDef["ready"]) => (all ?? []).forEach((l, i) => {
+    const a = askerOf(l.ask);
+    if (a.kind === "check" && !def.checks[a.name]) errors.push(`${path}.${i}.ask: проверки ${a.name} нет в checks`);
+    if (a.kind === "number" && !def.numbers[a.name]) errors.push(`${path}.${i}.ask: числа ${a.name} нет в numbers`);
+    if (a.kind === "case") errors.push(`${path}.${i}.ask: ${l.ask} — строка одного дела, а не всей цели`);
+  });
+  const twice = (all: string[]) => [...new Set(all.filter((x, i) => all.indexOf(x) !== i))];
+  session("worker", def.worker); session("judge", def.judge); ready("ready", def.ready);
+  def.tags.forEach((t, i) => {
+    const at = `tags.${i}`;
+    if (t.name === TOP) errors.push(`${at}.name: ${TOP} — имя верхней цели, самого проекта: её поля стоят в корне файла`);
+    if (t.lead && !LATIN.test(t.name)) errors.push(`${at}.name: у тега «${t.name}» своя ведущая, а имя тега — её позывной: латиница, цифры, дефис. Имя для людей — title`);
+    session(`${at}.worker`, t.worker); session(`${at}.judge`, t.judge); session(`${at}.lead`, t.lead); ready(`${at}.ready`, t.ready);
+  });
+  for (const name of twice(def.tags.map((t) => t.name))) errors.push(`tags: тег ${name} назван дважды`);
+  for (const h of twice([def, ...def.tags].flatMap((t) => t.hook ?? []))) errors.push(`hook: адрес ${h} назван дважды`);
+  for (const [name, x] of Object.entries(def.numbers)) if (x.tag !== undefined && !of.has(x.tag)) errors.push(`numbers.${name}.tag: цели ${x.tag} нет в tags; число всего проекта — ${TOP}`);
+  const mains = Object.entries(def.numbers).filter(([, x]) => x.main && x.tag);
+  for (const tag of twice(mains.map(([, x]) => x.tag!))) errors.push(`${mains.filter(([, x]) => x.tag === tag).map(([n]) => `numbers.${n}.main`).join(", ")}: главное число у цели ${tag} одно`);
+  for (const [name, x] of Object.entries(def.numbers)) if (x.main && !x.tag) errors.push(`numbers.${name}.main: главное — у какой цели? tag; у всего проекта — ${TOP}`);
+  if (errors.length) throw new Refusal("bad_yard", errors.join("; "));
+  return def;
+}
+/** О чём сказать, не отказывая: цель, которую нечем мерить; место, которого нет в словаре. */
+function notesFor(def: YardDef): Note[] {
+  const goals = [...treeOf(def).of.values()].filter((g) => g.up), blind = goals.filter((g) => !g.main && !g.kids.length && !g.cells.length).map((g) => g.tag), roots = def.places.map((p) => p.path);
+  const lost = [...def.tags.flatMap((t) => t.place ?? []), ...Object.values(def.numbers).flatMap((x) => x.place ?? [])].filter((p) => !roots.some((r) => p === r || (p.startsWith(r) && /[/.~]/.test(p[r.length]!))));
+  return [
+    ...(blind.length ? [{ sign: "без числа", text: `у целей нет главного числа (main): ${blind.join(", ")}. Взяты ли они, сказать нечем` }] : []),
+    ...(lost.length ? [{ sign: "место", text: `мест нет в places: ${[...new Set(lost)].join(", ")}. Цель будет в списке, а не на карте` }] : []),
+  ];
+}
+/** Модели сессий словами — в точные имена по каталогу: слова негодны — определение не принято; каталог не ответил — принято, сессию откроет её первая задача. */
+async function models(ctx: Ctx, def: YardDef): Promise<void> {
+  const all: [string, SessionDef | undefined][] = [["worker", def.worker], ["judge", def.judge], ...def.tags.flatMap((t): [string, SessionDef | undefined][] => [[`tags.${t.name}.worker`, t.worker], [`tags.${t.name}.judge`, t.judge], [`tags.${t.name}.lead`, t.lead]])], asked = new Map<string, Promise<Model[]>>();
+  const wrong = await Promise.all(all.map(async ([at, x]) => { const key = x?.key ?? def.worker?.key; if (!x?.model || !key) return ""; const is = await exact({ env: ctx.env, w: ctx, fleet: ctx.fleet, models: asked }, { key, model: x.model, ...(x.effort ? { effort: x.effort } : {}) }); return "bad" in is ? `${at}.${is.bad}: ${is.why}` : ""; }));
+  if (wrong.some(Boolean)) throw new Refusal("bad_yard", wrong.filter(Boolean).join("; "));
+}
+
+export const defineHandlers: Bound[] = [
+  handle(yardApply, async (i, ctx) => {
+    const { project, place, members, home, text } = await source(ctx, i.project, YARD_FILE, "bad_yard", "yard_apply"), def = check(text, project, await reachOf(ctx, members)), tree = treeOf(def), p = placeIn(ctx, project);
+    const lost = Object.values(i.boards ?? {}).filter((tag) => !tree.of.has(tag));
+    if (lost.length) throw new Refusal("bad_input", `boards: целей ${lost.join(", ")} нет в tags`);
+    await models(ctx, def);
+    const persist = await persisted(ctx, def, home, "bad_yard"), notes = notesFor(def), out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
+    // мастерская ещё ведёт проект, или переезд оборвался: определения у Верфи нет
+    const own = (await active(ctx.env, ctx.fleet, project)) === NAME && !!(await p.d.first("SELECT 1 FROM def")), y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
+    if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
+    // всё, что может отказать, — до смены модели: числа с подключениями тоже
+    await applying(ctx, project, def, home);
+    const moved = own ? undefined : await move(ctx, y, i.boards ?? {});
+    // последним: до него рук Верфь не раздаёт
+    await p.d.run("INSERT INTO def (one, repo, sha, at, by, json, persist) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null);
+    await callPass(p);
+    ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
+    // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают
+    ctx.after(changed(ctx, NAME));
+    return { ...out, ...(moved ? { moved } : {}) };
+  }),
+];

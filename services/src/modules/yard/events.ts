@@ -1,0 +1,114 @@
+// Что приходит Верфи со стороны: событие службы и адреса с секретом — делом цели, исход запроса на слияние — вопросом тем, кто его ждёт; конец хода сессии.
+import { askerOf, bySerial, caseId, caseOf, machineOf, prOf, Refusal, TOP, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
+import type { Ctx, Env, Outside } from "../../env.ts";
+import { ran, told } from "../../machine.ts";
+import type { Op } from "../../records.ts";
+import { drop, on } from "../clock/contract.ts";
+import type { PrEvent } from "../github/contract.ts";
+import { type HookEvent, sameMachine, type ServiceEvent } from "../work/contract.ts";
+import { add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, history, lineOps, NAME, nameOf, OPEN, overOp, type Place, placeIn, placeOf, quietly, WHEN, type Yard, yardOf } from "./base.ts";
+import { answered, opened } from "./flow.ts";
+import { termsOf } from "./tree.ts";
+import { turnWords } from "./words.ts";
+import { isWork, sentAt } from "./world.ts";
+
+/** Событие по ключу: пока его дело открыто, повтор — строка в нём. tag — чья цель. */
+export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
+  const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`SELECT n FROM cases WHERE key = ? AND ${OPEN}`, e.key] }, now);
+  const fresh = "n" in made, n = fresh ? made.n : made.was;
+  if (!fresh) await p.d.batch([...lineOps(n, [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], now), ["UPDATE cases SET moved = ? WHERE n = ?", now, n], BUMP]);
+  await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
+  return { id: caseId(p.project, n), note: !fresh };
+}
+/** Событие службы — дело верхней цели, а назван её тег — его. Определение ещё ложится (переезд) — дело встаёт и так. */
+export async function event(env: Env, w: Outside, fleet: string, e: ServiceEvent): Promise<{ id: string; note: boolean }> {
+  const p = placeOf(env, w, fleet, e.project, e.trace), y = await quietly(p, "событие службы легло без определения Верфи");
+  return landed(p, e.to !== undefined && y?.tree.of.has(e.to) ? e.to : TOP, { key: e.key, title: e.people?.title ?? (e.text.split("\n")[0]!.trim() || `событие ${e.key}`), gist: e.people?.gist, ready: e.people?.ready, text: e.text, by: e.by });
+}
+
+const need = async (p: Place): Promise<Yard> => { const y = await yardOf(p); if (!y) throw new Refusal("no_rule", `определение Верфи проекта ${p.project} не применено`); return y; };
+const goalWith = (y: Yard, name: string): string => {
+  const g = [...y.tree.of.values()].find((x) => x.own.hook === name);
+  if (!g) throw new Refusal("no_rule", `цели с адресом ${name} (hook) у Верфи проекта ${y.project} нет`);
+  return g.tag;
+};
+export const hookable = async (env: Env, w: Outside, fleet: string, project: string, name: string): Promise<void> => void goalWith(await need(placeOf(env, w, fleet, project)), name);
+/** Событие на адрес цели. Со ссылками и без ключа — делам, где правка названа: так об упавших проверках говорит CI. Иначе — дело цели; ключ не назван — им служит имя
+ *  адреса: пока дело открыто, повтор — строка в нём. */
+export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent): Promise<{ id?: string }> {
+  const y = await need(placeOf(env, w, fleet, e.project, e.trace)), tag = goalWith(y, e.name), first = e.text.split("\n")[0]!.trim() || `событие ${e.name}`;
+  if (!e.key && e.links?.length) { const ns = await stir(y, new Set(e.links.map((l) => prOf(l) ?? l)), first, e.by, { no: first }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
+  return { id: (await landed(y, tag, { key: e.key ?? `hook/${e.name}`, title: first, text: e.text, links: e.links, by: e.by })).id };
+}
+/** Дела с этой правкой: строка в хронологию; ждущую строку о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами. Работник ещё не сдал — слова ему. Кто ждёт
+ *  саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
+  const now = Date.now(), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => f.c.links.some((l) => prs.has(prOf(l) ?? l))), asks = [...y.tree.of.values()].flatMap((g) => g.own.ready ?? []);
+  for (const f of all) {
+    const sent = sentAt(f), open = opened(f), pr = [...f.answers].filter(([row, a]) => a.word === "early" && a.at >= sent && [...asks, ...f.c.ready].some((l) => l.text === row && askerOf(l.ask).kind === "pr"));
+    const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
+    await edit(y, f.c, { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits] }, now);
+    if (no && isWork(open) && open?.who && !waits.length) await callOut(y, [{ id: `say/${f.c.n}/${now}`, input: { who: open.who, text: `${caseId(y.project, f.c.n)}: ${no}` } }], now);
+  }
+  if (all.length) await callPass(y, now);
+  return all.map((f) => f.c.n);
+}
+/** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
+const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, `${what} (на срок было: ${t.or})`, t.k];
+const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
+/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само: ссылки на запрос у него могло ещё не быть. */
+export async function pr(env: Env, w: Outside, fleet: string, project: string, e: PrEvent, trace: string): Promise<void> {
+  const p = placeOf(env, w, fleet, project, trace), y = await quietly(p, "событие запроса на слияние не дошло до Верфи");
+  if (!y) return;
+  const named = e.outcome === "merged" ? [...(e.body ?? "").matchAll(/^Закрывает:(.*)$/gm)].flatMap((m) => m[1]!.split(/[\s,;]+/)).flatMap((id) => { const at = caseOf(id); return at?.project === project ? at.n : []; }) : [];
+  for (const [f] of await Promise.all(named.map((n) => casesBy(y, `${OPEN} AND n = ?`, n)))) if (f && !f.c.links.some((l) => prOf(l) === e.pr)) await edit(y, f.c, { set: { links: [...f.c.links, e.pr] } }, Date.now());
+  const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
+}
+
+/** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт
+ *  фоновая работа, раздала поручения и ждёт их. С сессией говорит человек — слов нет. Ушла (gone) — что с её задачами, решит проход. */
+export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?: string; background?: boolean }): Promise<{ words?: string }> {
+  const p = placeIn(ctx, i.project), open = await p.d.all<{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number }>("SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.sent IS NOT NULL AND t.who = ? ORDER BY t.k", i.serial);
+  if (!open.length) return {};
+  const y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial), now = Date.now();
+  if (!y) return {};
+  sameMachine(ctx, me?.callsign);
+  if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
+  if (me?.humanAt !== undefined && now - me.humanAt < termsOf(y.tree.top).quiet) return {};
+  const given = !!(await p.d.first(`SELECT n FROM cases WHERE asker = ?1 AND ${OPEN} AND n IN (SELECT n FROM tasks WHERE over IS NULL AND who <> ?1)`, i.serial));
+  const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told), fresh = held.filter((t) => !t.told), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
+  await p.d.batch([
+    ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1 WHERE ${IN}`, ks(fresh)],
+    ...late.flatMap((t): Op[] => [overOp(t.k, "lost", line, now), ...lineOps(t.n, [{ text: `${me ? nameOf(i.serial, sessions) : "сессия"}: ${line}`, by: YARD, sys: true }], now), ...(t.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `ответа нет: ${line}`, t.n] as Op] : [])]),
+    ...(late.length ? [BUMP] : []),
+  ]);
+  if (late.length) ctx.after(callPass(p, now));
+  return fresh.length ? { words: turnWords((n) => caseId(p.project, n), fresh.map((t) => ({ n: t.n, title: t.title, from: t.asker ? nameOf(t.asker, sessions) : "Верфи" }))) } : {};
+}
+
+/** Первая задача дочери — поручением от открывшей её сессии: везёт её проход. */
+export async function give(ctx: Ctx, i: { project: string; to: string; asker: string; title: string; text: string }): Promise<{ id: string }> {
+  const p = placeIn(ctx, i.project), y = await need(p), sessions = await y.sessions(), serial = (c: string) => { const s = sessions.find((x) => x.callsign === c)?.serial; if (!s) throw new Refusal("not_given", `сессии ${c} в картине нет`); return s; };
+  const now = Date.now(), asker = serial(i.asker), r = await p.d.batch([...addOps({ title: i.title, machine: i.text, asker, by: i.asker }, { tasks: [{ kind: "do", who: serial(i.to), by: asker, text: i.title }] }, now), BUMP]), n = Number(r[0]![0]!.n);
+  ctx.after(callPass(p, now).then(() => history(y, { msg: "case", kind: "errand", n, who: i.asker, text: i.title, data: { to: i.to } })));
+  return { id: caseId(p.project, n) };
+}
+/** Что числится за сессией, которая убирает себя. Открытую Верфью она и убирает сама. */
+export async function owes(ctx: Ctx, i: { project: string; serial: string }): Promise<{ staff?: boolean; held: { id: string; title: string; how: string }[] }> {
+  const p = placeIn(ctx, i.project), y = await yardOf(p), held = await p.d.all<{ n: number; title: string; asker: string | null }>("SELECT DISTINCT c.n, c.title, c.asker FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.who = ?", i.serial);
+  if (y && bySerial(await y.sessions(), i.serial)?.by === YARD && !held.length) return { staff: true, held: [] };
+  return { held: held.map((t) => ({ id: caseId(p.project, t.n), title: t.title, how: t.asker === i.serial ? 'сними: yard_do {do: "drop", ticket, line}' : 'сдай: yard_do {do: "done", ticket, line}' })) };
+}
+
+// команда срока: «рано» — молча, спросят снова; «да» и сломанная — час пришёл раньше: дальше решает проход
+on(WHEN, async (env, fleet, input, w) => {
+  const { project, n } = input as { project: string; n: number }, p = placeOf(env, w, fleet, project), y = await yardOf(p), [f] = await casesBy(p, "n = ?", n), t = f?.tasks.find((x) => x.over === null && x.cond);
+  if (!y || !f || !t) return drop(env, fleet, { id: w.id });
+  const row = bySerial(await y.sessions(), t.who);
+  if (!row) return;
+  const r = await ran(w, fleet, p.trace, YARD, { ...(t.cond as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
+  if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, case: caseId(project, n), why: r.why });
+  if (r.word === "early") return;
+  const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
+  if (await edit(p, f.c, { ops: [soonOp(t, `условие ${r.word === "pass" ? "выполнено раньше срока" : "сломано"}${out ? `: ${out}` : ""}`, w.now)] }, w.now)) await callPass(p, w.now);
+});

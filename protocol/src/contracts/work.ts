@@ -1,5 +1,5 @@
-// Договор работы проекта: что у неё общего, как бы работа проекта ни была устроена. Словарь документов (виды, места, теги, готовые просьбы) живёт в
-// применённом определении; вопросы машины и страницы о работе принимает служба «Работа» и отдаёт её модели — мастерской.
+// Договор работы проекта: что у неё общего, какой бы ни была модель — мастерская или Верфь. Словарь документов (виды, места, теги, готовые просьбы) живёт в
+// применённом определении; модель проекта — у службы «Работа»: она отдаёт вопрос машины и страницы той модели, что у проекта.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
 import { CALL_MS } from "../frame.ts";
 import { Serial } from "../wire.ts";
@@ -74,6 +74,8 @@ export type KindDef = z.infer<typeof KindDef>;
  *  ей человек пишет о нём с карты; у места карты (map) это хозяин самой карты. Не назван — «никто не отвечает»: у места выше его не берут. */
 export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional(), owner: Name.optional() });
 export type PlaceDef = z.infer<typeof PlaceDef>;
+/** Стоит ли место chain над местом from: место проекта (system/sessions), лист в нём (.archive) и лист в листе (~keep) — одним адресом. Пустое — над всеми. */
+export const isAbove = (chain: string, from: string): boolean => from !== chain && from.startsWith(chain) && (!chain || /[/.~]/.test(from[chain.length]!));
 /** Тег проекта — словарь устава: имя (им помечают документы и его выбирает сессия), слово для людей и одна строка, что он значит.
  *  Записи тега стоят в индексе сессии с этим тегом; запись, нужная каждой
  *  сессии, тегов не несёт. */
@@ -114,21 +116,25 @@ export const Dictionary = z.object({ kinds: z.array(KindDef), places: z.array(Pl
   /** текст непрерывного режима проекта; своего нет — поля нет: действует текст флота */
   persist: z.string().optional(),
   /** окно, по которому сжимаются разговоры сессий Claude Code проекта, токены; не названо — окно модели */
-  compact: z.number().optional() });
+  compact: z.number().optional(),
+  /** место карты проекта; карты нет — поля нет */
+  map: z.string().optional(),
+  /** проект на Верфи; на мастерской поля нет */
+  yard: z.literal(true).optional() });
 export type Dictionary = z.infer<typeof Dictionary>;
 
 /** Словарь документов проекта для машины и страницы — из применённого определения мастерской.
  *  project — номер проекта (сессии не нужен). Право — участник проекта, как у чтения его документов. */
 export const workDictionary = request("work.dictionary", {
-  owner: "work", target: "service", reads: true, uses: ["fleet", "workshop"],
+  owner: "work", target: "service", reads: true, uses: ["fleet", "workshop", "yard"],
   input: z.object({ project: z.string().optional() }),
   output: Dictionary,
 });
 /** Ход сессии кончается, или она ушла (gone — почему): что с работой в её руках. Спрашивает машина сессии; serial — её постоянный номер: у убранной позывного в
- *  картине уже нет. words — ход вернуть с этими словами: задача без решения. */
+ *  картине уже нет; background — ход кончается, а фоновая работа идёт. words — ход вернуть с этими словами: задача без решения. */
 export const workTurn = request("work.turn", {
   owner: "work", target: "service", machineOnly: true,
-  input: z.object({ project: z.string(), serial: Serial, gone: z.string().min(1).optional() }), output: z.object({ words: z.string().optional() }),
+  input: z.object({ project: z.string(), serial: Serial, gone: z.string().min(1).optional(), background: z.boolean().optional() }), output: z.object({ words: z.string().optional() }),
 });
 /** Первая задача дочери — поручением от открывшей её сессии asker: ответ вернётся с этим номером. */
 export const workGive = request("work.give", {

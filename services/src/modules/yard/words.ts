@@ -1,0 +1,54 @@
+// Что Верфь говорит сессиям и человеку: задача работнику, приёмка чужой сессии, слова конца хода.
+import { askerOf, type SessionRow, YARD } from "@sb/protocol";
+import { type Case, cut, type Full, nameOf } from "./base.ts";
+import type { Line } from "./flow.ts";
+
+/** Кто ответит на строку — словами. */
+export function askerWord(ask: string): string {
+  const a = askerOf(ask);
+  switch (a.kind) {
+    case "pr": return "запрос слит";
+    case "human": return "человек";
+    case "session": return "чужая сессия";
+    case "check": return `проверка ${a.name}`;
+    case "number": return `число ${a.name}${a.part ? ` · ${a.part}` : ""}`;
+    case "case": return `дело ${a.id}`;
+  }
+}
+const WAYS = (id: string) => [
+  `Сделала — yard_do {do: "done", ticket: "${id}", line: что вышло, links: правка — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — []}. Не выходит — no: true, а в line — почему.`,
+  `Ждёшь — yard_do {do: "say", ticket: "${id}", line, in, or}: в час разбудят. Кусок другой сессии — {do: "task", to, title, gist}: твоя задача подождёт её ответа.`,
+].join("\n");
+/** Сколько последних строк хронологии несёт задача: новому работнику дело незнакомо. */
+const PAST = 12;
+
+/** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
+export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: { by: string; text: string }[], old = ""): string => [
+  `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${what}`,
+  ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
+  c.links.length && `Уже названо: ${c.links.join(", ")}`,
+  past.length && `Что было:\n${past.slice(-PAST).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text)}`).join("\n")}`,
+  WAYS(id),
+].filter(Boolean).join("\n\n");
+/** Приёмка строки. before — что эта же сессия сказала в прошлый раз. */
+export const judgeText = (id: string, c: Case, line: Line, sent: string, before?: string): string => [
+  `Прими ${line.plan ? "замысел" : "работу"}: ${id} «${c.title}»`, c.gist, `Условие: ${line.text}`, `Сделано: ${sent || "сдано без слов"}`, c.links.length && `Правка: ${c.links.join(", ")}`,
+  before && `В прошлый раз ты сказала «нет»: ${before}. Смотри только это: остальное ты уже приняла.`,
+  `Ответь: yard_do {do: "done", ticket: "${id}", line} — «да», а no: true — «нет», и в line — что исправить. Сама не чини. Дело целиком — yard_get {ticket: "${id}"}.`,
+].filter(Boolean).join("\n\n");
+/** Новой ведущей: чем она занята. */
+export const leadText = (goal: string): string => [
+  `Ты ведущая цели «${goal}»: отвечаешь за её число, а цели под ней — пути к нему. Сама задач не делаешь: дела делают работники, их открывает Верфь.`,
+  "Решаешь три вещи: порядок целей и дел, сколько рук ветке, что делать со вставшим. Сводка придёт сама, когда есть повод.",
+  "Сейчас: yard_get {tag} — где мы и что держит число; не хватает дел — заведи: yard_do {do: \"case\"}. Порядок и сроки — в yard.json, поля — fleet://guide/yard.",
+].join("\n");
+/** Поручение другой сессии. */
+export const errandText = (id: string, title: string, gist: string, machine: string): string => [`${id} «${title}»`, gist, machine, `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
+
+/** Слова сессии, чей ход кончается, а задача в её руках без решения. */
+export const turnWords = (id: (n: number) => string, held: { n: number; title: string; from: string }[]): string => [
+  `Ход не кончен: у тебя ${held.length > 1 ? "задачи" : "задача"} без решения.`, ...held.map((t) => `— ${id(t.n)} «${cut(t.title, 80)}» от ${t.from}`),
+  'Реши каждую через yard_do: сделала — done, line и links; не выходит — done, no: true и line; ждёшь — say, in и or; дело для другой — task, to.', "Кончишь ход так же — задача уйдёт без ответа.",
+].join("\n");
+/** Кто сделал и что сказал: задача со словами, с которыми её сдали. */
+export const sentBy = ({ tasks }: Full, sessions: SessionRow[]): string => { const t = tasks.findLast((x) => x.end === "done" && (x.kind === "do" || x.kind === "plan")); return t ? `${t.line ?? ""}${t.who ? ` — ${nameOf(t.who, sessions)}` : ""}` : ""; };

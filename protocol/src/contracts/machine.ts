@@ -99,6 +99,10 @@ export const CHANGED = {
   presence: { owner: "fleet", to: "page", named: false },
   /** мастерская проекта: тикеты, определение, пауза; имя — проект: чтения других проектов прежние */
   workshop: { owner: "workshop", to: "page", named: true },
+  /** Верфь проекта: дела, задачи, определение; имя — проект */
+  yard: { owner: "yard", to: "page", named: true },
+  /** у проекта сменилась модель работы: мастерская или Верфь; имя — проект */
+  model: { owner: "work", to: "page", named: true },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];

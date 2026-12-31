@@ -1,15 +1,15 @@
-// Работа сессии: побудка работника роли, поручения в её руках и уход сессии, у которой за плечами ничего не осталось. Что числится за сессией и что считать
-// решением, знает модель работы её проекта; отсюда ей один вход — work.
-// Побудка — от службы «Мастерская»: сессии с таким именем нет — открыть по документу роли; ввод — тегом вида wake, новым ходом. Побудка,
+// Работа сессии: побудка работника, поручения и задачи в её руках и уход сессии, у которой за плечами ничего не осталось. Что числится за сессией и что считать
+// решением, знает модель работы проекта — мастерская или Верфь; отсюда ей один вход, work, а которая из них у проекта, машина не спрашивает.
+// Побудка — от их служб: сессии с таким именем нет — открыть по документу; ввод — тегом вида wake, новым ходом. Побудка,
 // которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
 // Сессия, которую открыла не сама модель, себя не убирает, пока за ней числится работа или живые дочерние сессии (на любой машине):
 // отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию со стороны можно
 // всегда. Сам модуль за неё ничего не сдаёт. Сессия с человеком (отметка human) себя не убирает вовсе, пока он её не отпустил.
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали остаток — отказ, сессия остаётся.
-// Поручение без решения возвращает ход со словами модели; который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия
+// Задача без решения возвращает ход со словами модели; который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия
 // остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { fleetList, fleetTool, machineOf, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP } from "@sb/protocol";
+import { fleetList, fleetTool, machineOf, notice, READ_MS, Refusal, type SessionRow, sessionStart, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
 import { type Ctx, type HostApi, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -63,13 +63,13 @@ export function make(): Module {
     return `Сессия не убрана — за тобой: ${rest.join("; ")}. Сдай названное и вызови session_remove ещё раз.`;
   }
 
-  /** Вопрос модели работы о поручениях сессии: ход кончается либо она ушла (gone). Не ответила — строка журнала: ход не держится, а стоящее
-   *  поручение она назовёт сама. */
+  /** Вопрос модели работы о задачах сессии: ход кончается либо она ушла (gone). Не ответила — строка журнала: ход не держится, а стоящую
+   *  задачу она назовёт сама. */
   async function errands(s: SessionApi, gone?: string): Promise<string | undefined> {
     const { callsign, serial } = s, project = s.spec.project;
     if (!project) return undefined;
     try {
-      const { words } = await within(host.call(workTurn, { project, serial, ...(gone ? { gone } : {}) }), LEFT_MS, `службы не ответили за ${LEFT_MS / 1000} с`, host.clock);
+      const { words } = await within(host.call(workTurn, { project, serial, ...(gone ? { gone } : {}), ...(s.info.tasks.length ? { background: true } : {}) }), LEFT_MS, `службы не ответили за ${LEFT_MS / 1000} с`, host.clock);
       if (words) host.log.info("work", { callsign, kind: "errand", why: words });
       return words;
     } catch (e) {
@@ -102,22 +102,29 @@ export function make(): Module {
       host = h;
     },
     requests: {
-      async "role.wake"(i: { name: string; spec?: Spec; text: string }, ctx: Ctx) {
-        if (ctx.from !== WORKSHOP) throw new Refusal("forbidden", "работника роли будит служба «Мастерская»: стук роли — role.knock");
+      async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string }, ctx: Ctx) {
+        const { from, trace } = ctx, yard = from === YARD;
+        if (!yard && from !== WORKSHOP) throw new Refusal("forbidden", "сессии проекта будят службы «Мастерская» и «Верфь»: стук роли — role.knock");
         const cs = `${i.name}@${host.machine}`, want = i.spec;
         let s = host.session(cs);
         if (!s) {
-          // работника, которого нет, машина открывает по документу роли; папку его называет определение: её нет — создаётся
+          // работника, которого нет, машина открывает по документу; папку его называет определение: её нет — создаётся
           if (!want) throw new Refusal("no_session", `сессии ${cs} нет`);
-          s = await host.open(want, { by: WORKSHOP, mkdir: true });
+          s = await host.open(want, { by: from, mkdir: true });
         } else {
-          // остановленную сессию поднимает только просьба по имени: событие её не запускает
+          // остановленную сессию поднимает только просьба по имени: событие её не запускает. Стоявшую без дела остановила сама Верфь — своим делом она её и поднимает
+          if (yard && s.state === "stopped" && s.info.halt?.by === YARD) await host.call(sessionStart, { to: cs }, { from, trace });
           if (s.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
           if (s.state === "stopping") throw new Refusal("stopped", `${cs} останавливается`);
           if (s.state === "failed") throw new Refusal("failed", `${cs}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
           // смены модели побудка не ждёт: разговору больше окна новой сначала нужно сжатие; один уровень ждёт, чтобы ход шёл уже на нём
-          if (want?.model) await (want.model === s.spec.model ? fit(s, want, ctx.trace) : void fit(s, want, ctx.trace));
+          if (want?.model) await (want.model === s.spec.model ? fit(s, want, trace) : void fit(s, want, trace));
         }
+        const { callsign, serial } = s;
+        // задача дела — тем же путём, что поручение: сама по себе, со сводкой не складывается
+        if (i.ticket) return { callsign, serial, queued: !!(await host.call(notice, { to: cs, kind: "task", ticket: i.ticket, text: i.text, uuid: i.uuid }, { from, trace })).queued };
+        // ответ на прежнюю сводку потерялся, и служба шлёт её с тем же номером: сессия получает её один раз
+        if (i.uuid && s.got(i.uuid)) return { callsign, serial, queued: false };
         // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
         // Не снялась — ход её уже взял: новая придёт следующей
         let text = i.text;
@@ -127,9 +134,9 @@ export function make(): Module {
         }
         const queued = s.state !== "idle";
         // побудка — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него
-        s.input(envelope(WORKSHOP, "wake", text), { priority: "later", uuid: randomUUID(), from: WORKSHOP, words: text, tag: { kind: "wake" } });
-        host.log.info("work", { callsign: s.callsign, kind: "woken", why: `${text.split("\n").length} строк${queued ? " · после хода" : ""}` });
-        return { callsign: s.callsign, queued };
+        s.input(envelope(from, "wake", text), { priority: "later", uuid: i.uuid ?? randomUUID(), from, words: text, tag: { kind: "wake" } });
+        host.log.info("work", { callsign, kind: "woken", why: `${text.split("\n").length} строк${queued ? " · после хода" : ""}` });
+        return { callsign, serial, queued };
       },
     },
     on: {

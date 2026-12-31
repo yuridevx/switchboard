@@ -4,7 +4,7 @@ import { type Bound, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
 import { exact } from "../keys/contract.ts";
-import { applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
+import { active, applying, become, common, openOn, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
 import { applied, db, history, NAME, OPEN, ours, paused, placeIn, redefined, saved, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
@@ -65,12 +65,15 @@ function mapNotes({ map, places, roles }: WorkshopDef): string[] {
 /** Словарь документов проекта из его определения. Копии нет: читается в момент вопроса. */
 export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
   const { def } = await applied(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
-  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}), ...(def.compact ? { compact: def.compact } : {}) };
+  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}), ...(def.compact ? { compact: def.compact } : {}), ...(def.map === undefined ? {} : { map: def.map }) };
 }
 
 export const defineHandlers: Bound[] = [
   handle(workshopApply, async (i, ctx) => {
     const { project, place, members, home, text } = await source(ctx, i.project, WORKSHOP_FILE, "bad_workshop", "workshop_apply"), p = placeIn(ctx, project), { d } = p;
+    // обратной дороги в коде нет: открытые дела Верфи переносит агент — либо кончает их там
+    const deeds = await openOn(ctx.env, ctx.fleet, project);
+    if (deeds) throw new Refusal("other_model", `проект ${project} — на Верфи, и открытых дел там ${deeds}: пока они есть, мастерскую не вернуть. Доведи их или сними — yard_do, нужное заведи тикетами после`);
     const open = Object.fromEntries((await d.all<{ board: string; c: number }>(`SELECT board, count(*) AS c FROM tickets WHERE ${OPEN} GROUP BY board`)).map((r) => [r.board, r.c]));
     const def = check(text, project, open, await reachOf(ctx, members));
     // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны или такого уровня усилия
@@ -144,6 +147,7 @@ export const defineHandlers: Bound[] = [
       if (got.ok) opened.push(callsign);
       else failed.push({ worker: callsign, why: got.why });
     }
+    if ((await active(ctx.env, ctx.fleet, project)) !== NAME) await become(ctx, project, NAME);
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr });
     ctx.after(redefined(p));
     const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);

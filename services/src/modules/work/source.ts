@@ -1,4 +1,4 @@
-// Определение проекта из git: файл в его папке, файлы, которые он называет, и сверка того, что от модели его работы не зависит: машины, подключения, меры чисел,
+// Определение проекта из git: файл в его папке, файлы, которые он называет, и сверка того, что у обеих моделей работы одно: машины, подключения, меры чисел,
 // проверки, люди. Свои части определения модель сверяет сама.
 import { CALL_MS, canReach, goalUnit, type MeasureDef, type Project, PROD_UNITS, Refusal, splitFolder, within, type WorkshopDef, type z } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
@@ -6,8 +6,8 @@ import { projectFor } from "../../project.ts";
 import type { Db } from "../../records.ts";
 import { file, fleetRepos } from "../github/contract.ts";
 
-/** Слово отказа: определение не принято. */
-export type Bad = "bad_workshop";
+/** Слово отказа: определение какой модели не принято. */
+export type Bad = "bad_workshop" | "bad_yard";
 /** Откуда определение: репозиторий, папка в нём (в корне — пустая) и коммит. */
 export type Home = { repo: string; folder: string; commit: string };
 
@@ -52,7 +52,7 @@ export function parsed<T>(schema: z.ZodType<T>, text: string, name: string, bad:
 
 /** Сохранённое определение: нет — null. Форма определения меняется вместе с кодом, а кодовых миграций нет: запись прежней формы — отказ word, проект переводят
  *  повторным применением how. */
-export async function savedIn<T>(d: Db, schema: z.ZodType<T>, project: string, word: "old_workshop", how: string): Promise<{ def: T; row: Saved } | null> {
+export async function savedIn<T>(d: Db, schema: z.ZodType<T>, project: string, word: "old_workshop" | "old_yard", how: string): Promise<{ def: T; row: Saved } | null> {
   const row = await d.first<Saved>("SELECT repo, sha, at, json FROM def WHERE one = 1");
   if (!row) return null;
   const got = schema.safeParse(JSON.parse(row.json));
@@ -71,10 +71,10 @@ export function unreached(fleet: Reach, path: string, at: string): string[] {
   const m = at.slice(1);
   return !fleet.machines.has(m) ? [`${path}: машины ${m} нет во флоте`] : fleet.machines.get(m) ? [] : [`${path}: до машины ${m} вы не достаёте`];
 }
-/** Числа и подключения определения: что из него нужно книге метрик. measure, prod и hold — у числа мастерской. */
-export type Measured = Pick<WorkshopDef, "project" | "connections"> & { numbers: Record<string, MeasureDef & { measure?: string; prod?: true; hold?: string; owner?: string; board?: string }> };
+/** Числа и подключения определения: что из него нужно книге метрик. measure, prod и hold бывают только у числа мастерской, each — у числа Верфи. */
+export type Measured = Pick<WorkshopDef, "project" | "connections"> & { numbers: Record<string, MeasureDef & { measure?: string; prod?: true; hold?: string; each?: true; owner?: string; board?: string; tag?: string }> };
 
-/** Ошибки частей определения, которые от модели не зависят. */
+/** Ошибки частей определения, одинаковых у обеих моделей работы. */
 export function common(def: Measured & Pick<WorkshopDef, "checks" | "call" | "map"> & { places: { path: string }[] }, project: string, fleet: Reach, /** готовые меры модели */ measures: Record<string, string> = {}): string[] {
   const errors: string[] = [];
   if (def.project !== project) errors.push(`project: в файле ${def.project}, применяется к ${project}`);
