@@ -33,7 +33,8 @@ export class Raise {
 
   /** Снимок по просьбе. move — сессию отпускают на другую машину: перед ним она останавливается, и ход прерывает сама остановка — прерванный раньше неё, он
    *  кончился бы, и очередь начала бы следующий. */
-  async save(s: Session, { move }: Omit<InputOf<typeof pointsSave>, "to">, by: string): Promise<{ point: string; same?: boolean }> {
+  async save(s: Session, { move, serial }: Omit<InputOf<typeof pointsSave>, "to">, by: string): Promise<{ point: string; same?: boolean }> {
+    if (serial && s.rec.serial !== serial) throw new Refusal("not_found", `${s.callsign}: под этим именем уже другая сессия`);
     if (move) await s.stop({ why: "move", by });
     const { owner, put } = this.archive;
     return this.k.shot(owner, s.rec, put);
@@ -65,7 +66,7 @@ export class Raise {
     const here = machineOf(who.callsign) === this.k.machine;
     // машины сессии во флоте больше нет — отпускать её некому: поднимается копия последней точки. Машина во флоте, но молчит — её ждут
     if (move && !got.gone && !here) {
-      const moved = await this.move(who.callsign, named, spec, ctx);
+      const moved = await this.move(who, named, spec, ctx);
       // сессию там убрали: поднимается копия её последней точки
       if (moved) return moved;
     }
@@ -97,11 +98,11 @@ export class Raise {
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
    *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
-  private async move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string; saved: Promise<unknown> } | undefined> {
+  private async move({ callsign: origin, serial }: Saved["who"], named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string; saved: Promise<unknown> } | undefined> {
     const { k } = this, note = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin), as = { from: ctx.from, trace: ctx.trace };
     let s: Session | undefined, freed = false;
     try {
-      const { point } = await k.call(pointsSave, { to: origin, move: true }, as);
+      const { point } = await k.call(pointsSave, { to: origin, move: true, serial }, as);
       freed = true;
       const got = await this.archive.get(named).catch((e: unknown) => { throw new Refusal("no_memory", `архив не отдал свежую точку ${origin}: ${(e as Refusal).why ?? (e as Error).message}`); });
       if (got.point !== point) throw new Refusal("no_memory", `в архиве не та точка ${origin}, что сняла прежняя машина: ${got.point} вместо ${point}`);

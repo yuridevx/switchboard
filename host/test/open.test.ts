@@ -440,7 +440,7 @@ describe("открытие из точки архива", () => {
       input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "прежнее вложение", opts: { attach: "memory" } }]],
     });
     const asked: string[] = [];
-    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), { point: "p9" });
+    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)} ${String(f.serial)}`), { point: "p9" });
     st.services.handlers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), {});
     st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), {});
     const gets: any[] = [];
@@ -463,7 +463,7 @@ describe("открытие из точки архива", () => {
     // прежняя машина сняла свежую точку и отпустила; здесь взята именно она; там сессия убрана
     expect(gets[0]).toMatchObject({ session: "docs@server", move: true, by: PULT });
     expect(gets[1]).toMatchObject({ session: "docs@server" });
-    expect(asked).toEqual(["save docs@server move=true", "remove docs@server"]);
+    expect(asked).toEqual(["save docs@server move=true s-00000000-0000-4000-8000-0000000000aa", "remove docs@server"]);
     // тот же разговор харнеса — возобновлением, не копией
     const s = st.kernel.sessions.get("docs@laptop")!;
     const options = st.sdk.last("docs@laptop")!.options as Record<string, unknown>;
@@ -787,6 +787,15 @@ describe("открытие из точки архива", () => {
     expect(r).toMatchObject({ ok: true, result: { point: expect.stringMatching(/^p/) } });
     expect(puts[0]).toMatchObject({ talk: s.rec.talk, seq: s.rec.seq });
     expect(s.state).toBe("stopped");
+  });
+
+  // чьё: факт — тикет pmx6r0757-w1671: подъём убранной сессии на другой машине прерывал ход новой с тем же именем
+  it("просят отпустить убранную, а под её именем уже другая: отказ not_found, другая работает", async () => {
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site"), before = s.state;
+    expect(await st.request("points.save", { to: CS, move: true, serial: "s-00000000-0000-4000-8000-0000000000aa" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    expect(s.state).toBe(before);
+    expect(before).not.toBe("stopped");
   });
 });
 
