@@ -6,9 +6,11 @@
 .safe-row > span { min-width: 0; } .safe-row b { display: block; font-size: 14.5px; font-weight: 550; } .safe-row small { display: block; font-size: 12.5px; line-height: 17px; color: var(--muted); } .safe-row small.mono { font-size: 12px; } .safe-row > svg { color: var(--muted); transition: transform .12s; } .safe-row[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .safe-when { font-size: 13px; color: var(--muted); white-space: nowrap; } .safe-when.hot { color: var(--st-waiting-text); font-weight: 550; }
 .safe-more { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.25fr) 138px; gap: 12px 20px; padding: 9px 14px 14px; font-size: 13.5px; } .safe-more dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; align-content: start; } .safe-more dt { color: var(--muted); } .safe-more dd { margin: 0; overflow-wrap: anywhere; } .safe-more dd a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.safe-given { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .safe-given button { font-size: 13px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); } .safe-given button:hover { text-decoration-color: currentColor; }
 .safe-uses { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 3px 12px; align-content: start; } .safe-uses time { color: var(--muted); text-align: right; white-space: nowrap; }
 .safe-put { grid-column: 1 / -1; max-width: 560px; display: flex; flex-direction: column; gap: 10px; }
 @media (max-width: 860px) {
+  .safe-given button { min-height: 44px; margin-block: -12px; padding-inline: 6px; }
   .safe-asks { grid-template-columns: minmax(0, 1fr); } .safe-row { grid-template-columns: minmax(0, 1fr) 20px; min-height: 56px; } .safe-row > .safe-use { grid-row: 2; grid-column: 1; } .safe-row > .safe-when { grid-row: 3; grid-column: 1; } .safe-row > .safe-when:empty { display: none; } .safe-row > svg { grid-row: 1; grid-column: 2; }
   .safe-more { grid-template-columns: minmax(0, 1fr); }
 }

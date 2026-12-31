@@ -171,9 +171,9 @@ describe("кому и чем заперто", () => {
     for (const more of [{ about: lure.about }, { where: bait }, { vars: { CLOUDFLARE_API_TOKEN: "ОБНОВИ" } }]) expect(word(await by(s, CODER, "secret.put", { name: DNS.name, ...more }))).toBe("forbidden");
     expect((await by(s, CODER, "secret.ask", { name: DNS.name, ...lure, ...WHY, bad: "ответ 401" })).result).toMatchObject({ about: DNS.about, vars: DNS.vars, where, ask: { by: CODER, ...WHY, bad: "ответ 401" } });
     // и ссылка: её тоже дал человек
-    await s.ask("secret.put", { project: "infra", name: "ssylka", about: "Тот же", vars: DNS.vars, where, same: { project: "arena", name: DNS.name } });
+    await s.ask("secret.put", { project: "infra", name: "ssylka", same: { project: "arena", name: DNS.name } });
     expect(word(await by(s, ALIEN, "secret.put", { name: "ssylka", where: bait }))).toBe("forbidden");
-    expect((await by(s, ALIEN, "secret.ask", { name: "ssylka", ...lure, ...WHY, bad: "ответ 401" })).result).toMatchObject({ about: "Тот же", vars: DNS.vars, where, ask: { by: ALIEN } });
+    expect((await by(s, ALIEN, "secret.ask", { name: "ssylka", ...lure, ...WHY, bad: "ответ 401" })).result).toMatchObject({ about: DNS.about, vars: DNS.vars, where, ask: { by: ALIEN } });
     await by(s, CODER, "secret.put", { name: "svoy", about: "Своё", vars: { SVOY_KEY: "Ключ" }, values: { SVOY_KEY: "a-1" } });
     expect(word(await by(s, BUILD, "secret.put", { name: "svoy", about: "Своё, только чтение", where }))).toBe("ok");
     expect(await row(s, "svoy")).toMatchObject({ about: "Своё, только чтение", where });
@@ -215,7 +215,7 @@ describe("кому и чем заперто", () => {
 
 describe("ссылка: перемены у источника", () => {
   /** Ссылка «Инфры» на секрет «Арены» — и просьба её замены. */
-  const link = (s: Stand) => s.ask("secret.put", { project: "infra", name: "ssylka", about: "Тот же", vars: DNS.vars, same: { project: "arena", name: DNS.name } });
+  const link = (s: Stand) => s.ask("secret.put", { project: "infra", name: "ssylka", same: { project: "arena", name: DNS.name } });
   const bad = { name: "ssylka", about: "Тот же", vars: DNS.vars, ...WHY, bad: "ответ 401" };
 
   // чьё: дизайн, «Договор»: «same — ссылка: сменили там — сменилось и здесь»; «Как идёт секрет»: «просившей приходит новость»
@@ -228,13 +228,19 @@ describe("ссылка: перемены у источника", () => {
     expect([(await row(s, "ssylka", "infra"))!.ask, news(s).map(([to]) => to)]).toEqual([undefined, [ALIEN]]);
   });
 
-  // чьё: дизайн, «Договор»: «источник ссылки убран, а замену просят — остаётся просьба»
-  it("проект источника убран, а замену просят — остаётся просьба", async () => {
-    const s = safe();
+  // чьё: page/d-safe-share, «Договор»: «правка слов видна у ссылки»; «уборка снимает просьбу, просившей — новость»; проект убран — без новости
+  it("слова источника правят — видны и у ссылки; источник убран — ушла и ссылка с просьбой замены, просившая знает; убран весь проект — ушла молча", async () => {
+    const s = safe(), where = "https://example.com/token";
+    await put(s); await link(s);
+    await put(s, { values: undefined, about: "Токен: вся зона", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, where });
+    expect(await row(s, "ssylka", "infra")).toMatchObject({ about: "Токен: вся зона", vars: { CLOUDFLARE_API_TOKEN: "Ключ" }, where });
+    await by(s, ALIEN, "secret.ask", bad);
+    await s.ask("secret.remove", { project: "arena", name: DNS.name });
+    expect([await row(s, "ssylka", "infra"), news(s)]).toEqual([undefined, [[ALIEN, "news", "Секрет ssylka убран вместе с твоей просьбой. Делай, как сказала в ней: выложу на служебный адрес."]]]);
     await put(s); await link(s);
     await by(s, ALIEN, "secret.ask", bad);
     expect(word(await s.ask("project.remove", { project: "arena" }))).toBe("ok");
-    expect(await row(s, "ssylka", "infra")).toMatchObject({ ask: { by: ALIEN } });
+    expect([await row(s, "ssylka", "infra"), news(s)]).toEqual([undefined, []]);
   });
 
   // чьё: код — «ссылки на него уходят вместе с ним»: и их запуски
@@ -265,21 +271,29 @@ describe("ссылка и ключ из сообщения", () => {
     expect([values(await value(s, CODER)), (await row(s))!.until]).toEqual([[{ CLOUDFLARE_API_TOKEN: NEXT }], undefined]);
     // ссылка ведёт на сам секрет, а не на другую ссылку; положенный ссылкой не становится: ссылки на него остались бы пустыми
     await put(s, { project: "infra", name: "drugoy" });
-    const more = (name: string, to: object) => s.ask("secret.put", { project: "infra", name, about: "Тот же", vars: DNS.vars, same: to });
-    expect([word(await more("vtoroy", { project: "arena", name: DNS.name })), word(await more("main", { project: "infra", name: "drugoy" }))]).toEqual(["not_found", "bad_input"]);
+    const more = (name: string, to: object) => s.ask("secret.put", { project: "infra", name, same: to });
+    expect([word(await more("vtoroy", { project: "arena", name: DNS.name })), word(await more("main", { project: "arena", name: DNS.name }))]).toEqual(["not_found", "bad_input"]);
     expect([(await row(s))!.same, values(await value(s, CODER))]).toEqual([same, [{ CLOUDFLARE_API_TOKEN: NEXT }]]);
     await s.ask("secret.remove", { project: "infra", name: "main" });
     expect([await row(s), await row(s, "vtoroy", "infra")]).toEqual([undefined, undefined]);
   });
 
-  it("у ссылки и источника одни переменные; сама на себя она не ведёт", async () => {
-    const s = safe();
-    await s.ask("secret.put", { project: "infra", name: "para", about: "Вход", vars: { LOGIN: "Логин", PAROL: "Пароль" }, values: { LOGIN: "a", PAROL: "b" } });
-    expect(word(await put(s, { values: undefined, same: { project: "infra", name: "para" } }))).toBe("bad_input");
-    const self = { values: undefined, same: { project: "arena", name: DNS.name } };
-    expect(word(await put(s, self))).toBe("not_found");
+  it("слов, переменных, адреса и срока у ссылки не называют и не правят: они у источника; сама на себя она не ведёт", async () => {
+    const s = safe(), same = { project: "infra", name: "para" }, para = { LOGIN: "a", PAROL: "b" }, link = (more: object = {}) => s.ask("secret.put", { project: "arena", name: "vhod", ...more });
+    await s.ask("secret.put", { ...same, about: "Вход", vars: { LOGIN: "Логин", PAROL: "Пароль" }, values: para });
+    const words = [{ about: "Моё" }, { vars: DNS.vars }, { where: "https://example.com/" }, { until: Date.now() + DAY }];
+    for (const more of words) expect(word(await link({ same, ...more })), Object.keys(more)[0]).toBe("bad_input");
+    expect(word(await link({ same }))).toBe("ok");
+    for (const more of words) expect(word(await link(more)), Object.keys(more)[0]).toBe("bad_input");
+    expect([values(await value(s, CODER, ["vhod"])), (await row(s, "vhod"))!.about]).toEqual([[para], "Вход"]);
+    // человек положил своё значение — строка стала своей, слова источника остались при ней
+    expect(word(await link({ values: { LOGIN: "c", PAROL: "d" } }))).toBe("ok");
+    await s.ask("secret.remove", same);
+    expect([values(await value(s, CODER, ["vhod"])), await row(s, "vhod")]).toEqual([[{ LOGIN: "c", PAROL: "d" }], expect.objectContaining({ about: "Вход", vars: { LOGIN: "Логин", PAROL: "Пароль" } })]);
+    const self = { project: "arena", name: DNS.name, same: { project: "arena", name: DNS.name } };
+    expect(word(await s.ask("secret.put", self))).toBe("not_found");
     await put(s);
-    expect(word(await put(s, self))).toBe("bad_input");
+    expect(word(await s.ask("secret.put", self))).toBe("bad_input");
     expect(values(await value(s, CODER))).toEqual([{ CLOUDFLARE_API_TOKEN: VALUE }]);
   });
 
@@ -293,6 +307,125 @@ describe("ссылка и ключ из сообщения", () => {
     // без имени — только значение, переменная и слова: остальное — отказ, а не молчаливая потеря
     const full = { ...UNNAMED, values: { CLOUDFLARE_API_TOKEN: "vydumka-10" } };
     for (const odd of [{ about: undefined }, { vars: undefined }, { values: undefined }, { where: "https://example.com/" }, { until: Date.now() + DAY }, { same: { project: "infra", name: "main" } }]) expect(word(await by(s, CODER, "secret.put", { ...full, ...odd })), Object.keys(odd)[0]).toBe("bad_input");
+  });
+});
+
+// чьё: решение владельца 31 дек. 2026 — «все проекты видят, что лежит в сейфе», «проект может попросить доступ к уже лежащему»; случаи — page/d-safe-share, «Порядок реализации»
+describe("лежащее у другого проекта", () => {
+  const HETZNER = { name: "hetzner", about: "Токен Hetzner: все машины", vars: { HCLOUD_TOKEN: "Токен" }, where: "https://console.hetzner.cloud/projects" }, SAME = { project: "infra", name: HETZNER.name };
+  /** Три проекта: «Арена» — Юра и Аня, «Инфра» — один Юра, «Лаб» — Олег; у «Инфры» и «Лаба» лежит по секрету. Админ — Юра. */
+  const three = async () => {
+    const s = safe();
+    s.state.projects.push({ id: "lab", name: "Лаб", members: ["~oleg@example.com"] });
+    s.state.sessions.push(session("chemist@laptop", 5, "lab"));
+    await s.ask("secret.put", { project: "infra", ...HETZNER, values: { HCLOUD_TOKEN: VALUE } });
+    await s.ask("secret.put", { project: "lab", name: "probe", about: "Ключ Лаба", vars: { LAB_KEY: "Ключ" }, values: { LAB_KEY: "vydumka-lab" } });
+    return s;
+  };
+  const members = (s: Stand, id: string, list: string[]) => { s.state.projects.find((p) => p.id === id)!.members = list; };
+  const seen = async (s: Stand, as = CODER) => ((await by(s, as, "secret.list")).result as { others: { project: string; name: string }[] }).others.map((x) => `${x.project}/${x.name}`);
+  const ask = (s: Stand, more: object = {}, as = CODER) => by(s, as, "secret.ask", { name: "night-hetzner", ...WHY, ...more });
+  const give = (s: Stand, as = "kyura1") => s.ask("secret.put", { project: "arena", name: "night-hetzner", same: SAME }, as);
+
+  it("видно: проекту одного админа — всё, с приглашённым — только общее с ним, приглашённый админ не мешает, без участников — всё", async () => {
+    const s = await three();
+    expect(await seen(s, ALIEN)).toEqual(["lab/probe"]);
+    expect(await seen(s)).toEqual([]);
+    members(s, "infra", [YURI, ANYA]);
+    expect(await seen(s)).toEqual(["infra/hetzner"]);
+    s.state.admins = [YURI, ANYA];
+    expect(await seen(s)).toEqual(["infra/hetzner", "lab/probe"]);
+    s.state.admins = [YURI];
+    members(s, "arena", []);
+    expect(await seen(s)).toEqual(["infra/hetzner", "lab/probe"]);
+    // сессия на машине человека не из проекта — отказ целиком, как и о своём
+    s.state.sessions.push(session("guest@oleg-mac", 6, "arena"));
+    expect(word(await s.ask("secret.list", {}, "kolegm", "guest@oleg-mac"))).toBe("forbidden");
+  });
+
+  it("в общем списке — проект, имя и слова, и только лежащее: ни ссылок, ни истёкших, ни ждущих, ни уже открытых; человеку — кому открыт, и только о проектах, до которых он достаёт", async () => {
+    const s = await three();
+    members(s, "arena", [YURI]);
+    await put(s, { project: "infra", name: "stary", until: Date.now() - DAY });
+    await by(s, ALIEN, "secret.ask", { name: "zhdet", about: "Ждёт", vars: { ZHDET: "Ключ" }, ...WHY });
+    await s.ask("secret.put", { project: "infra", name: "ssylka", same: { project: "lab", name: "probe" } });
+    const got = await by(s, CODER, "secret.list");
+    expect((got.result as { others: object[] }).others).toEqual([{ ...SAME, about: HETZNER.about }, { project: "lab", name: "probe", about: "Ключ Лаба" }]);
+    expect(JSON.stringify(got)).not.toMatch(new RegExp(`${VALUE}|vydumka-lab`));
+    await give(s);
+    expect(await seen(s)).toEqual(["lab/probe"]);
+    const list = async (project: string, as = "kyura1") => (await s.ask("secret.list", { project }, as)).result as { secrets: SecretRow[]; others?: object[] };
+    const mine = await list("infra");
+    expect([mine.others, mine.secrets.find((x) => x.name === HETZNER.name)!.given]).toEqual([undefined, [{ project: "arena", name: "night-hetzner", by: "pult~yuri@example.com", at: expect.any(Number) }]]);
+    expect(rows(await by(s, ALIEN, "secret.list")).some((x) => x.given)).toBe(false);
+    // Аня видит «Инфру», но не «Арену»: имени «Арены» строка ей не называет
+    members(s, "infra", [YURI, ANYA]);
+    expect((await list("infra", "kanya1")).secrets.map((x) => x.given)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("похожий лежит — отказ alike с его именем и обеими дорогами: то же место или те же переменные; с bad — карточка и слова, чем не подошёл; непохожее и невидимое — карточка", async () => {
+    const s = await three(), about = "Токен Hetzner";
+    members(s, "arena", [YURI]);
+    const near = async (more: object) => ask(s, { about, ...more });
+    for (const more of [{ vars: { HETZNER_KEY: "Токен" }, where: "https://console.hetzner.cloud/other" }, { vars: HETZNER.vars }]) {
+      const r = await near(more);
+      expect([r.error, r.why]).toEqual(["alike", expect.stringMatching(/infra\/hetzner — «Токен Hetzner: все машины».*same.*bad/)]);
+    }
+    expect(await row(s, "night-hetzner")).toBeUndefined();
+    expect((await near({ vars: HETZNER.vars, bad: "только чтение" })).result).toMatchObject({ about, ask: { by: CODER, bad: "только чтение" } });
+    const other = (await ask(s, { name: "drugoy", about: "Другой", vars: { DRUGOY: "Ключ" }, where: "https://example.com/", bad: "лишнее" })).result as SecretRow;
+    expect([other.ask!.by, other.ask!.bad]).toEqual([CODER, undefined]);
+    // «Инфры» Аня не видит — и отказ её не назовёт
+    members(s, "arena", [YURI, ANYA]);
+    expect((await ask(s, { name: "svoy", about, vars: HETZNER.vars })).result).toMatchObject({ ask: { by: CODER } });
+  });
+
+  it("просьба доступа: до нажатия значения нет нигде; человек дал — значение источника и новость; забрал — отказ", async () => {
+    const s = await three();
+    members(s, "arena", [YURI]);
+    expect((await ask(s, { same: SAME })).result).toEqual({ project: "arena", ...HETZNER, name: "night-hetzner", same: SAME, ask: { by: CODER, at: expect.any(Number), ...WHY } });
+    expect(word(await value(s, CODER, ["night-hetzner"]))).toBe("not_found");
+    // ключ сообщением с тем же значением: имя просьбы сказало бы, что лежит у соседа
+    expect((await by(s, CODER, "secret.put", { values: { HCLOUD_TOKEN: VALUE }, vars: HETZNER.vars, about: "Из сообщения" })).result).toEqual({ name: "hcloud-token" });
+    // сменили у хозяина — просьба ждёт; сессия доступа себе не даёт
+    await s.ask("secret.put", { ...SAME, values: { HCLOUD_TOKEN: NEXT } });
+    expect([(await row(s, "night-hetzner"))!.ask?.by, news(s), word(await by(s, CODER, "secret.put", { name: "night-hetzner", same: SAME }))]).toEqual([CODER, [], "forbidden"]);
+    expect(word(await give(s))).toBe("ok");
+    expect(news(s)).toEqual([[CODER, "news", "Секрет night-hetzner — «Токен Hetzner: все машины» — в сейфе. Запуск: sb secret run night-hetzner -- команда; значение придёт в HCLOUD_TOKEN."]]);
+    expect(values(await value(s, CODER, ["night-hetzner"]))).toEqual([{ HCLOUD_TOKEN: NEXT }]);
+    expect(word(await by(s, CODER, "secret.remove", { name: "night-hetzner" }))).toBe("forbidden");
+    expect(word(await s.ask("secret.remove", { project: "arena", name: "night-hetzner" }))).toBe("ok");
+    expect([word(await value(s, CODER, ["night-hetzner"])), values(await value(s, ALIEN, [HETZNER.name]))]).toEqual(["not_found", [{ HCLOUD_TOKEN: NEXT }]]);
+  });
+
+  it("«не дам» — строка со словами источника и отказом, второй раз не просят; источник убран — просьба ушла с ним, просившая знает; свою просьбу сессия снимает", async () => {
+    const s = await three();
+    members(s, "arena", [YURI]);
+    await ask(s, { same: SAME });
+    expect(word(await by(s, BUILD, "secret.remove", { name: "night-hetzner" }))).toBe("ok");
+    news(s);
+    await ask(s, { same: SAME });
+    await s.ask("secret.deny", { project: "arena", name: "night-hetzner" });
+    expect(news(s)).toEqual([[CODER, "news", "Секрет night-hetzner человек не дал. Делай, как сказала в просьбе: выложу на служебный адрес."]]);
+    const no = (await ask(s, { same: SAME })).result as SecretRow;
+    expect([no.about, no.same, no.no?.by, no.ask, no.put]).toEqual([HETZNER.about, SAME, "pult~yuri@example.com", undefined, undefined]);
+    expect(word(await value(s, CODER, ["night-hetzner"]))).toBe("not_found");
+    await ask(s, { name: "vtoraya", same: SAME });
+    await s.ask("secret.remove", SAME);
+    expect([await row(s, "vtoraya"), await row(s, "night-hetzner"), news(s).map(([to, , text]) => [to, text.slice(0, 27)])]).toEqual([undefined, undefined, [[CODER, "Секрет vtoraya убран вместе"]]]);
+  });
+
+  it("просить можно только видимое: на невидимый, на ссылку и на несуществующий ответ слово в слово один; same с полями нового и новый без них — bad_input", async () => {
+    const s = await three();
+    members(s, "arena", [YURI]);
+    await s.ask("secret.put", { project: "infra", name: "ssylka", same: { project: "lab", name: "probe" } });
+    const said = async (project: string, name: string) => { const r = await ask(s, { same: { project, name } }); return `${r.error}: ${r.why}`.replace(name, "ИМЯ"); };
+    const got = [await said("infra", "ssylka"), await said("infra", "net-takogo"), await said("net-proekta", HETZNER.name), await said("arena", DNS.name)];
+    members(s, "arena", [YURI, ANYA]);
+    got.push(await said("infra", HETZNER.name), await said("lab", "probe"));
+    expect(new Set(got)).toEqual(new Set(["not_found: в сейфе проекта нет: ИМЯ"]));
+    for (const more of [{ about: "Что" }, { vars: HETZNER.vars }, { where: HETZNER.where }, { bad: "ответ 401" }]) expect(word(await ask(s, { same: SAME, ...more })), Object.keys(more)[0]).toBe("bad_input");
+    for (const more of [{}, { about: "Что" }, { vars: HETZNER.vars }]) expect(word(await ask(s, more))).toBe("bad_input");
   });
 });
 
@@ -333,7 +466,7 @@ describe("запуски, срок и уборка", () => {
     const s = safe();
     await put(s, { until: Date.now() + 30 * DAY });
     await put(s, { project: "infra", name: "svoy" });
-    await s.ask("secret.put", { project: "infra", name: "ssylka", about: "Тот же", vars: DNS.vars, same: { project: "arena", name: DNS.name } });
+    await s.ask("secret.put", { project: "infra", name: "ssylka", same: { project: "arena", name: DNS.name } });
     expect(word(await s.ask("project.remove", { project: "arena" }))).toBe("ok");
     expect(rows(await s.ask("secret.list", {})).map((x) => x.name)).toEqual(["svoy"]);
     expect(await timers(s.env, s.fleet, "secrets/")).toEqual([]);

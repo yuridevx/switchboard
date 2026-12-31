@@ -32,7 +32,7 @@ const (
 	maskMin    = 6     // короче — не прячем: точки встали бы на каждом слоге вывода
 )
 
-const secretUsage = `sb secret list — что лежит в сейфе проекта и чего просят
+const secretUsage = `sb secret list — что лежит в сейфе проекта и чего просят; ниже — что лежит у других и к чему можно попросить доступ
 sb secret run <имя>[,<имя>] [--file <ПЕРЕМЕННАЯ>] -- <команда> — команда с секретом в переменной, с --file — в файле, а в переменной путь; одна строка в кавычках идёт через оболочку: -- 'curl -H "Authorization: Bearer $HCLOUD_TOKEN" …'
 sb secret put <имя> --about "что это" --var ПЕРЕМЕННАЯ[=слово] [--where https://…] [--until 2027-03-12] < значение — положить; две --var — строки ПЕРЕМЕННАЯ=значение
 sb secret edit <имя> --until 2027-03-12 | --about "…" | --where https://… — поправить, значение прежнее; у положенного человеком — только срок
@@ -147,6 +147,7 @@ type secretRow struct {
 func (c caller) list(out io.Writer) error {
 	var got struct {
 		Secrets []secretRow `json:"secrets"`
+		Others  []struct{ Project, Name, About string }
 	}
 	if err := c.ask(map[string]any{"type": "secret.list"}, &got); err != nil {
 		return err
@@ -166,6 +167,12 @@ func (c caller) list(out io.Writer) error {
 			state = " · до " + time.UnixMilli(s.Until).Format("02.01.2006")
 		}
 		fmt.Fprintf(out, "%-*s  %s [%s]%s\n", wide, s.Name, s.About, strings.Join(slices.Sorted(maps.Keys(s.Vars)), " "), state)
+	}
+	if len(got.Others) > 0 {
+		fmt.Fprintln(out, "\nу других проектов — доступ просит secret_ask с same:")
+	}
+	for _, s := range got.Others {
+		fmt.Fprintf(out, "%s/%s  %s\n", s.Project, s.Name, s.About)
 	}
 	return nil
 }
