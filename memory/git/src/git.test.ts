@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, changed, clone, fetch, type Copy, GitError, judged, message, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
+import { addCopy, changed, clone, fetch, type Copy, GitError, head, judged, message, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -615,6 +615,17 @@ it("отказанная правка спорит с чужой: получен
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
   await recv(a);
   expect(get(a, NOTE)).toBe(PORTS.replace("8080", "7070"));
+});
+
+// чьё: факт 31 дек. 2026 (pmx6r0757-w1670) — карта ждала чужих записей памяти до двух минут: чтение стояло с ними в очереди за ссылкой клона
+it("нынешний коммит ветки узнан и читается, пока ссылку клона держит чужой git; ссылка прежняя", async () => {
+  const ref = join(a.clone, ".git/refs/remotes/origin/main"), here = () => texts(a, [`origin/main:${NOTE}`]), was = await here();
+  put(b, NOTE, PORTS.replace("8080", "8799"));
+  expect((await write(b, { message: () => "порт", judge: yes })).state).toBe("sent");
+  mkdirSync(join(ref, ".."), { recursive: true });
+  writeFileSync(`${ref}.lock`, "");
+  for (let n = 0; n < 2; n++) expect(await head(a)).toBe(remoteTip());
+  expect([(await texts(a, [`${remoteTip()}:${NOTE}`]))[0], await here()]).toEqual([PORTS.replace("8080", "8799"), was]);
 });
 
 describe("устройство записи: копия своих коммитов не держит", () => {

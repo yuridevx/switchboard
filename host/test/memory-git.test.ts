@@ -16,7 +16,7 @@ import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(), { signal } = await import("../stand/index.ts"); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn((...a: Parameters<typeof git.receive>) => real.receive(...a).finally(signal)), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(), { signal } = await import("../stand/index.ts"); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn((...a: Parameters<typeof git.receive>) => real.receive(...a).finally(signal)), fetch: vi.fn(real.fetch), head: vi.fn(real.head), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -398,6 +398,22 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(await book).toMatchObject({ ok: true });
   });
 
+  // чьё: факт 31 дек. 2026 (pmx6r0757-w1670) — запись одной сессии держала очередь клона полторы минуты, карта ждала её пустой до двух
+  it("очередь клона занята — экрану отвечено нынешней веткой, не дожидаясь её", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const { fetch } = await vi.importActual<typeof git>("@memory/git");
+    let free = () => {};
+    const gate = new Promise<void>((done) => (free = done)), busy = new Promise<void>((begun) => vi.mocked(git.fetch).mockImplementationOnce(async (...a) => (begun(), await gate, fetch(...a))));
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await busy;
+    expect(await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "stand", hash: tip })]) } });
+    expect(givenTo()).not.toBe(tip);
+    free();
+    await until(() => givenTo() === tip, "правка дошла до копии");
+  });
+
   // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
   it("одинаковые чтения сходятся: идущее и одно ждущее на всех; спросивший после коммита получает его", async () => {
     await fleet();
@@ -417,11 +433,8 @@ describe("после сжатия и когда ветка ушла вперёд
 
   // чьё: проба приёмки 23 дек. 2026 — вопрос, пришедший между выбором операции из очереди и её началом, подменял ей получение ветки тем, что
   // стоит за ней: операция ждала его, оно — её, и память машины вставала до перезапуска Host. Сдвиг — в тактах между вопросом и концом получения, в обе стороны
-  it.each([
-    // минута без сигнала — чтение идёт в сеть само
-    ["чтение экрана", () => (st!.clock.advance(60_000), st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory"))],
-    ["раздача правок", async () => void changed()],
-  ])("%s: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async (_what, ask) => {
+  it("раздача правок: второй вопрос приходит в любом такте у конца получения ветки — очередь идёт дальше", async () => {
+    const ask = async () => void changed();
     await fleet();
     await open(CLAUDE);
     const { fetch } = await vi.importActual<typeof git>("@memory/git");
@@ -494,8 +507,8 @@ describe("после сжатия и когда ветка ушла вперёд
     await fleet();
     await open(CLAUDE);
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
-    const { fetch } = await vi.importActual<typeof git>("@memory/git");
-    vi.mocked(git.fetch).mockRejectedValue(new Refusal("github_failed", "ветка не отвечает"));
+    const { fetch, head } = await vi.importActual<typeof git>("@memory/git");
+    for (const f of [git.fetch, git.head]) vi.mocked(f).mockRejectedValue(new Refusal("github_failed", "ветка не отвечает"));
     changed();
     changed();
     const book = () => st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
@@ -503,6 +516,7 @@ describe("после сжатия и когда ветка ушла вперёд
     const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => [l.callsign, l.word, l.why]);
     await until(() => warned().length > 0, "раздача назвала отказ");
     vi.mocked(git.fetch).mockImplementation(fetch);
+    vi.mocked(git.head).mockImplementation(head);
     expect(await book()).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "stand" })]) } });
     changed();
     await until(() => givenTo() === tip, "копия на последнем коммите");
