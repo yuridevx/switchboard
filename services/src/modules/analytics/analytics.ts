@@ -25,10 +25,12 @@ export function costOf(table: Prices, model: string, t: { input: number; output:
 }
 const CH_MS = 30_000;
 
+/** Таблицы истории лежат по месяцам: прошлые почти не меняются, и копия досылает только новое. Время повтора — из самой строки: он в том же месяце. */
+const MONTHS = "PARTITION BY toYYYYMM(at, 'UTC')";
 /** История флота: строки журналов машин. Ключ строки — машина, файл журнала, начало пачки в файле и номер строки в пачке: повтор пачки строк не добавляет. */
 const LOG = "sb2_log";
 const CREATE_LOG = `CREATE TABLE IF NOT EXISTS ${LOG} (fleet String, machine String, file String, pos UInt64, n UInt32, at DateTime64(3), part String, level String, msg String,
-  session String, account String, status UInt16, kind String, text String, data String) ENGINE = ReplacingMergeTree ORDER BY (fleet, machine, file, pos, n)`;
+  session String, account String, status UInt16, kind String, text String, data String) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, machine, file, pos, n)`;
 /** Поля строки журнала, у которых своя колонка; остальные идут в data. */
 const COLUMNS = new Set(["t", "part", "level", "msg", "callsign", "account", "status", "kind", "why", "fleet", "machine"]);
 /** Отбор по уровню — как у журнала машины: этот уровень и выше. */
@@ -50,7 +52,7 @@ const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractStrin
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
   think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)'),
-  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(3), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(3), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
