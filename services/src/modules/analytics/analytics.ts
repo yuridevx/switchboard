@@ -17,8 +17,7 @@ async function prices(env: Env, fleet: string): Promise<Prices> {
 }
 
 /** Стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель. Цены нет — стоимости нет. */
-export function costOf(table: Prices | null, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
-  if (!table) return undefined;
+export function costOf(table: Prices, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
   const key = Object.keys(table).filter((k) => model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
   if (key === undefined) return undefined;
   const p = table[key]!;
@@ -45,23 +44,27 @@ const TALK = "sb2_talk";
 /** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
  *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
  *  Колонка usage — счёт вызова модели из той же записи ответа, пусто — счёта нет: расход за неделю складывает её, а не читает записи целиком.
- *  Готовой таблице колонку даёт агент (ALTER TABLE … ADD COLUMN, MATERIALIZE COLUMN) до выкладки служб. */
+ *  Индексы _parts — куски слова по три знака: поиск читает только записи, где они есть; слово короче ищется чтением всех.
+ *  Готовой таблице колонку и индекс даёт агент (ALTER TABLE … ADD, затем MATERIALIZE) до выкладки служб. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
-  think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)')) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+  think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)'),
+  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(3), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
+/** Строка файла машины; недописанная — пусто. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
 /** Строка файла разговора машины → строка истории; строка не формы записи — не запись. */
 function talkRow(fleet: string, machine: string, line: string): string | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  const got = TalkRecord.safeParse(raw);
+  const got = TalkRecord.safeParse(parsed(line));
   if (!got.success) return null;
   const r = got.data;
   // текст записи — для поиска: слова реплики; у ответа модели — её текстовые части
@@ -147,7 +150,7 @@ async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment
 
 /** Таблицы, заведённые в этом экземпляре Worker'а: на свежем ClickHouse таблицы нет, пока её не завёл первый запрос — запись или чтение. */
 const created = new Set<string>();
-/** Запрос к таблице истории флота: запрос — в адресе, данные вставки — телом. База не подключена, не ответила или отказала — analytics_unavailable. */
+/** Запрос к таблице истории флота; body — данные вставки. База не подключена, не ответила или отказала — analytics_unavailable. */
 async function ch(env: Env, f: typeof fetch, table: Table, query: string, o: { body?: string; params?: Record<string, string> } = {}): Promise<string> {
   const base = fleetBase(env);
   if (!base) throw new Refusal("analytics_unavailable", "аналитика не подключена");
@@ -156,7 +159,7 @@ async function ch(env: Env, f: typeof fetch, table: Table, query: string, o: { b
       await clickhouse(f, base, CREATE[table], { body: "", ms: CH_MS });
       created.add(table);
     }
-    return await clickhouse(f, base, query, { body: "", ...o, ms: CH_MS });
+    return await clickhouse(f, base, query, { ...o, ms: CH_MS });
   } catch (e) {
     throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
   }
@@ -166,6 +169,8 @@ type Cell = string | number;
 const rowsOf = async <T extends Record<string, Cell> = Record<string, Cell>>(env: Env, f: typeof fetch, table: Table, query: string, params: Record<string, string>): Promise<T[]> =>
   (JSON.parse(await ch(env, f, table, `${query} FORMAT JSON`, { params })) as { data: T[] }).data;
 const insert = (env: Env, f: typeof fetch, table: Table, lines: string[]) => ch(env, f, table, `INSERT INTO ${table} FORMAT JSONEachRow`, { body: lines.join("\n") });
+/** Слова человека — значением параметра String: база разбирает его сама, и обратная черта с переводом строки пишутся знаками. */
+const quoted = (s: string) => JSON.stringify(s).slice(1, -1);
 /** Список имён — значением параметра Array(String). */
 const list = (items: string[]) => `[${items.map((m) => `'${m}'`).join(",")}]`;
 /** Условия запроса и их параметры; условие без значения в запрос не идёт. */
@@ -179,12 +184,7 @@ function filter(where: string[], params: Record<string, string>) {
 
 /** Строка журнала машины → строка истории; недописанная строка — не запись. */
 function logRow(fleet: string, machine: string, file: string, pos: number, n: number, text: string): string | null {
-  let l: Record<string, unknown> | null;
-  try {
-    l = JSON.parse(text) as Record<string, unknown> | null;
-  } catch {
-    return null;
-  }
+  const l = parsed(text) as Record<string, unknown> | null | undefined;
   if (!l || typeof l.t !== "number" || typeof l.msg !== "string") return null;
   const rest = Object.fromEntries(Object.entries(l).filter(([k]) => !COLUMNS.has(k)));
   const word = (v: unknown) => (typeof v === "string" ? v : "");
@@ -340,29 +340,28 @@ export const analytics: Module = {
       const { where, params, add } = filter(["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"], { fleet: ctx.fleet, machines: list(ctx.who.machines), limit: String(Math.min(i.limit ?? 50, 200)) });
       add("session = {session:String}", "session", i.session);
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
-      const q = i.q?.trim();
-      if (q) params.q = q;
-      // список — один проход по лёгким колонкам, слово — ещё и по тексту записей и размышлениям модели (колонка think); вызовы инструментов и их
-      // входы в поиск не идут. Тексты в проход не берутся: ответ с ними рос бы до всей переписки. Без FINAL: повторы записи одинаковы и итогов
-      // не меняют. Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
-      const inText = "positionCaseInsensitiveUTF8(text, {q:String}) > 0", has = `(${inText} OR positionCaseInsensitiveUTF8(think, {q:String}) > 0)`;
+      const q = i.q?.trim(), all = where.join(" AND "), has = (column: string) => `lowerUTF8(${column}) LIKE lowerUTF8({like:String})`;
+      if (q) Object.assign(params, { q: quoted(q), like: quoted(`%${q.replace(/[\\%_]/g, "\\$&")}%`) });
+      // список — один проход по лёгким колонкам. Слово ищет индекс его кусков: у каждой колонки — свой отбор, той же записью, что у индекса; вызовы
+      // инструментов и их входы в поиск не идут. Без FINAL: повторы записи одинаковы и итогов не меняют. Имена итогов не совпадают с именами
+      // колонок: ClickHouse подставил бы итог и в условие отбора
+      const hits = q ? `INNER JOIN (SELECT talk, min(seq) AS place FROM (${["text", "think"].map((c) => `SELECT talk, seq FROM ${TALK} WHERE ${all} AND ${has(c)}`).join(" UNION ALL ")}) GROUP BY talk) AS hits USING (talk) ` : "";
       const rows = await rowsOf(ctx.env, ctx.fetch, TALK, `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records,
-        minIf(seq, kind = 'in') AS first${q ? `, minIf(seq, ${has}) AS hit` : ""} FROM ${TALK} WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32}`, params);
+        minIf(seq, kind = 'in') AS first${q ? ", any(place) AS hit" : ""} FROM ${TALK} ${hits}WHERE ${all} GROUP BY talk ORDER BY last DESC LIMIT {limit:UInt32}`, params);
       if (!rows.length) return { talks: [] };
       // затем тексты названных мест: начало первого входящего — заголовок; у первой записи со словом — строка вокруг него, thought — слово только в размышлении
-      const place = (talk: Cell, seq: Cell) => `('${talk}',${seq})`;
+      const place = (talk: Cell, seq: Cell) => `('${String(talk).replace(/[\\']/g, "\\$&")}',${seq})`;
       const places = rows.flatMap((r) => [place(r.talk!, r.first!), ...(q ? [place(r.talk!, r.hit!)] : [])]);
-      const around = q ? `WITH NOT (${inText}) AS thought, if(thought, think, text) AS said, toInt64(positionCaseInsensitiveUTF8(said, {q:String})) AS pos, greatest(1, pos - ${AROUND}) AS start ` : "";
+      const around = q ? `WITH NOT (${has("text")}) AS thought, if(thought, think, text) AS said, toInt64(positionUTF8(lowerUTF8(said), lowerUTF8({q:String}))) AS pos, greatest(1, pos - ${AROUND}) AS start ` : "";
       const texts = new Map((await rowsOf(ctx.env, ctx.fetch, TALK, `${around}SELECT talk, seq, substringUTF8(text, 1, ${TITLE}) AS head${q ? `, thought, substringUTF8(said, start, pos + lengthUTF8({q:String}) + ${AROUND} - start) AS line` : ""}
-        FROM ${TALK} WHERE fleet = {fleet:String} AND (talk, seq) IN {places:Array(Tuple(String, UInt32))}`, { fleet: ctx.fleet, places: `[${places.join(",")}]`, ...(q ? { q } : {}) })).map((r) => [place(r.talk!, r.seq!), r]));
-      const talks: TalkHit[] = rows.map((r) => {
+        FROM ${TALK} WHERE fleet = {fleet:String} AND (talk, seq) IN (${places.join(",")})`, params)).map((r) => [place(r.talk!, r.seq!), r]));
+      return { talks: rows.map((r): TalkHit => {
         const title = texts.get(place(r.talk!, r.first!))?.head, hit = q ? texts.get(place(r.talk!, r.hit!))! : null;
         return {
           talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
           ...(title ? { title: String(title) } : {}), ...(hit ? { hit: { seq: Number(r.hit), text: String(hit.line), ...(Number(hit.thought) ? { think: true as const } : {}) } } : {}),
         };
-      });
-      return { talks };
+      }) };
     }),
 
     /** История флота: строки журналов машин, до которых человек достаёт, и строки служб о них, новые первыми. Строку службы без машины видит админ. */

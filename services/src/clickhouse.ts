@@ -21,8 +21,8 @@ export async function clickhouse(f: typeof fetch, base: Base, query: string, o: 
   const url = new URL(base.url);
   for (const [k, v] of Object.entries(o.settings ?? {})) url.searchParams.set(k, v);
   for (const [k, v] of Object.entries(o.params ?? {})) url.searchParams.set("param_" + k, v);
-  // с телом (данные вставки; у истории флота — и пустое) запрос идёт в адресе; без тела запрос сам идёт телом: файл запроса
-  // проекта бывает длиннее, чем принимает адрес
+  // с телом (данные вставки) запрос идёт в адресе; без тела запрос сам идёт телом: файл запроса проекта и список мест поиска бывают длиннее, чем
+  // принимает адрес
   if (o.body !== undefined) url.searchParams.set("query", query);
   const res = await f(url, {
     method: "POST",
