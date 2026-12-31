@@ -1,6 +1,6 @@
 // Проект: что в нём, решает модель его работы — её называет словарь. Здесь разделы проекта на мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство;
 // чтения на весь экран одни (useShop). Разделы проекта на Верфи — screens/yard.
-import { bookHistory, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
+import { boardGet, bookGet, bookHistory, peopleList, type Project, shopPath, sitesFresh, workshopGet } from "@sb/protocol";
 import { useEffect, useMemo } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
@@ -29,9 +29,11 @@ import "./shop.css";
 export function Workshop() {
   const { project, tab } = useParams(), go = useNavigate(), people = useCall(peopleList, {}), mine = useMine(people.data?.projects), pick = useLastProject(project, mine), words = useDict(project);
   useEffect(() => { if (!project && pick) go(shopPath(pick), { replace: true }); }, [project, pick, go]);
+  // чем проект живёт, скажет словарь; доски, определение и книгу спрашивают вместе с ним, а не после: у проекта на мастерской круг один. У Верфи доски отказывают молча
+  const own = people.data?.projects.find((p) => p.id === project), early = own && words.isPending ? { project: own.id } : null, whole = early && { ...early, full: true as const }, quiet = { quiet: true };
+  useCall(boardGet, whole, quiet); useCall(workshopGet, whole, quiet); useCall(bookGet, early, quiet);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (!project || !people.data) return <div className="hole">{mine && !pick ? "Проектов нет" : null}</div>;
-  const own = people.data.projects.find((p) => p.id === project);
   if (!own) return <div className="hole">Проекта {project} нет</div>;
   if (words.isPending) return <div className="hole" />;
   return words.data?.yard ? <Yard key={project} project={project} own={own} tab={tab ?? ""} words={words.data} /> : <Screen key={project} project={project} own={own} tab={tab ?? ""} />;
