@@ -223,6 +223,10 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(String(asked.init!.body)).toContain("(talk, seq) IN (('t-1',1),('t-1',5))");
     await find({ q: "100%_\\" });
     expect(new URL(s.seen.net.at(-1)!.url).searchParams.get("param_like")).toBe("%100\\\\%\\\\_\\\\\\\\%");
+    // чьё: замер 31 дек. — две буквы читали всю переписку 22,6 с: до базы такое слово не доходит, пробелы не в счёт
+    const asks = s.seen.net.length;
+    expect(await s.ask("talk.find", { q: " ёж " }, "kyura1")).toMatchObject({ ok: false, error: "bad_input", why: "q: слово — от 3 знаков; весь список — без q" });
+    expect(s.seen.net).toHaveLength(asks);
     // каталог без слов: админ видит оба разговора, новые первыми; Аня до машины Олега не достаёт
     expect((await find({})).map((t) => t.talk)).toEqual(["t-2", "t-1"]);
     expect((await find({}, "kanya1")).map((t) => t.talk)).toEqual(["t-1"]);

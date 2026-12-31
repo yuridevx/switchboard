@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, FIND_FROM, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -46,13 +46,13 @@ const TALK = "sb2_talk";
 /** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
  *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
  *  Колонка usage — счёт вызова модели из той же записи ответа, пусто — счёта нет: расход за неделю складывает её, а не читает записи целиком.
- *  Индексы _parts — куски слова по три знака: поиск читает только записи, где они есть; слово короче ищется чтением всех.
+ *  Индексы _parts — куски слова: поиск читает только записи, где они есть; слов короче куска договор не ищет.
  *  Готовой таблице колонку и индекс даёт агент (ALTER TABLE … ADD, затем MATERIALIZE) до выкладки служб. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String,
   think String MATERIALIZED ${THINK}, usage Map(LowCardinality(String), UInt64) MATERIALIZED JSONExtract(data, 'usage', 'Map(LowCardinality(String), UInt64)'),
-  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(3), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, talk, seq)`;
+  ${["text", "think"].map((c) => `INDEX ${c}_parts lowerUTF8(${c}) TYPE text(tokenizer = ngrams(${FIND_FROM}), posting_list_codec = 'bitpacking')`).join(", ")}) ENGINE = ReplacingMergeTree ${MONTHS} ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
@@ -342,7 +342,7 @@ export const analytics: Module = {
       const { where, params, add } = filter(["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"], { fleet: ctx.fleet, machines: list(ctx.who.machines), limit: String(Math.min(i.limit ?? 50, 200)) });
       add("session = {session:String}", "session", i.session);
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
-      const q = i.q?.trim(), all = where.join(" AND "), has = (column: string) => `lowerUTF8(${column}) LIKE lowerUTF8({like:String})`;
+      const { q } = i, all = where.join(" AND "), has = (column: string) => `lowerUTF8(${column}) LIKE lowerUTF8({like:String})`;
       if (q) Object.assign(params, { q: quoted(q), like: quoted(`%${q.replace(/[\\%_]/g, "\\$&")}%`) });
       // список — один проход по лёгким колонкам. Слово ищет индекс его кусков: у каждой колонки — свой отбор, той же записью, что у индекса; вызовы
       // инструментов и их входы в поиск не идут. Без FINAL: повторы записи одинаковы и итогов не меняют. Имена итогов не совпадают с именами
