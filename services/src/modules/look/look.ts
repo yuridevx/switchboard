@@ -62,6 +62,8 @@ async function press(page: Page, word: string, finger?: boolean): Promise<void> 
 type Shot = { /** адрес пульта: дальше него браузер не уходит */ origin: string; url: string; /** страницы этого проекта — и только они */ own: RegExp; before: string; phone?: boolean; dark?: boolean; press?: string; screen: number; reply: (f: Frame) => Promise<unknown> };
 export async function shoot(page: Page, s: Shot): Promise<OutputOf<typeof pageLook>> {
   let pressed = false;
+  /** чтения страницы, на которые ещё не ответили */
+  const waits = new Map<string, string>();
   const answer = async (r: HTTPRequest) => {
     const top = r.frame() === page.mainFrame(), home = (url?: string) => !!url && new URL(url).origin === s.origin;
     if (top && r.isNavigationRequest() && !home(r.url())) return r.abort();
@@ -69,7 +71,9 @@ export async function shoot(page: Page, s: Shot): Promise<OutputOf<typeof pageLo
     if (r.url() !== `${s.origin}/call`) return pressed && r.method() !== "GET" ? r.abort() : r.continue();
     // у рамки свой код: от имени просящего спрашивает только сама страница
     const f = top && home(r.frame()?.url()) ? parseFrame((await r.fetchPostData()) ?? "") : null;
-    await r.respond({ status: 200, contentType: "application/json", body: JSON.stringify(f?.id ? await s.reply(f) : fail("", "forbidden", "спрашивает только сама страница")) });
+    if (f?.id) waits.set(f.id, f.type);
+    const body = f?.id ? await s.reply(f).finally(() => waits.delete(f.id!)) : fail("", "forbidden", "спрашивает только сама страница");
+    await r.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   };
   await page.setRequestInterception(true);
   page.on("request", (r) => void answer(r).catch(() => r.abort().catch(() => {})));
@@ -86,10 +90,11 @@ export async function shoot(page: Page, s: Shot): Promise<OutputOf<typeof pageLo
   // нажатие увело к другому проекту, в чужой разговор или на весь флот
   const { origin, hash } = new URL(page.url());
   if (origin !== s.origin || !s.own.test(hash)) throw new Refusal("forbidden", "нажатие увело со страниц твоего проекта");
+  const unread = [...new Set(waits.values())];
   // Команда — самому браузеру: puppeteer снимает и за краем окна, а Chrome ради этого на миг сжимает рамки в точку, и лист теряет место, на котором стоял.
   // Телефон снимается вдвое крупнее. Плотностью экрана нельзя: рамку с другого адреса Chrome тогда рисует вполовину места
   const { data: base64 } = await (await page.createCDPSession()).send("Page.captureScreenshot", { format: "png", ...(s.phone && { clip: { x: 0, y: 0, ...size, scale: 2 } }) });
-  return { files: [{ name: "page.png", base64 }], screens };
+  return { files: [{ name: "page.png", base64 }], screens, ...(unread.length ? { unread } : {}) };
 }
 
 /** Адрес страницы проекта: документы живут под своим корнем, прочее — разделы мастерской. */
