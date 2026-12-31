@@ -9,7 +9,7 @@ const ASKS = {
   "session.remove": "удаление сессии", "session.rewind": "откат разговора", "session.sheet": "сводка сессии", "session.start": "запуск сессии", "session.stop": "остановка сессии", "session.update": "правка сессии",
   "memory.skills": "список скилов", "talk.find": "поиск по архиву", "points.list": "точки архива", "points.stats": "размер архива", "points.save": "сохранение в архив",
   // проект
-  "people.list": "список людей и проектов", "project.set": "правка проекта", "project.remove": "удаление проекта", "workshop.get": "настройка мастерской", "workshop.pause": "пауза мастерской", "board.get": "доски", "board.do": "действие с тикетом",
+  "people.list": "список людей и проектов", "project.set": "правка проекта", "project.remove": "удаление проекта", "workshop.get": "настройка мастерской", "workshop.pause": "пауза мастерской", "board.get": "доски", "board.do": "действие с тикетом", "yard.get": "цели и дела", "yard.do": "действие с делом",
   "book.get": "книга метрик", "book.history": "история чисел", "work.dictionary": "словарь тегов", "use.get": "счёт использования",
   "memory.book": "записи проекта", "memory.text": "текст записи", "memory.log": "история записей", "memory.grep": "поиск по записям", "memory.md": "текст записи", "files.bytes": "файл", "site.get": "сайт проекта", "site.db": "комментарии сайта", "sites.fresh": "свежие сайты",
   "secret.list": "сейф проекта", "secret.put": "запись в сейф", "secret.deny": "отказ дать секрет", "secret.remove": "удаление из сейфа",

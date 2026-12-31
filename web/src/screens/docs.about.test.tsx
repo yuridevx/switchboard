@@ -157,7 +157,7 @@ it("запись о том, чего в проде ещё нет: сказано
 });
 it("карты у проекта нет — у места те же карточки, справа разговор", async () => {
   const real = apiModule.api.call.bind(apiModule.api);
-  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; }) as never);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "work.dictionary" ? { ...r, map: undefined } : r; }) as never);
   docs("/docs/arena/at/fight");
   await waitFor(() => expect(one(".thub .fc")).toBeTruthy());
   await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());

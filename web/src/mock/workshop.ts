@@ -17,6 +17,7 @@ export const ARENA_WORDS: Dictionary = {
   places: [{ path: "fight", title: "Бой", about: "Как бот бьётся и чем бьёт", owner: "crowd-owner" }, { path: "move", title: "Движение", about: "Как бот ходит по карте", owner: "move-owner" }, { path: "farm", title: "Ферма", about: "Окна, сборка и числа" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
   tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],
+  map: "",
   writers: MEMORY_WRITERS,
 };
 /** Словари документов по проектам: экран «Документы» у «Бота» и Switchboard — на настоящем размере словаря. */
@@ -146,7 +147,7 @@ export function workshopHandlers(c: MockCtx): H {
       human: { title: "Вопросы владельцу", about: "Вопросы и решения человеку", owner: HUMAN },
     },
     persist: "persist.md",
-    map: "",
+    map: ARENA_WORDS.map,
     numbers: {
       "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },

@@ -1,11 +1,12 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, RULES, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, within, z } from "@sb/protocol";
+import { ANSWER_BUDGET, ANSWER_MAX, contract, errFields, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, RULES, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, type Who, within, YARD_RULES, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
 import { toolLine } from "../analytics/contract.ts";
+import { active } from "../work/contract.ts";
 import { GUIDES, RULES_OUT } from "./guide.ts";
 
 /** Версии протокола MCP, которые сервер понимает; первая — та, что предлагается на незнакомую. */
@@ -28,13 +29,17 @@ function schemaOf(def: RequestDef): unknown {
 
 /** «Не откладывать» — словами каждого харнеса, у которого инструменты серверов грузятся по требованию. */
 const AT_HAND = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
+/** Модель работы проекта сессии: у неё инструменты и правила своей; подключился не сессией — видит обе. */
+export type Work = "workshop" | "yard" | undefined;
+/** Инструмент другой модели. Оба применения остаются: переезд начинают с прежней. */
+const alien = (d: RequestDef, work: Work): boolean => !!work && (work === "yard" ? ["workshop", "book"] : ["yard"]).includes(d.owner) && !d.name.endsWith(".apply");
 /** Инструменты из договора: описание — текст хозяина запроса и пример вызова; читающим — пометка «только чтение» (Claude Code зовёт такие параллельно и повторяет после обрыва). */
-export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}), ...(d.atHand ? { _meta: AT_HAND } : {}) }));
+export const tools = (work?: Work) => contract.tools().filter((d) => !alien(d, work)).map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}), ...(d.atHand ? { _meta: AT_HAND } : {}) }));
 
 /** Инструменты в пределе клиента, байт: все инструменты остаются, длинные описания режутся одной меркой — наибольшей длиной,
  *  с которой объявления входят в предел. Без предела и когда всё входит — описания целиком. lack — чего харнес клиента не умеет: этих имён в списке нет. */
-export function toolsWithin(budget: number | undefined, lack = ""): ReturnType<typeof tools> {
-  const all = tools().filter((t) => !lack.split(",").includes(t.name));
+export function toolsWithin(budget: number | undefined, lack = "", work?: Work): ReturnType<typeof tools> {
+  const all = tools(work).filter((t) => !lack.split(",").includes(t.name));
   const bytes = (list: unknown) => new TextEncoder().encode(JSON.stringify(list)).length;
   if (!budget || bytes(all) <= budget) return all;
   const cut = (cap: number) => all.map((t) => (t.description.length > cap ? { ...t, description: `${t.description.slice(0, cap)}…` } : t));
@@ -49,21 +54,20 @@ export function toolsWithin(budget: number | undefined, lack = ""): ReturnType<t
 
 /** Отпечаток списка инструментов в пределе клиента — номер сессии MCP. Сервер состояния не держит: номер клиент получает в initialize
  *  и шлёт с каждым запросом; номер не сошёлся с нынешним отпечатком — клиент подключился до выкладки, сменившей инструменты.
- *  Список — функция кода сборки: отпечаток полного списка считается один раз на исполнитель. Предел называет клиент, поэтому
- *  отпечатков укороченного списка помнится один — последнего предела и набора: у клиентов флота их единицы, а чужое число памяти не копит.
- *  Зовётся только после сверки пропуска. */
-const digest = (list: unknown) => sha256hex(JSON.stringify(list)).then((h) => h.slice(0, 16));
-let whole: { bytes: number; print: Promise<string> } | undefined;
-let cut: { key: string; print: Promise<string> } | undefined;
-export function toolsPrint(budget: number | undefined, lack = ""): Promise<string> {
-  if (!whole) {
-    const all = tools();
-    whole = { bytes: new TextEncoder().encode(JSON.stringify(all)).length, print: digest(all) };
-  }
-  if (!lack && (!budget || whole.bytes <= budget)) return whole.print;
-  const key = `${budget} ${lack}`;
-  if (cut?.key !== key) cut = { key, print: digest(toolsWithin(budget, lack)) };
-  return cut.print;
+ *  Список — функция кода сборки: отпечаток каждого вида считается один раз на исполнитель, а предел, в который список входит, вида не меняет. Предел и чего не
+ *  умеет харнес, называет клиент: видов у клиентов флота единицы, а чужое число памяти не копит. Зовётся только после сверки пропуска. */
+const KINDS = 12, prints = new Map<string, { bytes: number; print: Promise<string> }>();
+export function toolsPrint(budget: number | undefined, lack = "", work?: Work): Promise<string> {
+  const of = (key: string, limit?: number) => {
+    const was = prints.get(key);
+    if (was) return was;
+    if (prints.size >= KINDS) prints.clear();
+    const text = JSON.stringify(toolsWithin(limit, lack, work)), made = { bytes: new TextEncoder().encode(text).length, print: sha256hex(text).then((h) => h.slice(0, 16)) };
+    prints.set(key, made);
+    return made;
+  };
+  const whole = of(`${work ?? ""} ${lack}`);
+  return !budget || whole.bytes <= budget ? whole.print : of(`${work ?? ""} ${lack} ${budget}`, budget).print;
 }
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
@@ -145,14 +149,26 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
   const as = req.headers.get("x-sb-as") ?? undefined;
   const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined, room = Number(req.headers.get(ANSWER_BUDGET)) || undefined, lack = req.headers.get(TOOLS_LACK) ?? "";
   // пропуск сверяется один раз на запрос HTTP, сколько бы сообщений в нём ни было
-  let verified: Promise<void> | null = null;
+  let verified: Promise<Who> | null = null;
   /** Пропуск принят флотом: сверен здесь или входом служб при вызове инструмента. До этого отпечаток списка не считается. */
   let known = false;
+  /** Позвали инструмент другой модели работы: проект переехал, а список у клиента прежний. */
+  let moved = false;
   const checked = () =>
     (verified ??= within((deps.platform ?? env.PLATFORM).who(key!, as), READ_MS, "платформа не ответила, кто пришёл").then((who) => {
       if ("error" in who) throw new Unauthorized(who.error);
       known = true;
+      return who;
     }));
+  const session = kindOf(as) === "session";
+  /** Модель работы спрашивают, когда клиент берёт список или правила, а не на каждом вызове. Записи не ответили — модель неизвестна: сессия берёт инструменты обеих и правила
+   *  мастерской, а без инструментов не остаётся. */
+  let asked: Promise<Work> | null = null;
+  const workOf = (): Promise<Work> => (asked ??= checked().then(({ project }) => {
+    if (!session) return undefined;
+    const fleet = parsePass(key)!.fleet;
+    return project ? within(active(env, fleet, project), READ_MS, "записи не ответили, какая у проекта модель работы").catch((e: unknown) => void log.warn("модель работы проекта не прочлась: сессии отданы инструменты обеих", { module: "mcp", fleet, project, ...errFields(e) })) : "workshop";
+  }));
 
   /** Одно сообщение JSON-RPC → ответ; уведомление — null. */
   async function answer(m: Rpc): Promise<unknown> {
@@ -160,15 +176,15 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     if (m.id === undefined) return null;
     switch (m.method) {
       case "initialize": {
-        await checked();
-        const asked = String(m.params?.protocolVersion ?? KNOWN[0]);
+        const version = String(m.params?.protocolVersion ?? KNOWN[0]), work = await workOf();
         // кто подключился, видно по пропуску: сессия флота приходит со своим позывным, человек со своим Claude — без него
-        const instructions = kindOf(as) !== "session" ? RULES_OUT : RULES;
-        return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: KNOWN.includes(asked) ? asked : KNOWN[0], capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "switchboard", version: "2" }, instructions } };
+        const instructions = !session ? RULES_OUT : work === "yard" ? YARD_RULES : RULES;
+        return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: KNOWN.includes(version) ? version : KNOWN[0], capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "switchboard", version: "2" }, instructions } };
       }
-      case "resources/list":
-        await checked();
-        return { jsonrpc: "2.0", id: m.id, result: { resources: GUIDES.map((g) => ({ uri: g.uri, name: g.name, mimeType: "text/markdown" })) } };
+      case "resources/list": {
+        const work = await workOf();
+        return { jsonrpc: "2.0", id: m.id, result: { resources: GUIDES.filter((g) => !g.work || !work || g.work === work).map((g) => ({ uri: g.uri, name: g.name, mimeType: "text/markdown" })) } };
+      }
       case "resources/read": {
         await checked();
         const g = GUIDES.find((x) => x.uri === m.params?.uri);
@@ -178,8 +194,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
       case "ping":
         return { jsonrpc: "2.0", id: m.id, result: {} };
       case "tools/list":
-        await checked();
-        return { jsonrpc: "2.0", id: m.id, result: { tools: toolsWithin(budget, lack) } };
+        return { jsonrpc: "2.0", id: m.id, result: { tools: toolsWithin(budget, lack, await workOf()) } };
       case "tools/call": {
         const name = String(m.params?.name ?? "");
         const def = toolDef(name);
@@ -197,6 +212,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         // пропуск сверил вход служб — раньше схемы и исполнения: и отказ по старой схеме инструмента несёт «список изменился». Не дождались —
         // сверки могло и не быть
         known ||= r.error !== "timeout";
+        moved ||= r.error === "other_model" || r.error === "no_yard";
         const content = r.ok ? toolContent(r.result, def, f, room) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
@@ -217,13 +233,15 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     const out = (await Promise.all(list.map(answer))).filter((x) => x !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
     const seen = req.headers.get(SESSION);
-    const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM) && seen !== (await toolsPrint(budget, lack));
+    // которая из моделей у проекта, здесь не спрашивают: список любой из них и общий — нынешние, а чужой инструмент сказал о переезде сам
+    const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM)
+      && (moved || !(await Promise.all((session ? ["workshop", "yard", undefined] as const : [undefined]).map((w) => toolsPrint(budget, lack, w)))).includes(seen));
     // клиент подключился до выкладки, сменившей инструменты: вместе с ответом на вызов уходит уведомление MCP «список изменился» —
     // клиент перечитывает tools/list сам. Номер сессии выдаётся только в initialize, а сервер состояния не держит и не знает, что
     // клиент список уже перечитал: уведомление идёт с каждым его вызовом до нового подключения — цена одно tools/list на вызов
     if (stale)
       return new Response([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }, ...out].map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join(""), { headers: { "content-type": STREAM, ...CORS } });
-    return json(Array.isArray(body) ? out : out[0], 200, known && list.some((m) => m?.method === "initialize") ? { [SESSION]: await toolsPrint(budget, lack) } : {});
+    return json(Array.isArray(body) ? out : out[0], 200, known && list.some((m) => m?.method === "initialize") ? { [SESSION]: await toolsPrint(budget, lack, await workOf()) } : {});
   } catch (e) {
     if (e instanceof Unauthorized) return unauthorized(origin, e.message);
     throw e;

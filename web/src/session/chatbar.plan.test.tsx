@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Низ разговора»: пока идёт ход, срочностей две и обе — кнопками; ждущее сообщение помечено «в очереди»;
 // значения сессии — ряд значков; панель сессии открывается кнопкой.
-import { message } from "@sb/protocol";
+import { CallError, message, workshopGet, yardGet } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
@@ -115,6 +115,26 @@ describe("эталоны страницы «Низ разговора»", () => 
     const guest = await ask(seat("guest"));
     guest.sheet.getByText("Сессия уйдёт с машины. Память останется в архиве.");
     guest.sheet.getByRole("button", { name: "Убрать" });
+  });
+
+  // чьё: код — у ведущей на Верфи та же беда, что у работника роли: проход откроет её снова (services/src/modules/yard/decide.ts)
+  it("«Убрать» у ведущей цели: окно говорит, что Верфь откроет её снова, и предлагает «Остановить»; у корневой и у работника дела окно прежнее", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), lead = "docs@laptop", goals = [{ tag: "project", title: "Лавка", lead: "site@laptop" }, { tag: "pay", title: "Оплата", up: "project", lead }];
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never, o: never) => {
+      if (def === workshopGet) throw new CallError("other_model", "проект на Верфи");
+      return def === yardGet ? { page: { goals } } : real(def, input, o);
+    }) as typeof apiModule.api.call);
+    const ask = async (c: string) => {
+      const { unmount } = page(<Conversation callsign={c} />, `/work/${c}`);
+      fireEvent.click(await within(await screen.findByRole("group", { name: "Действия" })).findByRole("button", { name: "Ещё" }));
+      fireEvent.click(await screen.findByText("Убрать сессию"));
+      const sheet = await waitFor(() => { const el = document.querySelector<HTMLElement>('[data-step="confirm"]'); expect(el?.textContent).toContain(c); return el!; });
+      return { said: sheet.textContent, unmount };
+    };
+    const led = await ask(lead);
+    expect(led.said).toContain("Это ведущая цели «Оплата». Убранную Верфь откроет снова. Остановленная стоит, пока вы её не запустите.");
+    led.unmount();
+    expect((await ask("site@laptop")).said).toContain("Память останется в архиве.");
   });
 
   // чьё: сверка функций 23 дек. 2026 — остановка и запуск на машине под тестами, а просьбу кнопки не держало ничего; тикет pmx6r0757-w752

@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, RULES, sessionHistory, toolName, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, RULES, sessionHistory, toolName, YARD_RULES, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES_OUT } from "./mcp/guide.ts";
@@ -84,7 +84,7 @@ describe("знание о флоте", () => {
     const all = known();
     for (const g of GUIDES) {
       for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
-      expect(RULES).toContain(g.uri);
+      expect(g.work === "yard" ? YARD_RULES : RULES).toContain(g.uri);
     }
     // чьё: слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
     expect(GUIDES[0]!.text).toContain("Это ориентир, а не приказ");

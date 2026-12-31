@@ -4,7 +4,8 @@
 // name, title}: title null — такого листа нет, error — страница не прочлась; прежний лист тогда остаётся. Приближают колесом, щипком, «+» и
 // «−»: элемент с data-to занял больше OPEN окна — открыть его; лист стал меньше LEAVE от целого — лист выше. Куда открыть, решает пульт.
 // Тему называет пульт ({sb: "dark", on}): сама рамка знает только систему.
-// Живые числа приходят словом {sb: "live", self, of} и встают туда, где их отметил рисовавший: data-live, data-of, data-value.
+// Живые числа приходят словом {sb: "live", self, of} и встают туда, где их отметил рисовавший: data-live, data-of, data-value. У проекта на Верфи вместо счётов — слово цели
+// у её места: оно встаёт в ту же строку text[data-of], нажатие отвечает {sb: "by", tag}.
 (() => {
   const K = window.sb.map, { el, tell } = K;
   const OPEN = 0.6, LEAVE = 0.74, NEAREST = 8, NARROW = 700;
@@ -106,7 +107,54 @@ html.sb-map, .sb-map body { height: 100%; margin: 0; padding: 0; max-width: none
       e.toggleAttribute("data-set", !!v);
       if (v && v !== true) for (const x of e.matches("[data-value]") ? [e] : e.querySelectorAll("[data-value]")) x.textContent = v;
     }
+    words(now.svg);
   };
+  const NS = "http://www.w3.org/2000/svg", node = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v !== undefined) e.setAttribute(k, v); if (text) e.textContent = text; return e; };
+  const INK = "text, path, rect, circle, ellipse, line, polygon, polyline, use, image";
+  /** Слова целей: of — адрес места → {bits, say, tag, glow?, lit?}. bits — куски слова: text, tint — имя краски, bold, dot — рука; say — оно же вслух; tag — чья цель; glow — место
+   *  зажжено этой краской, lit — просто не гаснет: есть хоть одно такое — прочее на листе гаснет. Строку под слово отвёл рисовавший; не отвёл — оно стоит под последним
+   *  словом элемента, который сюда ведёт, а легло бы на чужое слово или за край — его на листе нет. Перо — в мерах листа: перелёт и приближение его не сбивают. */
+  function words(svg) {
+    svg.querySelectorAll("[data-mk]").forEach((e) => e.remove());
+    svg.querySelectorAll("[data-dim]").forEach((e) => e.removeAttribute("data-dim"));
+    const marks = Object.entries(live.of ?? {}).filter(([, m]) => m.bits), stay = [], base = marks.length && svg.getScreenCTM?.()?.inverse();
+    if (!base) return;
+    const [left, top, wide, tall] = (svg.getAttribute("viewBox") ?? "0 0 1 1").trim().split(/[\s,]+/).map(Number);
+    const rectOf = (e) => { const r = e.getBBox(), c = base.multiply(e.getScreenCTM()); return { x: r.x * c.a + c.e, y: r.y * c.d + c.f, width: r.width * c.a, height: r.height * c.d }; };
+    // рамка слова выше букв: сверху и снизу по пятой части — воздух
+    const over = (a, b) => { const v = 0.2 * Math.min(a.height, b.height); return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height - v && a.y + a.height > b.y + v; };
+    const taken = [...svg.querySelectorAll("text")].filter((e) => e.getClientRects().length && e.textContent.trim()).map(rectOf);
+    svg.prepend(node("style", { "data-mk": "" }, "[data-dim]{opacity:.13}[data-mk]:focus:not(:focus-visible){outline:none}"));
+    for (const [to, m] of marks) {
+      const at = to.replace(/["\\]/g, "\\$&"), slot = svg.querySelector(`text[data-of="${at}"]`), seat = slot?.closest("[data-to]") ?? [...svg.querySelectorAll(`[data-to="${at}"]`)].find((e) => e.querySelector("text")), name = slot ?? [...(seat?.querySelectorAll("text") ?? [])].at(-1);
+      if (!name) continue;
+      const k = base.multiply(name.getScreenCTM()), box = name.getBBox(), px = parseFloat(getComputedStyle(name).fontSize) || 12, size = px * k.a;
+      const x = (slot ? Number(slot.getAttribute("x")) : box.x + box.width / 2) * k.a + k.e, y = slot ? Number(slot.getAttribute("y")) * k.d + k.f : (box.y + box.height) * k.d + k.f + size * 0.95;
+      if (m.glow || m.lit) stay.push(...svg.querySelectorAll(`[data-to="${at}"]`));
+      const mark = node("g", { "data-mk": to, role: "button", tabindex: 0, style: "cursor:pointer", "aria-label": m.say }), text = node("text", { x, y, "font-size": size * 1.1, "text-anchor": "middle", class: "mk-t" });
+      m.bits.forEach((b, i) => text.append(node("tspan", { dx: i ? size * (b.dot && m.bits[i - 1].dot ? 0.08 : 0.32) : undefined, "font-size": b.dot ? size * 0.8 : undefined, style: `fill:var(--${b.tint ?? "fg"});font-weight:${b.bold ? 700 : 500}` }, b.text)));
+      mark.append(text);
+      svg.append(mark);
+      const b = text.getBBox(), side = size * 0.9, off = Math.max(left - b.x, 0) || Math.min(left + wide - b.x - b.width, 0);
+      if (off) { text.setAttribute("x", x + off); b.x += off; }
+      if (!slot && (b.y + b.height > top + tall || taken.some((r) => over(r, b)))) { mark.remove(); continue; }
+      taken.push(b);
+      if (m.glow && seat) {
+        const s = seat.getBBox(), c = base.multiply(seat.getScreenCTM()), pad = size * 0.5, l = Math.min(s.x * c.a + c.e, b.x) - pad, r = Math.max((s.x + s.width) * c.a + c.e, b.x + b.width) + pad, u = s.y * c.d + c.f - pad, d = Math.max((s.y + s.height) * c.d + c.f, b.y + b.height) + pad;
+        svg.insertBefore(node("rect", { "data-mk": "", x: l, y: u, width: r - l, height: d - u, rx: size * 0.9, style: `fill:var(--${m.glow});stroke:var(--${m.glow});pointer-events:none`, "fill-opacity": 0.12, "stroke-opacity": 0.6, "stroke-width": size * 0.08 }), mark);
+      }
+      // палец толще строки: поле больше вниз, сверху подпись места
+      mark.prepend(node("rect", { x: b.x - side, y: b.y - size * 0.1, width: b.width + side * 2, height: b.height + size * 1.1, fill: "transparent" }));
+    }
+    if (stay.length) for (const e of svg.querySelectorAll(INK)) if (!e.closest("defs, clipPath, mask, symbol, [data-mk]") && !stay.some((s) => s.contains(e))) e.setAttribute("data-dim", "");
+  }
+  // слово нажимают раньше места под ним: оно о цели, а картинка ведёт внутрь
+  addEventListener("click", (e) => {
+    const mark = e.target.closest?.("g[data-mk]"), m = mark && live.of?.[mark.dataset.mk];
+    if (!m || dragged) return;
+    e.preventDefault(); e.stopPropagation();
+    tell({ sb: "by", tag: m.tag });
+  }, true);
 
   /** Лист со страницы записи. Вокруг него — пустой остов его блока: путь комментария тот же, что на самой странице. */
   const read = async ({ page: path, name }) => {

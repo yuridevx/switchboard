@@ -8,7 +8,7 @@ import { peopleIn, projectFor, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { ensure, set } from "../clock/contract.ts";
-import { savedIn, type Saved } from "../work/contract.ts";
+import { here, savedIn, type Saved } from "../work/contract.ts";
 import type { Errand } from "./errands.ts";
 
 export const NAME = "workshop";
@@ -128,10 +128,17 @@ export const checksOf = (links: string[]): string[] => links.map(linkOf).flatMap
 
 /** Сохранённое определение проекта — единственное место, где его читают; нет — null. */
 export const saved = (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> => savedIn(db(env, fleet, project), WorkshopDef, project, "old_workshop", "workshop_apply");
+/** Последняя строка тикета, который переехал на Верфь: за нею — номер дела. */
+export const MOVED = "закрыл: снято — переехало: ";
 /** Действующее определение проекта; row — применённое, его нет у проекта без своего. Что применено и откуда, говорит только
- *  saved: её спрашивают чтение определения и применение. */
-export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
+ *  saved: её спрашивают чтение определения и применение. Своего нет — проект либо живёт встроенным, либо переехал на Верфь: тогда отказ с именем её инструментов, а
+ *  назван тикет — и с номером дела, которым он стал. */
+export const applied = async (env: Env, fleet: string, project: string, ticket?: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
   const own = await saved(env, fleet, project);
+  if (!own) await here(env, fleet, project, NAME, async () => {
+    const to = ticket && (await db(env, fleet, project).first<{ text: string }>("SELECT text FROM lines WHERE n = ? AND substr(text, 1, ?) = ?", parse(ticket).n, MOVED.length, MOVED))?.text.slice(MOVED.length);
+    return `проект ${project} — на Верфи: вместо досок yard_get и yard_do. ${to ? `${ticket} теперь ${to}` : 'Прежний тикет — yard_get {ticket: "w41"}: он стал делом'}`;
+  });
   return { ...own, def: actingDef(project, own?.def) };
 };
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */

@@ -1,6 +1,6 @@
 // Строка дерева «Работы»: одна сессия — одна строка одной высоты. Три канала, у каждого одно дело: значок — состояние, слова — кто она и чем занята,
 // правый край — время. Дерево говорит только место; занятость ничего не двигает.
-import type { SessionRow, WsRow } from "@sb/protocol";
+import { caseOf, type SessionRow, shopPath, workPath, type WsRow } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconGripVertical, IconInfinity, IconTicket } from "@tabler/icons-react";
 import { type CSSProperties, memo, type PointerEvent, type ReactNode } from "react";
@@ -11,7 +11,7 @@ import { AT_WORK, type St, ST_WORD, StateMark } from "../lib/state.tsx";
 import { hhmm } from "../lib/time.ts";
 import { askWord, isFolder } from "../lib/work.ts";
 import { branchId } from "../lib/worklist.ts";
-import { spoken, ticketPath } from "../session/index.ts";
+import { spoken } from "../session/index.ts";
 import "./work.css";
 
 /** Кто под свёрнутой веткой зовёт человека — по порядку важности — и кто в деле. */
@@ -69,7 +69,7 @@ export type RowProps = {
   /** под рукой у строки ручка: потянуть — перенести, нажать — меню */ acts?: boolean; /** меню открыто — его пункты */ menu?: ReactNode;
 };
 /** Куда ведут тикеты сессии: один — на свою страницу, несколько — на доски проекта. */
-export const ticketsPath = (project: string | undefined, all: WsRow[]): string => (all.length > 1 ? `/workshop/${project ?? ""}/boards` : ticketPath(all[0].id));
+export const ticketsPath = (project: string | undefined, all: Array<{ id: string }>): string => (all.length > 1 ? shopPath(project ?? "", caseOf(all[0].id) ? "goals" : "boards") : workPath(all[0].id));
 const Ticket = ({ s, stuck = [], holds = [] }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[] }) => {
   const all = stuck.length ? stuck : holds;
   return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;

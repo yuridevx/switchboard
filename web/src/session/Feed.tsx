@@ -19,7 +19,7 @@ import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
 import { unableProps, useNow } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
-import { talkHref, ticketPath } from "./addr.ts";
+import { hrefOf, talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { AskedCard } from "./Ask.tsx";
@@ -402,7 +402,7 @@ function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
-        {errand && r.ticket && <a className="pcard-from mono" href={`#${ticketPath(r.ticket)}`} data-ticket={r.ticket}>{r.ticket}</a>}
+        {errand && r.ticket && <a className="pcard-from mono" href={hrefOf(r.ticket)} data-ticket={r.ticket}>{r.ticket}</a>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state === "queued" && r.quiet ? "к сведению" : r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.text && <Copy text={r.text} />}
         {r.via === "session" && fromHere(env, r, true)}

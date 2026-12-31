@@ -23,12 +23,13 @@
 import { boardTurn } from "@sb/protocol";
 import { handle, type Module } from "../../env.ts";
 import { drop } from "../clock/contract.ts";
-import { model } from "../work/contract.ts";
+import { formerBy, model } from "../work/contract.ts";
 import { actionHandlers, daughter } from "./action.ts";
 import { db, NAME, placeIn } from "./base.ts";
 import { defineHandlers, dictionary } from "./define.ts";
 import { hookable, hooked, prEvent, serviceEvent, worked } from "./events.ts";
 import { owes, turn } from "./hands.ts";
+import { close, leaving, past } from "./move.ts";
 import { numbers } from "./numbers.ts";
 import { readHandlers } from "./read.ts";
 import { knockHandlers } from "./rounds.ts";
@@ -37,6 +38,7 @@ model({
   name: NAME, event: serviceEvent, hookable, hooked, pr: prEvent, worked, dictionary: (env, _w, fleet, project) => dictionary(env, fleet, project), numbers,
   turn, give: daughter, owes: (ctx, i) => owes(placeIn(ctx, i.project), i.serial),
 });
+formerBy({ leaving, close, past });
 
 export const workshop: Module = {
   name: NAME,

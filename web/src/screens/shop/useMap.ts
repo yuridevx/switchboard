@@ -39,6 +39,11 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<ty
   return { areas, feats, rest, docs: book.docs, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
+/** Живые числа листов: у места и записи — счёт тикетов, у места ещё цель и ответственный. Три счёта — из тех же стопок, что у досок: в работе; ждёт, в том числе рук; стоит. */
+export function liveOf(map: Atlas, top: string): Record<string, object> {
+  const of = (list: Item[]) => { const n = (...f: string[]) => list.filter((x) => f.includes(x.fate)).length; return { work: n("work"), wait: n("wait", "free"), bad: n("stuck") }; };
+  return Object.fromEntries([[`at/${top}`, of([...map.areas.flatMap((a) => a.open), ...map.rest])], ...map.areas.flatMap((a) => [[`at/${a.path}`, { ...of(a.open), goal: a.aim, owner: a.owner, nobody: !a.owner }], ...a.feats.map((f) => [`page/${f.id}`, of(a.open.filter((x) => map.at(x).feat === f.id))])])]);
+}
 /** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. vision — куда идёт проект, фразой
  *  «Направления»: она есть и там, где карты нет. Пользование видит админ: остальным служба отдаёт только их действия, и «никто» было бы неправдой. */
 export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: Atlas; vision?: string; wait?: boolean; error?: unknown; retry: () => void } {
@@ -48,14 +53,14 @@ export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: 
 }
 
 /** Карта — экрану места и записи. Карты у проекта нет или она ещё читается — нет. */
-function useAtlas(project: string): { s: Shop; atlas: Atlas } | undefined {
-  const { s, def } = useShop(project), { atlas } = useMap(project, s, def);
+function useAtlas(project: string, on: boolean): { s: Shop; atlas: Atlas } | undefined {
+  const { s, def } = useShop(project, on), { atlas } = useMap(project, s, def);
   return useMemo(() => (s && atlas ? { s, atlas } : undefined), [s, atlas]);
 }
 const fresh = (a: Item, b: Item) => b.t.moved - a.t.moved, today = (list: Item[], now: number) => list.filter((x) => x.at! > now - DAY).sort((a, b) => b.at! - a.at!);
-/** Об одной записи: тикеты в работе и открытые, сделанные за сутки, свежее первым; feat — сама она на карте. */
-export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; feat?: Feat } | undefined {
-  const on = useAtlas(project);
+/** Об одной записи: тикеты в работе и открытые, сделанные за сутки, свежее первым; feat — сама она на карте. shop: false — проект на Верфи, досок у него нет. */
+export function useTickets(project: string, id: string, shop = true): { s: Shop; open: Item[]; done: Item[]; feat?: Feat } | undefined {
+  const on = useAtlas(project, shop);
   return useMemo(() => {
     if (!on) return undefined;
     const { s, atlas } = on, mine = [...s.items.values()].filter((x) => atlas.at(x).feat === id && x.fate !== "you").sort(fresh);

@@ -90,9 +90,9 @@ describe("protocol", () => {
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
     for (const bad of ["names", "repos", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
-    // машинам — то, что перечитывает Host; присутствие и мастерская — вести открытым страницам
+    // машинам — то, что перечитывает Host; присутствие и работа проекта — вести открытым страницам
     const sentTo = (to: string) => Object.entries(CHANGED).flatMap(([k, v]) => (v.to === to ? [k] : []));
-    expect([sentTo("host"), sentTo("page")]).toEqual([["keys", "rewrite", "limits", "memory", "book"], ["presence", "workshop"]]);
+    expect([sentTo("host"), sentTo("page")]).toEqual([["keys", "rewrite", "limits", "memory", "book"], ["presence", "workshop", "yard", "model"]]);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
     for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);

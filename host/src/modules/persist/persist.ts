@@ -9,7 +9,7 @@ import { errFields, fill, isReady, Refusal, sessionUpdate, TIMER_MAX, type TalkR
 import { anew, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
-import { MODE } from "./mode.ts";
+import { modeText } from "./mode.ts";
 
 /** Отдых после хода: короче часа — срока кеша Claude, иначе побудка приходит на остывший разговор. */
 export const REST_MS = 55 * 60_000;
@@ -61,12 +61,13 @@ export function make(): Module {
   }
   /** Текст режима: свой у проекта — из словаря его определения, иначе из сборки. Службы не ответили — тоже из сборки: режим без текста не идёт. */
   async function modeOf(s: SessionApi): Promise<string> {
-    if (!s.spec.project) return MODE;
+    if (!s.spec.project) return modeText(false);
     try {
-      return (await dictionaryOf(host, s.spec.project)).persist ?? MODE;
+      const { persist, yard } = await dictionaryOf(host, s.spec.project);
+      return persist ?? modeText(!!yard);
     } catch (e) {
       host.log.warn("persist", { callsign: s.callsign, kind: "text", why: `текст режима проекта не получен — сессии идёт текст флота: ${errFields(e).why}` });
-      return MODE;
+      return modeText(false);
     }
   }
   /** mode — текст, который запуск уже прочёл: с ним вложение встаёт раньше первого сообщения. */

@@ -151,6 +151,8 @@ export const SessionRow = z.object({
   last: z.number().optional(),
   /** открыта остановленной, и процесса у неё ещё не было: папка списка. Снимает поле первый запуск */
   fresh: z.literal(true).optional(),
+  /** когда человек последний раз написал сессии, мс: на Верфи она снова слышит работу через час тишины. Мастерская живёт по пометке human */
+  humanAt: z.number().optional(),
   /** заголовок разговора от claude */
   title: z.string().optional(),
   ask: Ask.nullable().optional(),
@@ -378,10 +380,11 @@ export const turnEnd = request("turn.end", {
 });
 
 /** Служебное сообщение сессии от службы или машины: задача (task), ответ на задачу (result), событие со своей работой (news). Не инструмент: вид называет отправитель-система, а не модель.
- *  ticket — поручение мастерской: его дали (task) либо вернули поручившей (result); шлют службы от имени того, кто дал или вернул. */
+ *  ticket — поручение или дело: его дали (task) либо вернули поручившей (result); шлют службы от имени того, кто дал или вернул. uuid — номер ввода, как у
+ *  message: повтор того же сессия второй раз не получает. */
 export const notice = request("notice", {
   owner: "host-chat", target: "session", machineOnly: true, wakes: true,
-  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional() })
+  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional(), uuid: z.uuid().optional() })
     .refine((x) => x.kind !== "task" || !!x.ticket, "задачу даёт поручение: нужен номер тикета"),
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional() }).loose(),
 });

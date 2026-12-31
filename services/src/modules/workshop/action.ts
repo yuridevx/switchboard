@@ -341,7 +341,7 @@ type Asked = InputOf<typeof boardDo>;
 async function run(raw: Asked, ctx: Ctx): Promise<Answer> {
   const project = await shopOfTicket(ctx, raw.project, raw.ticket), said = await keyless(ctx, project, raw, "на доске"), named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
   const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
-  const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
+  const { def } = await applied(ctx.env, ctx.fleet, project, i.ticket), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
   const me = callerOf({ i, ctx, sh, sessions }), c: Call = { i, ctx, sh, sessions, now, me, spoke: await spokenIn(i, ctx, sh, sessions, me), term: termIn(i, now) };
   if (i.do === "post") return post(c);
   const id = need(i.ticket, "назовите тикет: ticket"), was = await load(c, parse(id).n, id), errand = (await errandsOf(sh.d)).get(was.n);

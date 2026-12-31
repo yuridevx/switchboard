@@ -9,13 +9,13 @@ import {
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import { type Ctx, type DecideOpts, type HostApi, type Image, type Module, type ModulePoints, NotYet, type PermissionResult, type PointName, type QueryPart, type SessionApi, type Store } from "./contract.ts";
+import { type Ctx, type DecideOpts, type HostApi, type Image, type Module, type ModulePoints, NotYet, OUTER_MS, type PermissionResult, type PointName, type QueryPart, type SessionApi, type Store } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, HALT_WORD, harnessOf, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, HALT_WORD, harnessOf, isUp, ledgerAdd, say, TOOLS_LACK, toolName, turnEnd, type Changed, type CheckedFrameDef, type Ready, workDictionary } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -386,12 +386,21 @@ export class Kernel {
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(safe ? { ...env, SB_DOOR: safe } : env), servers, append: fleetPrompt(s.callsign, this.engine(s.rec.spec).able.serverWords === true), proxy: door, secrets,
+      env: this.env(safe ? { ...env, SB_DOOR: safe } : env), servers, append: await this.words(s), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
     };
     return { launch, options: { ...other, ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed), ...(wait ? { wait } : {}) };
+  }
+
+  /** Что сказать сессии о флоте. Харнесу, который инструкций сервера модели не показывает, — сами правила, а они у проекта на Верфи свои. Службы не ответили — правила
+   *  мастерской: запуск их не ждёт. */
+  private async words(s: Session): Promise<string> {
+    const { project } = s.rec.spec;
+    if (this.engine(s.rec.spec).able.serverWords === true) return fleetPrompt(s.callsign);
+    const yard = !!project && (await within(this.call(workDictionary, { project }), OUTER_MS, `службы не ответили за ${OUTER_MS / 1000} с`, this.clock).then((d) => !!d.yard, (e: unknown) => (this.log.warn("rules", { callsign: s.callsign, why: `модель работы проекта не узнана — правила мастерской: ${say(e)}` }), false)));
+    return fleetPrompt(s.callsign, { yard });
   }
 
   /** Дело с посредником ради запуска сессии: канала нет или он оборвался под делом — дело ждёт следующего и идёт заново. ms — предел ожидания

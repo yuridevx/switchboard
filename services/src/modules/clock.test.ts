@@ -113,7 +113,7 @@ describe("часы флота", () => {
   // чьё: факт — предел Cloudflare: в одной отправке не больше ста сообщений; одной на все пришедшие сроки 250 правил не ушли бы никогда
   it("сроков разом больше ста: уходят все, отправками не больше ста, каждый один раз", async () => {
     const s = stand(), t = Date.now(), ids = Array.from({ length: 250 }, (_, i) => `many${i}`), sizes: number[] = [];
-    for (const id of ids) await set(s.env, s.fleet, { id, kind: "test.ring", at: t + 60_000 });
+    await set(s.env, s.fleet, ids.map((id) => ({ id, kind: "test.ring", at: t + 60_000 })));
     const sent = await queueOf(s, (n) => { if (n > 100) throw new Error("Too Many Messages"); sizes.push(n); });
     expect(await at(t + 61_000, () => runDurableObjectAlarm(object(s)))).toBe(true);
     expect([sizes, sent.map((x) => x.id).sort()]).toEqual([[100, 100, 50], [...ids].sort()]);

@@ -1,12 +1,13 @@
 // Чем пользуется человек: метка человека у запросов страницы и действия, у которых запроса нет, — открытый раздел, форма, нажатие.
 // Всё начинается с полосы: пока человек её не видел, не пишется ничего. Содержание отсюда не уходит: имя действия — из списка договора (USES),
 // от адреса — раздел и вкладка, и только те, что в списке есть. Браузером правит скрипт — страница молчит: это проверка, а не человек.
-import { type InputOf, useAdd, USES, workshopGet } from "@sb/protocol";
+import { type InputOf, useAdd, USES } from "@sb/protocol";
 import { Button } from "@mantine/core";
 import { useEffect } from "react";
 import { useLocation } from "react-router";
 import { quietly, setHand } from "../api.ts";
-import { useCall, useMyPrefs } from "../common.tsx";
+import { useMyPrefs } from "../common.tsx";
+import { useDict } from "../lib/tags.ts";
 import { Bar } from "./FailedBar.tsx";
 
 type Row = InputOf<typeof useAdd>["rows"][number];
@@ -33,10 +34,10 @@ export function screenOf(path: string): Row["action"] | undefined {
   return [`screen:${at}:${tab}`, `screen:${at}`, `open:${at}`].find((k): k is Row["action"] => Object.hasOwn(USES, k));
 }
 
-/** Открытый экран. На первом адресе проекта их два: карта, а у кого её нет — дела; какой из них человек увидел, говорит определение. */
+/** Открытый экран. На первом адресе проекта их два: карта, а у кого её нет — дела или цели; какой из них человек увидел, говорит словарь проекта. */
 function useScreen(on: boolean): Row["action"] | undefined {
-  const path = useLocation().pathname, [at, project, tab] = path.split("/").slice(1), first = at === "workshop" && !tab, def = useCall(workshopGet, on && first && project ? { project, full: true } : null, { quiet: true });
-  return !first ? screenOf(path) : def.isPending ? undefined : def.data?.def.map === undefined ? "screen:workshop:deeds" : "screen:workshop";
+  const path = useLocation().pathname, [at, project, tab] = path.split("/").slice(1), first = at === "workshop" && !tab, words = useDict(on && first ? project : undefined);
+  return !first ? screenOf(path) : words.isPending ? undefined : words.data?.map !== undefined ? "screen:workshop" : words.data?.yard ? "screen:workshop:goals" : "screen:workshop:deeds";
 }
 
 /** Нажатие на помеченное (data-use). Закрыть открытое и выключить включённое — не действие. */

@@ -78,7 +78,7 @@ describe("сервер MCP", () => {
   it("под рукой — инструменты, которые зовут почти все: отметка «не откладывать» словами обоих харнесов; у прочих её нет", async () => {
     const tools = (await rpc(stand(), "tools/list", {})).body.result.tools as { name: string; _meta?: Record<string, unknown> }[];
     const mark = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
-    expect(tools.filter((t) => t._meta).map((t) => [t.name, t._meta]).sort()).toEqual([["board_do", mark], ["board_get", mark], ["message", mark], ["session_now", mark], ["turn_end", mark]]);
+    expect(tools.filter((t) => t._meta).map((t) => [t.name, t._meta]).sort()).toEqual([["board_do", mark], ["board_get", mark], ["message", mark], ["session_now", mark], ["turn_end", mark], ["yard_do", mark], ["yard_get", mark]]);
   });
 
   // чьё: дизайн «Единый API» (23 дек. 2026): 13 тысяч вызовов за неделю несли свой же адрес; поля, которые ставит не модель, ей не показаны
