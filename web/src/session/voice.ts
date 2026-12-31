@@ -104,7 +104,8 @@ export function useVoice(o: VoiceIn): VoiceApi {
         a.cut = false;
         setState("listening");
         if (text.trim()) ref.current.send(text.trim(), urgency(cut), cut && a.heard ? { heard: a.heard } : {});
-        else a.mute = false;
+        // ответ на вопрос продолжает тот же ход: глушить нечего — пока сессия ждала, она не говорила
+        if (!text.trim() || ref.current.s.ask?.kind === "question") a.mute = false;
       },
       fail: off,
     });
