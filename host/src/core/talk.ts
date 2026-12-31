@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_MS, hiddenBy, READ_MS, Refusal, TALK_BLOBS, visible, within, type TalkRecord } from "@sb/protocol";
+import { CALL_MS, hiddenBy, READ_MS, Refusal, TALK_BLOBS, visible, within, type InRecord, type TalkRecord } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { CoreRecord, Disk, Seen } from "./store.ts";
 
@@ -115,10 +115,10 @@ export class TalkLog {
     return this.after(talk, seq - 1) ?? (await this.told(talk, seq - 1)).filter((r) => r.seq >= seq);
   }
 
-  /** Место входящего с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
-  async placeOf(talk: string, id: string): Promise<number | undefined> {
-    const it = (r: TalkRecord) => r.kind === "in" && r.id === id;
-    return this.find(talk, id) ?? (await this.told(talk, 0, it).catch(() => [])).find(it)?.seq;
+  /** Входящее с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
+  async said(talk: string, id: string): Promise<InRecord | undefined> {
+    const it = (r?: TalkRecord): r is InRecord => r?.kind === "in" && r.id === id, here = this.at(talk, this.find(talk, id) ?? 0);
+    return it(here) ? here : (await this.told(talk, 0, it).catch((): TalkRecord[] => [])).find(it);
   }
 
   /** Записи разговора, которых модель не видела: видимые, после места after (0 — весь разговор) и до upto включительно. Разговор копии начинается
