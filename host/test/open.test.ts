@@ -407,6 +407,21 @@ describe("открытие из точки архива", () => {
     expect(st.kernel.sessions.size).toBe(0);
   });
 
+  // чьё: факт — тикет pmx6r0757-w1684: поднятая из архива своей точки ещё не имеет, и просьба с номером прежней её не находила — рядом вставала старая копия
+  it.each([
+    ["позывной — кто под ним сейчас: номера в просьбе нет", { session: "docs@server" }, undefined],
+    ["разговор — только его сессия: номер в просьбе есть", { talk: "t-old" }, "s-00000000-0000-4000-8000-0000000000aa"],
+  ])("кого просят отпустить: %s", async (_what, source, serial) => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    st.services.handlers["points.save"] = () => ({ point: "p9" });
+    st.services.handlers["session.remove"] = () => ({});
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd: st!.dir } }, files });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { ...source, move: true } }, PULT)).toMatchObject({ ok: true });
+    expect(st.services.of("points.save").map((f: any) => [f.to, f.move, f.serial])).toEqual([["docs@server", true, serial]]);
+  });
+
   // чьё: тикет pmx6r0757-w713 — память сессии короче разговора: новая модель ещё не взяла того, что было без неё
   it("перенос сразу после смены модели: записи, которых модель не взяла, приходят ей на новой машине с первым сообщением", async () => {
     const store = await blobs();
@@ -440,7 +455,7 @@ describe("открытие из точки архива", () => {
       input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "прежнее вложение", opts: { attach: "memory" } }]],
     });
     const asked: string[] = [];
-    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)} ${String(f.serial)}`), { point: "p9" });
+    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), { point: "p9" });
     st.services.handlers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), {});
     st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), {});
     const gets: any[] = [];
@@ -463,7 +478,7 @@ describe("открытие из точки архива", () => {
     // прежняя машина сняла свежую точку и отпустила; здесь взята именно она; там сессия убрана
     expect(gets[0]).toMatchObject({ session: "docs@server", move: true, by: PULT });
     expect(gets[1]).toMatchObject({ session: "docs@server" });
-    expect(asked).toEqual(["save docs@server move=true s-00000000-0000-4000-8000-0000000000aa", "remove docs@server"]);
+    expect(asked).toEqual(["save docs@server move=true", "remove docs@server"]);
     // тот же разговор харнеса — возобновлением, не копией
     const s = st.kernel.sessions.get("docs@laptop")!;
     const options = st.sdk.last("docs@laptop")!.options as Record<string, unknown>;

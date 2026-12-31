@@ -97,12 +97,12 @@ export class Raise {
   }
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
-   *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
+   *  прежняя машина запускает свою снова: номер у них один. Позывной называет того, кто под ним сейчас, разговор — только свою сессию; её там нет — пусто. */
   private async move({ callsign: origin, serial }: Saved["who"], named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string; saved: Promise<unknown> } | undefined> {
     const { k } = this, note = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin), as = { from: ctx.from, trace: ctx.trace };
     let s: Session | undefined, freed = false;
     try {
-      const { point } = await k.call(pointsSave, { to: origin, move: true, serial }, as);
+      const { point } = await k.call(pointsSave, { to: origin, move: true, ...("talk" in named ? { serial } : {}) }, as);
       freed = true;
       const got = await this.archive.get(named).catch((e: unknown) => { throw new Refusal("no_memory", `архив не отдал свежую точку ${origin}: ${(e as Refusal).why ?? (e as Error).message}`); });
       if (got.point !== point) throw new Refusal("no_memory", `в архиве не та точка ${origin}, что сняла прежняя машина: ${got.point} вместо ${point}`);
