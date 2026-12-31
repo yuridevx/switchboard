@@ -1110,8 +1110,8 @@ describe("своя память до места, остальное — из р�
   it("прерванное поручение без решения, сменили харнес: ход о сути модуль не возвращает — новая модель получила суть", async () => {
     await fleet({ modules: [work()] });
     st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
-    st!.services.handlers["board.turn"] = () => ({ words: "поручение без решения — продолжай" });
-    const ends = () => st!.services.of("board.turn").length;
+    st!.services.handlers["work.turn"] = () => ({ words: "поручение без решения — продолжай" });
+    const ends = () => st!.services.of("work.turn").length;
     const { s } = await st!.open("site", { ...CLAUDE, project: "site" });
     await claudeTurn("Слово: ГРАНАТ", "Запомнила");
     await told("Слово два: БЕРЁЗА");

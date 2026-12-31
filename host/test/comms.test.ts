@@ -106,10 +106,10 @@ describe("проект сессии", () => {
 
 describe("дочь открывают сразу с поручением", () => {
   const PROJECTS = { people: [], projects: [{ id: "site", name: "Сайт", members: [] }, { id: "docs", name: "Документы", members: [] }] };
-  const opened = async (post: () => unknown = () => ({ id: "site-w7", state: "taken", board: "code" })) => {
+  const opened = async (post: () => unknown = () => ({ id: "site-w7" })) => {
     st = await stand({ modules: [chat()] });
     st.services.handlers["people.list"] = () => PROJECTS;
-    st.services.handlers["board.do"] = post;
+    st.services.handlers["work.give"] = post;
     await st.open("boss", { project: "site" });
   };
   const open = (spec: Record<string, unknown>, from = BOSS, prompt = "Проверь трафик\nи логи", place?: { under: null }) => st!.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st!.dir, ...spec }, prompt, ...(place ? { place } : {}) }, from);
@@ -118,7 +118,7 @@ describe("дочь открывают сразу с поручением", () =>
   it("дочь в проекте открывшей: задача — тикет сразу у неё, номер в ответе; сообщением она не приходит", async () => {
     await opened();
     expect(await open({})).toMatchObject({ ok: true, result: { callsign: KID, ticket: "site-w7" } });
-    expect(st!.services.of("board.do")).toMatchObject([{ do: "post", project: "site", to: KID, asker: BOSS, title: "Проверь трафик", ready: "ответ на задачу", machine: "Проверь трафик\nи логи" }]);
+    expect(st!.services.of("work.give")).toMatchObject([{ project: "site", to: KID, asker: BOSS, title: "Проверь трафик", text: "Проверь трафик\nи логи" }]);
     await st!.settle(KID);
     expect(got(st!, KID)).toEqual([]);
   });
@@ -129,15 +129,15 @@ describe("дочь открывают сразу с поручением", () =>
     await opened();
     const ask = (name: string) => st!.request("session.open", { to: "@laptop", spec: { name, cwd: st!.dir }, prompt: "Проверь", word }, BOSS);
     expect(await ask("kid")).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
-    expect(st!.services.of("board.do")).toMatchObject([{ do: "post", to: KID, asker: BOSS, word }]);
-    st!.services.handlers["board.do"] = () => { throw new Refusal("no_word", "среди последних слов человека нет «проверь трафик»"); };
+    expect(st!.services.of("work.give")).toMatchObject([{ to: KID, asker: BOSS, word }]);
+    st!.services.handlers["work.give"] = () => { throw new Refusal("no_word", "среди последних слов человека нет «проверь трафик»"); };
     expect(await ask("kid2")).toMatchObject({ ok: true, result: { callsign: "kid2@laptop", failed: expect.stringContaining("среди последних слов человека нет") } });
   });
 
   it("у документа дочери есть имя — оно и заголовок поручения", async () => {
     await opened();
     expect((await open({ title: "Трафик за сутки" })).ok).toBe(true);
-    expect(st!.services.of("board.do")).toMatchObject([{ title: "Трафик за сутки" }]);
+    expect(st!.services.of("work.give")).toMatchObject([{ title: "Трафик за сутки" }]);
   });
 
   it.each([
@@ -154,7 +154,7 @@ describe("дочь открывают сразу с поручением", () =>
     expect(r.result).not.toHaveProperty("ticket");
     await until(() => got(st!, KID).length === 1, "задача у сессии");
     expect(got(st!, KID)[0]).toBe(from === PULT ? "Проверь трафик\nи логи" : `<fleet from="${BOSS}" kind="message">\nПроверь трафик\nи логи\n</fleet>`);
-    expect(st!.services.of("board.do")).toEqual([]);
+    expect(st!.services.of("work.give")).toEqual([]);
   });
 
   // чьё: факт — дев-флот, 23 дек. 2026, 00:18 UTC: четыре раза «такой сессии нет», службы спросили картину раньше, чем строка дочери легла
@@ -165,10 +165,10 @@ describe("дочь открывают сразу с поручением", () =>
     const answer = open({}), line = await asked;
     expect([line.callsign, (line.row as { spec: { project?: string } }).spec.project]).toEqual([KID, "site"]);
     await st!.settle(KID);
-    expect(st!.services.of("board.do")).toEqual([]);
+    expect(st!.services.of("work.give")).toEqual([]);
     lay(ok(line.id!));
     expect(await answer).toMatchObject({ ok: true, result: { callsign: KID, ticket: "site-w7" } });
-    expect(st!.services.of("board.do")).toHaveLength(1);
+    expect(st!.services.of("work.give")).toHaveLength(1);
   });
 
   // устав: «у всех операций должен быть лимит», «ошибки — словами»; повторов нет
@@ -183,7 +183,7 @@ describe("дочь открывают сразу с поручением", () =>
     await until(() => asked === 1, "строка ушла");
     if (!why) await st!.clock.due(10_000);
     expect(await answer).toMatchObject({ ok: true, result: { callsign: KID, failed: expect.stringMatching(words) } });
-    expect([asked, st!.services.of("board.do")]).toEqual([1, []]);
+    expect([asked, st!.services.of("work.give")]).toEqual([1, []]);
   });
 
   it("службы поручение не приняли — дочь открыта, ответ называет причину", async () => {

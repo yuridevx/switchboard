@@ -9,7 +9,7 @@ import { changed, type Env, handle, type Module, outside } from "../../env.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
-import { serviceEvent, worked } from "../workshop/contract.ts";
+import { event, worked } from "../work/contract.ts";
 
 const NAME = "memory";
 /** Адрес автора у событий памяти. */
@@ -67,7 +67,7 @@ export const memory: Module = {
     /** Правка сессии осталась на машине, а сама сессия убрана или остановлена: отправить правку или выбросить решает хозяйка доски событий проекта. */
     handle(memoryUnsent, async (i, ctx) => {
       await member(ctx, i.project);
-      await serviceEvent(ctx.env, outside(ctx), ctx.fleet, {
+      await event(ctx.env, outside(ctx), ctx.fleet, {
         project: i.project, key: `${NAME}/unsent/${i.by}`, by: FROM, trace: ctx.trace,
         people: i.stands
           ? { title: "Правка памяти не ушла в ветку, а её автор остановлен", gist: "Сессию остановили раньше, чем её запись памяти приняли. Правка цела и лежит на машине.", ready: "правка записана в память или решено, что она не нужна" }

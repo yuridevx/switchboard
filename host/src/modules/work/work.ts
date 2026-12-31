@@ -1,14 +1,15 @@
-// Работа сессии: побудка работника роли, поручения в её руках и уход сессии, у которой за плечами ничего не осталось.
+// Работа сессии: побудка работника роли, поручения в её руках и уход сессии, у которой за плечами ничего не осталось. Что числится за сессией и что считать
+// решением, знает модель работы её проекта; отсюда ей один вход — work.
 // Побудка — от службы «Мастерская»: сессии с таким именем нет — открыть по документу роли; ввод — тегом вида wake, новым ходом. Побудка,
 // которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
-// Сессия вне ролей мастерской себя не убирает, пока за ней числятся взятые дела досок или живые дочерние сессии (на любой машине):
+// Сессия, которую открыла не сама модель, себя не убирает, пока за ней числится работа или живые дочерние сессии (на любой машине):
 // отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию со стороны можно
 // всегда. Сам модуль за неё ничего не сдаёт. Сессия с человеком (отметка human) себя не убирает вовсе, пока он её не отпустил.
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали остаток — отказ, сессия остаётся.
-// Поручение — тикет, который дала другая сессия: пока о нём нет решения, ход возвращается со словами мастерской. Что считать решением и
-// который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия остановлена, убрана или упала.
+// Поручение без решения возвращает ход со словами модели; который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия
+// остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { boardTurn, fleetList, fleetTool, machineOf, panelGet, type PanelRow, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, WORKSHOP } from "@sb/protocol";
+import { fleetList, fleetTool, machineOf, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP } from "@sb/protocol";
 import { type Ctx, type HostApi, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -23,13 +24,6 @@ const LEFT_MS = (POINT_S - 5) * 1000;
 export function make(): Module {
   let host: HostApi;
 
-  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет — досок нет. */
-  async function onPanel(s: SessionApi): Promise<PanelRow | undefined> {
-    const project = s.spec.project;
-    if (!project) return undefined;
-    return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
-  }
-
   /** Позывные живых сессий, которые за этой числятся (правило ownKid): положенное под неё рукой — нет. Здешние называет ядро, остальные — картина флота. Здешних из картины не берём: дочь, убранная этим же ходом,
    *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. */
   async function kidsOf(s: SessionApi): Promise<string[]> {
@@ -38,13 +32,13 @@ export function make(): Module {
     return [...here, ...away];
   }
 
-  /** Что числится за сессией вне ролей, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние сессии на любой машине
-   *  флота. Сайты уйти не мешают: комментарий к сайту ушедшей служба кладёт на доску событий проекта. Работник роли — пусто. */
+  /** Что числится за сессией, которая убирает себя: работа в её руках (говорит модель работы её проекта), живые дочерние сессии на любой машине
+   *  флота. Сайты уйти не мешают: комментарий к сайту ушедшей служба отдаёт проекту. Открыла её сама модель — пусто: такая уходит без сверки. */
   async function left(s: SessionApi): Promise<string[]> {
-    const mine = await onPanel(s);
-    if (mine?.role) return [];
+    const project = s.spec.project, { staff, held } = project ? await host.call(workOwes, { project, serial: s.serial }) : { staff: false, held: [] };
+    if (staff) return [];
     return [
-      ...(mine?.tickets ?? []).map((t) => `дело «${t.title}» (${t.id}) — отдай со строкой, что сделано и что мешает: board_do give`),
+      ...held.map((t) => `дело «${t.title}» (${t.id}) — ${t.how}`),
       ...(await kidsOf(s)).map((x) => `сессия ${x} — убери (session_remove) или поставь на верхний уровень (session_update, place: {under: null})`),
     ];
   }
@@ -69,13 +63,13 @@ export function make(): Module {
     return `Сессия не убрана — за тобой: ${rest.join("; ")}. Сдай названное и вызови session_remove ещё раз.`;
   }
 
-  /** Вопрос мастерской о поручениях сессии: ход кончается либо она ушла (gone). Не ответила — строка журнала: ход не держится, а стоящее
+  /** Вопрос модели работы о поручениях сессии: ход кончается либо она ушла (gone). Не ответила — строка журнала: ход не держится, а стоящее
    *  поручение она назовёт сама. */
   async function errands(s: SessionApi, gone?: string): Promise<string | undefined> {
     const { callsign, serial } = s, project = s.spec.project;
     if (!project) return undefined;
     try {
-      const { words } = await within(host.call(boardTurn, { project, serial, ...(gone ? { gone } : {}) }), LEFT_MS, `службы не ответили за ${LEFT_MS / 1000} с`, host.clock);
+      const { words } = await within(host.call(workTurn, { project, serial, ...(gone ? { gone } : {}) }), LEFT_MS, `службы не ответили за ${LEFT_MS / 1000} с`, host.clock);
       if (words) host.log.info("work", { callsign, kind: "errand", why: words });
       return words;
     } catch (e) {

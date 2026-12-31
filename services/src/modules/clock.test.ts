@@ -21,10 +21,10 @@ const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fe
 const object = (s: Stand) => s.env.RECORDS.get(s.env.RECORDS.idFromName(`${s.fleet}/clock`));
 const alarmOf = (s: Stand) => runInDurableObject(object(s), (_o, state) => state.storage.getAlarm());
 const timers = (s: Stand, prefix?: string) => list(s.env, s.fleet, prefix);
-/** Очередь сроков объекта часов: что будильник в неё положил. */
-async function queueOf(s: Stand): Promise<Tick[]> {
+/** Очередь сроков объекта часов: что будильник в неё положил; took — сколько сообщений в отправке. */
+async function queueOf(s: Stand, took: (n: number) => void = () => {}): Promise<Tick[]> {
   const sent: Tick[] = [];
-  const CLOCK = { sendBatch: async (all: { body: Tick }[]) => void sent.push(...all.map((m) => m.body)) };
+  const CLOCK = { sendBatch: async (all: { body: Tick }[]) => (took(all.length), void sent.push(...all.map((m) => m.body))) };
   await runInDurableObject(object(s), (o) => {
     const held = o as unknown as { env: Env };
     held.env = { ...held.env, CLOCK: CLOCK as unknown as Env["CLOCK"] };
@@ -108,6 +108,16 @@ describe("часы флота", () => {
     expect(await deliver(s, sent)).toBe(true);
     expect(rang.get(s.fleet)).toEqual(['slow:{"n":1}']);
     await drop(s.env, s.fleet, { id: "slow" });
+  });
+
+  // чьё: факт — предел Cloudflare: в одной отправке не больше ста сообщений; одной на все пришедшие сроки 250 правил не ушли бы никогда
+  it("сроков разом больше ста: уходят все, отправками не больше ста, каждый один раз", async () => {
+    const s = stand(), t = Date.now(), ids = Array.from({ length: 250 }, (_, i) => `many${i}`), sizes: number[] = [];
+    for (const id of ids) await set(s.env, s.fleet, { id, kind: "test.ring", at: t + 60_000 });
+    const sent = await queueOf(s, (n) => { if (n > 100) throw new Error("Too Many Messages"); sizes.push(n); });
+    expect(await at(t + 61_000, () => runDurableObjectAlarm(object(s)))).toBe(true);
+    expect([sizes, sent.map((x) => x.id).sort()]).toEqual([[100, 100, 50], [...ids].sort()]);
+    expect(await timers(s)).toEqual([]);
   });
 
   // чьё: код — попытка сменить вход ставит себе следующий час первым делом, и получатель очереди бывает быстрее, чем часы отметят прошлый срок

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow } from "./session.ts";
 import { goalOf, inGoal } from "./book.ts";
-import { checkOutcome, crewOf, RoleDef, termMs } from "./workshop.ts";
+import { checkOutcome, termMs } from "./work.ts";
+import { crewOf, RoleDef } from "./workshop.ts";
 
 describe("сроки и исход команды — правила договора мастерской", () => {
   const check = { run: "npm test", for: "5m" };

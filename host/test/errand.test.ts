@@ -23,7 +23,7 @@ const MODELS: Record<string, { id: string; window: number }> = { claude: { id: "
 
 const CLAUDE = { key: "claude", model: MODELS.claude!.id };
 
-/** Флот с проектом site; мастерская отвечает board.turn словами says(). */
+/** Флот с проектом site; мастерская отвечает work.turn словами says(). */
 async function fleet(says: () => string | undefined): Promise<Stand> {
   st = await stand({ modules: [chat(), model(), points(), work()], start: false });
   const h = st.services.handlers;
@@ -31,11 +31,11 @@ async function fleet(says: () => string | undefined): Promise<Stand> {
   h["keys.models"] = (f: any) => ({ models: [MODELS[f.name]] });
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   h["points.put"] = () => ({ upload: {}, done: true });
-  h["board.turn"] = () => { const words = says(); return words ? { words } : {}; };
+  h["work.turn"] = () => { const words = says(); return words ? { words } : {}; };
   await st.kernel.start();
   return st;
 }
-const asked = () => st!.services.of("board.turn").map(({ project, serial, gone }: any) => ({ project, serial, ...(gone ? { gone } : {}) }));
+const asked = () => st!.services.of("work.turn").map(({ project, serial, gone }: any) => ({ project, serial, ...(gone ? { gone } : {}) }));
 const unsure = () => st!.journal().filter((l) => l.msg === "work" && l.kind === "errand_unsure");
 
 /** Конец хода глазами харнеса: слова, с которыми он вернул ход; кончился — undefined. */

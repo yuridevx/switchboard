@@ -1,11 +1,9 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
-import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, OUTCOME_WORD, type OutputOf, Refusal, sealed, type SessionRow, termMs, utcWord, WS_GIST_LINES, WS_TITLE_MAX, type WsDo } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, termMs, utcWord, type workGive, type WsDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { cited } from "../analytics/contract.ts";
-import { keep } from "../secrets/contract.ts";
+import { keyless, notesOf, similar, spoken } from "../work/contract.ts";
 import { applied, asking, askerOp, AWAITS, boardIn, checksOf, cut, deskOf, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OPEN, ownOf, parse, placeIn, questionOf, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, type Term, termOps, tookLine, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, own as ownErrand, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
@@ -53,14 +51,10 @@ function callerOf({ i, ctx, sh, sessions }: Pick<Call, "i" | "ctx" | "sh" | "ses
   return { addr: i.asker ?? addr, human: false, holder: row?.serial ?? null, ...(role ? { role } : {}) };
 }
 const actorOn = ({ sh, me }: Call, board: string): Actor => ({ serial: me.human ? null : me.holder, human: me.human, owner: me.role === ownerOf(sh, board) });
-/** Слово человека: кто сказал и где — из записи истории флота, а не из вызова; строка встаёт от его имени. Его фразы в тикете нет: смысл с контекстом
- *  пишет сессия (line, у действий, где она — своя строка), фраза остаётся в разговоре, и на неё ведёт ссылка. */
+/** Слово человека, которое привёл вызов: строка тикета встаёт от его имени — смыслом сессии (line, у действий, где она — своя строка) и ссылкой на сообщение. */
 async function spokenIn(i: Input, ctx: Ctx, sh: Shop, sessions: SessionRow[], me: Caller): Promise<Call["spoke"]> {
-  if (!i.word) return undefined;
-  const session = i.word.session ?? (me.human ? undefined : me.addr);
-  if (!session) throw bad("word: назовите session — кому человек это сказал");
-  const said = await cited(ctx, sessions, sh.project, { session, text: i.word.text }, "Строку от имени человека в тикет пишет только его сообщение; пересказ — своей строкой (line)");
-  return { by: said.who, text: `${(MEANS.has(i.do) && i.line) || "слово человека"} (сообщение ${said.id} в разговоре ${session})`, words: said.words };
+  const said = await spoken(ctx, sessions, sh.project, i.word, me.human ? undefined : me.addr, "в тикет");
+  return said && { by: said.by, text: `${(MEANS.has(i.do) && i.line) || "слово человека"} (${said.ref})`, words: said.words };
 }
 /** Чьё слово легло и чем начинается — в ответ: спросившая видит, то ли сообщение нашлось. */
 const heard = (spoke: Call["spoke"]) => (spoke ? { said: { by: spoke.by, text: cut(spoke.words, 120) } } : {});
@@ -113,40 +107,6 @@ const own = (i: Input): Line[] => (i.line && !(i.word && MEANS.has(i.do)) ? [{ t
 const linksOf = (t: Pick<Stored, "links">): string[] => JSON.parse(t.links) as string[];
 /** Кого записать спросившей: сессию, которая кладёт тикет на доску человека. */
 const askerOf = ({ sh, me }: Call, board: string): string | undefined => (ownerOf(sh, board) === HUMAN && kindOf(me.addr) === "session" ? me.holder ?? me.addr : undefined);
-
-/** Значимые слова текста: от четырёх знаков, без повторов — предлоги и союзы сходства не дают. */
-const keyWords = (text: string): string[] => [...new Set(text.toLowerCase().match(/[\p{L}\d]{4,}/gu) ?? [])];
-/** Сколько похожих называет ответ на пост. */
-const SIMILAR_MAX = 5;
-
-/** Похожие открытые тикеты: слова заголовка одного стоят в заголовке и сути другого — не меньше двух и не меньше половины, в любую
- *  сторону. Слово сверяется буква в букву: без окончаний лишних похожих вдвое больше, а дублей названо столько же (53 слитых дубля, 24 дек. 2026). Ближе — больше общих слов. */
-function similar(title: string, gist: string, open: Row[]): Row[] {
-  const mine = keyWords(title), text = `${title} ${gist}`;
-  const common = (words: string[], hay: string) => {
-    const low = hay.toLowerCase(), hits = words.filter((w) => low.includes(w)).length;
-    return hits >= 2 && hits * 2 >= words.length ? hits : 0;
-  };
-  return open.map((s) => ({ s, hits: Math.max(common(mine, `${s.title} ${s.gist}`), common(keyWords(s.title), text)) })).filter((x) => x.hits).sort((a, b) => b.hits - a.hits).slice(0, SIMILAR_MAX).map((x) => x.s);
-}
-
-/** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у страниц памяти. */
-function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string; or?: string }): Note[] {
-  const notes: Note[] = [];
-  const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
-  if (i.title && i.title.length > WS_TITLE_MAX) notes.push({ sign: "длинно", text: `заголовок — ${i.title.length} знаков при мере ${WS_TITLE_MAX}: в заголовке — что болит, одной фразой; остальное — в суть (gist) и часть для машин (machine). Переписать — do: "edit"` });
-  const gist = (i.gist ?? "").split("\n").filter((l) => l.trim());
-  if (gist.length > WS_GIST_LINES) notes.push({ sign: "длинно", text: `суть — ${gist.length} строк при мере ${WS_GIST_LINES}: в сути — что и зачем; журналы, шаги и сырьё — в часть для машин (machine). Переписать — do: "edit"` });
-  const people = [i.title, ...gist, i.ready, i.line, i.or].filter((l): l is string => !!l);
-  const long = [...gist, i.ready, i.line, i.or].find((l) => l !== undefined && l.length > LINE_MAX);
-  if (long) notes.push({ sign: "длинно", text: `«${cut(long)}» — строка в ${long.length} знаков при мере ${LINE_MAX}: строка для людей — одна фраза; подробности — в часть для машин (machine)` });
-  for (const l of people) {
-    const hit = SERVICE.exec(l);
-    if (hit) { notes.push({ sign: "служебное", text: `«${hit[0]}» в строке «${cut(l)}» — путь, имя инструмента или номер тикета в части для людей: человек по ним не пойдёт. Назови вещь человеческим именем, а это перенеси в machine или links` }); break; }
-  }
-  return notes;
-}
 
 const noted = (i: Parameters<typeof notesOf>[0]) => { const notes = notesOf(i); return notes.length ? { notes } : {}; };
 
@@ -377,18 +337,18 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   return { id, state: is.state, board: is.board, ...heard(spoke), ...(to ? {} : noted(what === "edit" ? i : { line: i.line, or: i.or })) };
 }
 
-/** Слова человека — без ключей, как в разговоре: ключ — в сейф проекта, на его месте имя. Слова сессий полны хэшей и номеров, их не смотрят. */
-const keyless = (ctx: Ctx, project: string, words: Input): Promise<Input> => sealed(words, ({ value, about, name }) => keep(ctx, { project, values: { [name]: value }, vars: { [name]: "Ключ" }, about: `${about}: из слов человека на доске` }));
+type Asked = InputOf<typeof boardDo>;
+async function run(raw: Asked, ctx: Ctx): Promise<Answer> {
+  const project = await shopOfTicket(ctx, raw.project, raw.ticket), said = await keyless(ctx, project, raw, "на доске"), named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
+  const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
+  const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
+  const me = callerOf({ i, ctx, sh, sessions }), c: Call = { i, ctx, sh, sessions, now, me, spoke: await spokenIn(i, ctx, sh, sessions, me), term: termIn(i, now) };
+  if (i.do === "post") return post(c);
+  const id = need(i.ticket, "назовите тикет: ticket"), was = await load(c, parse(id).n, id), errand = (await errandsOf(sh.d)).get(was.n);
+  const question = await questionOf(sh.d, was.n);
+  return act({ ...c, id, was, question, mine: was.holder !== null && was.holder === c.me.holder, ...(errand ? { errand } : {}), hand: handOf(project, was, errand), acting: actorOn(c, was.board) }, i.do);
+}
+/** Первая задача дочери — поручением от открывшей её сессии: спрашивает машина. */
+export const daughter = (ctx: Ctx, { project, to, asker, title, text, word }: InputOf<typeof workGive>): Promise<{ id: string }> => run({ do: "post", project, to, asker, title, ready: "ответ на задачу", machine: text, ...(word ? { word } : {}) }, ctx);
 
-export const actionHandlers: Bound[] = [
-  handle(boardDo, async (raw, ctx) => {
-    const project = await shopOfTicket(ctx, raw.project, raw.ticket), said = ["person", "device"].includes(kindOf(ctx.who.addr) ?? "") ? await keyless(ctx, project, raw) : raw, named = <T extends string | undefined>(x: T) => (x === undefined ? x : full(project, x)) as T;
-    const i = { ...said, ticket: named(said.ticket), into: named(said.into), links: said.links?.map(named), unlink: said.unlink?.map(named) };
-    const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p), sh = shopOf(p, def, sessions), now = Date.now();
-    const me = callerOf({ i, ctx, sh, sessions }), c: Call = { i, ctx, sh, sessions, now, me, spoke: await spokenIn(i, ctx, sh, sessions, me), term: termIn(i, now) };
-    if (i.do === "post") return post(c);
-    const id = need(i.ticket, "назовите тикет: ticket"), was = await load(c, parse(id).n, id), errand = (await errandsOf(sh.d)).get(was.n);
-    const question = await questionOf(sh.d, was.n);
-    return act({ ...c, id, was, question, mine: was.holder !== null && was.holder === c.me.holder, ...(errand ? { errand } : {}), hand: handOf(project, was, errand), acting: actorOn(c, was.board) }, i.do);
-  }),
-];
+export const actionHandlers: Bound[] = [handle(boardDo, run)];

@@ -3,7 +3,7 @@
 // у доски (workshop.ts). Договор — page/d-errand, раздел «Правила мастерской»; тупиков у этих правил нет: их перебирает
 // workshop-errands.test.ts, все состояния нескольких сессий.
 import { Refusal, type SessionRow } from "@sb/protocol";
-import { loop } from "./standing.ts";
+import { loop } from "../work/contract.ts";
 
 /** Запись поручения: asker — постоянный номер поручившей; passes — сколько было передач, возврат — тоже передача, а 0 — тикет себе; told —
  *  держателю уже сказано, что ход кончается без решения. Записи нет — тикет обычный. */

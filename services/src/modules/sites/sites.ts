@@ -13,7 +13,7 @@ import { member, projectOf } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
-import { raise, worked } from "../workshop/contract.ts";
+import { raise, worked } from "../work/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */

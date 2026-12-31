@@ -4,10 +4,11 @@
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, prOf, Refusal, roleOf, type SessionRow, termMs, utcOf, utcWord, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
-import { projectFor, projects, sessionsOf } from "../../project.ts";
+import { peopleIn, projectFor, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { ensure, set } from "../clock/contract.ts";
+import { savedIn, type Saved } from "../work/contract.ts";
 import type { Errand } from "./errands.ts";
 
 export const NAME = "workshop";
@@ -60,6 +61,11 @@ const SCHEMA = [
   // последний ответ проверки с расписанием о тикете: yes — «да» (тикет ещё держит другое ожидание), early — «рано», no — «нет»,
   // failed — команда не запустилась; lost — тоже, а последний её ответ — «рано»; rounds — сколько раз «нет» пришло за «рано»: круги правки
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, rounds INTEGER NOT NULL, PRIMARY KEY (n, name))",
+  // числа книги: цель при последнем снимке — сменили её в определении, строка ляжет в открытые тикеты числа; «было» открытого тикета со ссылкой на число: значение, когда
+  // ссылка легла, числа тогда ещё не мерили — NULL; число снова в цели, но ещё не вернулось: since — с какого часа в цели подряд, NULL — отсчёт прервало «рано»
+  "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS befores (name TEXT NOT NULL, ticket TEXT NOT NULL, value REAL, PRIMARY KEY (name, ticket))",
+  "CREATE TABLE IF NOT EXISTS holds (name TEXT PRIMARY KEY, since INTEGER)",
   // пауза мастерской проекта: строка есть — пауза; кто и когда поставил
   "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
   // срок стоящей паузы: до какого часа, что тогда сделают (text) и кого разбудить: who — номер сессии или адрес человека. Час прошёл — строка
@@ -95,7 +101,7 @@ export const OPEN = "state IN ('free', 'taken')", CLOSED_OF = "+state = 'closed'
 /** Тикет себе — ожидание своей сессии (own правил поручения): остальным он не дело. Запись остаётся и у закрытого: ни в счёт, ни в чтение досок он не идёт. */
 export const AWAITS = "n IN (SELECT n FROM errands WHERE passes = 0)";
 export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
-type Applied = { repo: string; sha: string; at: number; json: string };
+type Applied = Saved;
 
 // Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
 export const idOf = (project: string, n: number) => `${project}-w${n}`;
@@ -120,17 +126,9 @@ export const numberOf = (def: WorkshopDef, links: string[]): string | undefined 
 /** Имена проверок из ссылок тикета. */
 export const checksOf = (links: string[]): string[] => links.map(linkOf).flatMap((x) => (x.kind === "check" ? [x.name] : []));
 
-/** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
- *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
-export async function saved(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> {
-  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
-  if (!row) return null;
-  const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
-  if (parsed.success) return { def: parsed.data, row };
-  const at = parsed.error.issues[0]!;
-  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
-}
-/** Действующее определение проекта — и соседу по службам; row — применённое, его нет у проекта без своего. Что применено и откуда, говорит только
+/** Сохранённое определение проекта — единственное место, где его читают; нет — null. */
+export const saved = (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> => savedIn(db(env, fleet, project), WorkshopDef, project, "old_workshop", "workshop_apply");
+/** Действующее определение проекта; row — применённое, его нет у проекта без своего. Что применено и откуда, говорит только
  *  saved: её спрашивают чтение определения и применение. */
 export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
   const own = await saved(env, fleet, project);
@@ -219,14 +217,8 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
   return true;
 }
 
-/** Люди мастерской — кого зовут и кому говорят: список call определения, а не назван — все участники проекта. Участников называет запись
- *  проекта в момент зова: кто из call проект покинул — того не зовут. */
-export async function peopleOf({ w, fleet, project, def }: Shop): Promise<string[]> {
-  const members = (await projects(w, fleet)).find((p) => p.id === project)?.members ?? [];
-  const gone = (def.call ?? []).filter((to) => !members.includes(to));
-  if (gone.length) w.log.warn("человек не позван", { module: NAME, fleet, project, to: gone.join(", "), why: "не участник проекта" });
-  return def.call ? def.call.filter((to) => members.includes(to)) : members;
-}
+/** Люди мастерской — кого зовут и кому говорят. */
+export const peopleOf = ({ w, fleet, project, def }: Shop): Promise<string[]> => peopleIn(w, fleet, project, def.call);
 
 /** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
 export const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});

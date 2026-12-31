@@ -6,7 +6,7 @@ import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { basePassword, FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
 import { GUIDES } from "./mcp/guide.ts";
-import { MEASURES } from "./workshop/contract.ts";
+import { MEASURES } from "./workshop/measures.ts";
 
 const BASE = "https://ch.project:8443/";
 const ROLE = { title: "Хозяин боя", duties: "Держит числа боя в цели", boards: ["perf"], at: "@laptop", cwd: "~/bot", key: "claude", model: "claude-fable-5-2" };

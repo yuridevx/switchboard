@@ -496,7 +496,7 @@ it("поручение в руках: ход возвращён со слова�
   let words: string | undefined = "Поручение site-w7 без решения.";
   st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st!.services.handlers["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
-  st!.services.handlers["board.turn"] = () => (words ? { words } : {});
+  st!.services.handlers["work.turn"] = () => (words ? { words } : {});
   await st!.open("site", { ...claude.spec, project: "site", persist: now() + 8 * HOUR }, PULT);
   await until(() => s().state === "idle", "сессия готова");
   await say(claude, "удаляй дубликаты");
