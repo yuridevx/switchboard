@@ -1,7 +1,7 @@
 // Эталоны Верфи о том, что приходит со стороны и что бывает разом: слова GitHub и CI, два прохода, оборванный Worker, большой проект, список инструментов (page/d-workshop-lead).
 // чьё: 16 — слово владельца («метрик может быть 100+»); остальное — дизайн, принятый словом «делай».
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fail, YARD_RULES } from "@sb/protocol";
+import { fail, RULES, YARD_RULES } from "@sb/protocol";
 import { DEF, github, hook } from "../../test/coders.ts";
 import { cut, MIN, moored, number, session, site, type Site } from "../../test/yard.ts";
 import { fire } from "../../test/stand.ts";
@@ -48,6 +48,18 @@ describe("слова GitHub и CI", () => {
     await x.run();
     expect((await x.get(id)).links).toEqual(["team/site#7", "team/site#9"]);
     expect(await x.get(id)).toMatchObject({ end: "done" });
+  });
+
+  // чьё: приёмка запроса, 31 дек. 2026 — кто заметит правку, сданную как «правки не было»
+  it("сдали как «правки не было», а слитый запрос дело закрывает: слышит ведущая, один раз", async () => {
+    const x = await moored({ ready: [PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "поправила настройку", links: [] });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+    x.heard();
+    for (let i = 0; i < 2; i++) { expect(await github(x.s, 9, true, "closed", `Закрывает: ${id}`)).toBe(200); await x.run(); }
+    expect(x.heard()).toEqual([{ to: "root@laptop", text: expect.stringContaining("сдали как «правки не было», а запрос team/site#9 его закрывает") }]);
   });
 
   it("ожидание себе со ссылкой на запрос: слит — будят раньше часа и напоминают, что было на срок", async () => {
@@ -121,6 +133,14 @@ describe("что видит сессия", () => {
     expect([after.headers.get("content-type"), await after.text()]).toEqual(["text/event-stream", expect.stringMatching(/tools\/list_changed[^]*yard_get и yard_do/)]);
     expect(await names(x)).toEqual(["workshop_apply", "yard_apply", "yard_do", "yard_get"]);
     expect((await (await rpc(x, "initialize")).json<Tools>()).result.instructions).toBe(YARD_RULES);
+  });
+
+  // чьё: приёмка запроса, 31 дек. 2026 — без этого сессия любого проекта встала бы без инструментов флота
+  it("записи не сказали, какая у проекта модель: инструменты обеих и правила мастерской, а не отказ", async () => {
+    const x = await site(), real = x.s.env.RECORDS, mute = real.idFromName(`${x.s.fleet}/work`).toString();
+    x.s.env.RECORDS = { idFromName: (n: string) => real.idFromName(n), get: (id: DurableObjectId) => (id.toString() === mute ? { run: () => Promise.reject(new Error("записи не ответили")) } : real.get(id)) } as unknown as typeof real;
+    expect((await (await rpc(x, "initialize")).json<Tools>()).result.instructions).toBe(RULES);
+    expect(await names(x)).toEqual(expect.arrayContaining(["board_do", "board_get", "yard_do", "yard_get"]));
   });
 
   it("поиск — по словам и у законченных; номер дела и прежние слова находят его", async () => {

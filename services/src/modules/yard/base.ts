@@ -14,8 +14,9 @@ import { type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.t
 
 export const NAME = "yard";
 const SCHEMA = [
-  // применённое определение: откуда и с какого коммита; persist — текст непрерывного режима из файла, который оно назвало
-  "CREATE TABLE IF NOT EXISTS def (one INTEGER PRIMARY KEY CHECK (one = 1), repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, json TEXT NOT NULL, persist TEXT)",
+  // применённое определение: откуда и с какого коммита; persist — текст непрерывного режима из файла, который оно назвало. calm — до этого часа красным числам рук не дают:
+  // проект только переехал, и ведущая ещё правит порядок и строки
+  "CREATE TABLE IF NOT EXISTS def (one INTEGER PRIMARY KEY CHECK (one = 1), repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, json TEXT NOT NULL, persist TEXT, calm INTEGER NOT NULL DEFAULT 0)",
   // дело: tag — чья цель; нет — поручение, вопрос человеку или ожидание себе, и дала его asker. ready и pace — свои строки и сроки. who — кому дело названо: нет —
   // работнику, которого откроет Верфь. key — ключ события службы, was — номер тикета до переезда: открытое дело ключа одно. human — его завёл или о нём просил
   // человек. bid — слова ведущей для следующей задачи. after — отложено до часа, decided — когда решала ведущая, good — с какого часа всё «да», over и end — когда и чем кончилось.

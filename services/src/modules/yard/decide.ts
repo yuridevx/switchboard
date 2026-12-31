@@ -82,6 +82,8 @@ function hands(w: World, p: Plan): void {
       p.log("hand", f.c.n, t.text, { tag: f.c.tag });
       continue;
     }
+    // первый час после переезда ведущая правит порядок и строки: ждёт и красное число, кроме сторожа
+    if (now < w.calm && !s.red.urgent) { p.soon(w.calm); continue; }
     const { number, part, tag, place } = s.red, x = w.def.numbers[number]!, snap = w.shot.get(number)!, v = part === undefined ? snap.value : snap.parts!.find((q) => q.key === part)!.value, title = part === undefined ? x.title : `${x.title} · ${part}`;
     const other = s.crowded === undefined ? undefined : titleOf(goalOf(tree, s.crowded));
     if (other !== undefined) p.news.push({ goal: seatOf(tree, place) ?? tree.top, key: `one:${number}${part ? `/${part}` : ""}`, text: `«${title}» — о том же месте, что чинят ради цели «${other}»: дело подождёт. Одна причина — слей: yard_do {do: "drop", ticket, into, line}; разные — начни сейчас: {do: "edit", ticket, in: "1m"}` });

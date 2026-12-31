@@ -1,7 +1,7 @@
 // Эталоны переезда с мастерской на Верфь, 19–21 (page/d-workshop-lead): всё открытое переезжает один раз и со своим; посреди переезда ничего не теряется, оборвался —
 // повтор его кончает; у проекта одна модель. Чьё: слово владельца — «отдельная модель рядом с мастерской, и проект можно было мигрировать».
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { YardMove } from "@sb/protocol";
+import { MEMORY_WRITERS, type YardMove } from "@sb/protocol";
 import { act, DEF } from "../../test/coders.ts";
 import { cut, HOUR, MIN, number, session, site, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
@@ -87,6 +87,25 @@ describe("переезд", () => {
     expect(await x.s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: false, why: expect.stringContaining("Верфи") });
   });
 
+  // чьё: дизайн — всё, что может отказать, проверено до смены модели; отказ называет то определение, которое не приняли
+  it("пароля подключения нет в сейфе — переезда не было: отказ о Верфи, проект на мастерской", async () => {
+    const x = await shop({ ...YARD, connections: { ch: { kind: "clickhouse", url: "https://ch.test:8443/", user: "bot", key: "no-such-key" } } }), id = await post(x, "root@laptop", { title: "Герой стоит у двери" });
+    expect(await x.apply({ move: true })).toMatchObject({ ok: false, error: "bad_yard", why: expect.stringContaining("connections.ch.key") });
+    expect(x.need(await x.s.ask("board.get", { project: "site", ticket: id }))).toMatchObject({ ticket: { state: "free" } });
+  });
+  // чьё: приёмка запроса, 31 дек. 2026 — свободные дела час ждут порядка ведущей, а красные числа уходили в работу сразу
+  it("первый час после переезда красным числам рук не дают, сторожу — сразу; словарь и до определения называет, кто пишет память", async () => {
+    const red = (o: object = {}) => number({ tag: "fight", every: "10m", ...o }), x = await shop({ ...YARD, numbers: { deaths: red(), guard: red({ urgent: true }) } }), at = Date.now();
+    x.says.set("true", () => "5");
+    x.need(await x.apply({ move: true }));
+    const about = async () => (await x.page()).cases.filter((c) => c.tag === "fight").map((c) => c.title);
+    await x.run(at + 15 * MIN);
+    expect(await about()).toHaveLength(1);
+    await x.run(at + 61 * MIN);
+    expect(await about()).toHaveLength(2);
+    await x.db().run("DELETE FROM def");
+    expect(x.need<{ writers: string[] }>(await x.s.ask("work.dictionary", { project: "site" })).writers).toEqual(MEMORY_WRITERS);
+  });
   it("эталон 20 · тикет, заведённый посреди переезда, и правка прежнего переезжают со всеми", async () => {
     const x = await shop(), first = await post(x, "root@laptop", { title: "Обойти столб" }), sessions = x.s.platform.sessions;
     let calls = 0, late = "";

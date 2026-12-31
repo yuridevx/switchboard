@@ -22,7 +22,7 @@ export async function source(ctx: Ctx, asked: string | undefined, name: string, 
   return { project, place, members, root, home: { repo, folder: folder?.folder ?? "", commit: got.commit }, text: got.text };
 }
 /** Текст файла, который называет определение, — от его папки; at — место в определении: файла нет — определение не принято. */
-export async function named(ctx: Ctx, from: Pick<Home, "repo" | "folder">, at: string, name: string, bad: Bad = "bad_workshop"): Promise<string> {
+export async function named(ctx: Ctx, from: Pick<Home, "repo" | "folder">, at: string, name: string, bad: Bad): Promise<string> {
   const path = [from.folder, name].filter(Boolean).join("/");
   try {
     return (await file(ctx, from.repo, path)).text;
@@ -100,7 +100,7 @@ export function common(def: Measured & Pick<WorkshopDef, "checks" | "call" | "ma
 
 /** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. Сосед заводит своё по новому определению; его отказ — определение не
  *  принято, действует прежнее. */
-export type Applying = (ctx: Ctx, project: string, def: Measured, from: Home) => Promise<void>;
+export type Applying = (ctx: Ctx, project: string, def: Measured, from: Home, bad: Bad) => Promise<void>;
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
-export async function applying(ctx: Ctx, project: string, def: Measured, home: Home): Promise<void> { for (const run of APPLYING) await run(ctx, project, def, home); }
+export async function applying(ctx: Ctx, project: string, def: Measured, home: Home, bad: Bad): Promise<void> { for (const run of APPLYING) await run(ctx, project, def, home, bad); }

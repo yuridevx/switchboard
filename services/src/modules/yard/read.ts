@@ -4,9 +4,9 @@ import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf,
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { lastWork, opened, seen } from "./flow.ts";
+import { isWork, lastWork, opened, seen } from "./flow.ts";
 import { branchOf, type Goal, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
-import { awaited, isWork, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { awaited, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
