@@ -5,7 +5,7 @@ import { ask } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, become, common, openOn, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
-import { applied, db, history, NAME, OPEN, ours, paused, placeIn, redefined, saved, shop, shopOf, taken } from "./base.ts";
+import { applied, db, history, NAME, OPEN, ours, ownDef, paused, placeIn, redefined, saved, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
 import { forget } from "./numbers.ts";
@@ -165,7 +165,7 @@ export const defineHandlers: Bound[] = [
 
   handle(workshopGet, async (i, ctx) => {
     const project = await shop(ctx, i.project);
-    const got = await saved(ctx.env, ctx.fleet, project);
+    const got = await ownDef(ctx.env, ctx.fleet, project);
     if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено, действует встроенное — доска «Задачи»: применить своё — workshop_apply {project}`);
     const { def, row } = got;
     return { project, repo: row.repo, commit: row.sha, at: row.at, paused: (await paused(db(ctx.env, ctx.fleet, project))) ?? undefined, def: i.full ? def : briefDef(def) };

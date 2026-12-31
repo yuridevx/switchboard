@@ -75,7 +75,8 @@ describe("переезд", () => {
     x.need(await x.apply({ move: true }));
     const held = (await x.get(t.held)).id;
     expect(await act(x.s, "coder@laptop", { do: "give", ticket: t.held, line: "сдала" })).toMatchObject({ ok: false, error: "other_model", why: expect.stringContaining(held) });
-    for (const [type, fields] of [["board.get", {}], ["panel.get", {}], ["workshop.pause", { on: true }]] as const) expect(await x.s.ask(type, { project: "site", ...fields }), type).toMatchObject({ ok: false, error: "other_model" });
+    // по отказу workshop.get страница узнаёт, что проект на Верфи
+    for (const [type, fields] of [["board.get", {}], ["panel.get", {}], ["workshop.get", {}], ["workshop.pause", { on: true }]] as const) expect(await x.s.ask(type, { project: "site", ...fields }), type).toMatchObject({ ok: false, error: "other_model" });
     expect(await list(x.s.env, x.s.fleet, "workshop/site/")).toEqual([]);
     expect(await x.get(t.closed)).toMatchObject({ id: t.closed, state: "over", title: "Старое дело" });
     // взятое доделывают на Верфи: слитый запрос говорит «да», и дело готово
