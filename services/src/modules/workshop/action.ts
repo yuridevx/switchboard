@@ -47,10 +47,8 @@ function callerOf({ i, ctx, sh, sessions }: Pick<Call, "i" | "ctx" | "sh" | "ses
   if (i.asker !== undefined && kind !== "machine") throw bad("asker называет только машина: поручение — от того, кто зовёт board_do");
   if (i.asker === undefined && (kind === "person" || kind === "device")) return { addr: person, human: true, holder: person };
   const row = sessions.find((s) => s.callsign === (i.asker ?? addr)), role = roleIn(sh.def, sh.project, row);
-  if (i.asker !== undefined) {
-    sameMachine(ctx, i.to);
-    if (!row?.serial || row.spec.project !== sh.project) throw new Refusal("not_given", `сессии ${i.asker} в проекте нет: поручать не от кого`);
-  }
+  if (i.asker !== undefined) sameMachine(ctx, i.to);
+  if (i.asker !== undefined && (!row?.serial || row.spec.project !== sh.project)) throw new Refusal("not_given", `сессии ${i.asker} в проекте нет: поручать не от кого`);
   return { addr: i.asker ?? addr, human: false, holder: row?.serial ?? null, ...(role ? { role } : {}) };
 }
 const actorOn = ({ sh, me }: Call, board: string): Actor => ({ serial: me.human ? null : me.holder, human: me.human, owner: me.role === ownerOf(sh, board) });

@@ -2,7 +2,7 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { bySerial, caseId, changedWhat, errFields, isUp, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -169,10 +169,6 @@ export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
 /** Остановила сама Верфь — за тишину: своим делом она её и поднимает, и убирает. Кого остановил человек, того не трогает. */
 export const laid = (s: Pick<SessionRow, "state" | "halt">): boolean => s.state === "stopped" && s.halt?.by === YARD;
-/** Дойдёт ли до сессии ввод: работает или уложена Верфью. */
-export const reached = (s: Pick<SessionRow, "state" | "halt">): boolean => isUp(s.state) || laid(s);
-/** Когда сессия работала последний раз. */
-export const lastOf = (s: Pick<SessionRow, "last" | "since">): number => s.last ?? s.since;
 /** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
 export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
 

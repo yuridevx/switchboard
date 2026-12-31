@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, isUp, numberLink, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, editOps, type Full, goalOf, laid, lastOf, nameOf, overOp, reached, taskOp, withHuman } from "./base.ts";
+import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, taskOp, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -36,7 +36,7 @@ export function decide(w: World): Plan {
   hands(w, p);
   for (const f of w.open) carry(w, f, p);
   // спросившую остановил человек — ответ ждёт её запуска
-  for (const c of w.unsaid) { const row = bySerial(w.sessions, c.asker); if (!row || reached(row)) p.call(`report/${c.n}`, { n: c.n }); }
+  for (const c of w.unsaid) { const row = bySerial(w.sessions, c.asker); if (!row || isUp(row.state) || laid(row)) p.call(`report/${c.n}`, { n: c.n }); }
   sweep(w, p);
   brief(w, p);
   return p;
@@ -114,7 +114,7 @@ function sweep(w: World, p: Plan): void {
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   for (const s of sessions) {
     if (!s.serial || s.spec.project !== w.project || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) continue;
-    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = lastOf(s), up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
+    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у остановленной хода нет
     if (!type || (up && (s.state !== "idle" || awake(s, now))) || (s.state === "stopped" && !laid(s))) continue;
     const at = Math.max(withHuman(s, quiet), up ? last + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet) : 0);
