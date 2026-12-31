@@ -18,7 +18,7 @@ import (
 	"testing"
 )
 
-func secretStand(t *testing.T, secrets map[string]map[string]string) (asked *[]map[string]any) {
+func secretStand(t *testing.T, secrets map[string]map[string]string, others ...map[string]string) (asked *[]map[string]any) {
 	t.Helper()
 	asked = &[]map[string]any{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +53,8 @@ func secretStand(t *testing.T, secrets map[string]map[string]string) (asked *[]m
 				out = append(out, map[string]any{"name": n, "values": v})
 			}
 			reply(true, map[string]any{"secrets": out}, "", "")
+		case "secret.list":
+			reply(true, map[string]any{"secrets": []any{map[string]any{"name": "cf", "about": "Свой", "vars": map[string]string{"CF_TOKEN": "Токен"}}}, "others": others}, "", "")
 		default:
 			reply(false, nil, "unknown_request", "")
 		}
@@ -196,5 +198,17 @@ func TestSecretOutside(t *testing.T) {
 		if _, _, err := sbSecret(t, "", a...); err == nil || !strings.Contains(err.Error(), "вне сессии") {
 			t.Errorf("%v: %v", a, err)
 		}
+	}
+}
+
+// чьё: page/d-safe-share, «Договор»: «sb secret list печатает их ниже своих»
+func TestSecretListOthers(t *testing.T) {
+	secretStand(t, nil, map[string]string{"project": "infra", "name": "hetzner", "about": "Токен Hetzner"})
+	if _, out, err := sbSecret(t, "", "list"); err != nil || out != "cf    Свой [CF_TOKEN]\n\nу других проектов — доступ просит secret_ask с same:\ninfra/hetzner  Токен Hetzner\n" {
+		t.Errorf("%q %v", out, err)
+	}
+	secretStand(t, nil)
+	if _, out, err := sbSecret(t, "", "list"); err != nil || out != "cf    Свой [CF_TOKEN]\n" {
+		t.Errorf("%q %v", out, err)
 	}
 }
