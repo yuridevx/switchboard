@@ -3,7 +3,7 @@
 // Где что. Чистые правила: ход дела — flow.ts, дерево и наследование — tree.ts, кому рука — pick.ts, что сказать ведущей — digest.ts, решение прохода — decide.ts и ходы одного
 // дела — walk.ts. Мир для них — world.ts, проход от часов — pass.ts, обращения наружу — calls.ts, слова сессиям — words.ts. Действия — act.ts, чтение — read.ts, события, конец
 // хода и команды сроков — events.ts, определение — define.ts, переезд — move.ts, записи — base.ts.
-import { numberLink } from "@sb/protocol";
+import { MEMORY_WRITERS, numberLink } from "@sb/protocol";
 import type { Module } from "../../env.ts";
 import { drop } from "../clock/contract.ts";
 import { type About, model, openBy } from "../work/contract.ts";
@@ -18,9 +18,10 @@ import { readHandlers } from "./read.ts";
 
 model({
   name: NAME, event, hookable, hooked, pr, turn, give, owes,
+  // определения нет посреди переезда: словарь пуст, а память пишут те же семейства, что у всего флота
   async dictionary(env, w, fleet, project) {
     const y = await yardOf(placeOf(env, w, fleet, project)), def = y?.def, persist = (await db(env, fleet, project).first<{ persist: string | null }>("SELECT persist FROM def"))?.persist;
-    return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags.map(({ name, title, about }) => ({ name, ...(title ? { title } : {}), ...(about ? { about } : {}) })) ?? [], asks: def?.asks ?? [], writers: def?.writers ?? [], ...(persist ? { persist } : {}), ...(def?.compact ? { compact: def.compact } : {}), ...(def?.map === undefined ? {} : { map: def.map }), yard: true };
+    return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags.map(({ name, title, about }) => ({ name, ...(title ? { title } : {}), ...(about ? { about } : {}) })) ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(persist ? { persist } : {}), ...(def?.compact ? { compact: def.compact } : {}), ...(def?.map === undefined ? {} : { map: def.map }), yard: true };
   },
   // книга только снимает: что из снимка следует, решит проход — он читает уже записанное
   async numbers(env, w, fleet, project) {

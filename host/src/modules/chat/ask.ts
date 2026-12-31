@@ -132,7 +132,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     const who = asker(s);
     if (who && kindOf(who) === "session") return { behavior: "deny", message: `спроси ${who} сам: верни поручение со словами вопроса, а поручения нет — message` };
     // дело дала Верфь: вопрос человеку идёт с часом и умолчанием, иначе дело встало бы до его ответа
-    if (who === YARD) return { behavior: "deny", message: 'спроси человека через Верфь: yard_do {do: "task", to: "human", ticket, title, options, in, or} — до какого часа и что сделаешь без ответа' };
+    if (who === YARD) return { behavior: "deny", message: 'спроси человека через Верфь: yard_do {do: "task", to: "human", title, options, in, or} — до какого часа и что сделаешь без ответа; ответ придёт тебе' };
     const qs = (input.questions ?? []) as Q[];
     const first = qs[0] ?? {};
     const ask: Ask = {

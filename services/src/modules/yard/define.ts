@@ -6,7 +6,7 @@ import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
 import { callPass, NAME, placeIn, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
-import { treeOf } from "./tree.ts";
+import { termsOf, treeOf } from "./tree.ts";
 
 /** Имя ведущей — позывной её сессии. */
 const LATIN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -63,10 +63,10 @@ export const defineHandlers: Bound[] = [
     const own = (await active(ctx.env, ctx.fleet, project)) === NAME && !!(await p.d.first("SELECT 1 FROM def")), y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
-    await applying(ctx, project, def, home);
+    await applying(ctx, project, def, home, "bad_yard");
     const moved = own ? undefined : await move(ctx, y, i.boards ?? {});
     // последним: до него рук Верфь не раздаёт
-    await p.d.run("INSERT INTO def (one, repo, sha, at, by, json, persist) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null);
+    await p.d.run("INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet);
     await callPass(p);
     ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
     // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают

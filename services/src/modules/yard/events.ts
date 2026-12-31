@@ -6,11 +6,11 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent } from "../work/contract.ts";
-import { add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, history, lineOps, NAME, nameOf, OPEN, overOp, type Place, placeIn, placeOf, quietly, WHEN, type Yard, yardOf } from "./base.ts";
-import { answered, opened } from "./flow.ts";
-import { termsOf } from "./tree.ts";
+import { add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, overOp, type Place, placeIn, placeOf, quietly, WHEN, type Yard, yardOf } from "./base.ts";
+import { answered, isWork, opened } from "./flow.ts";
+import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
-import { isWork, sentAt } from "./world.ts";
+import { sentAt } from "./world.ts";
 
 /** Событие по ключу: пока его дело открыто, повтор — строка в нём. tag — чья цель. */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
@@ -56,12 +56,17 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
 const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, `${what} (на срок было: ${t.or})`, t.k];
 const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
-/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само: ссылки на запрос у него могло ещё не быть. */
+/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само: ссылки на запрос у него могло ещё не быть. Дело тем временем сдали как «правки не
+ *  было» и оно готово — строк о коде никто не спросил: слышит ведущая. */
 export async function pr(env: Env, w: Outside, fleet: string, project: string, e: PrEvent, trace: string): Promise<void> {
   const p = placeOf(env, w, fleet, project, trace), y = await quietly(p, "событие запроса на слияние не дошло до Верфи");
   if (!y) return;
   const named = e.outcome === "merged" ? [...(e.body ?? "").matchAll(/^Закрывает:(.*)$/gm)].flatMap((m) => m[1]!.split(/[\s,;]+/)).flatMap((id) => { const at = caseOf(id); return at?.project === project ? at.n : []; }) : [];
-  for (const [f] of await Promise.all(named.map((n) => casesBy(y, `${OPEN} AND n = ?`, n)))) if (f && !f.c.links.some((l) => prOf(l) === e.pr)) await edit(y, f.c, { set: { links: [...f.c.links, e.pr] } }, Date.now());
+  for (const [f] of await Promise.all(named.map((n) => casesBy(y, "n = ?", n)))) {
+    if (!f || f.c.tag === null || f.c.links.some((l) => prOf(l) === e.pr)) continue;
+    const { c } = f, id = caseId(project, c.n), bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag!, ...(c.place ? { place: c.place } : {}), ready: c.ready }), now = Date.now(), lead = bare ? (await y.leads(await y.sessions()))(goalOf(y.tree, c.tag))?.serial : undefined;
+    if ((await edit(y, c, { set: { links: [...c.links, e.pr] } }, now)) && lead) await callOut(y, [{ id: `say/${c.n}/${now}/bare`, input: { who: lead, text: `${id} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело` } }], now);
+  }
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
 }
 

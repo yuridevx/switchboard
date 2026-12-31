@@ -25,16 +25,16 @@ const RECORDS = { idFromName: (n: string) => env.RECORDS.idFromName(n), get: (id
 } } as unknown as Env["RECORDS"];
 
 export type Site = Awaited<ReturnType<typeof site>>;
-/** Проект «site»: корневая сессия root@laptop, определение def не применено. */
-export async function site(def: object = {}, sessions: SessionRow[] = []) {
+/** Проект «site» (или с именем project): корневая сессия root@laptop, определение def не применено. */
+export async function site(def: object = {}, sessions: SessionRow[] = [], project = "site") {
   // время ведёт тест: иначе проход жил бы завтра, а сдача и ответы — сегодня
   vi.useFakeTimers({ toFake: ["Date"] });
   cut.after = Infinity;
-  const repo: Repo = { files: { [FILE]: JSON.stringify({ project: "site", ...def }) }, sha: "c1" }, s = await repoFleet(repo, { CH_URL, RECORDS });
+  const repo: Repo = { files: { [FILE]: JSON.stringify({ project, ...def }) }, sha: "c1" }, s = await repoFleet(repo, { CH_URL, RECORDS });
   let born = 100;
   const says = new Map<string, () => string>(), prs = new Map<number, () => unknown>(), net = s.state.net;
-  s.state.projects[0]!.root = serial(1);
-  s.state.sessions = [session("root@laptop", 1), ...sessions];
+  Object.assign(s.state.projects[0]!, { root: serial(1), id: project });
+  s.state.sessions = [session("root@laptop", 1), ...sessions].map((x) => (x.spec.project === "site" ? { ...x, spec: { ...x.spec, project } } : x));
   s.state.net = (url, init) => {
     const path = new URL(url).pathname, n = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
     if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
@@ -77,21 +77,22 @@ export async function site(def: object = {}, sessions: SessionRow[] = []) {
   const sent = (type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; ticket?: string; spec?: SessionRow["spec"]; kind?: string; uuid?: string })[];
   return {
     s, repo, says, prs, broken, warns, outside, run, as, need, sent, row, put,
-    apply: (fields: object = {}) => s.ask("yard.apply", { project: "site", ...fields }),
+    apply: (fields: object = {}) => s.ask("yard.apply", { project, ...fields }),
     act: (callsign: string, fields: object) => as(callsign, "yard.do", fields),
     /** действие, которое должно пройти: номер дела */
     does: async (callsign: string, fields: object): Promise<string> => need<{ id: string }>(await as(callsign, "yard.do", fields)).id,
-    get: async (ticket: string) => need<{ case: YardCase }>(await s.ask("yard.get", { project: "site", ticket })).case,
-    page: async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: (YardRow & { text: string; options?: string[] })[] } }>(await s.ask("yard.get", { project: "site", full: true })).page,
+    get: async (ticket: string) => need<{ case: YardCase }>(await s.ask("yard.get", { project, ticket })).case,
+    page: async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: (YardRow & { text: string; options?: string[] })[] } }>(await s.ask("yard.get", { project, full: true })).page,
     /** ввод, ушедший сессиям, — и сброс: кому и что */
     heard: () => { const all = s.seen.delivered.filter((f) => ["role.wake", "notice", "message"].includes(f.type)) as (Frame & { to: string; name?: string; text: string })[]; s.seen.delivered.length = 0; return all.map((f) => ({ to: f.type === "role.wake" ? `${f.name}@${f.to.slice(1)}` : f.to, text: f.text })); },
-    db: () => records(s.env, s.fleet, "yard", [], "site"),
+    db: () => records(s.env, s.fleet, "yard", [], project),
   };
 }
-/** Проект уже на Верфи: определение применено, часы затихли, кадры — с нуля. */
-export async function moored(def: object = {}, sessions: SessionRow[] = []): Promise<Site> {
-  const x = await site(def, sessions);
+/** Проект давно на Верфи: определение применено, первый час после переезда прошёл, часы затихли, кадры — с нуля. */
+export async function moored(def: object = {}, sessions: SessionRow[] = [], project?: string): Promise<Site> {
+  const x = await site(def, sessions, project);
   x.need(await x.apply({ move: true }));
+  await x.db().run("UPDATE def SET calm = 0");
   await x.run();
   x.s.seen.delivered.length = 0;
   return x;

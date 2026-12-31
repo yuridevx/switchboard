@@ -83,7 +83,7 @@ export const defineHandlers: Bound[] = [
     const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.${x.bad}: ${x.why}`] : []));
     if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
     const persist = await persisted(ctx, def, home, "bad_workshop");
-    await applying(ctx, project, def, home);
+    await applying(ctx, project, def, home, "bad_workshop");
     // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
     const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;

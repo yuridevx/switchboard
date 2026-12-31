@@ -22,7 +22,8 @@ export type Move =
 export type Tell = { why: "silent" | "back" | "rounds" | "early"; text: string; line?: Line };
 export type Step = { move: Move; tell?: Tell };
 
-const isWork = (t: Task) => t.kind === "plan" || t.kind === "do";
+/** Задача работника: замысел или само дело. */
+export const isWork = (t: Pick<Task, "kind"> | undefined): boolean => t?.kind === "plan" || t?.kind === "do";
 export const opened = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.find((t) => t.over === null);
 /** Последняя задача работника. */
 export const lastWork = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.findLast(isWork);

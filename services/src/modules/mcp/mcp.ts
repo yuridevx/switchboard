@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, RULES, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, type Who, within, YARD_RULES, z } from "@sb/protocol";
+import { ANSWER_BUDGET, ANSWER_MAX, contract, errFields, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, RULES, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, type Who, within, YARD_RULES, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -161,9 +161,14 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
       return who;
     }));
   const session = kindOf(as) === "session";
-  /** Модель работы спрашивают, когда клиент берёт список или правила, а не на каждом вызове. */
+  /** Модель работы спрашивают, когда клиент берёт список или правила, а не на каждом вызове. Записи не ответили — модель неизвестна: сессия берёт инструменты обеих и правила
+   *  мастерской, а без инструментов не остаётся. */
   let asked: Promise<Work> | null = null;
-  const workOf = (): Promise<Work> => (asked ??= checked().then(({ project }) => (!session ? undefined : project ? active(env, parsePass(key)!.fleet, project) : "workshop")));
+  const workOf = (): Promise<Work> => (asked ??= checked().then(({ project }) => {
+    if (!session) return undefined;
+    const fleet = parsePass(key)!.fleet;
+    return project ? within(active(env, fleet, project), READ_MS, "записи не ответили, какая у проекта модель работы").catch((e: unknown) => void log.warn("модель работы проекта не прочлась: сессии отданы инструменты обеих", { module: "mcp", fleet, project, ...errFields(e) })) : "workshop";
+  }));
 
   /** Одно сообщение JSON-RPC → ответ; уведомление — null. */
   async function answer(m: Rpc): Promise<unknown> {
@@ -228,9 +233,9 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     const out = (await Promise.all(list.map(answer))).filter((x) => x !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
     const seen = req.headers.get(SESSION);
-    // которая из моделей у проекта, здесь не спрашивают: список любой из двух — нынешний, а чужой инструмент сказал о переезде сам
+    // которая из моделей у проекта, здесь не спрашивают: список любой из них и общий — нынешние, а чужой инструмент сказал о переезде сам
     const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM)
-      && (moved || !(await Promise.all((session ? ["workshop", "yard"] as const : [undefined]).map((w) => toolsPrint(budget, lack, w)))).includes(seen));
+      && (moved || !(await Promise.all((session ? ["workshop", "yard", undefined] as const : [undefined]).map((w) => toolsPrint(budget, lack, w)))).includes(seen));
     // клиент подключился до выкладки, сменившей инструменты: вместе с ответом на вызов уходит уведомление MCP «список изменился» —
     // клиент перечитывает tools/list сам. Номер сессии выдаётся только в initialize, а сервер состояния не держит и не знает, что
     // клиент список уже перечитал: уведомление идёт с каждым его вызовом до нового подключения — цена одно tools/list на вызов
