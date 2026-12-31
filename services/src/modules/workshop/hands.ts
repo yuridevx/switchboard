@@ -2,11 +2,13 @@
 // сверка держателей с картиной флота и конец хода сессии. Кому что можно и куда тикет уходит, решают правила (errands.ts); правка тикета —
 // одна на всех, edit основы. Доставка — сразу за записью: машина отказала — тикет возвращается туда, где был. Пауза мастерской поручения не
 // держит: поручает сессия, а не мастерская.
-import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { bySerial, HUMAN, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
+import type { Ctx } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
 import type { Db } from "../../records.ts";
-import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, roleIn, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
+import { sameMachine } from "../work/contract.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, OPEN, type Place, placeIn, roleIn, type Shop, shopOf, type Stored, type Term, termOf, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, own, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { change, closing } from "./ticket.ts";
 import { rouse, toHolder } from "./wake.ts";
@@ -123,11 +125,12 @@ export async function crew(p: Place): Promise<SessionRow[]> {
 /** Машина сессии говорит: ход кончается или сессия ушла (gone — почему). Поручений у неё нет — ответ сразу, картина флота и определение не
  *  читаются. Ушла — её поручения возвращаются, данные ею становятся обычными. Кончается ход: поручения без решения названы словами, и машина
  *  возвращает ход; названы уже были — тикет возвращается поручившей сам. С сессией говорит человек — слов нет. */
-export async function turn(p: Place, i: { serial: string; gone?: string }, machine: string): Promise<{ words?: string }> {
+export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?: string }): Promise<{ words?: string }> {
+  const p = placeIn(ctx, i.project);
   const all = (await p.d.all<Taken>(`${TAKEN} AND e.asker IS NOT NULL AND (t.holder = ?1 OR e.asker = ?1) ORDER BY t.n`, i.serial)), held = all.filter((t) => t.holder === i.serial && !own(t));
   if (!(i.gone === undefined ? held : all).length) return {};
   const { def } = await applied(p.env, p.fleet, p.project), sessions = await sessionsOf(p.w, p.fleet), sh = shopOf(p, def, sessions), me = bySerial(sessions, i.serial);
-  if (me && machineOf(me.callsign) !== machine) throw new Refusal("forbidden", `о ходе ${me.callsign} говорит её машина`);
+  sameMachine(ctx, me?.callsign);
   if (i.gone !== undefined) { await depart(sh, all, new Map([[i.serial, `держатель ушёл: ${i.gone}`]])); return {}; }
   if (me?.spec.human) return {};
   const waits = await waiting(p.d, p.project, def, held), of = new Map(held.map((t) => [idOf(p.project, t.n), t]));

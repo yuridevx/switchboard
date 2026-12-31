@@ -20,7 +20,7 @@
 // «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит;
 // работник, которого остановило применение определения (роль убрана, лишний по числу), — нет: его тикеты свободны сразу.
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
-import { boardTurn, machineOf } from "@sb/protocol";
+import { boardTurn } from "@sb/protocol";
 import { handle, type Module } from "../../env.ts";
 import { drop } from "../clock/contract.ts";
 import { model } from "../work/contract.ts";
@@ -35,7 +35,7 @@ import { knockHandlers } from "./rounds.ts";
 
 model({
   name: NAME, event: serviceEvent, hookable, hooked, pr: prEvent, worked, dictionary: (env, _w, fleet, project) => dictionary(env, fleet, project), numbers,
-  turn: (ctx, i) => turn(placeIn(ctx, i.project), i, machineOf(ctx.who.addr) ?? ""), give: daughter, owes: (ctx, i) => owes(placeIn(ctx, i.project), i.serial),
+  turn, give: daughter, owes: (ctx, i) => owes(placeIn(ctx, i.project), i.serial),
 });
 
 export const workshop: Module = {
@@ -47,6 +47,6 @@ export const workshop: Module = {
   },
   handlers: [
     ...defineHandlers, ...readHandlers, ...actionHandlers, ...knockHandlers,
-    handle(boardTurn, async (i, ctx) => turn(placeIn(ctx, i.project), i, machineOf(ctx.who.addr) ?? "")),
+    handle(boardTurn, (i, ctx) => turn(ctx, i)),
   ],
 };

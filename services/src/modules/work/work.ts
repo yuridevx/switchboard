@@ -1,9 +1,9 @@
 // Работа проекта — один вход для тех, кому не важно, как она устроена: соседи по службам, машина, страница. Кто её ведёт, зовётся моделью: модель — мастерская, она записывает
 // себя сюда при загрузке, и ни о ней этот модуль, ни соседи не знают.
-import { type Dictionary, type InputOf, kindOf, machineOf, type OutputOf, Refusal, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
+import { bySerial, type Dictionary, type InputOf, kindOf, machineOf, type OutputOf, Refusal, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { projectFor } from "../../project.ts";
+import { projectFor, sessionsOf } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
 import type { Measured } from "./source.ts";
 
@@ -96,16 +96,18 @@ export const shots = (env: Env, fleet: string, project: string): Promise<Map<str
 
 /* ===== Машине и странице ===== */
 
+/** О сессии говорит её машина; у убранной позывного в картине уже нет. */
+export function sameMachine(ctx: Ctx, callsign: string | undefined): void {
+  if (callsign && machineOf(callsign) !== machineOf(ctx.who.addr)) throw new Refusal("forbidden", `о ходе ${callsign} говорит её машина`);
+}
+
 export const work: Module = {
   name: "work",
   handlers: [
     handle(workDictionary, async (i, ctx) => { const { id } = await projectFor(ctx, i.project); return of().dictionary(ctx.env, outside(ctx), ctx.fleet, id); }),
+    // спрашивают на каждом ходе, а картину модель читает, только когда за сессией что-то есть: чью сессию назвали, сверяет она (sameMachine)
     handle(workTurn, (i, ctx) => of().turn(ctx, i)),
-    handle(workGive, (i, ctx) => of().give(ctx, i)),
-    handle(workOwes, (i, ctx) => of().owes(ctx, i)),
+    handle(workGive, async (i, ctx) => { await projectFor(ctx, i.project); return of().give(ctx, i); }),
+    handle(workOwes, async (i, ctx) => { await projectFor(ctx, i.project); sameMachine(ctx, bySerial(await sessionsOf(ctx, ctx.fleet), i.serial)?.callsign); return of().owes(ctx, i); }),
   ],
 };
-/** О сессии говорит её машина. */
-export function sameMachine(ctx: Ctx, callsign: string | undefined): void {
-  if (callsign && machineOf(callsign) !== machineOf(ctx.who.addr)) throw new Refusal("forbidden", `о ходе ${callsign} говорит её машина`);
-}

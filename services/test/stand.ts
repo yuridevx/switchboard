@@ -32,6 +32,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     [key("kanya1"), { kid: "kanya1", addr: "pult~anya@example.com", person: "~anya@example.com", admin: false, machines: ["anya-pc", "laptop", "server"] }],
     [key("koleg1"), { kid: "koleg1", addr: "pult~oleg@example.com", person: "~oleg@example.com", admin: false, machines: ["oleg-mac"] }],
     [key("klaptop"), { kid: "klaptop", addr: "@laptop", person: "~yuri@example.com", admin: true, machines: ["laptop", "server", "anya-pc", "oleg-mac"] }],
+    [key("kserver"), { kid: "kserver", addr: "@server", person: "~yuri@example.com", admin: true, machines: ["laptop", "server", "anya-pc", "oleg-mac"] }],
     [key("kolegm"), { kid: "kolegm", addr: "@oleg-mac", person: "~oleg@example.com", admin: false, machines: ["oleg-mac"] }],
   ]);
   const seen = {

@@ -339,6 +339,16 @@ describe("поручение: конец хода", () => {
     expect(refused(await as(s, SIDE, "work.turn", { project: "site", serial: serial(4) }))).toBe("forbidden");
   });
 
+  // чьё: приёмка запроса, 31 дек. 2026 — о работе проекта отвечают машине его участника, о сессии — её машине
+  it("общий вход машины: чужой машине и не участнику проекта — отказ, проекта нет — тоже", async () => {
+    const s = await errands();
+    await give(s, LEAD, SIDE);
+    const word = async (type: string, i: object, key: string, from: string) => refused(await s.ask(type, { project: "site", ...i }, key, from)), side = { serial: serial(4) }, task = { to: SIDE, asker: LEAD, title: "Проверь дверь", text: "замер" };
+    expect(await Promise.all([word("work.owes", side, "klaptop", "@laptop"), word("work.owes", side, "kserver", "@server"), word("work.turn", side, "kserver", "@server")])).toEqual(["ok", "forbidden", "forbidden"]);
+    expect(await Promise.all([word("work.owes", side, "kolegm", "@oleg-mac"), word("work.turn", side, "kolegm", "@oleg-mac"), word("work.give", task, "kolegm", "@oleg-mac")])).toEqual(["forbidden", "forbidden", "forbidden"]);
+    expect(await word("work.owes", { ...side, project: "ghost" }, "klaptop", "@laptop")).toBe("no_project");
+  });
+
   it("поручение на доске человека — дело держателя: держит ссылающихся, вопросом не закрывается", async () => {
     const s = await errands();
     busy(s, KID2);
