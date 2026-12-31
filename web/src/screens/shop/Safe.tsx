@@ -19,7 +19,7 @@ const till = (s: SecretRow, now: number) => { const d = s.until === undefined ? 
 function One({ s, now }: { s: SecretRow; now: number }) {
   const [open, setOpen] = useState(false), [put, setPut] = useState(false), who = useWho(), last = s.used?.[0], soon = till(s, now), projects = useCall(peopleList, {}).data?.projects ?? NONE, nameOf = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const drop = () => confirmDanger({ title: `Убрать «${s.about}»?`, confirm: "Убрать", body: s.same ? `Команды проекта перестанут его получать. Сам секрет останется: ${nameOf(s.same.project)}.` : `Значение сотрётся, вернуть его нельзя: понадобится — введёте заново.${s.given?.length ? ` Пропадёт и у тех, кому открыт: ${s.given.map((g) => nameOf(g.project)).join(", ")}.` : ""}`, onConfirm: () => act(secretRemove, { project: s.project, name: s.name }) });
-  const take = (g: NonNullable<SecretRow["given"]>[number]) => confirmDanger({ title: `Забрать доступ: ${nameOf(g.project)}?`, confirm: "Забрать", body: "Команды проекта перестанут получать этот секрет. Ключ, который уже ушёл в чужие руки, этим не отозвать — его меняют.", onConfirm: () => act(secretRemove, { project: g.project, name: g.name }) });
+  const take = (g: NonNullable<SecretRow["given"]>[number]) => confirmDanger({ title: `Забрать доступ: ${nameOf(g.project)}?`, confirm: "Забрать", body: "Команды проекта перестанут получать этот секрет. Если он успел где-то осесть, этого мало — смените ключ.", onConfirm: () => act(secretRemove, { project: g.project, name: g.name }) });
   return (
     <div className="safe-one" data-secret={s.name}>
       <button type="button" className="safe-row" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
