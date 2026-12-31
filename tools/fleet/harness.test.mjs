@@ -17,8 +17,8 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  Текст «конец <stop>: <why>» кончает ход этой записью конца; вызов инструмента сценария отвечает его именем, инструмент из refuse — отказом,
  *  и ход на нём встаёт, как у настоящей модели; asks — после отказа модель задаёт вопрос человеку: сессия ждёт ответа, конца хода нет.
  *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. broken — любой ход кончается ошибкой с этими словами,
- *  не дойдя до первого шага сценария (провайдер отказал вызову модели). */
-function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpdir = "/tmp", broken = "" } = {}) {
+ *  не дойдя до первого шага сценария (провайдер отказал вызову модели). fore — столько первых команд, которые просили в фоне, модель запустит обычными. */
+function fleet({ fore = 0, mode = "instant", refuse = {}, asks = false, journal = [], tmpdir = "/tmp", broken = "" } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
   const links = new Set();
   /** Кадр всем открытым соединениям страницы. */
@@ -76,10 +76,12 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpd
         push(cs, { state: "idle" });
         return { uuid: "u" + k };
       }
-      const gate = /existsSync\('([^']+)'\)/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
+      const asked = parse(f.text)?.[0]?.fields, gate = /existsSync\('([^']+)'\)/.exec(asked?.command ?? "")?.[1];
       if (gate) {
-        rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: parse(f.text)[0].fields.command } }] });
-        held.push({ cs, k, gate, text: f.text });
+        const background = asked.run_in_background && fore-- <= 0;
+        rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: asked.command, background } }] });
+        if (background) end(cs, k, f.text);
+        else held.push({ cs, k, gate, text: f.text });
       } else if (mode === "instant") end(cs, k, f.text);
       return { uuid: "u" + k };
     },
@@ -480,6 +482,19 @@ test("ход кончился раньше, чем проверка его от�
   const step = HARNESS.codex.command("npm test"), text = script(step, step, say("готово"));
   assert.equal(text.split(step.note).length, 2);
   assert.deepEqual(parse(text), [tool("exec_command", step.fields), tool("exec_command", step.fields), say("готово")]);
+});
+
+// чьё: факт дев-флота 31 дек. (прогон 52951659624) — Haiku запустила фоновую команду обычной, и проверка ждала работу весь бюджет
+test("команду просили в фоне, а модель запустила обычной: ход отпущен и попрошен ещё раз, часы не шли; дважды — её поступок", async () => {
+  for (const [fore, turns, out] of [[0, 1, "✓ фон · t2 · 0 мс"], [1, 2, "✓ фон · t4 · 0 мс"], [2, 2, "✓ фон · не проверено: команда дважды запущена не в фоне · 0 мс"]]) {
+    const s = stand({ fore });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "bg" });
+      await t.step("фон", async () => (await x.behind()).call.id);
+    }));
+    assert.deepEqual([fore, s.sent("message").length, ...s.out], [fore, turns, out]);
+    assert.equal(s.clock.now(), new FakeClock().now());
+  }
 });
 
 // чьё: факт CI 22 дек. (прогон 51052792458) — двойник модели записал файл раньше, чем Claude Code снял его: откат вернул уже новый текст,

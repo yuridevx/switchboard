@@ -671,6 +671,22 @@ export function kit(o) {
         const still = async () => over(await records());
         return { uuid, gate: g.id, still, open: g.open, release: async (how) => (await still(), await g.open(), ended(uuid, how)) };
       },
+      /** Ход, который оставил после себя фоновую команду: она стоит на воротах, open их открывает; call — её вызов. Просили в фоне, а модель запустила
+       *  обычной — её поступок: ход отпускают сразу и просят ещё раз (31 дек. 2026: Haiku сочла команду короткой, и проверка ждала работу весь бюджет). */
+      async behind(word = "запустила") {
+        for (let left = 2; left; left--) {
+          const g = gate(machine, cwd), step = TOOLS.background(g.command()), uuid = await send(script(step, say(word)));
+          const call = await wait(`фоновая команда у ${cs}`, async () => {
+            const all = await records(), turn = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1), own = (c) => JSON.stringify(c.input).includes(g.id);
+            await alive(uuid, all);
+            return callsOf(turn).find(own) ?? (turn.some((r) => r.kind === "end") && callOf(turn, "фоновой команды", own));
+          }, () => seen);
+          if (!step.fields.run_in_background || call.input.background) return (await ended(uuid), { call, open: g.open });
+          await g.open();
+          await ended(uuid);
+        }
+        throw new Strayed("команда дважды запущена не в фоне");
+      },
       /** Ход, чью правку файлов проверка потом откатывает: вызовы then идут, только когда снимок файлов к этому сообщению сделан. Claude Code
        *  снимает файлы в начале хода и модель не ждёт: двойник отвечает за десятки миллисекунд, и правка попадала в снимок — возвращать было
        *  нечего (CI 22 дек.). Сигнал — показ отката: до снимка он называет причину, почему файлы не вернуть. Ответ — номер сообщения. */
