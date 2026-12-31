@@ -98,6 +98,12 @@ describe("архив: каталог разговоров", () => {
     expect(asked("talk.find")).toEqual([{}]);
     // реестр точек каталог не читает
     expect(asked("points.list")).toEqual([]);
+    // чьё: замер 31 дек. — две буквы читали всю переписку: слово короче трёх знаков в запрос не идёт, стоит весь каталог
+    fireEvent.change(screen.getByLabelText("Поиск по архиву"), { target: { value: "ро" } });
+    cleanup();
+    page("/archive");
+    await waitFor(() => expect(catalog().getByText("survey@laptop")).toBeTruthy());
+    expect(asked("talk.find")).toEqual([{}, {}]);
     fireEvent.change(screen.getByLabelText("Поиск по архиву"), { target: { value: "ромашка" } });
     // у найденного — строка вокруг слова, слово подсвечено; разговоров без слова в каталоге нет
     const row = await waitFor(() => {

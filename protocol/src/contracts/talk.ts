@@ -181,11 +181,13 @@ export const TALK_FILE = /^talk-(\d{4}-\d{2}-\d{2})\.jsonl$/;
  *  hit — где нашлось слово: место записи и строка вокруг него. */
 export const TalkHit = z.object({ talk: z.string(), session: z.string(), machine: z.string(), last: z.number(), records: z.number(), title: z.string().optional(), hit: z.object({ seq: z.number(), text: z.string(), /** слово найдено только в размышлении модели: text — строка из него */ think: z.literal(true).optional() }).optional() });
 export type TalkHit = z.infer<typeof TalkHit>;
-/** Каталог разговоров флота и поиск слов по ним — из истории в ClickHouse; новые первыми. Человек видит разговоры машин, до которых достаёт. */
+/** Каталог разговоров флота и поиск слов по ним — из истории в ClickHouse; новые первыми. Человек видит разговоры машин, до которых достаёт.
+ *  FIND_FROM — с какой длины слово ищут: индекс истории режет текст на такие куски, короче — чтение всей переписки. */
+export const FIND_FROM = 3;
 export const talkFind = request("talk.find", {
   owner: "analytics", target: "service",
-  tool: "Разговоры сессий флота из истории: каталог, новые первыми, и поиск слов по ним. q — слова: ищутся в тексте записей и в размышлениях моделей; у найденного разговора hit называет место записи и строку вокруг слова (think: true — слово только в размышлении); session — позывной; project — проект. Разговор читает session_history.", example: { q: "кодовое слово" }, reads: true,
-  input: z.object({ q: z.string().optional(), session: z.string().optional(), project: z.string().optional(), limit: z.number().optional() }),
+  tool: "Разговоры сессий флота из истории: каталог, новые первыми, и поиск слов по ним. q — слова, от трёх знаков: ищутся в тексте записей и в размышлениях моделей; у найденного разговора hit называет место записи и строку вокруг слова (think: true — слово только в размышлении); session — позывной; project — проект. Разговор читает session_history.", example: { q: "кодовое слово" }, reads: true,
+  input: z.object({ q: z.string().trim().min(FIND_FROM, `слово — от ${FIND_FROM} знаков; весь список — без q`).optional(), session: z.string().optional(), project: z.string().optional(), limit: z.number().optional() }),
   output: z.object({ talks: z.array(TalkHit) }),
 });
 
