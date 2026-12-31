@@ -1,6 +1,6 @@
 // «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии; поднять, копия, перенос, вызовы модели.
 // Разговор, памяти которого в архиве нет, только читается.
-import { isRecord, peopleList, pointsList, pointsStats, sessionHistory, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+import { FIND_FROM, isRecord, peopleList, pointsList, pointsStats, sessionHistory, talkFind, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Loader, Menu, Select, Table, TextInput } from "@mantine/core";
 import { Page } from "../lib/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -186,7 +186,7 @@ export function Archive() {
   const go = useNavigate();
   const projects = useCall(peopleList, {});
   const ui = useArchiveUi();
-  const [term] = useDebouncedValue(ui.q.trim(), 250);
+  const [typed] = useDebouncedValue(ui.q.trim(), 250), term = typed.length < FIND_FROM ? "" : typed;
   // каталог — разговоры из истории флота: живых, остановленных и удалённых сессий
   const list = useCall(talkFind, { ...(term ? { q: term } : {}), ...(ui.project ? { project: ui.project } : {}) });
   const rows = list.data?.talks ?? [];
