@@ -1,5 +1,5 @@
 // Разделы оболочки страницами: «Найти» (сессии, тикеты, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
-import { boardGet, hasWords, nameOfRow, OUTCOME_WORD, peopleList, type Project } from "@sb/protocol";
+import { boardGet, hasWords, nameOfRow, OUTCOME_WORD, peopleList, type Project, workPath, yardGet } from "@sb/protocol";
 import { Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
@@ -7,8 +7,8 @@ import { useQueries } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, readOf, useCall } from "../common.tsx";
+import { onYard } from "../lib/boards.ts";
 import { stIn, wordOf } from "../lib/state.tsx";
-import { ticketPath } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
@@ -23,16 +23,19 @@ export function findIn<T extends { label: string; about?: string; words: string[
   return items.filter((x) => hasWords([x.label, x.about ?? "", ...x.words].join(" "), q));
 }
 
-/** Тикеты всех проектов по словам — открытые, за ними закрытые, свежие первыми: ищет служба, и за всё время. Спрашивается, когда человек перестал
+/** Тикеты и дела всех проектов по словам — открытые, за ними закрытые, свежие первыми: ищет служба, и за всё время. Спрашивается, когда человек перестал
  *  печатать; wait — ответ на эти слова ещё идёт. */
 function useTickets(projects: Project[] = [], q: string): { tickets: Array<Omit<Found, "run"> & { to: string }>; wait: boolean } {
   const [term] = useDebouncedValue(q.trim(), 250), on = term.length > 1;
-  const reads = useQueries({ queries: projects.map(({ id }) => ({ ...readOf(boardGet, { project: id, find: term }), enabled: on })) });
-  const found = on ? projects.flatMap((p, i) => (reads[i].data?.boards ?? []).flatMap((b) => b.tickets.map((t) => ({ p, b, t })))) : [];
-  found.sort((x, y) => Number(x.t.state === "closed") - Number(y.t.state === "closed") || y.t.moved - x.t.moved);
+  const reads = useQueries({ queries: projects.map(({ id }) => ({ ...readOf(boardGet, { project: id, find: term }), enabled: on })) }), yards = useQueries({ queries: projects.map(({ id }, i) => ({ ...readOf(yardGet, { project: id, find: term }), enabled: on && onYard(reads[i].error) })) });
+  const found = !on ? [] : projects.flatMap((p, i) => [
+    ...(reads[i].data?.boards ?? []).flatMap((b) => b.tickets.map((t) => ({ id: t.id, title: t.title, over: t.state === "closed", moved: t.moved, about: ["Тикет " + t.id.slice(p.id.length + 1), p.name, b.title, t.outcome && OUTCOME_WORD[t.outcome]] }))),
+    ...(yards[i].data?.cases ?? []).map((c) => ({ id: c.id, title: c.title, over: c.state === "over", moved: c.moved ?? 0, about: ["Дело " + c.id.slice(p.id.length + 1), p.name, c.step] })),
+  ]);
+  found.sort((x, y) => Number(x.over) - Number(y.over) || y.moved - x.moved);
   return {
-    tickets: found.map(({ p, b, t }) => ({ id: "t:" + t.id, label: t.title, about: ["Тикет " + t.id.slice(p.id.length + 1), p.name, b.title, t.outcome && OUTCOME_WORD[t.outcome]].filter(Boolean).join(" · "), words: [], to: ticketPath(t.id) })),
-    wait: q.trim().length > 1 && (term !== q.trim() || reads.some((r) => r.isFetching)),
+    tickets: found.map(({ id, title, about }) => ({ id: "t:" + id, label: title, about: about.filter(Boolean).join(" · "), words: [], to: workPath(id) })),
+    wait: q.trim().length > 1 && (term !== q.trim() || [...reads, ...yards].some((r) => r.isFetching)),
   };
 }
 

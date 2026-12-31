@@ -10,7 +10,7 @@ import { Used } from "./use.tsx";
 const DESIGN = "design";
 
 export function About({ row }: { row: MemoryDoc }) {
-  const t = useDocs(), at = useTickets(t.project, row.id);
+  const t = useDocs(), at = useTickets(t.project, row.id, !t.yard);
   const why = t.refs.flatMap((r) => (r.from === row.id && r.to.startsWith("page/") ? t.rows.filter((d) => d.id === r.to.slice(5) && d.kind === DESIGN) : []));
   return (
     <div className="ab">

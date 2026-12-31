@@ -83,7 +83,7 @@ export function DocView({ row, bind, wrote, sent, unsent, over, under, say }: { 
     return () => bind(null);
   }, [url, bind]);
   // шапка — одна плоская строка: путь и имя; на телефоне путь — строка вверх, а имя стоит заголовком на самой странице
-  const soon = useTickets(t.project, row.id)?.feat?.soon, bar = useContext(PhoneBar), name = bar && <h1 className="trname">{row.title}</h1>;
+  const soon = useTickets(t.project, row.id, !t.yard)?.feat?.soon, bar = useContext(PhoneBar), name = bar && <h1 className="trname">{row.title}</h1>;
   return (
     <>
       <header className="tphead">

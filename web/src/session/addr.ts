@@ -1,5 +1,5 @@
 // Адреса в тексте: документ, сессия, тикет — и кто открывает адрес документа.
-import { ticketPath } from "@sb/protocol";
+import { ticketPath, workPath } from "@sb/protocol";
 import { createContext } from "react";
 
 /** Кто открывает адрес документа («page/имя») или места («at/путь»): экран, в котором стоит текст; link — нажатая ссылка.
@@ -7,8 +7,8 @@ import { createContext } from "react";
 export const AddrOpen = createContext<((addr: string, link: Element) => void) | null>(null);
 
 const NAME = "[A-Za-z0-9][\\w-]*";
-/** Адрес в тексте: документ («page/имя»), место («at/путь»), позывной сессии («имя@машина»), её имя без машины и номер тикета
- *  («проект-w12») — слово с дефисом: «lead» и «main» посреди фразы — просто слова. Имена — по правилу протокола (NAME). Правило одно на ленту разговора и на текст документов. */
+/** Адрес в тексте: документ («page/имя»), место («at/путь»), позывной сессии («имя@машина»), её имя без машины и номер тикета или дела
+ *  («проект-w12», «проект-y12») — слово с дефисом: «lead» и «main» посреди фразы — просто слова. Имена — по правилу протокола (NAME). Правило одно на ленту разговора и на текст документов. */
 export const ADDR = new RegExp(`(?<![\\w/#.])(?:page\\/[a-z0-9][\\w-]*|at\\/[\\w-]+(?:\\/[\\w-]+)*)|(?<![\\w/#.~@-])(?:${NAME}@${NAME}(?!\\.?[\\w@-])|[A-Za-z0-9](?=\\w*-)[\\w-]*(?![\\w@/-]|\\.[\\w@-]))`, "g");
 export const isAddr = (s: string) => /^(?:page|at)\//.test(s);
 export const isCall = (s: string) => new RegExp(`^(?:${NAME})?@${NAME}$`).test(s);
@@ -30,11 +30,11 @@ function callOf(sessions: Record<string, unknown>, word: string): string | undef
   }
   return names.get(word.replace("@", "")) ?? undefined;
 }
-const TICKET = /^@?([\w-]+-w[1-9]\d*)$/;
-/** Что называет слово: сессию — позывным — или тикет — номером. Есть ли такой тикет, скажет его страница: спрашивать доску о каждом номере незачем. */
+const TICKET = /^@?([\w-]+-[wy][1-9]\d*)$/;
+/** Что называет слово: сессию — позывным — или тикет и дело — номером. Есть ли такие, скажет их страница: спрашивать доску о каждом номере незачем. */
 export const aimOf = (sessions: Record<string, unknown>, word: string): string | undefined => callOf(sessions, word) ?? TICKET.exec(word)?.[1];
-/** Адрес разговора сессии или страницы тикета. */
-export const hrefOf = (aim: string): string => (aim.includes("@") ? talkHref(aim) : `#${ticketPath(aim)}`);
+/** Адрес разговора сессии или страницы тикета и дела. */
+export const hrefOf = (aim: string): string => (aim.includes("@") ? talkHref(aim) : `#${workPath(aim)}`);
 /** Ссылка страницы на разговор сессии. Лента, в которой она стоит, запоминает своё место по нажатию. */
 export const talkHref = (callsign: string): string => `#/work/${callsign}`;
 

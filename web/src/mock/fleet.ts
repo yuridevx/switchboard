@@ -15,6 +15,7 @@ import { useOf } from "./registry.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
 import { hireMock } from "./hire.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
+import { YARD_PROJECT, YARD_WORDS, yardHandlers, yardSeats } from "./yard.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
@@ -40,7 +41,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean; /** сейф «Арены»: секреты и две просьбы (адрес страницы: ?safe) */ safe?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** проект на Верфи «Лавка» (?yard) */ yard?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean; /** сейф «Арены»: секреты и две просьбы (адрес страницы: ?safe) */ safe?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -58,6 +59,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
   workshop: ["workshop.pause", "board.do"],
+  yard: ["yard.do"],
   secrets: ["secret.put", "secret.deny", "secret.remove"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
@@ -83,6 +85,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
     ...(o.stock ? [{ id: STOCK_PROJECT, name: "Склад", members: [ME], repo: "example/stock" }] : []),
+    ...(o.yard ? [{ id: YARD_PROJECT, name: "Лавка", members: [ME], repo: "example/lavka" }] : []),
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
@@ -224,6 +227,12 @@ export function createMock(o: MockOptions = {}) {
     const seats = stockSeats(T, ME);
     for (const { name, under: _under, ...r } of seats) add(row(`${name}@server`, r.state!, STOCK_PROJECT, { ...r, cwd: "~/stock", model: /judge/.test(name) ? "claude-sonnet-5-5" : /job|delo/.test(name) ? "claude-opus-5-5" : M }));
     for (const { name, under } of seats) if (under) sessions[`${name}@server`]!.spec.under = sessions[under]!.serial;
+  }
+  if (o.yard) {
+    const seats = yardSeats(T);
+    for (const { name, under: _under, ...r } of seats) add(row(`${name}@server`, r.state!, YARD_PROJECT, { ...r, cwd: "~/lavka", model: /judge/.test(name) ? "gpt-6.2-astra" : "claude-opus-5-6" }));
+    for (const { name, under } of seats) if (under) sessions[`${name}@server`]!.spec.under = sessions[`${under}@server`]!.serial;
+    projects.find((p) => p.id === YARD_PROJECT)!.root = sessions["lavka-lead@server"]!.serial;
   }
 
   /* ===== Разговоры ===== */
@@ -1170,6 +1179,7 @@ export function createMock(o: MockOptions = {}) {
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
+  if (o.yard) Object.assign(H, yardHandlers(T, { ...H }));
   // «Сейф»: просьбы и список; ключ, вставленный сообщением, уходит в него до разговора — как у Host
   const safe = secretsMock(screenCtx, { seeds: !!o.safe, add: (c, state, project, r) => void add(row(c, state, project, r)), run: (c, steps) => (live.set(c, { steps }), setRow(c, { state: "busy", doing: "Читает новость", unread: [] })) });
   const { message: heard, "session.open": born } = H;
@@ -1212,7 +1222,7 @@ export function createMock(o: MockOptions = {}) {
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
   // словарь документов — из определения мастерской; определения нет — словарь пуст
-  H["work.dictionary"] = (f: { project?: string }) => DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
+  H["work.dictionary"] = (f: { project?: string }) => (f.project === YARD_PROJECT ? YARD_WORDS : DICTIONARIES[f.project!]) ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
 
   const SPANS: Record<string, string[]> ={ session: ["host", "platform", "services"], machine: ["host", "platform", "services"], fleet: ["platform", "services"] };
   const call = async (f: Frame): Promise<Reply> => {
@@ -1240,7 +1250,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, f.type === "board.do" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : undefined);
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, f.type === "board.do" ? changedWhat("workshop", String(f.project ?? String(f.ticket).replace(/-w\d+$/, ""))) : f.type === "yard.do" ? changedWhat("yard", String(f.project)) : undefined);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.at(-1)!.ms, spans });
     return r;
   };
