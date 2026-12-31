@@ -46,6 +46,5 @@ export async function cutOf(call: Call, threadId: string, at?: string, head?: st
   const tail = turns.at(-1);
   if (from < 0 && at === head) from = tail?.status !== "inProgress" ? turns.length : first(tail) ? -1 : turns.length - 1;
   if (from < 0) throw new Refusal("not_found", "Codex режет разговор только по началу хода, а этим сообщением ход не начат: выберите то, с которого он начался");
-  const text = at === undefined ? undefined : (first(turns[from])?.content ?? []).map((c) => c.text ?? "").join("");
-  return { gone: turns.length - from, ...(from > 0 ? { kept: turns[from - 1]!.id } : {}), ...(text ? { text } : {}) };
+  return { gone: turns.length - from, ...(from > 0 ? { kept: turns[from - 1]!.id } : {}) };
 }

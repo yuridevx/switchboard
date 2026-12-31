@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, boardDo, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, type InRecord, inTurn, isHuman, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, ownKid, type SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -19,8 +19,9 @@ const RISE_MS = 90_000;
 const ANSWER_MS = CALL_MS - 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
-/** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
-const humanText = (text?: string) => (text && !text.startsWith("<") ? text : undefined);
+/** Слова, набранные человеком, — из записи разговора: в памяти харнеса к ним приклеены вложения. Сказанное голосом и сообщение сессии в поле
+ *  ввода не возвращают. */
+const typed = (r?: InRecord) => (r && isHuman(r.from) && !r.voice && r.text ? r.text : undefined);
 
 /** Отказ харнеса словом доходит как есть; прочая его ошибка — sdk_error с позывным и методом. */
 async function harness<T>(callsign: string, method: string, asked: Promise<T>): Promise<T> {
@@ -153,18 +154,18 @@ export function coreModule(k: Kernel): CoreModule {
   const pointOf = (s: Session, id: string | undefined): Promise<Cut> =>
     within(sdk(s.facade(self), "rewindPoint", id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${s.callsign}: rewindPoint — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
 
-  /** Место сообщения в памяти харнеса. Харнес его не знает, а в разговоре флота с него начат ход — его брал другой харнес: в памяти нынешнего
-   *  места нет, что уйдёт — по записям разговора. */
-  async function cutAt(s: Session, id: string | undefined): Promise<Cut> {
+  /** Место сообщения в памяти харнеса; at — его место в разговоре флота. Харнес сообщения не знает, а в разговоре флота с него начат ход — его
+   *  брал другой харнес: в памяти нынешнего места нет, что уйдёт — по записям разговора. */
+  async function cutAt(s: Session, id: string | undefined, at: number | undefined): Promise<Cut> {
     try {
       return await pointOf(s, id);
     } catch (e) {
-      const { talk } = s.rec, at = talk && id && (e as Refusal).word === "not_found" ? await k.talk.placeOf(talk, id) : undefined;
-      if (!talk || !at) throw e;
-      const rows = await k.talk.recordsFrom(talk, Math.max(1, at - 1)), before = at > 1 ? rows.shift() : undefined, after = visible(rows).filter((r) => r.kind === "in"), first = after[0];
+      const { talk } = s.rec;
+      if (!talk || !at || (e as Refusal).word !== "not_found") throw e;
+      const rows = await k.talk.recordsFrom(talk, Math.max(1, at - 1)), before = at > 1 ? rows.shift() : undefined, after = visible(rows).filter((r) => r.kind === "in");
       // сообщение, пришедшее посреди хода, местом не бывает
-      if (!first || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
-      return { gone: after.length, text: first.text };
+      if (!after.length || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
+      return { gone: after.length };
     }
   }
 
@@ -316,10 +317,8 @@ export function coreModule(k: Kernel): CoreModule {
       const step = <T>(name: string, asked: Promise<unknown>) =>
         within(harness(to, name, asked) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
       // место отката и возврат файлов готовит движок: форму памяти харнеса знает он
-      const cut = await cutAt(s, upto);
-      const text = humanText(cut.text);
-      const { gone, kept } = cut;
-      const at = upto && s.rec.talk ? await k.talk.placeOf(s.rec.talk, upto) : undefined;
+      const said = upto && s.rec.talk ? await k.talk.said(s.rec.talk, upto) : undefined, at = said?.seq, text = typed(said);
+      const { gone, kept } = await cutAt(s, upto, at);
       const end = upto ? s.memory.ends(kept, at) : "clear";
       if (end === "lost") throw new Refusal("no_history", "записи этого сообщения нет ни на машине, ни в истории — вернуть разговор до него нельзя");
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
