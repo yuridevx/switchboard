@@ -12,8 +12,7 @@ import { type St, StateMark } from "../lib/state.tsx";
 import { count, plural } from "../lib/time.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { alike, Face, type Shows, ticketsPath } from "./WorkRow.tsx";
-import type { Shop, Verdict } from "./shop/model.ts";
-import { useBrief } from "./shop/useBrief.ts";
+import { type Brief, useBrief } from "./shop/useBrief.ts";
 import { nameParts } from "./shop/words.ts";
 
 export type ProjectActs = { open: (c: string) => void; fold: (id: string) => void; go: (to: string) => void; lift: (id: string, e: PointerEvent) => void; order: (id: string, d: -1 | 1) => void; rename: (id: string, name: string) => void; folder: (project: string) => void };
@@ -25,24 +24,23 @@ export type ProjectProps = {
   /** место не меняют: его нет вовсе или порядок ещё не прочитан — запись стёрла бы настоящий */ fixed: boolean;
 };
 /** Идёт ли, сколько дел готово за сутки, чего ждут. Кусок, которому не хватило места, вёрстка убирает целиком. Нажали — страница проекта. */
-function Brief({ project, s, word }: { project: string; s: Shop; word: Verdict }) {
-  const [c] = s.causes, n = s.over.length;
+function Says({ project, b: { word, done, holds } }: { project: string; b: Brief }) {
   return (
     <Link to={shopPath(project)} className="said proj-says" data-grab draggable={false} onClick={(e) => e.stopPropagation()}>
       <span>{word.word}</span>
-      {n > 0 && <span>{count(n, "дело", "дела", "дел")} за сутки</span>}
-      {c?.hold === "ticket" && <span className="wide-only">{count(c.n, "тикет", "тикета", "тикетов")} {plural(c.n, "ждёт", "ждут", "ждут")} «{nameParts(c.x!.t.title)[0]}»</span>}
+      {done > 0 && <span>{count(done, "дело", "дела", "дел")} за сутки</span>}
+      {holds && <span className="wide-only">{count(holds.n, "тикет", "тикета", "тикетов")} {plural(holds.n, "ждёт", "ждут", "ждут")} «{nameParts(holds.title)[0]}»</span>}
     </Link>
   );
 }
 export const ProjectHead = memo(function ProjectHead({ id, word, on, shows, root, st, says, time, stuck, holds, sts, jam, shut, read, selected, target, found, menu, fixed }: ProjectProps) {
-  const c = root?.callsign, press = () => (c ? on.open(c) : found === undefined && on.fold(id)), Chevron = shut ? IconChevronRight : IconChevronDown, brief = useBrief(id, read), asks = brief?.s.you.map((x) => x.t) ?? [], tickets = asks.length ? asks : [...(stuck ?? []), ...(holds ?? [])];
+  const c = root?.callsign, press = () => (c ? on.open(c) : found === undefined && on.fold(id)), Chevron = shut ? IconChevronRight : IconChevronDown, brief = useBrief(id, read), asks = brief?.asks ?? [], tickets = asks.length ? asks : [...(stuck ?? []), ...(holds ?? [])];
   return (
     <div className={`grp cl${selected ? " sel" : ""}${target ? " target" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined} data-drag-into={found === undefined ? id : undefined}
       onPointerDown={!fixed && found === undefined ? (e) => on.lift(id, e) : undefined} onClick={press} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && press()}>
       {sts.length > 0 && found === undefined ? <button type="button" className="chev" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${word}`} onClick={(e) => (e.stopPropagation(), on.fold(id))}><Chevron /></button> : <span className="chev" />}
       {st && <StateMark st={st} />}
-      <Face s={root} st={st} name={<>{word}{found !== undefined && <span className="n">{found}</span>}</>} says={says} time={time} shows={shows} under={sts} jam={jam} shut={shut} stuck={stuck} holds={holds} brief={found !== undefined ? undefined : brief ? <Brief project={id} {...brief} /> : read ? undefined : null} />
+      <Face s={root} st={st} name={<>{word}{found !== undefined && <span className="n">{found}</span>}</>} says={says} time={time} shows={shows} under={sts} jam={jam} shut={shut} stuck={stuck} holds={holds} brief={found !== undefined ? undefined : brief ? <Says project={id} b={brief} /> : read ? undefined : null} />
       {found === undefined && (
         <span className="grp-acts" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}><span>
           <Tooltip label="Новая сессия в проекте"><ActionIcon size="sm" variant="subtle" className="wide-only" aria-label={`Новая сессия: ${word}`} onClick={() => on.go(newPath(id ? { project: id } : null))}><IconPlus /></ActionIcon></Tooltip>

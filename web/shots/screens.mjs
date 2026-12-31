@@ -18,6 +18,8 @@ const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name
 /** У «Арены» есть корневая сессия: ей уходит слово о записи. */
 /** Лист карты в рамке. */
 const sheet = (p) => p.frameLocator('iframe[name="sb-map"]');
+/** Слова целей на открытом листе карты. */
+const marked = (p) => sheet(p).locator(".sb-leaf:not(.sb-gone) g[data-mk]");
 const led = (p) => p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "arena@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-33333333-3333-4333-8333-333333333333", title: "Арена", state: "idle", spec: { ...docs.spec, name: "arena", project: "arena" } }); void m.transport.call({ type: "project.set", id: "led", project: "arena", root: c }); });
 
 /** Процесс сессии умирает с вопросом человеку. */
@@ -243,6 +245,16 @@ export const SCREENS = [
   // поручение: кто кому, у кого оно сейчас
   ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
+  // Верфь: карта со словами целей, выбранная цель, место, что держит других, лист области; цели, одна цель с открытым делом, одинаковые, «Устройство»
+  ["yard-map", "path:/?still&yard#/workshop/lavka", async (p) => void (await marked(p).first().waitFor())],
+  ["yard-by", "path:/?still&yard#/workshop/lavka?by=search", async (p) => void (await sheet(p).locator("[data-dim]").first().waitFor({ state: "attached" }))],
+  ["yard-holds", "path:/?still&yard#/workshop/lavka?by=speed", async (p) => void (await sheet(p).locator("[data-dim]").first().waitFor({ state: "attached" }))],
+  ["yard-area", "path:/?still&yard#/workshop/lavka?at=lavka/delivery", async (p) => void (await marked(p).first().waitFor())],
+  ["yard-goals", "path:/?still&yard#/workshop/lavka/goals"],
+  ["yard-goal", "path:/?still&yard#/workshop/lavka/goals?g=delivery"],
+  ["yard-deed", "path:/?still&yard#/workshop/lavka/goals?d=lavka-y14", async (p) => void (await p.locator(".gl-more li").first().waitFor())],
+  ["yard-many", "path:/?still&yard#/workshop/lavka/goals?g=cities"],
+  ["yard-setup", "path:/?still&yard#/workshop/lavka/setup"],
   // поручение вернулось поручившей — карточкой в ленте
   ["errand-back", "/work/lead@laptop", async (p) => { await p.getByRole("group", { name: /^Поручение вернулось/ }).scrollIntoViewIfNeeded(); }],
   ["observe", "/observe/refused"],

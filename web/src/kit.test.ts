@@ -473,6 +473,7 @@ describe("рамка карты", () => {
   const REC = (inner: string) => `<html><head><title>Запись</title></head><body><header><h1>Сессии</h1></header>${inner}</body></html>`;
   const PAGES: Record<string, string> = {
     "/system.html": REC(`<section id="map" data-block hidden><h2>Общий вид</h2><p>сверху</p><div><svg data-sheet="" data-name="Проект" viewBox="0 0 10 10"><g data-to="at/work" data-tip="Доски"><text>Работа <tspan data-live="work">▶ <tspan data-value></tspan></tspan></text></g><text data-live="wait" id="own"><tspan data-value></tspan></text><text data-live="zebra" id="odd">?</text></svg><svg data-sheet="" data-narrow viewBox="0 0 5 10"><g id="slim"/></svg></div></section>`),
+    "/slots.html": REC(`<svg data-sheet="" viewBox="0 0 10 10"><g data-to="at/pay"><text>Оплата</text><text x="5" y="7" data-of="at/pay"></text></g><g data-to="page/bank"><text>Банк</text></g></svg>`),
     "/long.html": REC(`<svg data-sheet="" viewBox="0 0 10 10" preserveAspectRatio="xMidYMin slice"></svg>`),
     "/work.html": REC(`<p>текст</p><svg data-sheet="" viewBox="0 0 10 10"><g data-to="up"><text>Назад</text></g></svg>`),
   };
@@ -505,6 +506,21 @@ describe("рамка карты", () => {
     expect(s.told("shown").at(-1)!.title).toBe("Сессии");
     s.click(s.$("[data-to] text"));
     expect(s.told("to").at(-1)).toEqual({ sb: "to", to: "up" });
+  });
+
+  // чьё: слово владельца 31 дек. — цели на карте так, чтобы места у неё не воровать; договор — page/d-workshop-lead, «Лист карты»
+  it("слово цели стоит в отведённой строке, а нет её — под именем места; нажатие отвечает, чья цель, и место под словом не открывается; зажжено — прочее гаснет, пришли другие слова — прежних нет", async () => {
+    const s = await map();
+    await sheet(s, { sb: "sheet", page: "slots.html", name: "" });
+    const of = { "at/pay": { bits: [{ text: "3 %", tint: "amber", bold: true }, { text: "→ 1 %", tint: "muted" }], say: "Оплата: 3 % → 1 %", tag: "pay" }, "page/bank": { bits: [{ text: "●", dot: true }], say: "Банк", tag: "bank", glow: "blue" }, "at/none": { bits: [{ text: "нет такого" }], say: "", tag: "none" } };
+    s.host({ sb: "live", self: "at/shop", of });
+    const marks = () => s.all("g[data-mk]").map((g) => [g.dataset.mk, g.textContent, g.getAttribute("aria-label"), g.querySelector("text")!.getAttribute("y")]);
+    expect(marks()).toEqual([["at/pay", "3 %→ 1 %", "Оплата: 3 % → 1 %", "7"], ["page/bank", "●", "Банк", expect.any(String)]]);
+    expect([s.all("text[data-dim]").map((x) => x.textContent), s.all("rect[data-mk]").length]).toEqual([["Оплата", ""], 1]);
+    s.click(s.$('g[data-mk="at/pay"] tspan'));
+    expect([s.told("by"), s.told("to"), s.told("on")]).toEqual([[{ sb: "by", tag: "pay" }], [], []]);
+    s.host({ sb: "live", self: "at/shop", of: { "at/pay": { ...of["at/pay"] } } });
+    expect([marks().length, s.all("[data-dim]").length]).toEqual([1, 0]);
   });
 
   // чьё: совет перед выкладкой 24 дек. (w1488)

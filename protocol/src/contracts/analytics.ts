@@ -86,7 +86,7 @@ export const USES = {
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
   "talk.find": "history-search",
   // проект и записи
-  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "board.do": "boards",
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "board.do": "boards", "yard.do": "yard",
   // ресурсы
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
@@ -98,7 +98,7 @@ export const USES = {
   // без запроса
   "screen:work": "work-list", "screen:workshop": "project-map", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
-  "screen:workshop:deeds": "workshop-screen", "screen:workshop:boards": "boards", "screen:workshop:t": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def",
+  "screen:workshop:deeds": "workshop-screen", "screen:workshop:boards": "boards", "screen:workshop:t": "boards", "screen:workshop:people": "roles", "screen:workshop:numbers": "book", "screen:workshop:setup": "workshop-def", "screen:workshop:goals": "yard",
   "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
   "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
   "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
@@ -110,7 +110,7 @@ export const USES = {
   "memory.grep": null, "memory.log": null, "memory.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
   "obs.stats": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.history": null, "session.read": null, "session.sheet": null,
-  "session.watch": null, "site.db": null, "sites.fresh": null, "site.get": null, "strategy.get": null, "use.add": null, "use.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
+  "session.watch": null, "site.db": null, "sites.fresh": null, "site.get": null, "strategy.get": null, "use.add": null, "use.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null, "yard.get": null,
 } as const satisfies Record<string, Use>;
 export type UseKey = keyof typeof USES;
 const USE_KEYS = Object.keys(USES) as UseKey[];

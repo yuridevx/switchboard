@@ -19,6 +19,8 @@ export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
 export type Note = { id: number; page: string; /** блок и путь элемента в нём; вся страница — пусто */ block?: string; el?: string; label: string; text: string };
 export type DocsCtx = {
   project: string;
+  /** проект на Верфи: тикетов и досок у него нет */
+  yard: boolean;
   /** документы проекта и его места — места называет словарь проекта */
   rows: MemoryDoc[]; places: PlaceDef[];
   /** обзоры проекта: их собирает пульт, в реестре документов их нет */

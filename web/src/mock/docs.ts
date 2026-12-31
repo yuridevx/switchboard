@@ -9,6 +9,7 @@ import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.
 import { BOT_KINDS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_TAG_DEFS, VIEW, botFree, botRefs, botRows, botSects, freeOf, arenaDesigns, arenaPlace, arenaFeats, rulesRow, sbRows, sbSects, type Entity, type Sect } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 import { ARENA_WORDS, WORKSHOP_PROJECT } from "./workshop.ts";
+import { YARD_PROJECT, YARD_WORDS, yardDocs } from "./yard.ts";
 
 type H = Record<string, (f: any) => unknown>;
 type Step = () => Ev[];
@@ -37,6 +38,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, sects: botSects(bot), said: botFree(bot), refs: botRefs(), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20" },
     // проект под мастерской: словарь — из её определения, документы — правила мест
     [WORKSHOP_PROJECT]: { ...fresh(), rows: [rulesRow(WORKSHOP_PROJECT, "", "", c.T - 9 * 24 * HOUR), ...ARENA_WORDS.places.map((g, i) => rulesRow(WORKSHOP_PROJECT, g.path, g.title, c.T - (8 - i) * 24 * HOUR)), arenaPlace(c.T), ...arenaFeats(c.T), ...arenaDesigns(c.T)], places: ARENA_WORDS.places, tags: ARENA_WORDS.tags, sects: [], said: {}, refs: [{ from: "rewind", to: "page/boss-cards" }, { from: "fight", to: "at/move", text: "говорит, куда отойти" }], kinds: ARENA_WORDS.kinds, by: "move-owner@server", redraw: {}, commit: "4c1e9ab" },
+    [YARD_PROJECT]: { ...fresh(), rows: yardDocs(c.T), places: YARD_WORDS.places, tags: YARD_WORDS.tags, sects: [], said: {}, refs: [], kinds: YARD_WORDS.kinds, by: "lavka-lead@server", redraw: {}, commit: "083fb20" },
     sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, sects: sbSects(sb), said: { ...SB_FREE }, refs: [], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
   };
   const site = (name: unknown) => {

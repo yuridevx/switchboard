@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isReady, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet } from "@sb/protocol";
+import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isReady, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet, yardGet } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, Failed, MODES, useAble, useCall, useNow, usePower, usePress, useUi, useWide } from "../common.tsx";
+import { onYard } from "../lib/boards.ts";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { type St, stateOf, StateMark, stIn, wordOf } from "../lib/state.tsx";
 import { haltSays } from "../lib/names.tsx";
@@ -176,18 +177,20 @@ function save(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** Убрать сессию — вопросом. Работника роли мастерская откроет снова: окно говорит это и предлагает остановить — остановленный стоит, пока его не
- *  запустят; уже остановленного остаётся убрать. Определение спрашивают по нажатию; его нет — у проекта и ролей нет. */
+/** Убрать сессию — вопросом. Работника роли мастерская, а ведущую цели — Верфь откроют снова: окно говорит это и предлагает остановить — остановленный
+ *  стоит, пока его не запустят; уже остановленного остаётся убрать. Чья сессия, спрашивают по нажатию; определения нет — у проекта и ролей нет. Корневую открывает не Верфь, а флот. */
 async function dropSession({ callsign: to, state, spec: { project } }: SessionRow) {
-  const roles = project ? (await act(workshopGet, { project }, (e) => e instanceof CallError && e.word === "no_workshop"))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
-  const worker = role && `Это работник роли «${roles[role].title}». Убранного мастерская откроет снова, когда придёт работа или поправят роли.`;
+  let yard = false;
+  const roles = project ? (await act(workshopGet, { project }, (e) => (yard = onYard(e)) || (e instanceof CallError && e.word === "no_workshop")))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
+  const goal = yard ? (await act(yardGet, { project, full: true }))?.page?.goals.find((g) => g.up && g.lead === to) : undefined;
+  const worker = role ? `Это работник роли «${roles[role].title}». Убранного мастерская откроет снова, когда придёт работа или поправят роли.` : goal && `Это ведущая цели «${goal.title}». Убранную Верфь откроет снова.`;
   if (worker && state !== "stopped") return confirmDanger({
-    title: `Остановить ${to}?`, body: `${worker} Остановленный стоит, пока вы его не запустите.${turn ? " Идущий ход прервётся." : ""}`,
+    title: `Остановить ${to}?`, body: `${worker} ${goal ? "Остановленная стоит, пока вы её" : "Остановленный стоит, пока вы его"} не запустите.${turn ? " Идущий ход прервётся." : ""}`,
     confirm: "Остановить", onConfirm: () => act(sessionStop, { to }),
   });
   const leaves = turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Память останется в архиве." : "Сессия уйдёт с машины. Память останется в архиве.";
   confirmDanger({
-    title: `Убрать ${to}?`, body: worker ? `${worker} Сейчас он остановлен и стоит, пока вы его не запустите.` : leaves,
+    title: `Убрать ${to}?`, body: worker ? `${worker} Сейчас ${goal ? "она остановлена и стоит, пока вы её" : "он остановлен и стоит, пока вы его"} не запустите.` : leaves,
     confirm: turn ? "Убрать после хода" : "Убрать",
     // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
     onConfirm: () => act(sessionRemove, { to, after_turn: true }),

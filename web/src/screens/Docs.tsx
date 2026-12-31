@@ -75,7 +75,7 @@ export function Docs() {
   const talks = useSame(Object.keys(sessions));
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
-  const onDef = useCall(workshopGet, pick ? { project: pick, full: true } : null, { quiet: true }), map = onDef.data?.def.map;
+  const map = words?.map, yard = !!words?.yard, onDef = useCall(workshopGet, pick && words && !yard ? { project: pick, full: true } : null, { quiet: true });
   const ctx = useMemo<DocsCtx>(() => {
     const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
     // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
@@ -83,7 +83,7 @@ export function Docs() {
     const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows), refs, aims, kinds, tagDefs: words?.tags ?? [], talks,
+      project: pick ?? "", yard, rows, places, views: overviewsOf(rows), refs, aims, kinds, tagDefs: words?.tags ?? [], talks,
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id) => go(`${base}/page/${id}`),
@@ -94,7 +94,7 @@ export function Docs() {
       urlOf,
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, aims, words, talks, name, urlOf, base, go, setTree, map]);
+  }, [pick, yard, rows, refs, aims, words, talks, name, urlOf, base, go, setTree, map]);
 
   const { unsent, wrote, take, went } = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
   /** Сессию выбрали рукой: ей уходит и то, что ждало выбора. */
@@ -105,7 +105,7 @@ export function Docs() {
   // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит. Словарь и реестр ещё идут — шапка проекта и его места уже стоят, молчит
   // только то, что говорит о записях
   if (!people.data || !pick) return <div className="hole">{have && !pick ? "Проектов нет." : null}</div>;
-  const wait = !words || (!!mem && !book.loaded) || (!pageId && !!splat && onDef.isPending);
+  const wait = !words || (!!mem && !book.loaded);
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) : undefined;

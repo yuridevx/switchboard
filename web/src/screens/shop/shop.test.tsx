@@ -347,3 +347,17 @@ describe("«Устройство»", () => {
     }
   });
 });
+
+// чьё: приёмка запроса, 31 дек. 2026 — экран проекта на мастерской открывается одним кругом, как и до второй модели
+it("словарь ещё не ответил, а доски, определение и книгу уже спросили; ответил — второй раз их не спрашивают", async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((done) => { answer = done; }), real = apiModule.api.call.bind(apiModule.api), asked: string[] = [];
+  const whole = (def: any, input: any) => input?.project === "arena" && (def.name !== "board.get" || input.full);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { if (whole(def, input)) asked.push(def.name); if (def.name === "work.dictionary") await held; return real(def, input, o); }) as never);
+  open("/workshop/arena/deeds");
+  const times = () => ["board.get", "workshop.get", "book.get"].map((name) => asked.filter((x) => x === name).length);
+  await waitFor(() => expect(times()).toEqual([1, 1, 1]));
+  answer();
+  await seen(".pulse");
+  expect(times()).toEqual([1, 1, 1]);
+});

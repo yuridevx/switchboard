@@ -1,9 +1,9 @@
 // Карта — весь экран проекта: слева лист, справа разговор с корневой сессией. Лист рисует сессия: рамка сайта записей показывает его целиком, приближает и говорит, куда ведёт
-// нажатое. Здесь — где мы (цепочка листов в адресе), живые числа с досок, слово о листе корневой сессии и дорога наверх.
+// нажатое. Здесь — где мы (цепочка листов в адресе), слово о листе корневой сессии и дорога наверх. Что живого стоит у мест (of), складывает модель работы проекта.
 import { useComputedColorScheme } from "@mantine/core";
-import { docsSite, isAbove, type WorkshopDef } from "@sb/protocol";
+import { docsSite, isAbove, type MemoryDoc } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconMessageCircle, IconTarget, IconX } from "@tabler/icons-react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Failed, useWide } from "../../common.tsx";
 import { isPlace, leafOf, mapPath, stepsOf, stepTo } from "../../lib/map.ts";
@@ -13,22 +13,23 @@ import { useFleet } from "../../store/fleet.ts";
 import { useNotes } from "../docs/chat.tsx";
 import { usePage } from "../docs/doc.tsx";
 import { heard, openOut, pathUp, sayTo, useStill } from "../docs/shared.tsx";
-import type { Item } from "./model.ts";
-import type { Atlas } from "./useMap.ts";
 
-/** Три счёта — из тех же стопок, что у досок: в работе; ждёт, в том числе рук; стоит. */
-const countOf = (list: Item[]) => { const n = (...f: string[]) => list.filter((x) => f.includes(x.fate)).length; return { work: n("work"), wait: n("wait", "free"), bad: n("stuck") }; };
-/** Что говорит рамка: готова; лист показан, такого нет (title: null) или не прочёлся; открыть другой; выбран элемент; комментарий написан. */
-type Said = { sb?: string; page?: string; name?: string; title?: string | null; error?: string; to?: string; href?: string; text?: string; id?: number } | null;
+/** Что говорит рамка: готова; лист показан, такого нет (title: null) или не прочёлся; открыть другой; выбран элемент; комментарий написан; нажали слово цели (tag). */
+type Said = { sb?: string; page?: string; name?: string; title?: string | null; error?: string; to?: string; href?: string; text?: string; id?: number; tag?: string } | null;
 
-export function MapView({ map, def, project, root, name }: { map: Atlas; def: WorkshopDef; project: string; root?: string; name: string }) {
-  const wide = useWide(), go = useNavigate(), [q] = useSearchParams(), chain = q.get("at") ?? "", { place, page: rec, sheet = "" } = leafOf(chain), top = def.map!, urlOf = usePages(project), { docs } = map;
+type MapProps = {
+  project: string; name: string; root?: string; docs: MemoryDoc[]; /** место корня карты */ top: string; places: Array<{ path: string; title: string }>; /** адрес → что живого у него стоит */ of: Record<string, object>;
+  /** над листом, в его заголовке и что делать, когда нажали слово цели */ over?: ReactNode; here?: ReactNode; onBy?: (tag: string) => void;
+  /** на листе выбрано одно: его имя вместо имени листа, куда ведёт «Назад», слова о нём для разговора */ by?: { title: string; back: string; words: string };
+};
+export function MapView({ project, name, root, docs, top, places, of, over, here, onBy, by }: MapProps) {
+  const wide = useWide(), go = useNavigate(), [q] = useSearchParams(), chain = q.get("at") ?? "", { place, page: rec, sheet = "" } = leafOf(chain), urlOf = usePages(project);
   const homeOf = (at: string) => docs.find((d) => !d.shared && d.place === at && isPlace(d)), doc = rec ? docs.find((d) => d.id === rec) : homeOf(place || top), page = doc?.page ?? undefined, src = urlOf(homeOf(top)?.page ?? page);
   const frame = useRef<HTMLIFrameElement>(null), [ready, setReady] = useState(0), [shown, show] = useState<{ chain: string; title?: string; error?: string }>(), [picked, pick] = useState(""), [talk, open] = useState(false), now = shown?.chain === chain ? shown : undefined;
   const dark = useComputedColorScheme("light", { getInitialValueInEffect: false }) === "dark";
   // страница корня встала, а слова «готова» нет: вместо неё ответ сайта об отказе или разметка без панели. round — открыть её заново
   const [round, again] = useState(0), [loaded, load] = useState(-1), lost = loaded === round && !ready;
-  const { bind, tell } = usePage(), version = useStill(frame, chain, `${doc?.hash} ${doc?.drawn}`), titles = new Map(def.places.map((p) => [p.path, p.title])), pathOf = (at: string) => pathUp(at).map((p) => titles.get(p) ?? p).join(" / ") || name;
+  const { bind, tell } = usePage(), version = useStill(frame, chain, `${doc?.hash} ${doc?.drawn}`), titles = new Map(places.map((p) => [p.path, p.title])), pathOf = (at: string) => pathUp(at).map((p) => titles.get(p) ?? p).join(" / ") || name;
   const { wrote, unsent, take } = useNotes(docs.length ? docsSite(project) : null, root, docs, pathOf, tell);
   const said = useEffectEvent((m: NonNullable<Said>) => {
     if (m.sb === "ready") setReady((n) => n + 1);
@@ -36,6 +37,7 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
     else if (m.sb === "to" && m.to) { const to = stepTo(chain, m.to, top); if (to !== chain) go(mapPath(project, to)); }
     else if (m.sb === "to" && m.href) openOut(m.href);
     else if (m.sb === "on") pick(m.text ?? "");
+    else if (m.sb === "by" && m.tag) onBy?.(m.tag);
     else if (m.sb === "note" && m.id) wrote(m.id);
     // ответ о прежнем листе опоздал
     else if (m.sb !== "shown" || m.page !== page || (m.name ?? "") !== sheet) return;
@@ -57,16 +59,12 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
     tell({ sb: "sheet", page, name: sheet, ...(back && { back }) });
   });
   useEffect(() => { if (ready && page) leaf(); }, [ready, page, chain, version]);
-  const of = useMemo(() => Object.fromEntries([
-    [`at/${top}`, countOf([...map.areas.flatMap((a) => a.open), ...map.rest])],
-    ...map.areas.flatMap((a) => [[`at/${a.path}`, { ...countOf(a.open), goal: a.aim, owner: a.owner, nobody: !a.owner }], ...a.feats.map((f) => [`page/${f.id}`, countOf(a.open.filter((x) => map.at(x).feat === f.id))])]),
-  ]), [map, top]);
   useEffect(() => { if (ready) tell({ sb: "dark", on: dark }); }, [ready, dark, tell]);
   const self = rec ? `page/${rec}` : `at/${place || top}`;
   useEffect(() => { if (ready) tell({ sb: "live", self, of }); }, [ready, self, of, chain, tell]);
 
   const steps = stepsOf(chain).flatMap((s) => (s[0] === "." ? docs.find((d) => d.id === s.slice(1))?.title ?? s.slice(1) : s[0] === "~" ? [] : titles.get(s) ?? s)).filter(Boolean), title = now?.title ?? (sheet ? "" : steps.at(-1) ?? name), none = !rec && (!page || (!!now && !now.title && !now.error));
-  const words = [...(steps.length ? steps : [name]), ...(sheet && title ? [title] : []), ...(picked ? [picked] : [])], addr = chain ? `${self}${sheet && `#${sheet}`}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
+  const words = [...(steps.length ? steps : [name]), ...(sheet && title ? [title] : []), ...(picked ? [picked] : []), ...(by ? [by.words] : [])], addr = chain ? `${self}${sheet && `#${sheet}`}` : undefined, head = `[Карта: ${words.join(" › ")}${addr ? ` · ${addr}` : ""}]`;
   const live = useFleet((f) => !!root && !!f.sessions[root]);
   const chat = live && root && <Chat callsign={root} slot={{
     wrap: (t) => (t.startsWith("/") ? t : `${head}\n${t}`),
@@ -77,12 +75,14 @@ export function MapView({ map, def, project, root, name }: { map: Atlas; def: Wo
     <div className="mv">
       <section className="mv-map" aria-label="Карта проекта">
         <header className="mv-top">
-          {chain && <Link to={mapPath(project, stepTo(chain, "up", top))} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}
-          <h2 className="trunc">{title}</h2>
+          {(chain || by) && <Link to={by?.back ?? mapPath(project, stepTo(chain, "up", top))} className="mv-back" aria-label="Выше"><IconArrowLeft size={18} stroke={2} /></Link>}
+          <h2 className="trunc">{by?.title ?? title}</h2>
+          {here}
           {root && doc && unsent(doc.id) && <button type="button" className="linkbtn" onClick={take}>Отправить комментарий</button>}
           {doc && <Link to={docsPath(project, `page/${doc.id}`)} className="mv-doc" aria-label="Запись целиком" title="Запись целиком"><IconFileText size={17} stroke={1.8} /></Link>}
           {!wide && live && <button type="button" className="mv-doc" aria-label="Сказать" onClick={() => open(true)}><IconMessageCircle size={18} stroke={1.8} /></button>}
         </header>
+        {over}
         <div className="mv-leaf">
           {/* спрятана, но на своём месте: у рамки без размеров лист мерить нечем, и показанная потом осталась бы пустой */}
           {src && <iframe key={round} ref={frame} name="sb-map" title={title} src={src} onLoad={() => load(round)} style={none || lost ? { visibility: "hidden" } : undefined} />}
