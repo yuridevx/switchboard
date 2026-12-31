@@ -497,6 +497,25 @@ test("команду просили в фоне, а модель запусти�
   }
 });
 
+// чьё: факт CI 31 дек. (прогон 52955694291, Windows) — сообщение стояло в очереди, и проверка приняла за его ход прошлый
+test("сообщения о фоновой команде среди записей ещё нет, а прошлый ход кончен — проверка ждёт своего", async () => {
+  const s = stand();
+  let sent = 0, before;
+  s.transport.call = ((call) => async (f) => {
+    if (f.type === "message" && ++sent === 2) before = [...s.history[f.to]];
+    if (f.type !== "session.watch" || before === undefined) return call(f);
+    const events = before;
+    before = undefined;
+    return { type: "reply", id: f.id, ok: true, result: { seq: events.length, events } };
+  })(s.transport.call);
+  await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "bg" });
+    await x.turn(script(say("готово")));
+    await t.step("фон", async () => (await x.behind()).call.id);
+  }), 3000);
+  assert.deepEqual([sent, before, ...s.out], [2, undefined, "✓ фон · t3 · 1000 мс"]);
+});
+
 // чьё: факт CI 22 дек. (прогон 51052792458) — двойник модели записал файл раньше, чем Claude Code снял его: откат вернул уже новый текст,
 // и проверка ждала прежний весь бюджет
 test("правка, которую потом откатывают, идёт после снимка файлов: показ отката ещё называет причину — ход стоит; снимка нет вовсе — красный с этой причиной", async () => {

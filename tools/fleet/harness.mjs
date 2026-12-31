@@ -677,7 +677,9 @@ export function kit(o) {
         for (let left = 2; left; left--) {
           const g = gate(machine, cwd), step = TOOLS.background(g.command()), uuid = await send(script(step, say(word)));
           const call = await wait(`фоновая команда у ${cs}`, async () => {
-            const all = await records(), turn = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1), own = (c) => JSON.stringify(c.input).includes(g.id);
+            const all = await records(), at = all.findIndex((r) => r.kind === "in" && r.id === uuid), turn = all.slice(at + 1), own = (c) => JSON.stringify(c.input).includes(g.id);
+            // сообщение ещё в очереди: конец хода в записях — прошлого
+            if (at < 0) return void (seen = "сообщения среди записей ещё нет");
             await alive(uuid, all);
             return callsOf(turn).find(own) ?? (turn.some((r) => r.kind === "end") && callOf(turn, "фоновой команды", own));
           }, () => seen);
