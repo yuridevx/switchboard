@@ -1,5 +1,5 @@
 // Стенд Верфи: проект «site» с yard.json в репозитории ролей, машины, которые открывают, будят, останавливают и убирают сессии, как Host, и часы, что идут до тишины.
-import { fail, type Frame, ok, type Reply, type SessionRow, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, takesMessages, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
 import { vi } from "vitest";
 import type { Env, Outside } from "../src/env.ts";
 import { records } from "../src/records.ts";
@@ -51,10 +51,13 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     if (f.type === "role.wake") {
       const callsign = `${x.name}@${to.slice(1)}`, was = row(callsign);
       if (!was && !x.spec) return fail(id, "no_session", "нет");
-      if (was?.state === "stopped" && was.halt?.by !== ".yard") return fail(id, "stopped", "остановлена");
-      if (!was) s.state.sessions = [...s.state.sessions, { callsign, serial: serial(born++), state: "idle", by: f.from!, since: Date.now(), last: Date.now(), spec: x.spec! }]; else if (was.state === "stopped") put(callsign, { state: "idle", halt: undefined });
+      if (was && !takesMessages(was.state)) return fail(id, "stopped", `${callsign}: сессия ${was.state}`);
+      if (!was) s.state.sessions = [...s.state.sessions, { callsign, serial: serial(born++), state: "idle", by: f.from!, since: Date.now(), last: Date.now(), spec: x.spec! }];
       return ok(id, { callsign, queued: false, serial: row(callsign)!.serial });
     }
+    // остановленной ввода не дать: Host отказывает (chat.ts · admit), запускает её session.start
+    if (f.type === "notice" || f.type === "message") { const was = row(to); if (!was || !takesMessages(was.state)) return fail(id, was ? "stopped" : "no_session", `${to}: сессия ${was?.state ?? "убрана"} — запускает session.start`); }
+    if (f.type === "session.start") put(to, { state: "idle", halt: undefined, last: Date.now() });
     if (f.type === "session.stop") put(to, { state: "stopped", halt: { why: "stop", by: f.from! } });
     if (f.type === "session.remove") s.state.sessions = s.state.sessions.filter((r) => r.callsign !== to);
     return ok(id, {});

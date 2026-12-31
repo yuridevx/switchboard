@@ -2,7 +2,7 @@
 // сверка держателей с картиной флота и конец хода сессии. Кому что можно и куда тикет уходит, решают правила (errands.ts); правка тикета —
 // одна на всех, edit основы. Доставка — сразу за записью: машина отказала — тикет возвращается туда, где был. Пауза мастерской поручения не
 // держит: поручает сессия, а не мастерская.
-import { bySerial, HUMAN, Serial, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { bySerial, HUMAN, Serial, type SessionRow, WORKSHOP, type WorkshopDef } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { sessionsOf } from "../../project.ts";
@@ -108,15 +108,15 @@ export const release = async (sh: Shop, gone: Map<string, string>): Promise<void
 
 /** Картина флота для досок проекта — и сверка держателей и поручивших с ней: сессии в картине нет (убрана) или она упала (failed) — ушла.
  *  Остановленная сессия и человек тикеты держат; переименованную и перенесённую находит постоянный номер. Из двух одновременных сверок
- *  проходит одна: правка идёт по метке тикета. */
-export async function crew(p: Place): Promise<SessionRow[]> {
+ *  проходит одна: правка идёт по метке тикета. def — определение проекта, который уже переезжает: действующего у него нет. */
+export async function crew(p: Place, def?: WorkshopDef): Promise<SessionRow[]> {
   const sessions = await sessionsOf(p.w, p.fleet), taken = await p.d.all<Taken>(TAKEN), gone = new Map<string, string>();
   for (const serial of new Set(taken.flatMap((t) => [t.holder!, ...(t.asker ? [t.asker] : [])]))) {
     if (!Serial.safeParse(serial).success) continue;
     const row = bySerial(sessions, serial);
     if (!row || row.state === "failed") gone.set(serial, row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана");
   }
-  if (gone.size) await depart(shopOf(p, (await applied(p.env, p.fleet, p.project)).def, sessions), taken, gone);
+  if (gone.size) await depart(shopOf(p, def ?? (await applied(p.env, p.fleet, p.project)).def, sessions), taken, gone);
   return sessions;
 }
 

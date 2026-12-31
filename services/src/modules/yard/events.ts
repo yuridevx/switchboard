@@ -1,12 +1,12 @@
 // Что приходит Верфи со стороны: событие службы и адреса с секретом — делом цели, исход запроса на слияние — вопросом тем, кто его ждёт; конец хода сессии.
-import { askerOf, bySerial, caseId, caseOf, machineOf, prOf, Refusal, TOP, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
+import { askerOf, bySerial, caseId, caseOf, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { type HookEvent, sameMachine, type ServiceEvent } from "../work/contract.ts";
-import { add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, overOp, type Place, placeIn, placeOf, quietly, WHEN, type Yard, yardOf } from "./base.ts";
+import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
+import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -26,17 +26,16 @@ export async function event(env: Env, w: Outside, fleet: string, e: ServiceEvent
   return landed(p, e.to !== undefined && y?.tree.of.has(e.to) ? e.to : TOP, { key: e.key, title: e.people?.title ?? (e.text.split("\n")[0]!.trim() || `событие ${e.key}`), gist: e.people?.gist, ready: e.people?.ready, text: e.text, by: e.by });
 }
 
-const need = async (p: Place): Promise<Yard> => { const y = await yardOf(p); if (!y) throw new Refusal("no_rule", `определение Верфи проекта ${p.project} не применено`); return y; };
 const goalWith = (y: Yard, name: string): string => {
   const g = [...y.tree.of.values()].find((x) => x.own.hook === name);
   if (!g) throw new Refusal("no_rule", `цели с адресом ${name} (hook) у Верфи проекта ${y.project} нет`);
   return g.tag;
 };
-export const hookable = async (env: Env, w: Outside, fleet: string, project: string, name: string): Promise<void> => void goalWith(await need(placeOf(env, w, fleet, project)), name);
+export const hookable = async (env: Env, w: Outside, fleet: string, project: string, name: string): Promise<void> => void goalWith(await acting(placeOf(env, w, fleet, project)), name);
 /** Событие на адрес цели. Со ссылками и без ключа — делам, где правка названа: так об упавших проверках говорит CI. Иначе — дело цели; ключ не назван — им служит имя
  *  адреса: пока дело открыто, повтор — строка в нём. */
 export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent): Promise<{ id?: string }> {
-  const y = await need(placeOf(env, w, fleet, e.project, e.trace)), tag = goalWith(y, e.name), first = e.text.split("\n")[0]!.trim() || `событие ${e.name}`;
+  const y = await acting(placeOf(env, w, fleet, e.project, e.trace)), tag = goalWith(y, e.name), first = e.text.split("\n")[0]!.trim() || `событие ${e.name}`;
   if (!e.key && e.links?.length) { const ns = await stir(y, new Set(e.links.map((l) => prOf(l) ?? l)), first, e.by, { no: first }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? `hook/${e.name}`, title: first, text: e.text, links: e.links, by: e.by })).id };
 }
@@ -79,7 +78,7 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   if (!y) return {};
   sameMachine(ctx, me?.callsign);
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
-  if (me?.humanAt !== undefined && now - me.humanAt < termsOf(y.tree.top).quiet) return {};
+  if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
   const given = !!(await p.d.first(`SELECT n FROM cases WHERE asker = ?1 AND ${OPEN} AND n IN (SELECT n FROM tasks WHERE over IS NULL AND who <> ?1)`, i.serial));
   const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told), fresh = held.filter((t) => !t.told), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
   await p.d.batch([
@@ -91,10 +90,11 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   return fresh.length ? { words: turnWords((n) => caseId(p.project, n), fresh.map((t) => ({ n: t.n, title: t.title, from: t.asker ? nameOf(t.asker, sessions) : "Верфи" }))) } : {};
 }
 
-/** Первая задача дочери — поручением от открывшей её сессии: везёт её проход. */
-export async function give(ctx: Ctx, i: { project: string; to: string; asker: string; title: string; text: string }): Promise<{ id: string }> {
-  const p = placeIn(ctx, i.project), y = await need(p), sessions = await y.sessions(), serial = (c: string) => { const s = sessions.find((x) => x.callsign === c)?.serial; if (!s) throw new Refusal("not_given", `сессии ${c} в картине нет`); return s; };
-  const now = Date.now(), asker = serial(i.asker), r = await p.d.batch([...addOps({ title: i.title, machine: i.text, asker, by: i.asker }, { tasks: [{ kind: "do", who: serial(i.to), by: asker, text: i.title }] }, now), BUMP]), n = Number(r[0]![0]!.n);
+/** Первая задача дочери — поручением от открывшей её сессии: везёт её проход. word — слово человека, по которому её дали. */
+export async function give(ctx: Ctx, i: InputOf<typeof workGive>): Promise<{ id: string }> {
+  const p = placeIn(ctx, i.project), y = await acting(p), sessions = await y.sessions(), serial = (c: string) => { const s = sessions.find((x) => x.callsign === c); if (!ours(p, s)) throw new Refusal("not_given", `сессии ${c} в проекте нет`); return s.serial; };
+  const asker = serial(i.asker), who = serial(i.to), spoke = await spoken(ctx, sessions, p.project, i.word, i.asker, "в дело"), now = Date.now();
+  const r = await p.d.batch([...addOps({ title: i.title, machine: i.text, asker, by: i.asker, human: !!spoke }, { tasks: [{ kind: "do", who, by: asker, text: i.title }], lines: spoke ? [{ by: spoke.by, text: `${i.title} (${spoke.ref})` }] : [] }, now), BUMP]), n = Number(r[0]![0]!.n);
   ctx.after(callPass(p, now).then(() => history(y, { msg: "case", kind: "errand", n, who: i.asker, text: i.title, data: { to: i.to } })));
   return { id: caseId(p.project, n) };
 }

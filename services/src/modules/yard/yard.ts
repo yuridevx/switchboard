@@ -8,7 +8,7 @@ import type { Module } from "../../env.ts";
 import { drop } from "../clock/contract.ts";
 import { type About, model, openBy } from "../work/contract.ts";
 import { actHandlers } from "./act.ts";
-import { callPass, casesBy, db, NAME, nameOf, OPEN, placeOf, timers, yardOf } from "./base.ts";
+import { acting, callPass, casesBy, db, NAME, nameOf, OPEN, placeOf, quietly, timers, yardOf } from "./base.ts";
 import "./calls.ts";
 import { defineHandlers } from "./define.ts";
 import { event, give, hookable, hooked, owes, pr, turn } from "./events.ts";
@@ -24,8 +24,8 @@ model({
     return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags.map(({ name, title, about }) => ({ name, ...(title ? { title } : {}), ...(about ? { about } : {}) })) ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(persist ? { persist } : {}), ...(def?.compact ? { compact: def.compact } : {}), ...(def?.map === undefined ? {} : { map: def.map }), yard: true };
   },
   // книга только снимает: что из снимка следует, решит проход — он читает уже записанное
-  async numbers(env, w, fleet, project) {
-    const p = placeOf(env, w, fleet, project), y = await yardOf(p);
+  async numbers(env, w, fleet, project, live) {
+    const p = placeOf(env, w, fleet, project), y = live ? await quietly(p, "проход числа не прошёл") : await acting(p);
     return y && {
       def: y.def, sha: y.row.sha, workers: [],
       async counted({ was, out }, store) { await store(); await callPass(p); return { crossed: !!was && was.out !== out }; },

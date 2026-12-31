@@ -1,7 +1,7 @@
 // Живая проверка «Верфь»: node tools/fleet/live-yard.mjs [флот] [устройство] [машина]
 // Поток между четырьмя частями: определение в git, службы (проход от часов), машина (открыла работника с задачей, конец хода, уборка) и страница. Проект начинает на мастерской и
 // переезжает: свободный тикет становится делом, его берёт пришедший работник, сдаёт и уходит; потом красное число само становится делом, работник чинит, проверка и свежий снимок
-// отвечают «да». Сроки у пробы — секунды: те же, что в бою часы. Работник исполняет сценарий: он лежит в части тикета для машин и в строке «готово» цели.
+// отвечают «да»; ждущую ответа дольше тишины Верфь останавливает, а ответ её поднимает. Сроки у пробы — секунды: те же, что в бою часы. Работник исполняет сценарий: он лежит в части тикета для машин и в строке «готово» цели.
 // Проект у проверки свой: его запись и папка уходят с ней.
 import { check, Failed, TOOLS } from "./harness.mjs";
 import { commit } from "./memory-repo.mjs";
@@ -64,6 +64,19 @@ await check(async (t) => {
     const cell = page.cells.find((c) => c.number === "bad"), open = page.cases.filter((c) => c.tag === "bad").length;
     if (cell?.value !== 0 || cell.out || open !== 1) throw new Failed(`число или счёт дел не те: ${JSON.stringify({ cell, open })}`);
     return `${id} · ${ready.map((r) => r.ask).join(", ")}`;
+  });
+
+  await t.step("ждёт ответа дольше тишины — Верфь её остановила; ответ человека её поднял и дошёл, и дело она сдала", async () => {
+    const title = `Вопрос пробы ${t.tag}`, ask = TOOLS.fleet("yard_do", { do: "task", to: "human", title, in: "1h", or: "не делаю" });
+    const { id } = await t.must("yard.do", { project: P, do: "case", title: `Дело с вопросом ${t.tag}`, machine: script(ask, say("жду")) });
+    let row;
+    await t.wait(`работница ${id} остановлена`, async () => (row = (await t.must("fleet.list", { q: id, full: true })).sessions.find((s) => s.callsign === `${id}@${t.machine}`))?.state === "stopped", () => JSON.stringify(row ?? "ещё не пришла").slice(0, 200));
+    const question = (await all()).asks.find((a) => a.title === title);
+    if (row.halt?.by !== ".yard" || !question) throw new Failed(`остановила не Верфь или вопроса нет: ${JSON.stringify({ halt: row.halt, question })}`);
+    await t.must("yard.do", { project: P, do: "done", ticket: question.id, line: "делай", machine: script(TOOLS.fleet("yard_do", { do: "done", ticket: id, line: "ответ получен", links: [] }), say("готово")) });
+    const { tasks } = await over(id);
+    if (!tasks.some((x) => x.line === "ответ получен")) throw new Failed(`сдача не та: ${JSON.stringify(tasks)}`);
+    return id;
   });
 
   await t.step("страница: цели проекта; законченное дело открывается по адресу", async () => {

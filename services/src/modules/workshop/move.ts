@@ -1,6 +1,6 @@
 // Переезд с мастерской: прочесть открытое, закрыть прочитанное вместе с определением и часами, показать прежний тикет по номеру. Куда работа ложится, мастерская не
 // знает: ей называют новые номера.
-import { bySerial, forHuman, HUMAN, newId, OUTCOME_WORD, Serial, WORKSHOP, type WsWhen } from "@sb/protocol";
+import { actingDef, bySerial, forHuman, HUMAN, newId, OUTCOME_WORD, Serial, WORKSHOP, type WsWhen } from "@sb/protocol";
 import type { Ctx, Env } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop } from "../clock/contract.ts";
@@ -21,11 +21,10 @@ const pastOf = (project: string, t: Row, lines: Told[], human: boolean): Past =>
 
 /** Открытое проекта разом; держатель ушёл — тикет уже свободен. */
 export async function leaving(ctx: Ctx, project: string): Promise<Leaving> {
-  // определения уже нет — переезд оборвался после него: открытого не осталось
-  const own = await saved(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = own ? await crew(p) : [];
-  const [[seal], rows, held] = await p.d.batch([[SEAL], [`${READ} WHERE t.${OPEN} ORDER BY t.n`], ["SELECT key, text FROM pending WHERE key LIKE 'event:%' ORDER BY rowid"]]) as unknown as [{ seal: string }[], Row[], { key: string; text: string }[]];
+  const own = await saved(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), sessions = await crew(p, actingDef(project, own?.def));
+  const [[seal], rows, held, gone] = await p.d.batch([[SEAL], [`${READ} WHERE t.${OPEN} ORDER BY t.n`], ["SELECT key, text FROM pending WHERE key LIKE 'event:%' ORDER BY rowid"], ["SELECT DISTINCT n FROM lines WHERE substr(text, 1, ?) = ?", MOVED.length, MOVED]]) as unknown as [{ seal: string }[], Row[], { key: string; text: string }[], { n: number }[]];
   const boards = own?.def.boards ?? {}, alive = (s: string | null) => !!s && (!Serial.safeParse(s).success || !!bySerial(sessions, s));
-  return { open: rows.map((t) => { const x = pastOf(project, t, [], forHuman({ owner: boards[t.board]?.owner ?? (own ? "" : HUMAN) }, t)); return alive(t.gave ?? t.asked) || !x.asker ? x : { ...x, asker: undefined }; }), held, paused: !!(await paused(p.d)), seal: seal!.seal };
+  return { open: rows.map((t) => { const x = pastOf(project, t, [], forHuman({ owner: boards[t.board]?.owner ?? (own ? "" : HUMAN) }, t)); return alive(t.gave ?? t.asked) || !x.asker ? x : { ...x, asker: undefined }; }), held, gone: gone.map((x) => idOf(project, x.n)), paused: !!(await paused(p.d)), seal: seal!.seal };
 }
 /** Закрыть прочитанное: тикеты — «снято» с новым номером, определение мастерской стёрто, часы сняты. Одной пачкой и только если с чтения ничего не сменилось.
  *  Побудок нет: закрытие по одному разбудило бы каждую держащую и каждую, чей тикет на него ссылался. */
@@ -41,7 +40,9 @@ export async function close(ctx: Ctx, project: string, seal: string, moved: Read
 }
 /** Прежний тикет целиком, без строки о переезде: номера нет — undefined. */
 export async function past(env: Env, fleet: string, project: string, id: string): Promise<Past | undefined> {
-  const { n } = parse(id), [rows, lines] = await db(env, fleet, project).batch([[`${READ} WHERE t.n = ?`, n], ["SELECT * FROM lines WHERE n = ? AND substr(text, 1, ?) <> ? ORDER BY rowid", n, MOVED.length, MOVED]]) as unknown as [Row[], Told[]];
+  const { project: of, n } = parse(id);
+  if (of !== project) return undefined;
+  const [rows, lines] = await db(env, fleet, project).batch([[`${READ} WHERE t.n = ?`, n], ["SELECT * FROM lines WHERE n = ? AND substr(text, 1, ?) <> ? ORDER BY rowid", n, MOVED.length, MOVED]]) as unknown as [Row[], Told[]];
   return rows[0] && pastOf(project, rows[0], lines, false);
 }
 

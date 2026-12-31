@@ -238,6 +238,15 @@ describe("мастерская: запись памяти и выкладка с
     expect(wakes(s)).toHaveLength(1);
   });
 
+  // чьё: стоп совета 1 янв. 2027 — какая у проекта модель, спрашивали раньше защиты: выложенный сайт отвечал отказом
+  it("записи не сказали, какая у проекта модель: сайт и запись памяти приняты, в журнале warn", async () => {
+    const s = await shop(def([{ when: "site" }]), SESSIONS), real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/work`).toString();
+    s.env.RECORDS = { idFromName: (n: string) => real.idFromName(n), get: (id: DurableObjectId) => (id.toString() === mute ? { run: () => Promise.reject(new Error("записи не ответили")) } : real.get(id)) } as unknown as typeof real;
+    const replies: Reply[] = [], lines = await warned(async () => void replies.push(await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES }, "klaptop"), await pushed(s, { paths: [RECORD.path], records: [RECORD] })));
+    expect(replies).toMatchObject([{ ok: true, result: { url: expect.stringContaining("https://") } }, { ok: true }]);
+    expect(lines.map((l) => [l.when, l.why])).toEqual([["site", expect.stringContaining("записи не ответили")], ["doc", expect.stringContaining("записи не ответили")]]);
+  });
+
   // чьё: факт 22 дек. 2026 — после переезда памяти sbdev в git роль с будильником на запись не проснулась ни разу: событие служб памяти до мастерской не доходило
   it("память в git: сигнал о коммите с записью и с сайтом — роли по побудке вида doc и site с именем и автором; будильник прежнего определения со словом asks молчит", async () => {
     const s = await shop(def([{ when: "doc" }, { when: "site" }]), SESSIONS);

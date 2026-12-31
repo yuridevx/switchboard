@@ -9,7 +9,7 @@
 // Задача без решения возвращает ход со словами модели; который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия
 // остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { fleetList, fleetTool, machineOf, notice, READ_MS, Refusal, type SessionRow, sessionStart, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
+import { fleetList, fleetTool, machineOf, notice, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
 import { type Ctx, type HostApi, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -103,8 +103,8 @@ export function make(): Module {
     },
     requests: {
       async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string }, ctx: Ctx) {
-        const { from, trace } = ctx, yard = from === YARD;
-        if (!yard && from !== WORKSHOP) throw new Refusal("forbidden", "сессии проекта будят службы «Мастерская» и «Верфь»: стук роли — role.knock");
+        const { from, trace } = ctx;
+        if (from !== YARD && from !== WORKSHOP) throw new Refusal("forbidden", "сессии проекта будят службы «Мастерская» и «Верфь»: стук роли — role.knock");
         const cs = `${i.name}@${host.machine}`, want = i.spec;
         let s = host.session(cs);
         if (!s) {
@@ -112,8 +112,7 @@ export function make(): Module {
           if (!want) throw new Refusal("no_session", `сессии ${cs} нет`);
           s = await host.open(want, { by: from, mkdir: true });
         } else {
-          // остановленную сессию поднимает только просьба по имени: событие её не запускает. Стоявшую без дела остановила сама Верфь — своим делом она её и поднимает
-          if (yard && s.state === "stopped" && s.info.halt?.by === YARD) await host.call(sessionStart, { to: cs }, { from, trace });
+          // остановленную сессию поднимает только просьба по имени: событие её не запускает
           if (s.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
           if (s.state === "stopping") throw new Refusal("stopped", `${cs} останавливается`);
           if (s.state === "failed") throw new Refusal("failed", `${cs}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
