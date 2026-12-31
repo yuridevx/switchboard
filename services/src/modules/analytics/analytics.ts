@@ -18,9 +18,8 @@ async function prices(env: Env, fleet: string): Promise<Prices> {
 
 /** Стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель. Цены нет — стоимости нет. */
 export function costOf(table: Prices, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
-  const key = Object.keys(table).filter((k) => model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-  if (key === undefined) return undefined;
-  const p = table[key]!;
+  const p = Object.entries(table).filter(([k]) => model.startsWith(k)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
+  if (!p) return undefined;
   return (t.input * (p.input ?? 0) + t.output * (p.output ?? 0) + t.cacheRead * (p.cacheRead ?? 0) + t.cacheWrite * (p.cacheWrite ?? 0)) / 1_000_000;
 }
 const CH_MS = 30_000;
@@ -247,14 +246,13 @@ export const analytics: Module = {
 
     handle(analyticsQuery, async (i, ctx) => {
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
-      const machines = i.machine ? [i.machine] : ctx.who.machines;
       // разрез и модель: стоимость считается по модели, затем складывается по разрезу. Записи, скрытые откатом, в расходе остаются: вызовы были сделаны.
       // Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
       const query = `SELECT ${KEY[i.by]} AS k, model AS m, count() AS calls, ${tokens("in")} AS input, ${tokens("out")} AS output, ${tokens("cached")} AS cacheRead, ${tokens("written")} AS cacheWrite
         FROM ${TALK} FINAL
         WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND notEmpty(usage) AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
         GROUP BY k, m ORDER BY k`;
-      const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(machines), from: i.since, to: i.until });
+      const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(i.machine ? [i.machine] : ctx.who.machines), from: i.since, to: i.until });
       const table = await prices(ctx.env, ctx.fleet);
       const owners = i.by === "person" ? await ctx.platform.owners(ctx.fleet) : null;
       const rows = new Map<string, { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number }>();
@@ -286,8 +284,7 @@ export const analytics: Module = {
       const ms = Date.now() - started;
       const machines = ctx.who.machines.map((machine) => {
         const row = data.find((r) => r.machine === machine);
-        const last = Number(row?.last ?? 0);
-        return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}) };
+        return { machine, rows: Number(row?.rows ?? 0), ...(row ? { last: Number(row.last) } : {}) };
       });
       return { on: true, ok: true, ms, machines };
     }),
@@ -339,20 +336,23 @@ export const analytics: Module = {
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей и в размышлениях модели; у найденного разговора —
      *  первая запись со словом. */
     handle(talkFind, async (i, ctx) => {
-      const { where, params, add } = filter(["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"], { fleet: ctx.fleet, machines: list(ctx.who.machines), limit: String(Math.min(i.limit ?? 50, 200)) });
+      const limit = Math.min(i.limit ?? 50, 200), { where, params, add } = filter(["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"], { fleet: ctx.fleet, machines: list(ctx.who.machines), limit: String(limit), near: String(2 * limit) });
       add("session = {session:String}", "session", i.session);
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
       const { q } = i, all = where.join(" AND "), has = (column: string) => `lowerUTF8(${column}) LIKE lowerUTF8({like:String})`;
       if (q) Object.assign(params, { q: quoted(q), like: quoted(`%${q.replace(/[\\%_]/g, "\\$&")}%`) });
+      const either = (cols: string, all: string, has: (column: string) => string) => `(${["text", "think"].map((c) => `SELECT ${cols} FROM ${TALK} WHERE ${all} AND ${has(c)}`).join(" UNION ALL ")})`;
+      const named = (talk: Cell) => `'${String(talk).replace(/[\\']/g, "\\$&")}'`, place = (talk: Cell, seq: Cell) => `(${named(talk)},${seq})`;
       // список — один проход по лёгким колонкам. Слово ищет индекс его кусков: у каждой колонки — свой отбор, той же записью, что у индекса; вызовы
-      // инструментов и их входы в поиск не идут. Без FINAL: повторы записи одинаковы и итогов не меняют. Имена итогов не совпадают с именами
-      // колонок: ClickHouse подставил бы итог и в условие отбора
-      const hits = q ? `INNER JOIN (SELECT talk, min(seq) AS place FROM (${["text", "think"].map((c) => `SELECT talk, seq FROM ${TALK} WHERE ${all} AND ${has(c)}`).join(" UNION ALL ")}) GROUP BY talk) AS hits USING (talk) ` : "";
-      const rows = await rowsOf(ctx.env, ctx.fetch, TALK, `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records,
-        minIf(seq, kind = 'in') AS first${q ? ", any(place) AS hit" : ""} FROM ${TALK} ${hits}WHERE ${all} GROUP BY talk ORDER BY last DESC LIMIT {limit:UInt32}`, params);
+      // инструментов и их входы в поиск не идут. Без FINAL: повторы записи одинаковы и итогов не меняют
+      const find = (all: string) => rowsOf(ctx.env, ctx.fetch, TALK, `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records, minIf(seq, kind = 'in') AS first
+        ${q ? ", any(place) AS hit" : ""} FROM ${TALK} ${q ? `INNER JOIN (SELECT talk, min(seq) AS place FROM ${either("talk, seq", all, has)} GROUP BY talk) AS hits USING (talk)` : ""} WHERE ${all} GROUP BY talk ORDER BY last DESC LIMIT {limit:UInt32}`, params);
+      // разговоры, где есть все куски слова, индекс называет, не читая текста: он читается у новейших, у всех — когда слова в них не набралось на список
+      const near = q ? (await rowsOf(ctx.env, ctx.fetch, TALK, `SELECT talk, max(at) AS last FROM ${TALK} WHERE ${all} AND talk IN ${either("talk", all, (c) => `hasAllTokens(lowerUTF8(${c}), lowerUTF8({q:String}))`)} GROUP BY talk ORDER BY last DESC LIMIT {near:UInt32}`, params)).map((r) => named(r.talk!)) : [];
+      let rows = q && !near.length ? [] : await find(q ? `${all} AND talk IN (${near.join(",")})` : all);
+      if (rows.length < limit && near.length === 2 * limit) rows = await find(all);
       if (!rows.length) return { talks: [] };
       // затем тексты названных мест: начало первого входящего — заголовок; у первой записи со словом — строка вокруг него, thought — слово только в размышлении
-      const place = (talk: Cell, seq: Cell) => `('${String(talk).replace(/[\\']/g, "\\$&")}',${seq})`;
       const places = rows.flatMap((r) => [place(r.talk!, r.first!), ...(q ? [place(r.talk!, r.hit!)] : [])]);
       const around = q ? `WITH NOT (${has("text")}) AS thought, if(thought, think, text) AS said, toInt64(positionUTF8(lowerUTF8(said), lowerUTF8({q:String}))) AS pos, greatest(1, pos - ${AROUND}) AS start ` : "";
       const texts = new Map((await rowsOf(ctx.env, ctx.fetch, TALK, `${around}SELECT talk, seq, substringUTF8(text, 1, ${TITLE}) AS head${q ? `, thought, substringUTF8(said, start, pos + lengthUTF8({q:String}) + ${AROUND} - start) AS line` : ""}
