@@ -267,7 +267,7 @@ export function NewForm() {
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => set({ fast: e.currentTarget.checked })} />}
         {here0 && <Switch label="Номер к имени" checked={number} onChange={(e) => set({ number: e.currentTarget.checked })} />}
       </Group>
-      {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты» или «Флот → Провайдеры».</Text>}
+      {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Ресурсы» или «Флот → Провайдеры».</Text>}
       {refused && <Stack ref={shown} gap={4} className="ban bad" role="alert"><Text size="sm" fw={600}>{refused.say}</Text>{refused.why && <Text size="xs" lineClamp={3}>{refused.why}</Text>}</Stack>}
       <Group justify="space-between">
         <Text size="sm" className="mono muted">{seat ? `${finalName} · ${seat}` : `${finalName}@${machine}`}</Text>
