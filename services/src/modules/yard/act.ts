@@ -77,7 +77,7 @@ function answering({ i, me }: Call, f: Full): Task {
   const open = questionOf(f), was = f.tasks.find((t) => t.k === i.question && t.kind === "ask" && t.over !== null);
   if (open && open.k === i.question) return open;
   const how = was && `вопрос «${was.text}» уже решён: ${was.line ?? "снят"}`;
-  throw new Refusal(i.question === undefined ? "bad_input" : "changed", me.human ? how ?? "этого вопроса уже нет" : [
+  throw new Refusal(i.question === undefined ? "bad_input" : "changed", me.human ? how ?? (open ? `сейчас спрашивают «${open.text}»` : "этого вопроса уже нет") : [
     how ?? (i.question === undefined && open && "ответ — на вопрос: назови его номер, question"),
     open ? `сейчас спрашивают «${open.text}» — question: ${open.k}` : "сейчас человека ни о чём не спрашивают",
     'сказать его слово — do "say"; своя задача — без word; он принял дело целиком — all: true',

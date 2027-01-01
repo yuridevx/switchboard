@@ -50,6 +50,7 @@ describe("ответ человека — на вопрос, который он
     expect((await x.get(id)).state).toBe("go");
     await x.does(R, { ticket: id, ...ASK });
     const q = await question(x, id);
+    expect(await x.answers(id, "нет", { question: undefined })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("сейчас спрашивают «Стирать старое?»") });
     expect(await x.act(R, { do: "done", ticket: id, line: "не стирать", word })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`question: ${q}`) });
     await x.does(R, { do: "done", ticket: id, line: "не стирать: там отчёты", no: true, question: q, word });
     await x.run();
@@ -206,6 +207,7 @@ describe("«да» и готовность — о нынешних услови�
     expect(ready).toEqual([PAGE, CODE]);
     await x.does(R, { do: "edit", ticket: id, ready: ready.filter((l) => l.ask !== "human") });
     expect((await x.get(id)).ready).toEqual([CODE]);
+    await x.run();
     await sends(x, id);
     expect(await x.get(id)).toMatchObject({ end: "done", ready: [] });
   });

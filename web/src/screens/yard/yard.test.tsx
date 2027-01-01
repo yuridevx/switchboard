@@ -93,8 +93,8 @@ describe("дело", () => {
     await seen(".gl-more li");
     fireEvent.click(screen.getByRole("button", { name: "Принять" }));
     expect(calls("yard.do")).toEqual([]);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Принять" })).toHaveLength(2));
-    fireEvent.click(screen.getAllByRole("button", { name: "Принять" })[1]);
+    // вторая «Принять» — у самого вопроса «точно ли», вне дела
+    fireEvent.click(await waitFor(() => screen.getAllByRole("button", { name: "Принять" }).find((b) => !b.closest(".gl-more")) ?? expect.fail("не спросили")));
     await waitFor(() => expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y14", all: true, line: "принято" }]));
     await waitFor(() => expect(text('[data-deed="lavka-y14"] .gl-step')).toEqual(["сделано"]));
   });
