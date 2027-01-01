@@ -28,7 +28,8 @@ export async function landed(p: Place, tag: string, e: { key: string; title: str
     // прежнее слово читают после дела: два повтора рядом оба меняют дело, и опоздавший решает заново — уже по слову первого
     const again = async (f: Full, at: number): Promise<Edit | undefined> => {
       const { c } = f, last = await p.d.first<{ text: string; at: number }>("SELECT text, at FROM events WHERE key = ?", e.key), same = last?.text === e.text, news = !same || last.at < sentAt(f);
-      if (c.over !== null || c.good !== null) return undefined;
+      // кончено, под присмотром или слито с другим — какое дело теперь держит ключ, ищут заново
+      if (c.n !== n || c.over !== null || c.good !== null) return undefined;
       return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(same ? {} : { set: { machine: onward(c.machine, e.text) } }), ops: news ? [spokeOp(e.key, e.text, at), ...(y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [])] : [] };
     };
     if (!(await revise(p, n, again))) return landed(p, tag, e);
@@ -56,20 +57,28 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
 }
 /** Дела с этими правками: строка в хронологию, а сказанное ложится в запись самой правки — и тогда, когда её у дела на время сняли или строку о ней переписали: вернут — слова при ней. no — она
  *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Работник ещё не сдал — слово ему, а об исходе — только тому, кто встал ждать со сроком;
- *  сдал, а строки о правках нет — приёмщице и ведущей, а ему скажет следующая задача. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (end) или сломалось. */
+ *  сдал, а строки о правках нет — приёмщице и ведущей, а ему скажет следующая задача. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (end) или сломалось. Ответ — дела, где
+ *  правка названа: слитому только что с соседним второй раз не пишут. */
 async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, end }: { no?: string; end?: "yes" | "no" }): Promise<number[]> {
   const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(names));
-  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
-  for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
-    const mine = its(f), open = opened(f), busy = isWork(open);
-    // пока дело делают, отказ говорят и ей самой, а о правке, которую на время сняли, скажет проход, когда её вернут
-    const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: row || !mine.includes(x) }, now) : []));
-    if (!mine.length) return ops.length ? { ops } : undefined;
-    const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...((words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : [])] };
-  }) && hers.some((f) => f.c.n === n)) landed.push(n);
+  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), got = new Map<number, boolean>(), lead = all.length ? await y.leads(await y.sessions()) : undefined;
+  for (const { c } of all) {
+    let named = false;
+    const at = await revise(y, c.n, (f, now) => {
+      const { n } = f.c, mine = its(f), open = opened(f), busy = isWork(open);
+      if (got.has(n)) return undefined;
+      named = mine.length > 0;
+      const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), waits = named && f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
+      const tells = named && (words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : waits;
+      // отказ скажет строка о правках, а сказать сейчас некому или правку на время сняли — проход: до тех пор он неуслышан
+      const ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: !tells.length || !mine.includes(x) }, now) : []));
+      if (named) return { lines: [{ text, by, sys: true }], ops: [...ops, ...tells] };
+      return ops.length ? { ops } : undefined;
+    });
+    if (at !== undefined) got.set(at, named);
+  }
   if (all.length) await callPass(y);
-  return landed;
+  return [...got].flatMap(([n, named]) => (named ? n : []));
 }
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
 const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, sooner(what, t.or), t.k];
