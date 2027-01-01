@@ -76,12 +76,12 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
 }
 
-/** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт
+/** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. В руках — отвезённая и та, чьи слова назвал ей отказ. Решение — сдала, назвала срок, идёт
  *  фоновая работа, раздала поручения и ждёт их. С сессией говорит человек — слов нет. Ушла (gone) — что с её задачами, решит проход. */
 export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?: string; background?: boolean }): Promise<{ words?: string }> {
-  const p = placeIn(ctx, i.project), FROM = "FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.sent IS", hands = () => p.d.batch([
-    [`SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told ${FROM} NOT NULL AND t.who = ? ORDER BY t.k`, i.serial], [`SELECT 1 ${FROM} NULL AND c.tag IS NOT NULL AND (t.who IS NULL OR t.who = ?) LIMIT 1`, i.serial],
-  ]) as unknown as Promise<[{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number }[], unknown[]]>;
+  const p = placeIn(ctx, i.project), FROM = "FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND", hands = () => p.d.batch([
+    [`SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told, t.sent ${FROM} (t.sent IS NOT NULL OR t.told = 1) AND t.who = ? ORDER BY t.k`, i.serial], [`SELECT 1 ${FROM} t.sent IS NULL AND c.tag IS NOT NULL AND (t.who IS NULL OR t.who = ?) LIMIT 1`, i.serial],
+  ]) as unknown as Promise<[{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number; sent: number | null }[], unknown[]]>;
   let [open, [unsent]] = await hands();
   if (!open.length && !unsent) return {};
   const y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial), now = Date.now();
@@ -93,9 +93,9 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
   if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
   const given = !!(await p.d.first(`SELECT n FROM cases WHERE asker = ?1 AND ${OPEN} AND n IN (SELECT n FROM tasks WHERE over IS NULL AND who <> ?1)`, i.serial));
-  const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told), fresh = held.filter((t) => !t.told), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
+  const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told && t.sent !== null), fresh = held.filter((t) => !late.includes(t)), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
   await p.d.batch([
-    ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1 WHERE ${IN}`, ks(fresh)],
+    ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1, sent = coalesce(sent, ?) WHERE ${IN}`, now, ks(fresh)],
     ...late.flatMap((t): Op[] => [overOp(t.k, "lost", line, now), ...lineOps(t.n, [{ text: `${me ? nameOf(i.serial, sessions) : "сессия"}: ${line}`, by: YARD, sys: true }], now), ...(t.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ? AND over IS NULL", now, `ответа нет: ${line}`, t.n] as Op] : [])]),
     ...(late.length ? [BUMP] : []),
   ]);

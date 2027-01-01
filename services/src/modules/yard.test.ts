@@ -288,7 +288,7 @@ describe("сессии", () => {
         await x.run();
         x.broken.clear();
         x.heard();
-        expect(await x.act(W, { ticket: id, ...f })).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining("чини окно") });
+        expect(await x.act(W, { ticket: id, ...f })).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining("Сейчас: чини окно") });
         expect(await x.get(id)).toMatchObject({ state: "go", tasks: [{ end: "lost" }, { text: "чини окно" }] });
         // предела прежней попытки не ждут
         await x.run();
@@ -394,6 +394,24 @@ describe("сессии", () => {
     x.heard();
     await x.run();
     expect(x.heard()).toEqual([{ to: "root@laptop", text: expect.stringContaining("42") }]);
+  });
+  // чьё: приёмка 1 янв. 2027 — отказ запирал ту, что слова уже прочла: машина повтор глотает, и нового ввода ей не будет
+  it("слова взяла и сделала, а ответ машины потерялся: первую задачу сдаёт сразу, вторую — повторив вызов; не повторила — скажет конец хода", async () => {
+    const x = await moored({}, [session("helper@laptop", 6)]), { answer } = x.s.state;
+    /** ведущая делает f, сессия это прочла, а машина ответить не смогла */
+    const torn = async (f: object) => { x.s.state.answer = (q) => { const r = answer(q); return q.type === "notice" ? { id: q.id!, type: "reply", ok: false, error: "offline", sent: true } : r; }; const id = await x.does("root@laptop", f); await x.run(); x.s.state.answer = answer; return id; };
+    await x.does("helper@laptop", { do: "done", ticket: await torn({ do: "task", to: "helper@laptop", title: "Посчитай" }), line: "их 42" });
+    const [one, two] = [await x.does("root@laptop", { do: "case", title: "Обойти столб" }), await x.does("root@laptop", { do: "case", title: "Открыть дверь" })], A = `${one}@laptop`, B = `${two}@laptop`;
+    await x.run();
+    await torn({ do: "task", ticket: one, title: "чини окно" });
+    const sent = { do: "done", ticket: one, line: "окно починено", links: [] };
+    expect([await x.act(A, sent), (await x.act(A, sent)).ok]).toMatchObject([{ error: "changed", why: expect.stringContaining("Сейчас: чини окно") }, true]);
+    await torn({ do: "task", ticket: two, title: "ключ под ковром" });
+    expect(await x.act(B, { do: "say", ticket: two, line: "ищу" })).toMatchObject({ error: "changed" });
+    const ends = async () => (await x.s.ask("work.turn", { project: "site", serial: x.row(B)!.serial }, "klaptop")).result;
+    expect([await ends(), await ends()]).toEqual([{ words: expect.stringContaining(two) }, {}]);
+    await x.run();
+    expect([(await x.get(one)).end, (await x.get(two)).state]).toEqual(["done", "stuck"]);
   });
   // чьё: правило третьего круга — итог обращения пишут, только если везли ещё то, что в записях
   it("пока ответ машины шёл, у работницы пришёл срок, а поручение дали заново и снова сдали: слова срока и второй ответ доходят", async () => {

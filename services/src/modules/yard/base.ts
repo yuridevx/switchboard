@@ -28,7 +28,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS cases_key ON cases (key) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS cases_was ON cases (was) WHERE was IS NOT NULL",
   // задача: who — номер сессии или адрес человека, нет — сессию ещё не открыли. sent — когда отвезена: нет — везёт проход, хотя бы Worker и умер посреди. heard — когда о ней
-  // последний раз что-то сказали; till, word и cond — срок, что тогда и команда, которая приводит его раньше; told — сессии сказано, что ход кончается без решения
+  // последний раз что-то сказали; till, word и cond — срок, что тогда и команда, которая приводит его раньше; told — сессии сказано: у отвезённой — что ход кончается без решения, у неотвезённой — сами слова, отказом
   `CREATE TABLE IF NOT EXISTS tasks (k INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, kind TEXT NOT NULL, row TEXT, who TEXT, by TEXT NOT NULL, text TEXT NOT NULL, options TEXT, at INTEGER NOT NULL, sent INTEGER, heard INTEGER NOT NULL,
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
@@ -140,8 +140,10 @@ export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k">, who: str
 const DUE = "Срок пришёл: ";
 export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
-/** С этой ли задачей сессию позвали на её место в деле: другой до неё там не было, и слова она прочла, раз пришла. Слова срока и новой задачи на том же месте ещё везут. */
-const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task): boolean => !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && seatName(p.project, f, x) === seatName(p.project, f, t));
+/** С этой ли задачей сессию who позвали в дело: других слов у неё там не было, и раз пришла — эти прочла. Чья прежняя задача её места, неизвестно — могла быть и её: новые слова ещё
+ *  везут, как и слова срока. */
+export const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task, who: string): boolean =>
+  !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && (x.who === who || (x.who === null && seatName(p.project, f, x) === seatName(p.project, f, t))));
 /** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
 export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
 /** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */
@@ -152,7 +154,7 @@ export const sendId = (t: Pick<Task, "k" | "at">): string => `send/${t.k}/${t.at
  *  Отвезена задача, только если пришла она сама (me), а открыли её с нею. */
 export async function claim(p: Place, sessions: SessionRow[], cases: Full[], me: string, now = Date.now()): Promise<void> {
   const ops = cases.flatMap((f): Op[] => {
-    const t = unsent(f), s = t && t.kind !== "ask" && !given(f, t) ? sessions.find((x) => seats(p, f, t, x)) : undefined, sent = t && s?.serial === me && called(p, f, t) ? now : null;
+    const t = unsent(f), s = t && t.kind !== "ask" && !given(f, t) ? sessions.find((x) => seats(p, f, t, x)) : undefined, sent = t && s?.serial === me && called(p, f, t, me) ? now : null;
     if (!t || !s || (t.who === s.serial ? sent === null : bySerial(sessions, t.who))) return [];
     Object.assign(t, { who: s.serial, sent });
     return [["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND at = ? AND sent IS NULL", s.serial, sent, t.k, t.at]];

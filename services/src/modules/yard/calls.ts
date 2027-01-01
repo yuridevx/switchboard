@@ -54,7 +54,7 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 }
 
 /** Слова задачи — сессии, у которой она в руках. */
-async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
+export async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
   const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), knows = met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
   if (isDue(t) || (c.tag === null && t.text !== c.title)) return `${id} «${c.title}» — ${t.text}`;
   if (c.tag === null) return errandText(id, c.title, c.gist, c.machine);
@@ -65,7 +65,7 @@ async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promi
 async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   // не дошло: почему — у задачи; отметка «в пути» стоит, и обратятся снова. Проход — сейчас: сессию могли открыть, а потерялся один ответ
   const late = (why: string): Done => ({ why, pass: true, ops: [["UPDATE tasks SET line = ? WHERE k = ?", why, t.k]] });
-  const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone = (who = t.who): Op => ["UPDATE tasks SET who = ?, sent = ?, heard = ?, line = NULL WHERE k = ?", who, now, now, t.k];
+  const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone = (who = t.who): Op => ["UPDATE tasks SET who = ?, sent = ?, heard = ?, told = 0, line = NULL WHERE k = ?", who, now, now, t.k];
   if (t.kind === "ask") {
     const text = [t.row ? c.title : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
     await summon(y, y.def.call, { title: t.row ? t.text : c.tag === null ? c.title : t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
