@@ -204,7 +204,7 @@ describe("человек высказался и не ответил — это 
     const notes = x.need<{ notes?: { text: string }[] }>(who === "ведущая" ? await x.act(R, { do: "drop", ticket: dup, into: main, line: "одно" }) : await x.s.ask("yard.do", { project: "site", do: "drop", ticket: dup, into: main, line: "одно" })).notes?.map((n) => n.text).join() ?? "";
     await later(x, 6 * HOUR);
     await days(x);
-    expect([(await x.get(main)).state, `${notes}${read(x, R)}`]).toEqual(["you", expect.stringMatching(/«дверь не снимать» и не ответил, поэтому и вопрос «Снять петли\?»/)]);
+    expect([(await x.get(main)).state, `${notes}${read(x, R)}`]).toEqual(["you", expect.stringMatching(/«дверь не снимать», поэтому и вопрос «Снять петли\?»/)]);
   });
   it("он говорил о дубле, да не ответил: дубль слили — не ответил он и основному", async () => {
     const x = await moored(), main = await x.does(R, { do: "case", title: "Кнопка", ready: [PAGE] }), dup = await x.does(R, { do: "case", title: "Кнопка яркая", ready: [PAGE] });

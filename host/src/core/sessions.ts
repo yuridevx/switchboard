@@ -121,8 +121,8 @@ export function coreModule(k: Kernel): CoreModule {
     };
     if (remove) {
       const by = remove.by ?? `@${k.machine}`;
-      // с просьбы прошёл ход, и корневой за него могли назначить эту сессию: спрашиваем в миг ухода. Ввод до ответа придержан, просьба стоит
-      return k.roots.keep(s, "убрать").then(() => (s.leaves ? s.remove(by) : undefined)).catch((e: unknown) => {
+      // с просьбы прошёл ход, и за него сессия могла стать корневой или уйти в другой проект: спрашиваем в миг ухода. Ввод до ответа придержан, просьба стоит
+      return plain(s.callsign, remove, "убрать").then(() => (s.leaves ? s.remove(by) : undefined)).catch((e: unknown) => {
         const why = `убрать после хода не вышло — ${say(e)}`;
         k.log.warn("remove_after", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why });
         tell(by, why);
@@ -471,7 +471,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (calm) s.quiet();
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
-        s.later({ remove: { by: ctx.from } });
+        s.later({ remove: { by: ctx.from, ...whom } });
         return { after_turn: true };
       }
       await s.remove(ctx.from);

@@ -154,8 +154,8 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   },
   async ask(y, i) {
     // решено это раньше, и обращение могло постоять в очереди: тем временем строку забраковали, сменили или дело вернули в работу — спрашивать уже незачем
-    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), move = f && f.c.over === null ? next(deedOf(y.tree, f), Math.max(Date.now(), i.at as number)).move : undefined, line = move?.do === "ask" && keyOf(move.line) === row ? move.line : undefined, a = line && askerOf(line.ask);
-    if (!f || !line || !a) return {};
+    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), move = f && f.c.over === null ? next(deedOf(y.tree, f), Math.max(Date.now(), (i.at as number) ?? 0)).move : undefined, line = move?.do === "ask" && keyOf(move.line) === row ? move.line : undefined, a = line && askerOf(line.ask);
+    if (!f || !line || !a) return { pass: true };
     // о правках спрашивают порознь: сказанное о каждой — её записи
     const names = a.kind === "pr" ? line.edits!.split(", ") : [row], of = names.filter((x) => !isCommit(x)), sent = sentAt(f), is = await Promise.all(of.map((x) => (a.kind === "check" ? checkSays(y, f, a.name) : prSays(y, x)))), now = Date.now();
     const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = names.flatMap((k) => [k, spurn(k)]).map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });

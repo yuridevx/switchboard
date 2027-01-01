@@ -111,12 +111,19 @@ describe("ход дела", () => {
     expect(next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row: keyOf(H), who: "~a@b.c" })] }), DAY).move.do).toBe("lapse");
     expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: keyOf(P), who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", line: P } });
   });
-  // чьё: девятый круг совета, 1 янв. 2027
-  it("человек говорил здесь и не ответил: сказанное о готовом держит любой вопрос, о прочем — только такой же; ведущая слышит его слова", () => {
+  // чьё: девятый и двенадцатый круги совета, 1 янв. 2027
+  it("человек говорил здесь и не ответил: сказанное о готовом держит его строки, любое слово — вопросы ведущей; она слышит его слова", () => {
     const H = line("посмотрел", "human"), of = (key: string, row: string | null, at: number) => next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row, who: "human" })], answers: { [key]: said("early", { at, text: "слишком яркая" }) } }), 10 * DAY);
-    for (const at of [1, 9 * DAY]) for (const [key, row] of [[SAID.row, keyOf(H)], [SAID.row, null], [SAID.own, null]] as const)
+    for (const at of [1, 9 * DAY]) for (const [key, row] of [[SAID.row, keyOf(H)], [SAID.own, null]] as const)
       expect(of(key, row, at)).toEqual({ move: { do: "wait", till: 11 * DAY }, tell: { why: "asked", text: "слишком яркая", ...(row ? { line: H } : {}) } });
-    expect([of(SAID.own, keyOf(H), 1).move.do, of("k", null, 1).move.do]).toEqual(["lapse", "lapse"]);
+    expect([of(SAID.own, keyOf(H), 1).move.do, of(SAID.row, null, 1).move.do, of("k", null, 1).move.do]).toEqual(["lapse", "lapse", "lapse"]);
+  });
+  // чьё: второй взгляд на таблицу, 1 янв. 2027 — «нет» лежало под прежними словами строки
+  it("он сказал «нет», а строку переписали без новой сдачи: молчание о ней — не согласие; сдали заново или он ответил «да» — снова согласие", () => {
+    const H = line("вид принят", "human"), NEW = line("вид принят владельцем", "human"), no = task({ k: 2, kind: "ask", row: keyOf(H), who: "~a@b.c", over: 20, end: "no", line: "слишком яркая" }), ask = task({ k: 4, kind: "ask", row: keyOf(NEW), who: "human", at: 30, heard: 30 });
+    const of = (...more: Task[]) => next(deed({ ready: [NEW], tasks: [done(5), no, ...more, ask] }), 10 * DAY);
+    expect(of()).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", text: "слишком яркая" } });
+    expect([of(done(25)).move.do, of(task({ k: 3, kind: "ask", row: "human · вторая", who: "~a@b.c", over: 25, end: "done" })).move.do]).toEqual(["lapse", "lapse"]);
   });
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
