@@ -141,9 +141,10 @@ export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t
 const DUE = "Срок пришёл: ";
 export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
-/** Ведёт ли who дело без перерыва: прежняя задача того же рода, которую отвезли (со словами срока — тоже: срок бывает только у отвезённой), — её. Нет — дела она не видела или с тех пор
- *  его вела другая: «Что было» приходит вместе с задачей. */
-export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && (x.sent !== null || isDue(x)) && isWork(x) === isWork(t) && x.row === t.row)?.who === who;
+/** Отвозили ли задачу хоть раз: срок бывает только у отвезённой, а слова срока едут заново. */
+export const carried = (t: Pick<Task, "sent" | "text">): boolean => t.sent !== null || isDue(t);
+/** Ведёт ли who дело без перерыва: прежняя отвезённая задача того же рода — её. Нет — дела она не видела или с тех пор его вела другая: «Что было» приходит вместе с задачей. */
+export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && x.row === t.row)?.who === who;
 /** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
 export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
 /** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */

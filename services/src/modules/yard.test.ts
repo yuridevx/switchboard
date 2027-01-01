@@ -872,6 +872,16 @@ describe("поручения, вопросы, сроки", () => {
     await x.run();
     expect(x.sent("notice")).toMatchObject([{ to: "b@laptop", kind: "task", text: expect.stringContaining("а за неделю?") }]);
     expect(await x.act("b@laptop", { do: "task", ticket: id, title: "не моё" })).toMatchObject({ error: "not_yours" });
+    // вернули дважды, а первого машина не взяла: слышит оба. чьё: случайная проба 1 янв. 2027
+    await x.does("b@laptop", { do: "done", ticket: id, line: "280" });
+    await x.run();
+    const { answer } = x.s.state;
+    x.s.state.answer = (f) => (f.type === "notice" ? { id: f.id!, type: "reply", ok: false, error: "timeout", why: "ответа нет" } : answer(f));
+    for (const title of ["без пустых", "и по машинам"]) { await x.does("a@laptop", { do: "task", ticket: id, title }); await x.run(); }
+    x.s.state.answer = answer;
+    x.heard();
+    await x.run(Date.now() + 7 * MIN);
+    expect(x.heard().filter((h) => h.to === "b@laptop")).toEqual([{ to: "b@laptop", text: expect.stringContaining("без пустых. и по машинам") }]);
     // отдали другой: ей — поручение целиком и что не так, прежней — «не доделывай»
     await x.does("a@laptop", { do: "task", ticket: id, to: "c@laptop", title: "а по дням?" });
     x.heard();
