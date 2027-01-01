@@ -8,9 +8,9 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, spurn, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, kinOf, opened, sentAt } from "./flow.ts";
+import { answered, keyOf, kinOf, next, opened, sentAt } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
@@ -153,15 +153,16 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return { ...(await send(y, f, t, i.id)), unless: ["SELECT 1 FROM tasks WHERE k = ? AND (at <> ? OR sent IS NOT ? OR over IS NOT NULL)", t.k, t.at, t.sent] };
   },
   async ask(y, i) {
-    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => keyOf(l) === row), a = line && askerOf(line.ask);
-    if (!f || f.c.over !== null || !line || !a) return {};
+    // решено это раньше, и обращение могло постоять в очереди: тем временем строку забраковали, сменили или дело вернули в работу — спрашивать уже незачем
+    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), move = f && f.c.over === null ? next(deedOf(y.tree, f), Math.max(Date.now(), i.at as number)).move : undefined, line = move?.do === "ask" && keyOf(move.line) === row ? move.line : undefined, a = line && askerOf(line.ask);
+    if (!f || !line || !a) return {};
     // о правках спрашивают порознь: сказанное о каждой — её записи
     const of = a.kind === "pr" ? line.edits!.split(", ").filter((x) => !isCommit(x)) : [row], sent = sentAt(f), is = await Promise.all(of.map((x) => (a.kind === "check" ? checkSays(y, f, a.name) : prSays(y, x)))), now = Date.now();
-    const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = of.map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });
+    const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = of.flatMap((k) => [k, spurn(k)]).map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });
     return {
-      // пока спрашивали, сдали новую правку, сменили их набор, о спрошенной пришло событие или ведущая начала круги заново: этот ответ — о прежнем
+      // пока спрашивали, сдали новую правку, сменили их набор, о спрошенной пришло событие, дело вернули в работу или ведущая начала круги заново: этот ответ — о прежнем
       unless: [`SELECT 1 FROM json_each(?1) k LEFT JOIN answers x ON x.n = ?2 AND x.row = json_extract(k.value, '$[0]') WHERE coalesce(x.word || '/' || x.at || '/' || x.since || '/' || x.noes, '') <> json_extract(k.value, '$[1]')
-        UNION ALL SELECT 1 FROM cases WHERE n = ?2 AND links <> ?3 UNION ALL SELECT 1 WHERE coalesce((SELECT over FROM tasks WHERE n = ?2 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4`, JSON.stringify(seen), f.c.n, JSON.stringify(f.c.links), sent],
+        UNION ALL SELECT 1 FROM cases WHERE n = ?2 AND (links <> ?3 OR bid IS NOT NULL OR over IS NOT NULL) UNION ALL SELECT 1 FROM tasks WHERE n = ?2 AND over IS NULL AND kind IN ('plan', 'do') UNION ALL SELECT 1 WHERE coalesce((SELECT over FROM tasks WHERE n = ?2 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4`, JSON.stringify(seen), f.c.n, JSON.stringify(f.c.links), sent],
       pass: true, ops: [...got.map(([k, x]) => answerOp(f.c.n, k, x)), ...lineOps(f.c.n, !says || says.word === "early" ? [] : [{ text: `${says.word === "yes" ? "✓" : "✕"} ${line.text}${says.text ? ` — ${says.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },

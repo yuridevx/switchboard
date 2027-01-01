@@ -16,9 +16,6 @@ export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer
 export const SAID = { row: "human", own: "human?" };
 /** К чему относится сказанное при вопросе row (пусто — вопрос не о строке). */
 export const saidOf = (row: string | null): string => (row !== null && !row.startsWith(PLAN) ? SAID.row : SAID.own);
-/** Слова, при которых молчание на вопрос row — не согласие; их нет — он молчал или уже ответил. Помнит их дело, а не вопрос: сколько бы раз и при каких условиях ни спросили снова. Сказанное о готовом
- *  держит любой вопрос, о прочем — только такие же. */
-export const unsettled = ({ answers }: { answers: ReadonlyMap<string, Answer> }, row: string | null): string | undefined => [SAID.row, ...(saidOf(row) === SAID.own ? [SAID.own] : [])].flatMap((k) => answers.get(k)?.text ?? []).join(" · ") || undefined;
 /** Сколько раз дело уже возвращали из-за этого условия, о каких бы правках ни спрашивали. */
 export const turnsOf = (answers: ReadonlyMap<string, Answer>, key: string): number => Math.max(0, ...kinOf(answers, key).map((a) => a.noes));
 /** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
@@ -31,6 +28,20 @@ export type Terms = { quiet: number; beat: number; early: number; watch: number;
 /** Дело глазами правила. ready — действующие строки по порядку; after — отложено до часа; decided — когда решала ведущая; bid — она сказала, что делать дальше, а задачи ещё не дали;
  *  good — с какого часа всё «да». */
 export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, Answer>; after: number | null; decided: number; bid: boolean; good: number | null; terms: Terms };
+
+/** Ответил ли человек сам — молчание не в счёт — после часа since: на строку row, какие бы правки под нею ни были, а не названа — на любую о готовом. */
+const replied = (tasks: Task[], since: number, row?: string): boolean => tasks.some((t) => t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row && (row === undefined || stemOf(t.row) === stemOf(row)) && (t.end === "done" || t.end === "no") && t.who !== "human" && t.over! >= since);
+/** Возражение о готовом, что ещё в силе. К какой строке оно, неизвестно, поэтому держит каждую, пока человек сам не ответит на неё: осталась хоть одна такая — в силе и само. */
+export function objection({ ready, tasks, answers }: Pick<Deed, "ready" | "tasks" | "answers">): string | undefined {
+  const no = answers.get(SAID.row), rows = ready.filter((l) => l.ask === "human" && !l.plan).map(keyOf);
+  return no && (rows.length ? rows.some((row) => !replied(tasks, no.at, row)) : !replied(tasks, no.at)) ? no.text : undefined;
+}
+/** Слова, при которых молчание на вопрос row — не согласие; их нет — он молчал или уже ответил. Помнит их дело, а не вопрос: сколько бы раз и при каких условиях ни спросили снова. Сказанное о прочем —
+ *  замысле, вопросе ведущей — держит только прочее. */
+export function unsettled(d: Pick<Deed, "ready" | "tasks" | "answers">, row: string | null): string | undefined {
+  const no = d.answers.get(SAID.row);
+  return saidOf(row) === SAID.row ? (no && !replied(d.tasks, no.at, row!) ? no.text : undefined) : [objection(d), d.answers.get(SAID.own)?.text].filter(Boolean).join(" · ") || undefined;
+}
 
 /** Ход: ждать часа; пришёл срок задачи; человек промолчал; дать работнику задачу — нужна рука; спросить строку; ждать ведущую; всё «да»; дело кончено. */
 export type Move =

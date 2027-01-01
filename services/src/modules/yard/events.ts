@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, learnt, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, addOps, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, learntOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { isWork, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
@@ -61,8 +61,9 @@ async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: strin
   const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(names));
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
-    const mine = its(f), open = opened(f), sent = sentAt(f), busy = isWork(open);
-    const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), ops = busy || f.c.over !== null ? [] : names.flatMap((x): Op[] => { const was = f.answers.get(x), a = was && learnt(was, { words, end, row: row || !mine.includes(x) }, sent, now); return a ? [answerOp(n, x, a)] : []; });
+    const mine = its(f), open = opened(f), busy = isWork(open);
+    // пока дело делают, о его правках говорят ей самой, а о снятой на время — запишут: вернут — скажет проход
+    const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) && !(busy && mine.includes(x)) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: row || !mine.includes(x) }, now) : []));
     if (!mine.length) return ops.length ? { ops } : undefined;
     const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...((words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : [])] };

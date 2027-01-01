@@ -88,7 +88,7 @@ function step(w: World, f: Full, p: Plan): void {
 }
 /** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием; ожидание дел из ссылок кончают и сами дела — раньше часа. */
 function errand(w: World, { c, tasks, answers }: Full, p: Plan): void {
-  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ answers }, null), late = t.heard + termsOf(w.tree.top, c.pace).early;
+  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ ready: [], tasks, answers }, null), late = t.heard + termsOf(w.tree.top, c.pace).early;
   const its = mine ? c.links.flatMap((id) => { const at = caseOf(id); return at && (at.project ?? w.project) === w.project ? [{ id, ...caseSays(w, id) }] : []; }) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
   if (t.till !== null && !due && !came) return p.soon(t.till);
   if (came || (due && (human || mine))) {

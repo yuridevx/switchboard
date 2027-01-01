@@ -53,7 +53,7 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       const l = move.line, a = askerOf(l.ask);
       if (a.kind === "number" || a.kind === "case") { const is = a.kind === "case" ? caseSays(w, a.id) : numberSays(w, a, floor(l)); put(l, is.word, is.text); if (is.word !== "early") continue; plan.soon(now + d.terms.beat); }
       else if (a.kind === "pr" && !l.edits) { put(l, "no", "правка не названа: links"); continue; }
-      else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l) });
+      else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l), at: now });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
       else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && stemOf(t.row!) === stemOf(keyOf(l)) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
     } else if (move.do === "give") {
