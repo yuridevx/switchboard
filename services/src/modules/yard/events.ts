@@ -13,11 +13,11 @@ import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 import { sentAt } from "./world.ts";
 
-/** Событие по ключу: пока его дело открыто, повтор — строка в нём; закрыли тем временем — событие новое. tag — чья цель. */
+/** Событие по ключу: пока его дело не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
-  const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`SELECT n FROM cases WHERE key = ? AND ${OPEN}`, e.key] }, now);
+  const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`SELECT n FROM cases WHERE key = ? AND ${OPEN} AND good IS NULL`, e.key] }, now);
   const fresh = "n" in made, n = fresh ? made.n : made.was;
-  if (!fresh && "stopped" in (await p.d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND over IS NOT NULL", n], [...lineOps(n, [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], now), ["UPDATE cases SET moved = ? WHERE n = ?", now, n], BUMP]))) return landed(p, tag, e);
+  if (!fresh && "stopped" in (await p.d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND (over IS NOT NULL OR good IS NOT NULL)", n], [...lineOps(n, [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], now), ["UPDATE cases SET moved = ? WHERE n = ?", now, n], BUMP]))) return landed(p, tag, e);
   await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
   return { id: caseId(p.project, n), note: !fresh };
 }
@@ -44,7 +44,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
  *  или проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
   const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its);
-  const landed: number[] = [];
+  const landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     if (!its(f)) return undefined;
     const sent = sentAt(f), open = opened(f), rows = isWork(open) ? [] : deedOf(y.tree, f).ready.flatMap(({ text: row, ask }): Op[] => {
@@ -53,7 +53,7 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
       return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
     });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${no}`, now) : [])] };
+    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${no}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
   })) landed.push(n);
   if (landed.length) await callPass(y);
   return landed;
@@ -61,8 +61,8 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
 const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, `${what} (на срок было: ${t.or})`, t.k];
 const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
-/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само: ссылки на запрос у него могло ещё не быть. Дело тем временем сдали как «правки не
- *  было» и оно готово — строк о коде никто не спросил: слышит ведущая. */
+/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само: ссылки на запрос у него могло ещё не быть. Дело тем временем кончилось как «правки
+ *  не было» — строк о коде никто не спросил: слышит ведущая; стоит под присмотром — их спросят. */
 export async function pr(env: Env, w: Outside, fleet: string, project: string, e: PrEvent, trace: string): Promise<void> {
   const p = placeOf(env, w, fleet, project, trace), y = await quietly(p, "событие запроса на слияние не дошло до Верфи");
   if (!y) return;
@@ -70,7 +70,7 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   const lead = named.length ? await y.leads(await y.sessions()) : undefined;
   for (const n of named) await revise(y, n, ({ c }, now) => {
     if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
-    const bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
+    const bare = c.over !== null && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
     return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
   });
   if (named.length) await callPass(y);

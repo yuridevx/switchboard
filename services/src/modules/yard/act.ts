@@ -5,11 +5,12 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, sayOp, seatName, type Seated, type Task, taskOp, timers, WHEN, wordOps, type Yard, yardIn } from "./base.ts";
-import { caughtUp } from "./calls.ts";
+import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, edit, editOps, type Edit, type Fresh, type Full, goalOf, held, history, idle, nameOf, OPEN, ours, overOp, said, sayOp, seatName, type Seated, type Task, taskOp, timers, WHEN, wordOps, type Yard, yardIn } from "./base.ts";
+import { caughtUp, pastOf } from "./calls.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { type Goal, isEdit, numbersIn, seatOf, upward, wantsEdit } from "./tree.ts";
+import { kept, was } from "./words.ts";
 import { sentAt } from "./world.ts";
 
 type Input = InputOf<typeof yardDo>;
@@ -86,7 +87,15 @@ async function checked(c: Call, ready: Input["ready"], self?: number): Promise<v
 /** Открытое дело о том же числе: второго не заводят. */
 const sameNumber = (ready: Input["ready"], self = 0): Op | undefined => (numbersIn(ready ?? []).length
   ? [`SELECT n FROM cases WHERE ${OPEN} AND n <> ? AND EXISTS (SELECT 1 FROM json_each(cases.ready) x WHERE json_extract(x.value, '$.ask') IN (SELECT value FROM json_each(?)))`, self, JSON.stringify(ready!.map((l) => l.ask).filter((a) => a.startsWith("number:")))] : undefined);
-const one = (y: Yard, n: number) => new Refusal("same_number", `об этом числе уже открыто ${caseId(y.project, n)}: допиши туда — do "say"`);
+const one = (y: Yard, n: number) => new Refusal("same_number", `об этом числе уже открыто ${caseId(y.project, n)}: допиши туда — do "say", а нужна работа — do "task" с этим ticket`);
+/** Ведущая дела: ей говорят то, что некому делать. */
+const leadOf = (c: Call, f: Full): string | undefined => c.lead(goalOf(c.y.tree, f.c.tag))?.serial;
+/** Слово о деле, которое никто не делает, работой само не станет: сказавшая это знает. У кого в деле своя задача, у кого оно — ожидание себе или вопрос, тем говорить незачем. */
+function unheard(c: Call, f: Full): NonNullable<Answer["notes"]> {
+  const { tag, over, asker } = f.c, last = f.tasks.findLast(isWork)?.who, lead = leadOf(c, f);
+  if (mine(c, f) || (tag === null && (!last || last === asker)) || !idle(c.y.tree, f, c.now)) return [];
+  return [{ sign: "некому", text: `${over === null ? "работа сдана, и делать дело сейчас некому" : "дело кончено"}: ${tag !== null && lead && lead !== c.me.who ? "слово услышит ведущая" : "слова не услышит никто"}. Нужна работа — ${over !== null && tag !== null ? 'заведи дело: do "case"' : 'скажи, что сделать: do "task" с ticket'}` }];
+}
 
 const termIn = ({ i, now }: Call): { till: number; or: string } | undefined => {
   if ((i.in === undefined) !== (i.or === undefined)) throw bad("срок — час и что тогда: in и or вместе");
@@ -95,8 +104,8 @@ const termIn = ({ i, now }: Call): { till: number; or: string } | undefined => {
 const spokenLine = ({ i, spoke }: Call): NonNullable<Edit["lines"]> => (spoke ? [{ by: spoke.by, text: `${i.line ?? i.gist ?? "слово человека"} (${spoke.ref})` }] : []);
 
 /** Что вышло: номер, состояние и замечания. Записи сделаны — дальше решает проход. */
-async function done(c: Call, n: number, more: Partial<Answer> = {}): Promise<Answer> {
-  const { y, ctx, i, spoke, now } = c, [f] = await casesBy(y, "n = ?", n), row = rowOf(y, f!, c.sessions, now), notes = notesOf({ title: i.title, gist: i.gist, line: i.line, or: i.or });
+async function done(c: Call, n: number, { notes: mine = [], ...more }: Partial<Answer> = {}): Promise<Answer> {
+  const { y, ctx, i, spoke, now } = c, [f] = await casesBy(y, "n = ?", n), row = rowOf(y, f!, c.sessions, now), notes = [...mine, ...notesOf({ title: i.title, gist: i.gist, line: i.line, or: i.or })];
   ctx.after(callPass(y, now).then(() => said(y)));
   return { id: row.id, state: row.state, step: row.step, ...(spoke ? { said: { by: spoke.by, text: cut(spoke.words, 120) } } : {}), ...(notes.length ? { notes } : {}), ...more };
 }
@@ -190,11 +199,11 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
     const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
-    if (i.line) ops.push(...wordOps(y, f, leads(c, f.c) || f.c.asker === me.who ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, now, me.who));
+    if (i.line) ops.push(...wordOps(y, f, leads(c, f.c) || f.c.asker === me.who ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, now, { by: me.who, lead: leadOf(c, f) }));
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     if (!(await edit(y, f.c, { set: i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}, ops, lines }, now))) throw stale(id);
     if (term) watch(c, f.c.n);
-    return done(c, f.c.n);
+    return done(c, f.c.n, { notes: i.line ? unheard(c, f) : [] });
   },
 
   async edit(c) {
@@ -211,11 +220,12 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (!Object.keys(set).length) throw bad("переписать нечего: title, gist, ready, tag, place, pace, links, in, urgent");
     // правка ведущей — её решение: строки спрашивают снова, круги считают заново
     const what = Object.keys(set).map((k) => ({ title: "заголовок", gist: "суть", ready: "«готово»", tag: "цель", place: "место", pace: "сроки", links: "ссылки", urgent: "срочность", after: "час" })[k]).join(", ");
-    // у кого задача уже в руках, той прежние слова врут; следующей придут новые
-    const open = opened(f), word = i.line || (open && open.kind !== "ask" && (set.title ?? set.gist ?? set.ready ?? set.place) !== undefined) ? wordOps(y, f, "word", `${id} «${f.c.title}»: ${me.addr} переписала — ${what}${i.line ? `: ${i.line}` : ""}. Как теперь — yard_get {ticket: "${id}"}`, now, me.who) : [];
+    // у кого задача уже в руках, той прежние слова врут; следующей придут новые, а не делает дело никто — решать ведущей
+    const open = opened(f), anew = i.line || ((open && open.kind !== "ask") || idle(y.tree, f, now) ? set.title ?? set.gist ?? set.ready ?? set.place : undefined) !== undefined;
+    const word = anew ? wordOps(y, f, "word", `${id} «${f.c.title}»: ${me.addr} переписала — ${what}${i.line ? `: ${i.line}` : ""}. Как теперь — yard_get {ticket: "${id}"}`, now, { by: me.who, lead: leadOf(c, f) }) : [];
     if (!(await edit(y, f.c, { set: { ...set, decided: now }, ops: [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...word], lines: [{ by: me.addr, text: `переписала: ${what}${i.line ? ` — ${i.line}` : ""}`, sys: !i.line }, ...spokenLine(c)] }, now))) throw stale(id);
     log(c, f.c.n, "edit", what, { tag: set.tag ?? f.c.tag });
-    return done(c, f.c.n);
+    return done(c, f.c.n, { notes: anew || set.after !== undefined ? unheard(c, f) : [] });
   },
 
   async drop(c) {
@@ -224,16 +234,15 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (f.c.tag !== null) mayLead(c, f, "снять"); else if (f.c.asker !== me.who && !me.human) throw new Refusal("not_yours", `поручение ${id} снимает та, кто его дала`);
     const into = i.into === undefined ? undefined : await load(c, i.into), { now } = c;
     if (into && (into.c.n === f.c.n || into.c.over !== null)) throw bad(`слить можно с другим открытым делом, а ${i.into} — нет`);
-    // дубль отдаёт основному свои строки, ссылки и всё, что о нём сказали; той, кто основное делает, — словом
-    const had = new Set(into?.c.ready.map((l) => l.text)), more = f.c.ready.filter((l) => !had.has(l.text)), past = into ? await y.d.all<{ by: string; text: string }>("SELECT by, text FROM lines WHERE n = ? AND sys = 0 ORDER BY rowid", f.c.n) : [];
+    // дубль отдаёт основному свои строки, ссылки и хронологию: кто делает основное, для дубля — пришедшая. Сданное или сделанное возвращается в работу: беда та же — значит, её ещё чинить
+    const had = new Set(into?.c.ready.map((l) => l.text)), more = f.c.ready.filter((l) => !had.has(l.text)), past = into ? kept(await pastOf(y, f.c, now)) : [];
     const whole = [`слито ${id} «${f.c.title}» — ${why}`, f.c.gist, more.length && `к «готово» прибавилось: ${more.map((l) => l.text).join("; ")}`].filter(Boolean).join(". "), moved: Op[] = into ? [
-      ["UPDATE cases SET ready = ?, links = ?, machine = ?, moved = ?, rev = rev || '+' WHERE n = ?", JSON.stringify([...into.c.ready, ...more]), JSON.stringify([...new Set([...into.c.links, ...f.c.links])]), [into.c.machine, f.c.machine].filter(Boolean).join("\n"), now, into.c.n],
-      ...lineOps(into.c.n, [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], now),
-      ...wordOps(y, into, "word", [`${caseId(y.project, into.c.n)} «${into.c.title}»: ${me.addr} — ${whole}`, ...past.map((l) => `— ${l.by}: ${l.text}`)].join("\n"), now, me.who),
+      ...editOps(into.c.n, { set: { ready: [...into.c.ready, ...more], links: [...new Set([...into.c.links, ...f.c.links])], machine: [into.c.machine, f.c.machine].filter(Boolean).join("\n"), ...(idle(y.tree, into, now) ? { bid: `в дело влито ${id} «${f.c.title}»: сделай и это`, decided: now } : {}) }, lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))] }, now),
+      ...wordOps(y, into, "word", `${caseId(y.project, into.c.n)} «${into.c.title}»: ${me.addr} — ${whole}${past.length ? `\n${was(past, "О нём говорили")}` : ""}`, now, { by: me.who }),
     ] : [];
     // поручение снимает не давшая — она ждёт ответа
     const told = f.c.tag === null && f.c.asker !== me.who ? { answer: `снято: ${why}` } : {};
-    if (!(await edit(y, f.c, { set: { over: now, end: into ? "dup" : "dropped", ...told, ...(into ? { links: [...f.c.links, caseId(y.project, into.c.n)] } : {}) }, ops: [...f.tasks.filter((t) => t.over === null).map((t) => overOp(t.k, "lost", "дело снято", now)), ...released(c, f, `${id} «${f.c.title}» снято: ${why}. Делать его больше не нужно`), ...moved], lines: [{ by: me.addr, text: `${into ? `слила с ${caseId(y.project, into.c.n)}` : "сняла"} — ${why}` }, ...spokenLine(c)] }, now))) throw stale(id);
+    if (!(await edit(y, f.c, { set: { over: now, end: into ? "dup" : "dropped", ...told, ...(into ? { links: [...f.c.links, caseId(y.project, into.c.n)] } : {}) }, ops: [...f.tasks.filter((t) => t.over === null).map((t) => overOp(t.k, "lost", "дело снято", now)), ...released(c, f, `${id} «${f.c.title}» снято: ${why}. Делать его больше не нужно`), ...moved], lines: [{ by: me.addr, text: `${into ? `слила с ${caseId(y.project, into.c.n)}` : "сняла"} — ${why}` }, ...spokenLine(c)] }, now, into?.c))) throw stale(into ? `${id} или ${i.into}` : id);
     log(c, f.c.n, "drop", why, { tag: f.c.tag, end: into ? "dup" : "dropped" });
     return done(c, f.c.n);
   },

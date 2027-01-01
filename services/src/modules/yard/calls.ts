@@ -97,7 +97,7 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   return late("why" in got ? got.why : "машина не назвала номера сессии");
 }
 /** Что было с делом до часа at — новому работнику: у переехавшего и то, что писали в тикете. Сказанное позже дойдёт своим вводом: слова задачи у всех попыток одни. */
-async function pastOf(y: Yard, c: Case, at: number): Promise<Past[]> {
+export async function pastOf(y: Yard, c: Case, at: number): Promise<Past[]> {
   const old = c.was ? await former().past(y.env, y.fleet, y.project, c.was) : undefined;
   return [...(old?.lines ?? []).map((l) => ({ ...l, sys: 1 })), ...(await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND at <= ? ORDER BY rowid", c.n, at))];
 }
