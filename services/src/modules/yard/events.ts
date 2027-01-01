@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, reask, revise, sayOp, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { answered, isWork, keyOf, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
@@ -74,10 +74,13 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   if (!y) return;
   const named = e.outcome === "merged" ? [...(e.body ?? "").matchAll(/^Закрывает:(.*)$/gm)].flatMap((m) => m[1]!.split(/[\s,;]+/)).flatMap((id) => { const at = caseOf(id); return at?.project === project ? at.n : []; }) : [];
   const lead = named.length ? await y.leads(await y.sessions()) : undefined;
-  for (const { n } of named.length ? await y.d.all<{ n: number }>(`${withMain(project, "SELECT value FROM json_each(?)")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND end IS NOT 'dup'`, JSON.stringify(named)) : []) await revise(y, n, ({ c }, now) => {
+  for (const { n } of named.length ? await y.d.all<{ n: number }>(`${withMain(project, "SELECT value FROM json_each(?)")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND end IS NOT 'dup'`, JSON.stringify(named)) : []) await revise(y, n, (f, now) => {
+    const { c } = f;
     if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
     const bare = c.over !== null && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
-    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
+    // приёмка ещё впереди или идёт — и о новой правке: принятое до неё спросят снова, а та, что смотрит, узнаёт сейчас
+    const open = c.over === null ? [...reask(y.tree, f, [e.pr]), ...(opened(f)?.kind === "judge" ? wordOps(y, f, "word", `${caseId(project, n)} «${c.title}»: назвали правку ${e.pr}`, now, {}) : [])] : [];
+    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : open };
   });
   if (named.length) await callPass(y);
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });

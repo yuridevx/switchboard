@@ -4,7 +4,7 @@ import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf,
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, sayOp, seatName, type Seated, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
+import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, reask, said, sayOp, seatName, type Seated, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
 import { caughtUp, machineText, pastOf, report } from "./calls.ts";
 import { answered, isWork, keyOf, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
@@ -248,18 +248,20 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
 
   async say(c) {
     takes(c, "say", "line", "links", "in", "or", "when");
-    const { i, y, me } = c, f = await enter(c, "о каком деле: ticket"), { now } = c, id = caseId(y.project, f.c.n), term = termIn(c), t = mine(c, f), words = [i.line, i.machine].filter(Boolean).join("\n");
+    const { i, y, me } = c, f = await enter(c, "о каком деле: ticket"), { now } = c, id = caseId(y.project, f.c.n), term = termIn(c), t = mine(c, f), fresh = freshIn(f, i.links ?? []), words = [i.line, i.machine, fresh.length && `Правка: ${fresh.join(", ")}`].filter(Boolean).join("\n");
     if (c.spoke && !i.line) throw bad("word — ссылка на слово человека, а смысл его — в line: о чём речь, что он решил и зачем");
     if (!words && !term && !i.links?.length) throw bad("сказать нечего: line, machine, links или срок (in и or)");
     if (term && (!t || me.human)) throw new Refusal("not_yours", `срок называют своей открытой задаче; отложить дело ${id} — do "edit" с in`);
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
     const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
-    if (words) ops.push(...wordOps(y, f, leads(c, f.c) || f.c.asker === me.who ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, now, { by: me.who, lead: leadOf(c, f) }));
+    // новая правка — не к сведению: приёмщица прочтёт о ней раньше, чем ответит
+    ops.push(...reask(y.tree, f, fresh));
+    if (words) ops.push(...wordOps(y, f, leads(c, f.c) || f.c.asker === me.who || fresh.length ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, now, { by: me.who, lead: leadOf(c, f) }));
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     if (!(await edit(y, f.c, { set: { ...(i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}), ...details(c, f) }, ops, lines }, now))) throw stale(id);
     if (term) watch(c, f.c.n);
-    return done(c, f.c.n, { notes: words ? unheard(c, f) : [] });
+    return done(c, f.c.n, { notes: i.line || i.machine ? unheard(c, f) : [] });
   },
 
   async edit(c) {
@@ -279,9 +281,9 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     // правка ведущей — её решение: строки спрашивают снова, круги считают заново
     const what = Object.keys(set).map((k) => ({ title: "заголовок", gist: "суть", ready: "«готово»", tag: "цель", place: "место", pace: "сроки", links: "ссылки", urgent: "срочность", after: "час" })[k]).join(", ");
     // у кого задача уже в руках, той прежние слова врут; следующей придут новые, а не делает дело никто — решать ведущей
-    const open = opened(f), anew = i.line || ((open && open.kind !== "ask") || idle(y.tree, f, now) ? set.title ?? set.gist ?? set.ready ?? set.place : undefined) !== undefined;
+    const open = opened(f), fresh = freshIn(f, i.links ?? []), anew = i.line || fresh.length > 0 || ((open && open.kind !== "ask") || idle(y.tree, f, now) ? set.title ?? set.gist ?? set.ready ?? set.place : undefined) !== undefined;
     const word = anew ? wordOps(y, f, "word", `${id} «${f.c.title}»: ${me.addr} переписала — ${what}${i.line ? `: ${i.line}` : ""}${i.machine ? `\n${i.machine}\n` : ". "}Как теперь — yard_get {ticket: "${id}"}`, now, { by: me.who, lead: leadOf(c, f) }) : [];
-    if (!(await edit(y, f.c, { set: { ...set, ...details(c, f), decided: now }, ops: [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...word], lines: [{ by: me.addr, text: `переписала: ${what}${i.line ? ` — ${i.line}` : ""}`, sys: !i.line }, ...spokenLine(c)] }, now))) throw stale(id);
+    if (!(await edit(y, f.c, { set: { ...set, ...details(c, f), decided: now }, ops: [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...reask(y.tree, f, fresh), ...word], lines: [{ by: me.addr, text: `переписала: ${what}${i.line ? ` — ${i.line}` : ""}`, sys: !i.line }, ...spokenLine(c)] }, now))) throw stale(id);
     log(c, f.c.n, "edit", what, { tag: set.tag ?? f.c.tag });
     return done(c, f.c.n, { notes: anew || set.after !== undefined ? unheard(c, f) : [] });
   },

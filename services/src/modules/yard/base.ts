@@ -10,7 +10,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
 import { type Answer, type Deed, isWork, keyOf, rests, type Task as Flow } from "./flow.ts";
-import { type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
+import { type Goal, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
 const SCHEMA = [
@@ -253,6 +253,12 @@ export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word"
   const heard = [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(y.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
   return [...heard, ...(tag !== null && lead && lead !== by && !(by && by === judge?.who) && idle(y.tree, f, now) ? [sayOp(n, lead, "news", text, now)] : [])];
 }
+
+/** Правки среди links, которых у дела ещё не было. */
+export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => { const had = new Set(c.links.map((l) => prOf(l) ?? l)); return links.filter((l) => isEdit(l) && !had.has(prOf(l) ?? l)); };
+/** Делу назвали новые правки (fresh): принятое до них — не о них, и строки о коде спросят снова. Саму правку спросит её строка: «да» её называет. */
+export const reask = (tree: Tree, f: Full, fresh: string[]): Op[] => (fresh.length
+  ? [["UPDATE answers SET at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", f.c.n, JSON.stringify(deedOf(tree, { ...f, c: { ...f.c, links: [...f.c.links, ...fresh] } }).ready.filter((l) => l.code).map(keyOf))]] : []);
 
 /* ===== Люди и сессии ===== */
 

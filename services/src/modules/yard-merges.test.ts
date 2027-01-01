@@ -290,4 +290,31 @@ describe("кто и на что ответил", () => {
     await x.run();
     expect([(await x.get(id)).who, heard(x, W)]).toEqual([W, expect.stringContaining("Сейчас: и подпиши")]);
   });
+  it.each(["когда приёмщица уже приняла", "пока она смотрит"])("назвали ещё одну правку, %s: без приёмки её не сольют", async (when) => {
+    const CODE = { text: "0 блокеров", ask: "session", code: true }, { x, id } = await judged("session", { ready: [CODE, { text: "правка слита", ask: "pr", code: true }] }, []), yes = () => x.act(J, { do: "done", ticket: id, line: "чисто" }, true), merged = () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() });
+    await x.does(W, { do: "done", ticket: id, line: "собрала", links: ["team/site#7"] });
+    await x.run();
+    if (when === "когда приёмщица уже приняла") { expect((await yes()).ok).toBe(true); await x.run(); }
+    await x.does(W, { do: "say", ticket: id, links: ["team/site#8"] });
+    for (const n of [7, 8]) x.prs.set(n, merged);
+    if (when === "пока она смотрит") expect((await yes()).error).toBe("changed");
+    await x.run();
+    expect([(await x.get(id)).who, heard(x, J)]).toEqual([J, expect.stringContaining("team/site#8")]);
+    expect((await yes()).ok).toBe(true);
+    for (const ms of [5, 31 * MIN, 5]) await x.run(Date.now() + ms);
+    expect((await x.get(id)).end).toBe("done");
+  });
+  it("слитый запрос сам назвал дело: его правку тоже принимают, хотя бы прежнюю уже приняли", async () => {
+    const { x, id } = await judged("session", { ready: [{ text: "0 блокеров", ask: "session", code: true }] }, []);
+    await x.does(W, { do: "done", ticket: id, line: "собрала", links: ["team/site#7"] });
+    await x.run();
+    x.m.read.length = 0;
+    await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#9", outcome: "merged", body: `Закрывает: ${id}`, by: "rev" } as Parameters<typeof pr>[4], "t1");
+    expect((await x.act(J, { do: "done", ticket: id, line: "чисто" }, true)).error).toBe("changed");
+    await x.run();
+    expect(heard(x, J)).toContain("назвали правку team/site#9");
+    await x.does(J, { do: "done", ticket: id, line: "чисто" });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+  });
 });
