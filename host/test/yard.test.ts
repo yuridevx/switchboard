@@ -110,6 +110,22 @@ describe("Верфь зовёт сессию", () => {
     expect([row().state, row().spec.project]).toEqual(["idle", "other"]);
     expect((await st.request(type, { to: CS }, PULT)).ok).toBe(true);
   });
+  // чьё: двенадцатый круг совета, 1 янв. 2027, 136
+  it.each(["до конца хода", "пока спрашивали о корневой"])("убрать просили после хода, а сессия ушла в другой проект %s: её не трогают, и просившему — причина", async (when) => {
+    const { open, row } = await yard(), { roots } = st.kernel, keep = roots.keep.bind(roots), move = () => st.request("session.update", { to: CS, patch: { project: "other" } }, PULT);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }, { id: "other", name: "Другой", members: [] }] });
+    await open();
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    const s = st.kernel.sessions.get(CS)!;
+    st.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход идёт");
+    expect((await st.request("session.remove", { to: CS, after_turn: true, serial: row().serial, project: "site" }, YARD)).result).toEqual({ after_turn: true });
+    if (when === "до конца хода") await move();
+    else roots.keep = async (...a) => { roots.keep = keep; await keep(...a); await move(); };
+    await st.turn(CS);
+    await until(() => !s.leaves || !st.kernel.sessions.has(CS), "просьба решена");
+    expect([st.kernel.sessions.get(CS) === s, s.state, s.rec.spec.project]).toEqual([true, "idle", "other"]);
+  });
   it("эталон 12 · остановленной ввода не дать, кто бы её ни остановил; Верфь запустила её по имени — задача приходит в тот же разговор", async () => {
     const { open, task, row } = await yard();
     await open();

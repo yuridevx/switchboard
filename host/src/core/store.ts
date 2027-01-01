@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EngineRecord, Halt, Live, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { EngineRecord, Halt, Live, Meant, SessionState, Spec, SpecEdit } from "@sb/protocol";
 import type { Broken, Lone } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
@@ -118,7 +118,7 @@ export const unseen = ({ view }: Pick<CoreRecord, "view">): boolean => !!view &&
 /** Просьбы, отложенные до конца хода, — каждая своим полем: убрать сессию; сменить модель, харнес или папку (patch — правка документа); перезапустить
  *  процесс — её исполняет любой новый процесс. at — от него считается предел ожидания; by — кто просил; prior — ход прежней модели, который
  *  правка уже попросила перед собой: сжатие разговора или его суть; второй раз не просит. */
-export type After = { at: number; remove?: { by?: string }; move?: { by?: string; patch: SpecEdit; trace?: string; prior?: "compact" | "gist" }; restart?: { by?: string } };
+export type After = { at: number; remove?: { by?: string } & Meant; move?: { by?: string; patch: SpecEdit; trace?: string; prior?: "compact" | "gist" }; restart?: { by?: string } };
 
 /** Принятый ввод — строка базы на сообщение, целиком: очередь ввода сессии живёт здесь, и новый Host начинает с неё.
  *  content и opts — то, что уйдёт процессу: содержимое как есть и поля срочности; строке без содержимого отдавать нечего.
