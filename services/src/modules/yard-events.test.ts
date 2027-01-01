@@ -304,6 +304,21 @@ describe("слова GitHub и CI", () => {
     await x.run();
     expect((await x.get(id)).end).toBe("done");
   });
+  // чьё: случайная проба 1 янв. 2027
+  it.each(["строки о ней и не было", "строку потом сняли"])("правку забраковали, пока дело принимают, а %s: приёмщица слышит сейчас или скажет строка, а работница — со следующей задачей, и один раз", async (how) => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Столб", ready: [CLEAN, ...(how.startsWith("строку") ? [MERGE] : [])] });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#8"] });
+    await x.run();
+    x.m.read.length = 0;
+    await says(x, "changes", { text: "криво" });
+    await x.run();
+    expect(x.m.read.some((r) => r.to === J && String(r.frame.text).includes("криво"))).toBe(how.startsWith("строки"));
+    await x.does(R, { do: "edit", ticket: id, ready: [{ ...CLEAN, text: "без блокеров" }] });
+    await x.does(R, { do: "task", ticket: id, title: "и рамку" });
+    await x.run();
+    expect(x.m.read.filter((r) => r.to === W).map((r) => String(r.frame.text)).filter((t) => t.includes("криво"))).toEqual([expect.stringMatching(/Сейчас: и рамку\. правку не приняли — team\/site#8: .*криво/)]);
+  });
   it("запрос закрыли без слияния, и дело встало, а потом его всё же открыли и слили: вставшее идёт дальше само", async () => {
     const x = await moored({ pace: { rounds: 1 }, ready: [MERGE] }), id = await x.does(R, { do: "case", title: "Столб" });
     x.prs.set(8, shut(false));

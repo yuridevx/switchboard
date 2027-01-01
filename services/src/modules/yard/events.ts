@@ -55,8 +55,8 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этими правками: строка в хронологию, а сказанное ложится в запись самой правки — и тогда, когда её у дела на время сняли или строку о ней переписали: вернут — слова при ней. no — она
- *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку,
- *  поставив себе час, — будят раньше него: решилось (end) или сломалось. */
+ *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Работник ещё не сдал — слово ему; сдал, а строки о правках нет — приёмщице
+ *  и ведущей, а ему скажет следующая задача. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (end) или сломалось. */
 async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, end }: { no?: string; end?: "yes" | "no" }): Promise<number[]> {
   const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(names));
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
@@ -64,8 +64,8 @@ async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: strin
     const mine = its(f), open = opened(f), sent = sentAt(f), busy = isWork(open);
     const ops = busy || f.c.over !== null ? [] : names.flatMap((x): Op[] => { const was = f.answers.get(x), a = was && learnt(was, { words, end }, sent, now); return a ? [answerOp(n, x, a)] : []; });
     if (!mine.length) return ops.length ? { ops } : undefined;
-    const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [], told = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr");
-    return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...(words && !told && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
+    const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [], row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr");
+    return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...(words && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : [])] };
   }) && hers.some((f) => f.c.n === n)) landed.push(n);
   if (all.length) await callPass(y);
   return landed;

@@ -1,7 +1,7 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp } from "./base.ts";
+import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf } from "./base.ts";
 import { answered, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
@@ -86,7 +86,7 @@ export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
 /** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, хотя бы судили ещё замысел: следующая сдача сочла бы его прежним.
  *  Нет ничего — сделать дело или написать замысел. */
 export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
-  const said = onto(f, kind), sent = sentAt(f), { ready, answers } = deedOf(tree, f), noes = ready.flatMap((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; }).filter((no) => !said.includes(no));
+  const said = onto(f, kind), sent = sentAt(f), { ready, answers } = deedOf(tree, f), noes = ready.flatMap((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; }).concat(unsaidOf(f, ready).map((t) => `правку не приняли — ${t}`)).filter((no) => !said.includes(no));
   return [said, ...noes, !said && noes.length ? "Исправь и сдай снова" : ""].filter(Boolean).join(". ") || BARE[kind];
 }
 function told(id: string, title: string, { why, text, line }: Tell): string {

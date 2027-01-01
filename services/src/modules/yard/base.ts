@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
+import { type Answer, type Deed, isWork, keyOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -150,13 +150,17 @@ export function learnt(was: Answer, { words, end }: { words?: string; end?: "yes
   if (words) return { word: "no", text: [...(bad ? live!.text.split("\n").filter((x) => x !== words) : []), words].slice(-NOES).join("\n"), at: now, since: now, noes };
   return (end ? !bad && live?.word === end : bad) ? undefined : { word: "early", text: "", at: 0, since: now, noes };
 }
+/** Отказы о правках names, что в силе после сдачи: о какой и какими словами. */
+const refused = (names: string[], answers: Full["answers"], sent: number): string[] => names.flatMap((x) => { const a = answers.get(x); return a && a.at >= sent && spurned(a) ? a.text.split("\n").map((t) => `${x}: ${t}`) : []; });
+/** Отказы о правках дела, у которого строки о них сейчас нет: скажет их сама задача. */
+export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[]): string[] => (ready.some((l) => l.ask === "pr") ? [] : refused(editsOf(c.links), answers, sentAt({ tasks })));
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
 function editsSay(names: string[], answers: Full["answers"], sent: number): Answer | undefined {
   const fresh = names.flatMap((x) => { const a = answers.get(x), live = a && a.at >= sent ? a : undefined; return isCommit(x) && !spurned(live) ? [{ x, a: { word: "yes", text: "", at: sent, since: sent, noes: 0 } satisfies Answer }] : live ? [{ x, a: live }] : []; });
   const noes = Math.max(0, ...[...answers].flatMap(([k, a]) => (isEdit(k) ? a.noes : []))), prs = names.filter((x) => !isCommit(x)).join(", "), open = fresh.filter(({ a }) => a.word === "early"), mute = open.find(({ a }) => a.text), bad = fresh.filter(({ a }) => spurned(a));
   const say = (of: typeof fresh, word: YardWord, text: string): Answer => ({ word, text, at: Math.max(...of.map(({ a }) => a.at)), since: Math.min(...of.map(({ a }) => a.since)), noes });
-  if (bad.length) return say(bad, "no", bad.flatMap(({ x, a }) => a.text.split("\n").map((t) => `${x}: ${t}`)).join("\n"));
+  if (bad.length) return say(bad, "no", refused(names, answers, sent).join("\n"));
   if (fresh.length < names.length) return undefined;
   if (open.length) return say(open, "early", mute ? `${mute.x}: ${mute.a.text}` : `${open.map(({ x }) => x).join(", ")}: открыт`);
   return fresh.some(({ a }) => a.word === "yes") ? say(fresh, "yes", prs) : say(fresh, "no", `${prs}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»`);
@@ -306,11 +310,11 @@ export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, n
 export const idle = (tree: Tree, f: Full, now: number): boolean => f.c.over !== null || rests(deedOf(tree, f), now);
 /** Слово делу: той, кто его делает, — сейчас или следующей, а идёт приёмка — и приёмщице. Ожидание себе и вопрос человеку держит давшая: слово о них — ей, и дойдёт оно, хотя бы дело тем
  *  временем кончилось. Делать дело некому — сдано, под присмотром, кончено — слышит и ведущая (lead): нужна ли работа, решать ей; слова самой приёмщицы ей ни к чему, скажет ответ. by — кто
- *  говорит: себе самой слова не шлют. */
-export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word" | "note", text: string, now: number, { by, lead }: { by?: string; lead?: string }): Op[] {
+ *  говорит: себе самой слова не шлют. later — той, кто будет делать, скажет сама задача. */
+export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word" | "note", text: string, now: number, { by, lead, later }: { by?: string; lead?: string; later?: boolean }): Op[] {
   const { c: { n, tag, asker }, tasks } = f, judge = tasks.find((t) => t.over === null && t.kind === "judge"), last = tasks.findLast(isWork)?.who;
   if (tag === null && (!last || last === asker)) return asker && asker !== by ? [sayOp(n, asker, "news", text, now)] : [];
-  const heard = [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(y.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
+  const heard = [...(later || (by && by === last) ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(y.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
   return [...heard, ...(tag !== null && lead && lead !== by && !(by && by === judge?.who) && idle(y.tree, f, now) ? [sayOp(n, lead, "news", text, now)] : [])];
 }
 
