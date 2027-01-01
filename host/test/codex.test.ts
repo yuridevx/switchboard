@@ -800,6 +800,48 @@ describe("ввод, который ход Codex не взял", () => {
     expect(st!.talk().flatMap((r) => (r.kind === "in" ? [r.text] : r.kind === "end" ? [r.stop] : []))).toEqual(["первое", "interrupted", "СРОЧНО", "ВДОГОНКУ", "done"]);
   });
 
+  // чьё: совет 1 янв. 2027 — конец хода возвращал сообщение раньше, чем ложилась отметка «отдаётся», и отказ Codex его уже не возвращал
+  it("ход кончился раньше, чем ввод ушёл держателю: отвергнутое сообщение начинает новый ход, и у модели оно один раз", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS), { held } = (session() as any).run, { gate } = held;
+    let go: (() => void) | undefined;
+    held.gate = async (seq: number, line: Uint8Array) => { await new Promise<void>((r) => ((go = r), signal())); held.gate = gate; return gate(seq, line); };
+    await send("ВДОГОНКУ");
+    await until(() => !!go, "ввод у шлюза");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    go!();
+    await until(() => cx.turns.length === 2, "сообщение начало ход");
+    cx.say("беру");
+    cx.end();
+    await until(() => session().state === "idle", "второй ход кончен");
+    expect([got("ВДОГОНКУ"), asked(), session().messages(), st!.talk().filter((r) => r.kind === "in" && r.text === "ВДОГОНКУ").length]).toEqual([1, 1, [], 1]);
+  });
+
+  // чьё: приёмка 1 янв. 2027 — отказ на запрос прежнего Host не о том, что предложил уже новый
+  it("прежний Host предложил сообщение прерванному ходу, новый — следующему: поздний отказ первого второго не снимает", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.slowSteer = true;
+    await send("ВДОГОНКУ");
+    await until(() => asked() === 1, "ввод посреди хода");
+    await swapped();
+    cx.slowSteer = false;
+    expect((await st!.request("message", { to: CS, text: "СРОЧНО", priority: "now" }, PULT)).ok).toBe(true);
+    await until(() => cx.turns.length === 2 && cx.steers.length === 1, "срочное начало ход, за ним — возвращённое");
+    cx.answerSteer();
+    await cx.settle();
+    cx.say("беру");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    await cx.settle();
+    expect([got("ВДОГОНКУ"), cx.turns.length, session().messages()]).toEqual([1, 2, []]);
+  });
+
   it("отвергнута команда Host: она не теряется, а до конца хода ему больше ничего не предлагают", async () => {
     await compacting();
     const cx = st!.codex(CS);
