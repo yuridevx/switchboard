@@ -174,6 +174,16 @@ describe("переезд", () => {
     await x.run();
     expect(x.heard().filter((h) => h.to === "root@laptop" && h.text.includes("Дай поручение другой"))).toHaveLength(1);
   });
+  // чьё: репетиция на досках большого проекта, 1 янв. 2027: 93 взятых ведущими легли в общие цели, и пяти из них говорили, что в их ветке ничего не делают
+  it("взятое ведущей без числа в ссылках — в её цели, хотя для доски названа другая; взятое работником — в названной", async () => {
+    const x = await shop(), fight = await post(x, "root@laptop", { title: "Герой гибнет у двери" }), plain = await post(x, "root@laptop", { title: "Кнопка бледная" }), counted = await post(x, "root@laptop", { title: "Вещи тают", links: ["number:deaths"] });
+    x.need(await act(x.s, "fight@laptop", { do: "take", ticket: fight }));
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: plain }));
+    x.need(await act(x.s, "coder-2@laptop", { do: "take", ticket: counted }));
+    const move = { boards: { problems: "project" } }, plan = x.need<{ plan: YardMove }>(await x.apply(move)).plan;
+    x.need(await x.apply({ ...move, move: true }));
+    expect([plan.goals, (await x.get(fight)).tag, (await x.get(plain)).tag, (await x.get(counted)).tag]).toEqual([{ fight: 2, project: 1 }, "fight", "project", "fight"]);
+  });
   it("переехавшее поручение отдали другой: часть для машин приходит с задачей", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Проверить продажи", ready: "число", machine: "источник 456" });
     x.need(await x.apply({ move: true }));

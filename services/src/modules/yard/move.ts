@@ -1,7 +1,7 @@
 // Переезд с мастерской. Сначала модель проекта: с этого мига доски отказывают, а события соседей ложатся уже делами. Потом открытая работа: прочитать, положить делами, закрыть
 // там. Кто-то дописал начатое раньше — читают снова и дела кладут заново: по прочитанному прежде доделывали бы закрытое. Последним — определение Верфи (define.ts): до него не
 // работает и она. Поэтому обрыв на любом шаге оставляет одно состояние — «проект переезжает»: взять и сдать нельзя нигде, а повтор кончает начатое.
-import { bySerial, caseId, caseOf, isUp, numberLink, type ReadyLine, Refusal, sessionName, TOP, utcWord, WORKSHOP, YARD, type YardMove } from "@sb/protocol";
+import { bySerial, caseId, caseOf, isUp, numberLink, type ReadyLine, Refusal, type SessionRow, sessionName, TOP, utcWord, WORKSHOP, YARD, type YardMove } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { active, become, former, type Leaving, type Past } from "../work/contract.ts";
@@ -12,8 +12,9 @@ import { isEdit, termsOf } from "./tree.ts";
 
 /** Числа из ссылок тикета, которые есть в новом определении. */
 const numbersOf = (y: Yard, i: Past): string[] => i.links.flatMap((l) => { const name = l.startsWith("number:") ? l.slice(7) : ""; return y.def.numbers[name] ? [name] : []; });
-/** Чья цель: та, чьё число у тикета в ссылках; нет его — названная для доски, иначе тег с её именем, иначе весь проект. */
-const goalFor = (y: Yard, i: Past, boards: Record<string, string>): string => numbersOf(y, i).flatMap((n) => y.def.numbers[n]!.tag ?? [])[0] ?? boards[i.board] ?? (y.tree.of.has(i.board) ? i.board : TOP);
+/** Чья цель: та, чьё число у тикета в ссылках; нет его — та, которую держательница ведёт: иначе её цель выглядела бы брошенной; ещё нет — названная для доски, иначе тег с её именем, иначе весь проект. */
+const goalFor = (y: Yard, i: Past, boards: Record<string, string>, sessions: SessionRow[]): string => numbersOf(y, i).flatMap((n) => y.def.numbers[n]!.tag ?? [])[0] ?? ledBy(y, bySerial(sessions, i.holder)) ?? boards[i.board] ?? (y.tree.of.has(i.board) ? i.board : TOP);
+const ledBy = (y: Yard, s: SessionRow | undefined): string | undefined => { const g = s && y.tree.of.get(sessionName(s.callsign)); return g?.own.lead ? g.tag : undefined; };
 /** Вопрос человеку: лежит на его доске или он взял сам. */
 const isAsk = (i: Past): boolean => !!i.human || !!i.holder?.startsWith("~");
 /** Срок человек назвал себе: он взял сам, или сессия его об этом не спрашивала. Это напоминание, а не согласие молчанием — такое бывает только у заданного ему вопроса. */
@@ -43,8 +44,8 @@ async function left(ctx: Ctx, y: Yard): Promise<Leaving> {
 }
 /** Что переезд сделает: ничего не пишет. */
 export async function plan(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
-  const from = await left(ctx, y);
-  return summed(y, from.open.map((i) => (isErrand(i) ? { asker: i.asker, who: i.holder, ask: isAsk(i), back: isBack(i) } : { tag: goalFor(y, i, boards) })), from.held.filter((h) => h.to === undefined).length, from.paused);
+  const from = await left(ctx, y), sessions = await y.sessions();
+  return summed(y, from.open.map((i) => (isErrand(i) ? { asker: i.asker, who: i.holder, ask: isAsk(i), back: isBack(i) } : { tag: goalFor(y, i, boards, sessions) })), from.held.filter((h) => h.to === undefined).length, from.paused);
 }
 /** Открытое: чья цель; без цели — поручение, вопрос человеку (ask), вернувшееся поручение (back) или ожидание себе. */
 type Gone = { tag?: string | null; asker?: string | null; who?: string | null; ask?: unknown; back?: unknown };
@@ -104,7 +105,7 @@ async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, str
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
       title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`, asked && i.news === AWAY && AWAY, own && i.term && `Срок себе: ${utcWord(i.term.at)} — ${i.term.or}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
       // спросившей уже нет или человек взял сам — ответ услышит корневая
-      ...(errand ? { asker } : { tag: goalFor(y, i, boards), ready: [], who: holder, ...(holder ? {} : { after: Math.max(i.term?.at ?? 0, now + quiet) }) }),
+      ...(errand ? { asker } : { tag: goalFor(y, i, boards, sessions), ready: [], who: holder, ...(holder ? {} : { after: Math.max(i.term?.at ?? 0, now + quiet) }) }),
     };
     // уже отвезено: задача у неё в разговоре под прежним номером, новый назовёт отказ её первого вызова
     const task: Fresh[] = asked ? [{ kind: "ask", who: "human", by: asker ?? YARD, text: i.title, ...term }] : holder ? [{ kind: "do", who: holder, by: asker ?? YARD, text: errand ? i.title : "доделай: ты его держала", ...term }] : [];

@@ -2,13 +2,14 @@
 // сессии (seats.ts) или ключ её пары. Посредник везёт вызов: применяет правила замены, ставит токен аккаунта или ключ провайдера, подставляет
 // имя модели пары и по вердикту на ответ (answer.ts) отдаёт его, шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу.
 // Тела ответа он не читает; у отказа провайдера читает причину — она идёт в строку журнала и в итог вызова.
-// Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
+// Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл. Файлы и приложения учётки — не вызовы модели: у них свой путь, apart.
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, keyTail, proxyCalled, Refusal, say, versioned, within, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
-import type { enter } from "./dialect.ts";
+import type { Aside, enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
@@ -22,6 +23,8 @@ export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, doo
 
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
 const CLAUDE_NAME = `${CLAUDE}-`;
+/** Сколько живёт адрес загрузки, мс: столько Codex кладёт файл вместе с повторами. */
+const UPLOAD_MS = 300_000;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
 const CUT = 499;
 
@@ -48,10 +51,14 @@ export function headersOf(req: IncomingMessage, route: Pick<Route, "token" | "ke
     out[name] = req.rawHeaders[i + 1]!;
   }
   if (route.token !== undefined) return { ...out, authorization: `Bearer ${route.token}` };
-  return { ...out, "x-api-key": route.key ?? "", authorization: `Bearer ${route.key ?? ""}` };
+  return route.key === undefined ? out : { ...out, "x-api-key": route.key, authorization: `Bearer ${route.key}` };
 }
 
 export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; probed(account: string): void; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
+  /** Начатые загрузки файлов: путь двери → адрес хранилища, аккаунт и его прокси. */
+  const uploads = new Map<string, { url: string; account?: string; proxy?: string }>();
+  /** Сессия → аккаунт, где лежит её файл: место сессии за это время может смениться. Знают о нём только файлы и приложения — прочее служебное идёт, как шло. */
+  const homes = new Map<string, string>();
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -71,7 +78,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
 
   /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; paused — те из них, кто просил подождать; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
    *  и ставит её ждать сброса, служебный запрос харнеса идёт аккаунтом проекта, места не трогая. */
-  async function routeOf(who: Caller, tried: Set<string>, paused: Set<string>, talks: boolean, asked?: string): Promise<Route> {
+  async function routeOf(who: Caller, tried: Set<string>, paused: Set<string>, talks: boolean, asked?: string, files?: string): Promise<Route> {
     // вызов пробы идёт названным аккаунтом и ни на какой другой не уходит
     if (who.run) {
       const name = who.run.account, kind = o.ladder.current()?.accounts.find((a) => a.name === name)?.kind;
@@ -82,7 +89,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     if (!isAccount(pair.key)) return keyRoute(pair);
     for (;;) {
       const ladder = await o.ladder.ready();
-      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder), commit: () => true };
+      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder, files), commit: () => true };
       try {
         const route = await accountRoute(d.account, pair.key);
         // пока читалось значение ключа, сменилось место или лестница — «все сюда», второй вызов сессии, закрытый аккаунт: решение заново
@@ -119,8 +126,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     /** имя модели из вызова и имя, которым он ушёл */
     let asked: string | undefined, model: string | undefined;
     /** Итог вызова — Host: один на вызов, с аккаунтом или ключом, которым вызов ушёл в последний раз. */
+    const gate = d.gate?.(req.method ?? "GET", path) ?? {}, aside = "aside" in gate ? gate.aside : undefined;
     const called = (status: number, why?: string) =>
-      void o.send(proxyCalled, { ...(s ? { serial: s.serial } : { run: who.id }), ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), status, ms: o.now() - t0, ...(model ? { model } : {}), ...(why ? { why } : {}) });
+      void (aside || "why" in gate || o.send(proxyCalled, { ...(s ? { serial: s.serial } : { run: who.id }), ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), status, ms: o.now() - t0, ...(model ? { model } : {}), ...(why ? { why } : {}) }));
     /** Слушает ответ с этой минуты. ended — он кончился: молчал дольше порога — одна строка журнала: сколько, после скольких байт и кто кончил. */
     const listen = () => {
       const quiet = silence(o.now);
@@ -146,8 +154,49 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       called(e.status, why ? `${word}: ${why}` : word);
     };
     const tried = new Set<string>(), paused = new Set<string>();
+    /** Файлы и приложения учётки. Отказ здесь — «нет права» или «подожди» этому запросу, а не аккаунту: вердикта нет, на другой аккаунт запрос не уходит — файла там
+     *  нет, — и ответ идёт как есть; только 401 — как 403: по 401 Codex обновлял бы заглушку. Не дошёл или молчит — тоже 403: на нём Codex не повторяет, ход идёт без видео. */
+    const apart = async (a: Aside, sent: Buffer): Promise<void> => {
+      const said = a.read?.(sent) ?? { body: sent };
+      if ("why" in said) return refuse("forbidden", said.why);
+      const at = (route = await routeOf(who, tried, paused, false, undefined, s && homes.get(s.serial))), cut = new AbortController(), { ms } = said;
+      // перевод сессии его не снимает: он не вызов модели, и ответ её от этого не оборван
+      if (at.fly) o.seats.done(at.fly);
+      if (s && at.account && a.upload) homes.set(s.serial, at.account);
+      const headers = headersOf(req, at);
+      if (at.token !== undefined) d.sign?.(headers, at.token);
+      const ask = async () => {
+        const up = await send(`${(d.root?.(at.to) ?? at.to).replace(/\/+$/, "")}${path}`, { method: "POST", headers, body: said.body, signal: AbortSignal.any([signal, cut.signal]), decode: true, proxy: at.proxy });
+        return { up, whole: ms || a.upload || up.status >= 400 ? await bytesOf(up) : null };
+      };
+      const late = () => (cut.abort(), new Refusal("forbidden", `${path}: нет ответа за ${ms! / 1000} с`));
+      const { up, whole } = await (ms ? within(ask(), ms, late, o.clock) : ask()).catch((e: unknown) => {
+        throw e instanceof Refusal || signal.aborted ? e : new Refusal("forbidden", `${path}: ${say(e)}`);
+      });
+      const status = up.status === 401 ? 403 : up.status, why = up.status >= 400 ? refusalText(up.headers, whole!) : undefined;
+      o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, account: at.account, path, status: up.status, ms: o.now() - t0, ...(why ? { why } : {}) });
+      if (!a.upload || up.status >= 400) return pass(up, res, whole, status);
+      const answer = JSON.parse(whole!.toString("utf8")) as Json, url = a.upload.to(answer), door = `/upload/${randomUUID()}`;
+      if (!url) return refuse("upstream", `${path}: в ответе нет адреса загрузки`);
+      uploads.set(door, { url, account: at.account, proxy: at.proxy });
+      o.clock.setTimeout(() => uploads.delete(door), UPLOAD_MS);
+      sendJson(res, status, a.upload.lead(answer, `http://${req.headers.host}${req.url!.slice(0, -path.length)}${door}`, String(req.headers.authorization)));
+    };
     try {
+      const put = req.method === "PUT" ? uploads.get(path) : undefined;
+      if (put) {
+        const long = req.headers["content-length"];
+        const up = await send(put.url, { method: "PUT", headers: { ...headersOf(req, {}), ...(long ? { "content-length": long } : {}) }, body: req, signal, proxy: put.proxy });
+        o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, account: put.account, path: "/upload", status: up.status, ms: o.now() - t0 });
+        return await pass(up, res, null);
+      }
+      if ("why" in gate) {
+        // тело не читается: в нём может быть целый файл; соединение после отказа закрывается
+        res.setHeader("connection", "close");
+        return refuse("forbidden", gate.why);
+      }
       const body = await readBody(req);
+      if (aside) return await apart(aside, body);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;
       // Codex сжимает тело вызова модели (zstd): правила читают его распакованным, и провайдеру оно уходит распакованным
