@@ -10,7 +10,7 @@
 // остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
 import { fleetList, fleetTool, machineOf, notice, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
-import { type Ctx, type HostApi, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
+import { type Ctx, type HostApi, meant, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
 
@@ -102,11 +102,11 @@ export function make(): Module {
       host = h;
     },
     requests: {
-      async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string }, ctx: Ctx) {
+      async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string; serial?: string }, ctx: Ctx) {
         const { from, trace } = ctx;
         if (from !== YARD && from !== WORKSHOP) throw new Refusal("forbidden", "сессии проекта будят службы «Мастерская» и «Верфь»: стук роли — role.knock");
         const cs = `${i.name}@${host.machine}`, want = i.spec;
-        let s = host.session(cs);
+        let s = meant(host.session(cs), cs, i.serial);
         if (!s) {
           // работника, которого нет, машина открывает по документу; папку его называет определение: её нет — создаётся
           if (!want) throw new Refusal("no_session", `сессии ${cs} нет`);

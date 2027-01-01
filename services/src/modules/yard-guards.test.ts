@@ -177,6 +177,27 @@ describe("дело ждёт дела", () => {
     await x.run();
     expect([(await x.get(wait)).end, read(x, A)]).toEqual(["done", expect.stringContaining(`дождалась: ${one} — сделано, ${two} — снято (на срок было: гляну сама)`)]);
   });
+  it("число цели дубля основному делу не достаётся: иначе красному не завели бы своего; чужой номер в ссылках ожидания — не свой", async () => {
+    const x = await moored({ numbers: { hp: number({ tag: "web" }), main: number({ tag: "web", main: true }) }, tags: [{ name: "web", ready: [{ text: "здоровье в цели", ask: "number:hp" }], pace: { size: 0 } }, { name: "api", about: "x", pace: { size: 2 } }] }, [session(A, 2)]);
+    const a = await x.does(R, { do: "case", title: "Сервер", tag: "api" }), b = await x.does(R, { do: "case", title: "Страница", tag: "web", in: "5h" }), wait = await x.does(A, { do: "task", to: A, title: "жду соседей", links: ["other-y1"], in: "12h", or: "гляну" });
+    await x.does(R, { do: "drop", ticket: b, into: a, line: "одно" });
+    await x.does(R, { do: "case", title: "Число упало", tag: "web", ready: [{ text: "в цели", ask: "number:hp" }] });
+    await x.run();
+    await hands(x, `${a}@laptop`, a);
+    expect([(await x.get(a)).end, (await x.get(wait)).state]).toEqual(["done", "wait"]);
+  });
+  it("число ушло под присмотром, и круги вышли: дело уже не сделано — ждущее его не начинают", async () => {
+    const x = await moored({ tags: [{ name: "api", title: "API" }], numbers: { errs: number({ tag: "api" }) }, pace: { rounds: 1, watch: "24h" } }), a = await x.does(R, { do: "case", tag: "api", title: "Починить", ready: [{ text: "ноль", ask: "number:errs" }] });
+    await x.run();
+    await hands(x, `${a}@laptop`, a);
+    await later(x, 2 * HOUR);
+    expect((await x.get(a)).state).toBe("watch");
+    x.says.set("true", () => "5");
+    await later(x, 2 * HOUR);
+    const b = await x.does(R, { do: "case", tag: "api", title: "Следом", ready: [{ text: "починено", ask: a }] });
+    await later(x, 10 * MIN);
+    expect([(await x.get(a)).state, (await x.get(b)).state, (await x.page()).goals.find((g) => g.tag === "api")!.state]).toEqual(["stuck", "wait", "stands"]);
+  });
   it("слили с делом другой цели: строки прежней цели и суть целиком идут с ним", async () => {
     const LOOK = { text: "человек принял страницу", ask: "human" }, x = await moored({ tags: [{ name: "web", ready: [LOOK] }, { name: "api", about: "x", pace: { size: 2 } }] }), gist = `${"подробность ".repeat(100)}КОНЕЦ`;
     const a = await x.does(R, { do: "case", title: "Сервер", tag: "api", in: "1h" }), b = await x.does(R, { do: "case", title: "Страница", tag: "web", gist, in: "5h" });

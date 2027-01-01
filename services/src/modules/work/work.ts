@@ -3,7 +3,7 @@
 import { bySerial, changedWhat, type Dictionary, errFields, type InputOf, kindOf, machineOf, type OutputOf, Refusal, type WsWhen, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
 import { changed, type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
-import { projectFor, sessionsOf } from "../../project.ts";
+import { projectFor, projectOf, sessionsOf } from "../../project.ts";
 import { records } from "../../records.ts";
 import type { PrEvent } from "../github/contract.ts";
 import type { Measured } from "./source.ts";
@@ -22,13 +22,13 @@ export type HookEvent = { project: string; name: string; key?: string; text: str
 /** Автор положил работу: запись памяти или сайт. */
 export type Worked = { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; trace: string };
 /** Работа прежней модели для переезда и чтения прежнего номера: from — номер, end — чем кончилась, нет — открыта. holder и asker — постоянные номера сессий или
- *  адрес человека; passes — сколько раз поручение передали, возврат тоже: 0 — ожидание себе; human — ждёт человека; lines — хронология. */
+ *  адрес человека; passes — сколько раз поручение передали, возврат тоже: 0 — ожидание себе; human — ждёт человека; news — что сказали держательнице, а она ещё не слышала; lines — хронология. */
 export type Past = {
-  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: string; holder?: string; asker?: string; passes?: number; human?: boolean; urgent?: boolean; key?: string;
+  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: string; holder?: string; asker?: string; passes?: number; human?: boolean; news?: string; urgent?: boolean; key?: string;
   term?: { at: number; or: string; when?: WsWhen }; lines: { at: number; by: string; text: string; sys?: boolean }[];
 };
-/** Событие, ждавшее побудки роли: тикета у него нет. */
-export type Held = { key: string; text: string };
+/** Строка ящика: событие, ждавшее побудки роли, — тикета у него нет; to — ждала она саму сессию, её номер; пусто — корневую. */
+export type Held = { key: string; text: string; to?: string };
 /** Открытое прежней модели разом; gone — номера, которые переезд уже закрыл; seal — метка прочитанного: закрыть можно только его. */
 export type Leaving = { open: Past[]; held: Held[]; gone: string[]; paused: boolean; seal: string };
 
@@ -114,12 +114,14 @@ export async function prEvent(env: Env, w: Outside, fleet: string, ids: string[]
   const names = new Map((await db(env, fleet).all<{ project: string; name: Model["name"] }>("SELECT project, name FROM models")).map((x) => [x.project, x.name]));
   for (const id of ids) await MODELS.get(names.get(id) ?? "workshop")!.pr(env, w, fleet, id, e, trace);
 }
-/** Просьба службы исполнителю to: сессии — одно сообщение от службы, заголовок первой строкой, ответ — номер сообщения. Сессия его не приняла (её нет, остановлена),
+/** Просьба службы исполнителю to: сессии — одно сообщение от службы, заголовок первой строкой, ответ — номер сообщения. Сессия его не приняла (её нет, остановлена, работает уже в другом проекте),
  *  названа не она или никто — событие проекту по ключу subject; не принял и он — отказ no_author. */
 export async function raise(env: Env, w: Outside, fleet: string, i: { project: string; to?: string; title: string; text: string; subject: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
   const text = `${i.title}\n${i.text}`;
   let lost = "исполнитель не назван";
-  if (kindOf(i.to) === "session") {
+  const at = kindOf(i.to) === "session" ? await projectOf(w, fleet, i.to!) : undefined;
+  if (at && at !== i.project) lost = `сессия ${i.to} ушла в проект ${at}`;
+  else if (kindOf(i.to) === "session") {
     const r = await ask(w, fleet, i.trace, i.by, { type: "message", to: i.to!, text });
     if (r.ok) return { id: (r.result as { uuid?: string } | undefined)?.uuid ?? i.trace, note: false };
     lost = `сессия ${i.to} сообщение не приняла (${r.why})`;

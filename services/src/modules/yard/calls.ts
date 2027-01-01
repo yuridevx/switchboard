@@ -10,7 +10,7 @@ import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
 import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, opened, sentAt } from "./flow.ts";
+import { answered, keyOf, kinOf, opened, sentAt } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
@@ -35,10 +35,10 @@ async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "work
   return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: cut(o.title, NAME_FITS - 1), ...(above ? { under: above } : {}) } };
 }
 /** Ввод сессии, которая есть, от имени from. Стоящей машина ввода не даёт: уложенную самой Верфью и упавшую её дело сперва поднимает, а кого остановил человек, тех не поднимают —
- *  отказ и придёт. */
+ *  отказ и придёт. Номер — чей ввод: картина отстаёт, и под этим именем уже может стоять другая. */
 async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string, unknown> & { type: string; to: string }, key: string): ReturnType<typeof toMachine> {
-  const up = isUp(s.state) || held(s) ? { ok: true as const } : await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign });
-  return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, uuid: await uuidOf(y, key) }) : up;
+  const up = isUp(s.state) || held(s) ? { ok: true as const } : await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign, serial: s.serial });
+  return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, serial: s.serial, uuid: await uuidOf(y, key) }) : up;
 }
 /** Взяла, а ход ввода ещё не прочёл. На повтор номера машина отвечает о прежнем вводе: так узнают, прочла ли его сессия. */
 const unread = (r: { result?: unknown }): number => ((r.result as { queued?: boolean } | undefined)?.queued ? UNREAD : 0);
@@ -59,10 +59,10 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 
 /** Слова задачи — сессии, у которой она в руках. */
 async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
-  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
+  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? kinOf(f.answers, t.row!).at(-1) : undefined;
   if (isDue(t) && here) return `${id} «${c.title}» — ${t.text}`;
-  if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
-  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? before.text : undefined);
+  if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, { ...c, machine: [await machineText(y, c), c.machine].filter(Boolean).join("\n") }, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
+  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? { text: before.text, same: f.answers.has(t.row!) } : undefined);
   return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
 }
 /** Отвезти задачу дела: работнику, чужой сессии, названной сессии, человеку. */
@@ -139,8 +139,7 @@ async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
   if ("why" in r) return { word: "early", text: `не запустилась: ${r.why}` };
   return { word: r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no", text: cut([r.word === "fail" ? r.end : "", told(r.out)].filter(Boolean).join(": ")) };
 }
-/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. О каком
- *  запросе ответ, сказано в его начале (aboutOf). */
+/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
 async function prSays(y: Yard, links: string[]): Promise<Says> {
   const prs = [...new Set(links.flatMap((l) => prOf(l) ?? []))], said = await Promise.all(prs.map(async (pr) => {
     const [repo, n] = pr.split("#") as [string, string];
@@ -165,7 +164,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return {
       // пока спрашивали, сдали новую правку, строке ответило событие или ведущая начала круги заново: этот ответ — о прежнем
       unless: ["SELECT 1 WHERE (SELECT at || '/' || noes FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was ? `${was.at}/${was.noes}` : null, sent],
-      pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
+      pass: true, ops: [answerOp(f.c.n, row, answered(f.answers, row, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },
   /** ответ той, кто дала поручение или спросила человека; её уже нет — ответ остаётся в деле */
@@ -200,7 +199,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     // решено по картине прохода; тем временем могло смениться всё — решают заново. А прочитан ли ввод, не знает и картина: просят машину, и только спокойную; занята — решит следующий проход
     const w = await worldOf(y, Date.now()), s = bySerial(w.sessions, i.who as string), d = s && rest(w)(s);
     if (!d || d.type !== i.type || d.at > w.now) return {};
-    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: d.type, to: s.callsign, calm: true });
+    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: d.type, to: s.callsign, calm: true, serial: s.serial });
     return !r.ok && r.why.startsWith("busy") ? {} : done(r);
   },
 };
