@@ -67,39 +67,41 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   const p = placeOf(env, w, fleet, e.project, e.trace);
   if (await moving(p)) return later(p, { hook: { ...e, text: cut(e.text, SHORT) } }).then(() => ({}));
   const y = await acting(p), tag = goalWith(y, e.name), first = e.text.split("\n")[0]!.trim() || `событие ${e.name}`, its = [...new Set((e.links ?? []).map((l) => prOf(l) ?? l))];
-  if (!e.key && its.length) { const ns = await stir(y, new Set(its), first, e.by, { no: e.text }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
+  if (!e.key && its.length) { const ns = await stir(y, its, first, e.by, { no: e.text }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этими правками: строка в хронологию, а сказанное ложится в запись самой правки — и тогда, когда её у дела на время сняли или строку о ней переписали: вернут — слова при ней. no — она
  *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Работник ещё не сдал — слово ему, а об исходе — только тому, кто встал ждать со сроком;
  *  сдал, а строки о правках нет — приёмщице и ведущей, а ему скажет следующая задача. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (end) или сломалось. Ответ — дела, где
- *  правка названа: слитому только что с соседним второй раз не пишут. */
-async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, end }: { no?: string; end?: "yes" | "no" }): Promise<number[]> {
-  const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(names));
-  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), got = new Map<number, boolean>(), lead = all.length ? await y.leads(await y.sessions()) : undefined;
+ *  правка названа. Дело, с которым соседнее слили только что, слышит второй раз лишь о тех правках, которых у него ещё не было. */
+async function stir(y: Yard, edits: string[], text: string, by: string, { no, end }: { no?: string; end?: "yes" | "no" }): Promise<number[]> {
+  const all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(edits));
+  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), got = new Map<number, string[]>(), hers = new Set<number>(), lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c } of all) {
-    let named = false;
+    let fresh: string[] = [], mine: string[] = [];
     const at = await revise(y, c.n, (f, now) => {
-      const { n } = f.c, mine = its(f), open = opened(f), busy = isWork(open);
-      if (got.has(n)) return undefined;
-      named = mine.length > 0;
-      const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), waits = named && f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
-      const tells = named && (words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : waits;
+      const { n } = f.c, open = opened(f), busy = isWork(open);
+      fresh = f.c.over === null ? edits.filter((x) => f.answers.has(x) && !got.get(n)?.includes(x)) : [];
+      mine = editsOf(f.c.links).filter((x) => fresh.includes(x));
+      const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), waits = mine.length && f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
+      const tells = mine.length && (words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : waits;
       // отказ скажет строка о правках, а сказать сейчас некому или правку на время сняли — проход: до тех пор он неуслышан
-      const ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: !tells.length || !mine.includes(x) }, now) : []));
-      if (named) return { lines: [{ text, by, sys: true }], ops: [...ops, ...tells] };
+      const ops = fresh.flatMap((x) => learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: !tells.length || !mine.includes(x) }, now));
+      if (mine.length) return { lines: [{ text, by, sys: true }], ops: [...ops, ...tells] };
       return ops.length ? { ops } : undefined;
     });
-    if (at !== undefined) got.set(at, named);
+    if (at === undefined) continue;
+    got.set(at, [...(got.get(at) ?? []), ...fresh]);
+    if (mine.length) hers.add(at);
   }
   if (all.length) await callPass(y);
-  return [...got].flatMap(([n, named]) => (named ? n : []));
+  return [...hers];
 }
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
 const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, sooner(what, t.or), t.k];
 const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
-/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само, хотя бы прежним номером тикета, а дубль — своё основное: ссылки на запрос у него могло ещё не быть. Дело тем временем кончилось как «правки
- *  не было» — строк о коде никто не спросил: слышит ведущая; стоит под присмотром — их спросят. */
+/** Исход запроса на слияние. «Закрывает: site-y41» в описании слитого называет дело само, хотя бы прежним номером тикета, а дубль — своё основное: ссылки на запрос у него могло ещё не быть. Дело
+ *  тем временем кончилось как «правки не было» — строк о коде никто не спросил: слышит ведущая; стоит под присмотром — их спросят. */
 export async function pr(env: Env, w: Outside, fleet: string, project: string, e: PrEvent, trace: string): Promise<void> {
   const p = placeOf(env, w, fleet, project, trace);
   if (await moving(p)) return later(p, { pr: { ...e, text: cut(e.text, SHORT), body: e.body && cut(e.body, SHORT) } });
@@ -115,7 +117,7 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   });
   if (named.length) await callPass(y);
   const said = (words = "") => `${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${words && `: ${words}`}`;
-  await stir(y, new Set([e.pr]), `запрос ${e.pr} ${said(e.text && cut(e.text))}`, YARD, e.outcome === "changes" ? { no: said(e.text) } : { end: ({ merged: "yes", closed: "no", reopened: undefined } as const)[e.outcome] });
+  await stir(y, [e.pr], `запрос ${e.pr} ${said(e.text && cut(e.text))}`, YARD, e.outcome === "changes" ? { no: said(e.text) } : { end: ({ merged: "yes", closed: "no", reopened: undefined } as const)[e.outcome] });
 }
 
 /** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт

@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { github, hook } from "../../test/coders.ts";
 import { atWrite, ciFailed, cut, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
+import { hooked } from "./work/contract.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop";
@@ -309,6 +310,18 @@ describe("слова GitHub, ревью и CI", () => {
     const c = await x.get(main), own = c.lines.filter((l) => !l.text.startsWith("(")).map((l) => l.text);
     expect([own.filter((t) => t.startsWith("запрос team/site#7 слит")).length, own.filter((t) => t.includes("снова — диск полон снова")).length, (await x.page()).cases.length]).toEqual([1, 1, 3]);
     expect(read(x, W)).toContain("диск полон снова");
+  });
+  // чьё: code-triage, 1 янв. 2027, по чтению — пропускали дело целиком, а второй правки у него при первой записи ещё не было
+  it("упали проверки двух правок двух дел, первому уже записали, и тут второе влили в него: отказ о второй правке — тоже у него", async () => {
+    const x = await moored({ hook: "ci" }), [main, dup] = [await x.does(R, { do: "case", title: "Банк", links: ["team/site#7"] }), await x.does(R, { do: "case", title: "Счёт", links: ["team/site#8"] })];
+    await x.run();
+    x.heard();
+    const hit = atWrite(1, () => x.does(R, { do: "drop", ticket: dup, into: main, line: "одна причина" }));
+    await hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#7", "team/site#8"], by: ".hook", text: "упала сборка", trace: "t9" });
+    expect(hit()).toBe(true);
+    expect((await x.db().all<{ n: number; row: string }>("SELECT n, row FROM answers WHERE row LIKE '✕ %' ORDER BY n, row")).filter((a) => `site-y${a.n}` === main).map((a) => a.row)).toEqual(["✕ team/site#7", "✕ team/site#8"]);
+    await x.run();
+    expect(x.heard().filter((h) => h.to === W).map((h) => h.text).join()).toContain("team/site#8: упала сборка");
   });
   // чьё: двенадцатый круг совета, «потом» Opus — услышанным он гаснет со следующей сдачей
   it("правку просят исправить, а сказать некому — ни работницы, ни приёмщицы, ни ведущей: отказ лежит неуслышанным", async () => {
