@@ -143,7 +143,7 @@ describe("что видят службы", () => {
   });
 
   it("упала: ввода не берёт, а запуск по имени её поднимает", async () => {
-    const { give, task } = await rested(), dud = () => { const p = st.proc(CS); return p.failInit && p.alive ? p : undefined; };
+    const { give, task } = await rested(), dud = () => { const p = st.proc(CS); return p?.failInit && p.alive ? p : undefined; };
     st.holders.failInitNext = 1;
     st.proc(CS).exit(1);
     // и новый процесс до готовности не дошёл
