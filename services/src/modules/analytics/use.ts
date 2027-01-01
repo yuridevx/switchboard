@@ -10,14 +10,14 @@ const dayOf = (at: number): number => Math.floor(at / DAY);
 /** Начало окна: сегодня и дни до него — столько суток, сколько спросили. */
 export const since = (days: number, now: number): number => (dayOf(now) - days + 1) * DAY;
 /** Второй раз за это время — не увидел, что сработало; отказы ближе друг к другу, чем серия, — одна запинка: авария не должна выглядеть привычкой;
- *  после формы ждут действия её фичи; дольше этого — долгое ожидание. */
-const AGAIN = 30_000, SERIES = 60_000, LEFT = 10 * 60_000, SLOW = 3_000;
+ *  после формы ждут действия её фичи, а занялся другим сразу — только взглянул; дольше SLOW — долгое ожидание. */
+const AGAIN = 30_000, SERIES = 60_000, LEFT = 10 * 60_000, LOOK = 5_000, SLOW = 3_000;
 
 const lineOf = (k: UseKey) => { const v = USES[k]; return v && (typeof v === "string" ? { page: v } : v as { page: string; again?: true; long?: true }); };
 const PAGES = [...new Set((Object.keys(USES) as UseKey[]).flatMap((k) => lineOf(k)?.page ?? []))];
 
 /** Счёт по фичам за окно, которое кончается сейчас (now). «Раз» человека — действия, экраны, нажатия и брошенные формы; доля запинок — только
- *  от действий и брошенных форм: экран открывают, чтобы смотреть. Форма, за которой действие пришло или ещё может прийти, своего раза не даёт. */
+ *  от действий и брошенных форм: экран открывают, чтобы смотреть. Форма, за которой действие пришло или ещё может прийти, и взгляд на форму своего раза не дают. */
 export function countUse(deeds: Deed[], now: number): UseRow[] {
   type Sum = Omit<UseRow, "sign" | "people"> & { tries: number; people: Map<string, UseBy & { on: Set<number> }> };
   const rows = new Map<string, Sum>(PAGES.map((page) => [page, { page, tries: 0, stuck: 0, refused: 0, again: 0, slow: 0, left: 0, people: new Map() }]));
@@ -27,8 +27,8 @@ export function countUse(deeds: Deed[], now: number): UseRow[] {
   for (const [n, d] of all.entries()) {
     const line = lineOf(d.use)!, row = rows.get(line.page)!, [kind] = d.use.split(":"), seen = kind === "screen" || kind === "tap", why: ("refused" | "again" | "slow" | "left")[] = [];
     if (kind === "open") {
-      const after = all.slice(n + 1).some((x) => x.person === d.person && x.at - d.at <= LEFT && !/^(screen|open|tap):/.test(x.use) && lineOf(x.use)!.page === line.page);
-      if (after || now - d.at <= LEFT) continue;
+      const after = all.slice(n + 1).filter((x) => x.person === d.person && x.at - d.at <= LEFT), looked = after[0] && after[0].at - d.at <= LOOK;
+      if (looked || now - d.at <= LEFT || after.some((x) => !/^(screen|open|tap):/.test(x.use) && lineOf(x.use)!.page === line.page)) continue;
       why.push("left");
     } else if (!seen) {
       const own = `${d.person} ${d.use}`, same = `${own} ${d.to}`, no = !d.ok && d.word !== "offline", inSeries = d.at - (refusedAt.get(own) ?? -Infinity) <= SERIES;

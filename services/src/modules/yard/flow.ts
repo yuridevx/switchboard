@@ -122,17 +122,18 @@ export function answered(answers: ReadonlyMap<string, Answer>, key: string, word
 export function seen(d: Deed, now: number): { state: YardState; stage: YardStage; line?: Line; till?: number; tell?: Tell } {
   const { move, tell } = next(d, now), open = opened(d), last = lastWork(d), row = open?.row ? d.ready.find((l) => keyOf(l) === open.row) : undefined;
   if (open) return { state: open.kind === "ask" ? "you" : "go", stage: open.kind === "plan" || row?.plan ? "plan" : open.kind === "do" ? "work" : "judge", ...(row ? { line: row } : {}), ...(open.till !== null ? { till: open.till } : {}) };
-  const planned = !last ? d.ready.some((l) => l.plan) : last.kind === "plan";
+  // не начатое, что ждёт другого дела, приёмки не ждёт: работы ещё не было
+  const planned = !last ? d.ready.some((l) => l.plan) : last.kind === "plan", at = planned ? "plan" : last ? "judge" : "work";
   switch (move.do) {
     case "give": return { state: "next", stage: move.kind === "plan" ? "plan" : "work", ...(move.line ? { line: move.line } : {}) };
-    case "stuck": return { state: "stuck", stage: tell?.line && !planned ? "judge" : planned ? "plan" : "work", tell, ...(tell?.line ? { line: tell.line } : {}) };
-    case "ask": return { state: "wait", stage: move.line.plan ? "plan" : "judge", line: move.line };
+    case "stuck": return { state: "stuck", stage: tell?.line ? at : planned ? "plan" : "work", tell, ...(tell?.line ? { line: tell.line } : {}) };
+    case "ask": return { state: "wait", stage: move.line.plan ? "plan" : at, line: move.line };
     case "good": case "over": return { state: "watch", stage: "watch" };
     case "wait": case "due": case "lapse": {
       const till = move.do === "wait" ? move.till : now;
       if (d.good !== null) return { state: "watch", stage: "watch", till };
       const line = d.ready.find((l) => d.answers.get(keyOf(l))?.word === "early" && (last ? (!planned || l.plan) && !!last.over && d.answers.get(keyOf(l))!.at >= last.over : isCase(l)));
-      return line ? { state: "wait", stage: planned ? "plan" : "judge", line } : { state: "wait", stage: planned ? "plan" : "work", till };
+      return line ? { state: "wait", stage: at, line } : { state: "wait", stage: planned ? "plan" : "work", till };
     }
   }
 }

@@ -38,7 +38,7 @@ function goalsOf(T: number): YardGoal[] {
     { tag: "speed", title: "Скорость", about: "Ничего не ждать", place: at("speed"), state: "waits" },
     { tag: "letters", title: "Письма", about: "Не лишнее", place: at("letters"), state: "paused", ...n("spam", "Отписок", 2.1, "≤ 1 %"), rules: { pace: { size: 0 } } },
     { tag: "catalog", title: "Каталог", about: "Карточка отвечает на все вопросы", place: at("catalog"), state: "won", ...n("cards", "Полных карточек", 98, "≥ 95 %") },
-    { tag: "stock", title: "Остатки", about: "Что видно, то и есть", place: at("stock"), state: "won", ...n("ghost", "Продано без остатка", 0, "= 0") },
+    { tag: "stock", title: "Остатки", about: "Что видно, то и есть", place: at("stock"), state: "won", ...n("ghost", "Полка отстаёт от склада", 0.01, "≤ 1 дн") },
     { tag: "couriers", title: "Курьеры", about: "Находят дверь с первого раза", place: at("delivery.couriers"), up: "delivery", state: "go", ...n("lost", "Не нашли двери", 9, "≤ 4 %") },
     { tag: "cities", title: "Города", about: "Везде одинаково вовремя", place: at("delivery.cities"), up: "delivery", state: "go", ...n("cities", "Вовремя", cities.filter(([, v]) => v >= 90).length, "≥ 90 %"), parts: cities.map(([key, value], i) => ({ key, value, ...(value < 90 ? { out: true } : {}), ...(i ? {} : { case: `${P}y21` }) })) },
     { tag: "points", title: "Пункты выдачи", place: at("delivery.points"), up: "delivery", state: "blank" },
@@ -68,6 +68,7 @@ function casesOf(T: number): Full[] {
     c(21, "cities", "Вовремя · Тверь", "go", "делает", { stage: "work", who: `${P}y21${AT}`, ready: [ready("Вовремя · Тверь: ≥ 90 %", "number:cities/Тверь")] }),
     c(22, "project", "Новая главная", "you", "ждёт вас: главная нравится", { stage: "judge", ready: [ready("главная нравится", "human")], tasks: [did("do", `${P}y22${AT}`, "сделай дело", over("done", "главная собрана: поиск сверху, под ним заказы недели", 1)), did("ask", HUMAN, "главная нравится")], ask: { question: 32, text: "главная нравится", accept: true, said: "заказы недели — только свои" } }),
     c(23, "delivery", "Ночью заказ терялся между сменами", "watch", "под присмотром", { stage: "watch", till: T + 2 * DAY }), c(24, "delivery", "Курьер ждал оплату у двери", "over", "сделано", { end: "done", moved: T - 4 * HOUR }), c(25, "search", "Пустая выдача без подсказки", "over", "сделано", { end: "done", moved: T - 6 * HOUR }), c(26, "project", "Кнопка «Купить» на телефоне", "over", "сделано", { end: "done", moved: T - 9 * HOUR }),
+    c(28, "pay", "Чек приходит на почту", "wait", "отложено", { stage: "work", till: T + 2 * DAY }),
     c(27, undefined, "Посчитай возвраты за неделю", "go", "у исполнителя", { was: `${P}w9`, asker: `delivery${AT}`, who: `pay${AT}` }),
   ];
 }

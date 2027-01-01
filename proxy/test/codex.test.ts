@@ -47,7 +47,7 @@ describe("дверь Codex", () => {
   it("приложения учётки: проходят знакомство, список, видео и загрузка файла; прочее — отказ словами, до провайдера не доходит", async () => {
     const { s, call } = await codex();
     const rpc = (method: string, name?: string) => call("/backend-api/ps/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: name ? { name } : {} }) });
-    const open = [() => rpc("initialize"), () => rpc("notifications/initialized"), () => rpc("tools/list"), () => rpc("tools/call", "video_understanding.video_view"), () => call("/backend-api/files", { method: "POST", body: "{}" }), () => call("/backend-api/files/file_1-a/uploaded", { method: "POST", body: "{}" })];
+    const open = [() => rpc("initialize"), () => rpc("notifications/initialized"), () => rpc("notifications/cancelled"), () => rpc("tools/list"), () => rpc("tools/call", "video_understanding.video_view"), () => call("/backend-api/files", { method: "POST", body: "{}" }), () => call("/backend-api/files/file_1-a/uploaded", { method: "POST", body: "{}" })];
     for (const [i, go] of open.entries()) {
       const res = go();
       await reply(s, i, 200, {}, '{"upload_url":"http://store.test/b"}');

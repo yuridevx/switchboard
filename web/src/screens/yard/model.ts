@@ -2,6 +2,7 @@
 // и говорят словами. Записей и чтений здесь нет.
 import { goalOf, inGoal, type OutputOf, type YardAsk, type YardCell, type YardGoal, type yardGet, type YardRow } from "@sb/protocol";
 import type { Verdict } from "../shop/model.ts";
+import { valueWord } from "../shop/Spark.tsx";
 import type { Brief } from "../shop/useBrief.ts";
 
 type Page = NonNullable<OutputOf<typeof yardGet>["page"]>;
@@ -35,14 +36,12 @@ export const heldWord = (n: number): string => `держит ${n} ${n % 10 === 1
 /* ===== Число словами ===== */
 
 const ru = (v: number) => v.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
-/** Значение с единицей его цели; единица длиннее знака стоит только у цели: «3 → 0 падений в час». */
-const unitOf = (goal: string) => { const { unit } = goalOf(goal); return unit === "%" ? " %" : ""; };
-export const valueWord = (value: number, goal: string): string => ru(value) + unitOf(goal);
-/** Куда идём: «→ 80 %», «→ 0 в час»; «не больше» и «не меньше» видно по самому числу. */
+/** Значение рядом с целью и сама цель: «61 % → 80 %», «3 → 0 падений в час» — единица длиннее знака стоит раз, у цели; «не больше» и «не меньше» видно по самому числу. */
+export const nearWord = (value: number, goal: string): string => { const { unit } = goalOf(goal), word = valueWord({ value, goal }); return unit && unit !== "%" ? word.slice(0, -unit.length - 1) : word; };
 export const goalWord = (goal: string): string => { const { at, unit } = goalOf(goal); return [ru(at), unit].filter(Boolean).join(" "); };
 /** Число цели словами: у одинаковых — сколько из них в цели. */
 export const numberWord = (g: Pick<YardGoal, "value" | "goal" | "parts">): { now: string; to: string } | undefined =>
-  (g.value === undefined || !g.goal ? undefined : g.parts ? { now: ru(g.value), to: `из ${g.parts.length}` } : { now: valueWord(g.value, g.goal), to: `→ ${goalWord(g.goal)}` });
+  (g.value === undefined || !g.goal ? undefined : g.parts ? { now: ru(g.value), to: `из ${g.parts.length}` } : { now: nearWord(g.value, g.goal), to: `→ ${goalWord(g.goal)}` });
 /** Какую часть дороги до цели прошли, 0…1: сколько есть от того, сколько надо, а где надо меньше — наоборот. Цель «ноль» части не имеет: взята или нет. */
 export function share(value: number, goal: string): number | undefined {
   const { at } = goalOf(goal);

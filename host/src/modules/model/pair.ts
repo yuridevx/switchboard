@@ -49,6 +49,10 @@ export function launchEnv(p: Pair, compact?: number): Record<string, string> {
  *  вместе с пустым местом в конце: с другой формой первая смена модели у каждой из них ждала бы нового процесса. */
 export const launchSig = (p: Pair, compact?: number): string => JSON.stringify([Object.entries(launchEnv(p, compact)).sort(), {}]);
 
+/** Процесс поднят с запретом широкого окна (окружение его ключа): имя модели Claude с «[1m]» он отвергает сам, провайдера не спросив, а без суффикса берёт
+ *  сразу (проба 1 янв. 2027 на настоящей программе). Читается из подписи его запуска. */
+export const isNarrow = (sig: string | undefined): boolean => !!sig?.includes('["CLAUDE_CODE_DISABLE_1M_CONTEXT",');
+
 /** Запись кэша разговора: о модели, которая ответила. ttl — срок, мс: нет — провайдер его не называет. */
 export type Cache = { at: number; size: number; share: number; ttl?: number; model: string };
 

@@ -102,8 +102,8 @@ export const USES = {
   "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
   "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
   "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
-  "open:new": "session-open", "open:model": "model-switch", "open:effort": "session-values", "open:persist": "persist", "open:rewind": "rewind",
-  "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
+  "open:new": "session-open", "open:model": "model-switch", "open:persist": "persist", "open:rewind": "rewind",
+  "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:effort": "session-values", "tap:push": "push",
   // страница шлёт сама
   "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "book.history": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
   "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.book": null,
@@ -119,19 +119,19 @@ type SeenKey = Extract<UseKey, `${"screen" | "open" | "tap"}:${string}`>;
 const SEEN = USE_KEYS.filter((k) => /^(screen|open|tap):/.test(k)) as [SeenKey, ...SeenKey[]];
 
 /** Имя действия по запросу и его вводу — правило одно на вход служб и всех, кому нужно имя. Точнее имя делают метод и названные поля
- *  ввода, правки (patch) и источника (source). Проба (dry) — не действие; строка null — тоже. */
+ *  ввода, правки (patch) и источника (source). Строка null — не действие. */
 export function actionOf(type: string, input: Record<string, unknown>): UseKey | undefined {
-  if (input.dry) return undefined;
   const named = (v: unknown): string[] => (v && typeof v === "object" ? Object.entries(v).filter(([, x]) => x !== undefined && x !== false).map(([k]) => k) : []);
   const parts = [input.method, ...named(input), ...named(input.patch), ...named(input.source)];
   const key = USE_KEYS.find((k) => k === type || (k.startsWith(`${type}:`) && parts.includes(k.slice(type.length + 1))));
   return key && USES[key] ? key : undefined;
 }
 
-/** Действия, у которых запроса нет, — пачкой: раз в полминуты и при уходе. Кто — из пропуска; не ушло — потеряно. */
+/** Действия, у которых запроса нет, — пачкой: раз в полминуты и при уходе. ago — сколько мс прошло с нажатия: час ставит служба, часы
+ *  устройства врут. Кто — из пропуска; не ушло — потеряно. */
 export const useAdd = request("use.add", {
   owner: "analytics", target: "service", deviceOnly: true,
-  input: z.object({ rows: z.array(z.object({ action: z.enum(SEEN), at: z.number() })) }), output: Done,
+  input: z.object({ rows: z.array(z.object({ action: z.enum(SEEN), ago: z.number().min(0) })) }), output: Done,
 });
 /** Один человек и одна фича за период: n — раз, days — в скольких днях, phone — из раз с телефона, last — последний. */
 export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(), phone: z.number(), last: z.number() });
