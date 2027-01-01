@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
+import { yardDo } from "@sb/protocol";
 import { useRefused } from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { Find } from "../../shell/Find.tsx";
@@ -135,6 +136,26 @@ describe("вопрос человеку", () => {
     fireEvent.click(all(".gl-ask form button")[0]);
     await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «пока не надо» не ушёл: вопрос уже решён: возражений нет"));
     expect(all(".gl-ask")).toHaveLength(2);
+  });
+  // чьё: обход страницы 1 янв. — слова терялись вместе с карточкой, на телефоне приёмке нельзя было сказать «нет», раскрытое дело стояло за краем
+  it("набранное живёт по вопросу: ушёл и вернулся — слова на месте; вопрос решили без него — они строкой наверху", async () => {
+    const write = async (value: string) => fireEvent.change(await screen.findByLabelText("Ответить словами"), { target: { value } });
+    open(`${HOME}/goals?g=pay`);
+    await write("да, но только ночью");
+    fireEvent.click(all(".gl-chain a")[0]);
+    fireEvent.click(all('[data-goal="pay"]')[0]);
+    expect(screen.getByLabelText<HTMLInputElement>("Ответить словами").value).toBe("да, но только ночью");
+    void apiModule.api.call(yardDo, { do: "done", project: "lavka", ticket: "lavka-y18", question: 31, line: "решила ведущая" });
+    await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «да, но только ночью» не ушёл: вопрос «Подключать второй банк? Он берёт на 0,3 % больше, а отказов станет втрое меньше.» уже решён"));
+    expect(all(".gl-ask")).toHaveLength(0);
+  });
+  it("«нет» у приёмки открыто и в тесном списке; дело из вопроса раскрывается перед глазами", async () => {
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    open(`${HOME}/goals`);
+    await seen(".gl-ask");
+    expect(all(".gl-ask").map((x) => x.classList.contains("gl-full"))).toEqual([false, true]);
+    fireEvent.click(screen.getByRole("link", { name: "Новая главная" }));
+    expect(into.mock.contexts.map((x) => (x as HTMLElement).dataset.deed)).toEqual(["lavka-y22"]);
   });
 });
 
