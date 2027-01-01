@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, kinOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf, unsettled } from "./flow.ts";
+import { type Answer, askOf, type Deed, isWork, keyOf, kinOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf, unsettled } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -198,15 +198,15 @@ export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
   const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
-/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
-export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
-  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? stemOf(x.row!) : [])))].indexOf(stemOf(t.row ?? ""));
-  return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
+/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и кто отвечает: назвала строка модель — её словами. От прежних задач дела имя не зависит. */
+export function seatName(project: string, { c }: Pick<Full, "c">, t: Pick<Task, "kind" | "row">): string {
+  const model = askOf(t.row ?? "").replace(/^session:?/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32).replace(/-$/, "");
+  return [caseId(project, c.n), ...(t.kind === "judge" ? ["judge"] : []), ...(model ? [model] : [])].join("-");
 }
-/** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот: это — по номеру, имя
- *  сменить можно. */
+/** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот, а принимавшая за одного
+ *  ответчика не отвечает за другого: это — по номеру, имя сменить можно. */
 export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): boolean =>
-  s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t) && !f.tasks.some((x) => x.who === s.serial && isWork(x) !== isWork(t));
+  s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t) && !f.tasks.some((x) => x.who === s.serial && askOf(x.row ?? "") !== askOf(t.row ?? ""));
 const DUE = "Срок пришёл: ";
 export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
@@ -228,6 +228,8 @@ export function onto({ c, tasks }: Pick<Full, "c" | "tasks">, kind: Task["kind"]
 export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && stemOf(x.row ?? "") === stemOf(t.row ?? ""))?.who === who;
 /** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
 export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
+/** Столько ждут ответа обращения: три предела запроса. Дольше — Worker умер посреди, и обращаются снова: ввод несёт номер задачи, второго не будет. */
+export const FLIGHT_MS = 6 * 60_000;
 /** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */
 export const unsent = ({ c, tasks }: Pick<Full, "c" | "tasks">): Task | undefined => tasks.find((t) => t.over === null && t.sent === null && !(c.tag === null && c.asker === t.who));
 /** Обращение, которое везёт слова задачи; в нём их версия — час at. */

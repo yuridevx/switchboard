@@ -90,6 +90,8 @@ describe("числа и руки", () => {
   };
   it("эталоны 6 и 10 · красное число — дело, когда дошла рука; вернулось само — дела не было; ушло под присмотром — то же дело снова", async () => {
     const x = await moored(def), at = Date.now();
+    // работницы всё это время при деле: уложенная за тишину руки не держала бы
+    x.m.speed.turn = Infinity;
     let crash = "3";
     x.says.set("crash", () => crash).set("lost", () => "1").set("slow", () => "9");
     await x.run(at + HOUR + MIN);

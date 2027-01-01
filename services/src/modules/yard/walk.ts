@@ -2,7 +2,7 @@
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
 import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, heardOps, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
-import { answered, isWork, keyOf, type Line, next, opened, refused, SAID, saidOf, sentAt, stemOf, type Tell } from "./flow.ts";
+import { answered, askOf, isWork, keyOf, type Line, next, opened, refused, SAID, saidOf, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Op } from "../../records.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
@@ -54,7 +54,8 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       else if (a.kind === "pr" && !l.edits) { put(l, "no", "правка не названа: links"); continue; }
       else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l), at: now });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
-      else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && stemOf(t.row!) === stemOf(keyOf(l)) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
+      // дело она уже читала: следующую строку того же ответчика принимает та же сессия
+      else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
     } else if (move.do === "give") {
       if (c.who) { ops.push(...heardOps(f, now), ...(move.line ? roundOps(tree, f) : [])); give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
     } else if (move.do === "due" || move.do === "lapse") {
