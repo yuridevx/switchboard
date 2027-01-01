@@ -37,6 +37,46 @@ describe("слова GitHub и CI", () => {
     }
     expect(n).toEqual([1, 2, 2, 3, 4]);
   });
+  // чьё: десятый круг совета, 1 янв. 2027 — A4, 104 и 105
+  it("те же слова после сдачи — беда вернулась, и их слышат; дописанное работницей и слова, похожие на заголовок, сверке не мешают", async () => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), place = placeOf(x.s.env, x.outside, x.s.fleet, "site"), J = "site-y1-judge@laptop", count = (who: string) => x.m.read.filter((r) => r.to === who).length;
+    const send = async (text: string) => { await landed(place, "project", { key: "site/карта", title: "Комментарии", text, by: ".sites" }); await x.run(); };
+    await send("не работает");
+    await x.does(W, { do: "say", ticket: "y1", line: "смотрю", machine: "проба 7" });
+    await x.run();
+    const before = count(W);
+    await send("не работает");
+    expect(count(W)).toBe(before);
+    await send("первое\n\nСнова, 2027-01-01 10:00 UTC:\nвторое");
+    await send("второе");
+    expect(count(W)).toBe(before + 2);
+    await x.does(W, { do: "done", ticket: "y1", line: "починила", links: [] });
+    await x.run();
+    const heard = [count(J), count("root@laptop")];
+    for (let i = 0; i < 2; i++) await send("второе");
+    expect([count(J), count("root@laptop")]).toEqual(heard.map((n) => n + 1));
+  });
+  // чьё: приёмка 1 янв. 2027 — слово ключа ложилось отдельно от дела: рядом пришедшее его затирало или звучало дважды
+  it.each([["повтор", "то же"], ["повтор", "другое"], ["новое дело", "то же"], ["новое дело", "другое"]])("%s, и в любой миг приходит второе событие ключа — %s: каждое слово слышат один раз, и последним помнят последнее", async (first, second) => {
+    for (let at = 0, hit = true; hit; at++) {
+      const x = await moored(), place = placeOf(x.s.env, x.outside, x.s.fleet, "site"), send = (text: string) => landed(place, "project", { key: "site/карта", title: "Комментарии", text, by: ".sites" });
+      if (first === "повтор") await send("начало"), await x.run();
+      const inner = second === "то же" ? "тень" : "рамка";
+      let n = 0;
+      hit = false;
+      const arm = () => void (cut.before = async () => { if (n++ < at) return arm(); hit = true; await send(inner); });
+      arm();
+      await send("тень");
+      cut.before = undefined;
+      if (!hit) break;
+      await x.run();
+      const times = (word: string) => x.m.read.filter((r) => r.to === W).map((r) => (r.frame as { text?: string }).text ?? "").join("\n").split(word).length - 1, was = [times("тень"), times("рамка")], last = (await x.db().first<{ text: string }>("SELECT text FROM events"))!.text;
+      await send(last);
+      await x.run();
+      expect([was[0]! > 0, second === "то же" || was[1]! > 0, times("тень") - was[0]! + times("рамка") - was[1]!, (await x.page()).cases.length], `запись ${at}`).toEqual([true, true, 0, 1]);
+      if (first === "повтор") expect(was, `запись ${at}`).toEqual([1, second === "то же" ? 0 : 1]);
+    }
+  }, 60_000);
   it.each([["ушёл в другой проект", "other"], ["работает вне проектов", undefined]])("комментарий сайта автору, который %s: не ему, а делом проекта", async (_how, project) => {
     const x = await moored({}, [session("author@laptop", 5)]);
     x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });

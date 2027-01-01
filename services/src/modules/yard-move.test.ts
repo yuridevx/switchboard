@@ -211,6 +211,25 @@ describe("переезд", () => {
     await x.run(Date.now() + 3 * HOUR);
     expect([(await x.get(own)).state, (await x.get(asked)).end, (await x.get(left)).end]).toEqual(["you", "done", "done"]);
   });
+  // чьё: десятый круг совета, 1 янв. 2027, 103 и B1 — между чтением и записью конца переезда событие пропадало, а после них вставало вторым делом
+  it("событие того же ключа в любой миг переезда: дело одно, слова целы, и держательница их слышит", async () => {
+    let hit = true;
+    for (let at = 0; hit; at++) {
+      const x = await shop(), id = (await said(x, "secret:db")).id;
+      let n = 0;
+      hit = false;
+      x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
+      const arm = () => void (cut.before = async () => { if (n++ < at) return arm(); hit = true; await event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "звонок в 8", by: ".secrets", trace: "t2" }); });
+      arm();
+      const r = await x.apply({ move: true });
+      cut.before = undefined;
+      x.need(r);
+      if (!hit) break;
+      await x.run();
+      const heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join(), c = await x.get(id);
+      expect([(await x.page()).cases.length, JSON.stringify([c.machine, c.lines]).includes("звонок в 8"), heard.includes("звонок в 8")], `запись ${at}`).toEqual([1, true, true]);
+    }
+  }, 120_000);
   it("паузу со сроком поставил человек, а корневой нет: переезд говорит это ответом, и Верфь работает", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Дверь" });
     x.need(await x.s.ask("workshop.pause", { project: "site", on: true, in: "5h", or: "включу обратно" }));

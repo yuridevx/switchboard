@@ -46,6 +46,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS says (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)",
   // кто завёл дело — постоянным номером: by — подпись людям, а имя сессии меняется и достаётся другой
   "CREATE TABLE IF NOT EXISTS authors (n INTEGER PRIMARY KEY, who TEXT NOT NULL)",
+  // события: что и когда под этим ключом сказано в последний раз. Беда вернулась после сдачи — те же слова новы
+  "CREATE TABLE IF NOT EXISTS events (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)",
   // обращения наружу, что сейчас в пути: id — о чём, at — когда ушло. Ответило — строки нет; не ответило за FLIGHT_MS — Worker умер, и проход обращается снова
   "CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // номер правки проекта: каждая запись двигает его
@@ -228,9 +230,9 @@ export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pi
   return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
-export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
+export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined | Promise<Edit | undefined>): Promise<boolean> {
   for (let i = 0; i < 9; i++) {
-    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && change(f, now);
+    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && (await change(f, now));
     if (!e || (await edit({ d: p.d }, f.c, e, now))) return !!e;
   }
   p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });

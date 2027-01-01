@@ -6,29 +6,33 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, type Case, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
-/** Повтор события в части для машин дела c: слова целиком под своим заголовком. Сказано то же, что в прошлый раз под этим ключом, — нового нет. */
-export function repeated(c: Pick<Case, "machine" | "key">, { key, text }: { key: string; text: string }): string | undefined {
-  const all = c.machine.split(/\n\n(?=Снова · )/), last = all.findLast((x) => x.startsWith(`Снова · ${key} · `)), was = last ? last.slice(last.indexOf("\n") + 1) : c.key === key ? all[0] : undefined;
-  return was === text ? undefined : [c.machine, `Снова · ${key} · ${utcWord(Date.now())}:\n${text}`].filter(Boolean).join("\n\n");
-}
+/** Последнее слово ключа — у самого ключа: дела сливают и переносят, их часть для машин дописывают. */
+const spokeOp = (key: string, text: string, at: number): Op => ["INSERT INTO events (key, text, at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET text = excluded.text, at = excluded.at", key, text, at];
+/** Слова повтора в части для машин: целиком, под своим часом. */
+export const onward = (machine: string, text: string): string => [machine, `Снова, ${utcWord(Date.now())}:\n${text}`].filter(Boolean).join("\n\n");
 /** Событие по ключу: пока его дело — или то, с которым его слили, — не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. Повтор
- *  с другими словами — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. Проект ещё переезжает — переехавшее дело не трогают: повтор
- *  переезда положит его заново, а событие соединят с ним в конце (move.ts, joined). */
+ *  с другими словами, а после сдачи и с теми же, — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. Проект ещё переезжает —
+ *  переехавшее дело не трогают: повтор переезда положит его заново, а событие соединят с ним в конце (move.ts, joined). */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
-  const now = Date.now(), y = await yardOf(p), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL${y ? "" : " AND was IS NULL"}`, e.key] }, now);
-  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n), lead = y && !fresh && await y.leads(await y.sessions());
-  const again = (f: Full, at: number): Edit | undefined => {
-    const { c } = f, machine = repeated(c, e);
-    if (c.over !== null || c.good !== null) return undefined;
-    return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(machine ? { set: { machine } } : {}), ops: machine && y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [] };
-  };
-  if (!fresh && !(await revise(p, n, again))) return landed(p, tag, e);
+  const now = Date.now(), made = await p.d.batchUnless([`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL AND (was IS NULL OR EXISTS (SELECT 1 FROM def))`, e.key],
+    [...addOps({ tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, {}, now), spokeOp(e.key, e.text, now), BUMP]);
+  const fresh = "rows" in made, n = Number((fresh ? made.rows[0]! : made.stopped)[0]!.n), id = caseId(p.project, n);
+  if (!fresh) {
+    const y = await yardOf(p), lead = y && await y.leads(await y.sessions());
+    // прежнее слово читают после дела: два повтора рядом оба меняют дело, и опоздавший решает заново — уже по слову первого
+    const again = async (f: Full, at: number): Promise<Edit | undefined> => {
+      const { c } = f, last = await p.d.first<{ text: string; at: number }>("SELECT text, at FROM events WHERE key = ?", e.key), same = last?.text === e.text, news = !same || last.at < sentAt(f);
+      if (c.over !== null || c.good !== null) return undefined;
+      return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(same ? {} : { set: { machine: onward(c.machine, e.text) } }), ops: news ? [spokeOp(e.key, e.text, at), ...(y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [])] : [] };
+    };
+    if (!(await revise(p, n, again))) return landed(p, tag, e);
+  }
   await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
   return { id, note: !fresh };
 }
