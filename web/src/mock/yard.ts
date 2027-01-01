@@ -68,7 +68,7 @@ function casesOf(T: number): Full[] {
     c(21, "cities", "Вовремя · Тверь", "go", "делает", { stage: "work", who: `${P}y21${AT}`, ready: [ready("Вовремя · Тверь: ≥ 90 %", "number:cities/Тверь")] }),
     c(22, "project", "Новая главная", "you", "ждёт вас: главная нравится", { stage: "judge", ready: [ready("главная нравится", "human")], tasks: [did("do", `${P}y22${AT}`, "сделай дело", over("done", "главная собрана: поиск сверху, под ним заказы недели", 1)), did("ask", HUMAN, "главная нравится")], ask: { question: 32, text: "главная нравится", accept: true, said: "заказы недели — только свои" } }),
     c(23, "delivery", "Ночью заказ терялся между сменами", "watch", "под присмотром", { stage: "watch", till: T + 2 * DAY }), c(24, "delivery", "Курьер ждал оплату у двери", "over", "сделано", { end: "done", moved: T - 4 * HOUR }), c(25, "search", "Пустая выдача без подсказки", "over", "сделано", { end: "done", moved: T - 6 * HOUR }), c(26, "project", "Кнопка «Купить» на телефоне", "over", "сделано", { end: "done", moved: T - 9 * HOUR }),
-    c(27, undefined, "Посчитай возвраты за неделю", "go", "у исполнителя", { asker: `delivery${AT}`, who: `pay${AT}` }),
+    c(27, undefined, "Посчитай возвраты за неделю", "go", "у исполнителя", { was: `${P}w9`, asker: `delivery${AT}`, who: `pay${AT}` }),
   ];
 }
 
@@ -77,7 +77,7 @@ type H = Record<string, (f: any) => unknown>;
 export function yardHandlers(T: number, was: H): H {
   const goals = goalsOf(T), cells = cellsOf(T), cases = casesOf(T), row = ({ gist: _g, by: _b, links: _l, ready: _r, tasks: _t, lines: _s, ask: _a, machine: _m, was: _w, pace: _p, ...r }: Full): YardRow => r;
   const open = () => cases.filter((c) => c.state !== "over"), counted = (): YardGoal[] => goals.map((g) => ({ ...g, cases: open().filter((c) => c.tag === g.tag).length, hands: open().filter((c) => c.tag === g.tag && c.state === "go").length }));
-  const asks = (): YardAsk[] => open().flatMap((c) => (c.state === "you" && c.ask ? [{ ...row(c), ...c.ask }] : [])), find = (id: string) => { const c = cases.find((x) => x.id === id || x.id === P + id); if (!c) throw new Refusal("no_ticket", `дела ${id} нет`); return c; };
+  const asks = (): YardAsk[] => open().flatMap((c) => (c.state === "you" && c.ask ? [{ ...row(c), ...c.ask }] : [])), find = (id: string) => { const c = cases.find((x) => x.id === id || x.id === P + id || x.was === id); if (!c) throw new Refusal("no_ticket", `дела ${id} нет`); return c; };
   const no = () => { throw new Refusal("other_model", `проект ${YARD_PROJECT} — на Верфи: вместо досок yard_get и yard_do`); };
   const mine: H = {
     "board.get": no, "workshop.get": no, "panel.get": no,
