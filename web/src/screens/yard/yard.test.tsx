@@ -174,6 +174,8 @@ describe("вопрос человеку", () => {
     open(`${HOME}/goals`);
     await seen(".gl-made");
     expect(text(".gl-made")).toEqual(["главная собрана: поиск сверху, под ним заказы недели"]);
+    // слово человека, которое ещё не ответ, — на карточке: молчание такой вопрос не решит
+    expect(text(".gl-said")).toEqual(["Вы сказали: заказы недели — только свои"]);
     fireEvent.click(screen.getByRole("link", { name: "Второй банк на случай отказа" }));
     await seen(".gl-more li");
     expect(text('[data-deed="lavka-y18"] .gl-more li > span')).toContain("Подключать второй банк?");

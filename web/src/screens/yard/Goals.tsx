@@ -48,7 +48,7 @@ export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** ск�
   const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
   return (
     <section className={here || a.accept ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
-      <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} />{made && <span className="gl-made"><Words text={made} /></span>}<small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
+      <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} />{made && <span className="gl-made"><Words text={made} /></span>}{a.said && <span className="gl-said">Вы сказали: <Words text={a.said} /></span>}<small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
       <div>
         {(a.accept ? ["Принять"] : a.options ?? []).map((o) => <button type="button" key={o} disabled={busy} onClick={() => void send(o)}>{o}</button>)}
         <form onSubmit={(e) => { e.preventDefault(); if (words && !busy) void send(words, a.accept); }}><input value={text} onChange={(e) => write(e.currentTarget.value)} placeholder={a.accept ? "Нет: что исправить" : "Ответить словами"} aria-label={a.accept ? "Нет: что исправить" : "Ответить словами"} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!words || busy}><IconArrowUp size={17} stroke={2.2} /></button></form>
