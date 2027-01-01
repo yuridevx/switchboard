@@ -1,11 +1,11 @@
 // Действие на Верфи — yard.do: завести дело, дать задачу, сдать, сказать, переписать, снять. Вызов пишет только своё — дело и задачи; что из этого следует, решает
 // проход: его зовут следом.
-import { askerOf, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
+import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, answerOp, callOut, callPass, type Case, casesBy, cut, edit, type Edit, type Fresh, type Full, goalOf, history, laid, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
+import { add, answerOp, callOut, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { type Goal, isEdit, numbersIn, seatOf, upward, wantsEdit } from "./tree.ts";
@@ -51,7 +51,7 @@ function doer(c: Call, to: string): string {
   const row = c.sessions.find((s) => s.callsign === to);
   if (kindOf(to) !== "session") throw bad(`to — позывной сессии проекта${c.i.do === "task" ? " или human" : ""}: ${to} — не он`);
   if (!ours(c.y, row)) throw new Refusal("not_given", `${to}: такой сессии в проекте нет`);
-  if (!laid(row) && !takesMessages(row.state)) throw new Refusal("not_given", `${to}: она ${row.state === "failed" ? "упала" : "остановлена"}`);
+  if (row.state === "stopped" ? held(row) : !takesMessages(row.state)) throw new Refusal("not_given", `${to}: она ${row.state === "failed" ? "упала" : "остановлена"}`);
   const led = [c.y.tree.top, ...c.y.tree.of.values()].find((g) => row.serial !== c.me.who && (g === c.y.tree.top || g.own.lead) && c.lead(g)?.serial === row.serial);
   if (led) throw new Refusal("not_given", `${to} ведёт цель «${led.tag}», задач она не берёт: заведи дело в её цели — do "case", tag: "${led.tag}"`);
   return row.serial;
@@ -176,7 +176,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (term && (!t || me.human)) throw new Refusal("not_yours", `срок называют своей открытой задаче; отложить дело ${id} — do "edit" с in`);
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
-    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
+    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?1, told = 0, sent = coalesce(sent, ?1), line = coalesce(?2, line) WHERE k = ?3", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     if (!(await edit(y, f.c, { set: i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}, ops, lines }, now))) throw stale(id);
     if (term) watch(c, f.c.n);
@@ -227,6 +227,7 @@ export const actHandlers: Bound[] = [
   handle(yardDo, async (raw, ctx) => {
     const y = await yardIn(ctx, raw.project ?? (raw.ticket ? caseOf(raw.ticket)?.project : undefined)), sessions = await y.sessions(), now = Date.now();
     const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions }), spoke = await spoken(ctx, sessions, y.project, i.word, me.human ? undefined : me.addr, "в дело");
+    await claim(y, sessions, bySerial(sessions, me.who), now);
     return ACTIONS[i.do]({ i, ctx, y, sessions, now, me, spoke, lead: await y.leads(sessions) });
   }),
 ];

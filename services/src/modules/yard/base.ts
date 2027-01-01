@@ -2,7 +2,7 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { bySerial, caseId, caseOf, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -131,6 +131,16 @@ export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks"
   const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");
   return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
 }
+/** Эту ли сессию открыла Верфь на задачу t: пока ответ машины в пути или потерялся, её выдаёт имя. */
+export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): s is Seated => s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t);
+/** Была ли у сессии who в деле задача до этой: нет — дела она ещё не видела. */
+export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k">, who: string | null): boolean => tasks.some((x) => x.k !== t.k && x.who === who && x.sent !== null);
+/** Сессия пришла сама — а служба ещё не записала, кого открыла машина. Место её, ввод она прочла: номер ложится сразу, и дальше её задачу узнают по нему все. */
+export async function claim(p: Place, sessions: SessionRow[], s: SessionRow | undefined, now = Date.now()): Promise<void> {
+  const at = s?.by === YARD ? caseOf(sessionName(s.callsign).replace(/-judge(-\d+)?$/, "")) : undefined, [f] = at?.project === p.project ? await casesBy(p, `n = ? AND ${OPEN}`, at.n) : [], t = f?.tasks.find((x) => x.over === null && x.sent === null);
+  if (!s || !f || !t || !seats(p, f, t, s) || met(f, t, s.serial) || (t.who !== s.serial && bySerial(sessions, t.who))) return;
+  await p.d.batch([["UPDATE tasks SET who = ?, sent = ?, heard = ? WHERE k = ? AND sent IS NULL", s.serial, now, now, t.k], BUMP]);
+}
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 
 /** Правка дела: поля, новые строки хронологии и записи рядом — задачи, ответы. */
@@ -172,8 +182,8 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 
 export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is Seated => !!s?.serial && s.spec.project === p.project;
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
-/** Остановила сама Верфь — за тишину: своим делом она её и поднимает, и убирает. Кого остановил человек, того не трогает. */
-export const laid = (s: Pick<SessionRow, "state" | "halt">): boolean => s.state === "stopped" && s.halt?.by === YARD;
+/** Остановила её не Верфь: такую она не поднимает и не убирает. Уложенную за тишину поднимает любое её дело. */
+export const held = (s: Pick<SessionRow, "state" | "halt"> | undefined): boolean => s?.state === "stopped" && s.halt?.by !== YARD;
 /** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
 export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
 

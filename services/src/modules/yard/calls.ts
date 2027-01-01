@@ -8,12 +8,13 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, history, laid, lineOps, NAME, nameOf, overOp, type Place, placeOf, seatName, type Task, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, held, history, lineOps, met, NAME, nameOf, overOp, type Place, placeOf, seatName, type Task, type Yard, yardOf } from "./base.ts";
+import { rest } from "./decide.ts";
 import { answered, opened } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, sentBy, workText } from "./words.ts";
 import { isDue } from "./walk.ts";
-import { sentAt } from "./world.ts";
+import { sentAt, worldOf } from "./world.ts";
 
 /** Удалось: записи итога; pass — итог меняет решения: проход нужен сейчас. Не удалось — почему: отметка «в пути» стоит. */
 type Done = { ops?: Op[]; pass?: boolean } | { why: string; ops?: Op[]; pass?: boolean };
@@ -33,10 +34,10 @@ async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "work
   const tags = tagsFor(hand, o.g, o.seat), above = o.who === "lead" ? undefined : (await y.leads(sessions))(o.g)?.serial;
   return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: cut(o.title, NAME_FITS - 1), ...(above ? { under: above } : {}) } };
 }
-/** Ввод сессии, которая есть, от имени from. Остановленной машина ввода не даёт: уложенную самой Верфью её дело сперва поднимает, а кого остановил человек, тех не поднимают —
+/** Ввод сессии, которая есть, от имени from. Стоящей машина ввода не даёт: уложенную самой Верфью и упавшую её дело сперва поднимает, а кого остановил человек, тех не поднимают —
  *  отказ и придёт. */
 async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string, unknown> & { type: string; to: string }, key: string): ReturnType<typeof toMachine> {
-  const up = laid(s) ? await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign }) : { ok: true as const };
+  const up = isUp(s.state) || held(s) ? { ok: true as const } : await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign });
   return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, uuid: await uuidOf(y, key) }) : up;
 }
 /** Задача и ответ на поручение — от имени той, кто дала или ответила; человека и ушедшую машина не знает — от Верфи. */
@@ -63,21 +64,21 @@ async function send(y: Yard, f: Full, t: Task): Promise<Done> {
     return { ops: [gone] };
   }
   // given — поручение или дело, названное сессии: ввод от имени той, кто дала; прочее — от Верфи
-  const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", given = c.tag === null || (!!c.who && !judge), known = !!had || given, { ready } = deedOf(y.tree, f);
+  const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", given = c.tag === null || (!!c.who && !judge), knows = met(f, t, t.who), { ready } = deedOf(y.tree, f);
   const line = judge ? ready.find((l) => l.text === t.row) : undefined, before = had && judge ? f.answers.get(t.row!) : undefined;
   const text = isDue(t) || (c.tag === null && t.text !== c.title) ? `${id} «${c.title}» — ${t.text}` : c.tag === null ? errandText(id, c.title, c.gist, c.machine)
-    : judge ? judgeText(id, c, line ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), before?.word === "no" ? before.text : undefined) : workText(id, c, titleOf(g), t.text, ready, known ? [] : await pastOf(y, c), known ? "" : await machineText(y, c));
-  if (known) {
+    : judge ? judgeText(id, c, line ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), before?.word === "no" ? before.text : undefined) : workText(id, c, titleOf(g), t.text, ready, knows ? [] : await pastOf(y, c), knows ? "" : await machineText(y, c));
+  if (had || given) {
     const r = had ? await hand(y, had, given ? nameOf(t.by, sessions) : YARD, { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет" };
     if (r.ok) return { ops: [gone] };
-    if (had && (!given || isDue(t))) return late(r.why);
-    // не взяла и держать её некому: та, кто дала, узнаёт сразу; дело — у ведущей
+    if (had && had.state !== "failed" && (!given || isDue(t))) return late(r.why);
+    // не взяла и держать её некому либо упала и не поднялась: та, кто дала, узнаёт сразу; дело — у ведущей
     return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
   }
   const name = seatName(y.project, f, t), a = line ? askerOf(line.ask) : undefined;
   const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
   const got = "why" in made ? made : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
-  if (serial) return { ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, line = NULL WHERE k = ?", serial, now, now, t.k]] };
+  if (serial) return { ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, line = NULL WHERE k = ? AND sent IS NULL", serial, now, now, t.k]] };
   return late("why" in got ? got.why : "машина не назвала номера сессии");
 }
 /** Что было с делом — новому работнику: у переехавшего и то, что писали в тикете. */
@@ -126,7 +127,9 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if (!f?.c.answer) return {};
     const { c } = f, id = caseId(y.project, c.n), sessions = await y.sessions(), row = c.asker ? bySerial(sessions, c.asker) : undefined, last = f.tasks.findLast((t) => t.over !== null), ops: Op[] = [["UPDATE cases SET answer = NULL WHERE n = ?", c.n]];
     if (!row) return { ops };
-    return done(await hand(y, row, last?.who && last.who !== c.asker ? nameOf(last.who, sessions) : YARD, { kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}` }, `report/${c.n}/${c.over}`), ops);
+    const r = await hand(y, row, last?.who && last.who !== c.asker ? nameOf(last.who, sessions) : YARD, { kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}` }, `report/${c.n}/${c.over}`);
+    // упала и не поднялась — её всё равно что нет
+    return done(row.state === "failed" ? { ok: true } : r, ops);
   },
   async say(y, i) {
     const row = bySerial(await y.sessions(), i.who as string);
@@ -152,11 +155,11 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return done(got, ops);
   },
   async leave(y, i) {
-    // решено по картине прохода; тем временем ей написали — решит следующий
-    const s = (await y.sessions()).find((x) => x.callsign === i.to);
-    if (!s || s.state !== i.state || (s.last ?? s.since) !== i.last) return {};
-    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: i.type as string, to: i.to as string });
-    return done(r);
+    // решено по картине прохода; тем временем могло смениться всё — решают заново. А прочитан ли ввод, не знает и картина: просят машину, и только спокойную; занята — решит следующий проход
+    const w = await worldOf(y, Date.now()), s = bySerial(w.sessions, i.who as string), d = s && rest(w)(s);
+    if (!d || d.type !== i.type || d.at > w.now) return {};
+    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: d.type, to: s.callsign, calm: true });
+    return !r.ok && r.why.startsWith("busy") ? {} : done(r);
   },
 };
 on(CALL, async (env, fleet, input, w) => {

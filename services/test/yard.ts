@@ -1,10 +1,11 @@
-// Стенд Верфи: проект «site» с yard.json в репозитории ролей, машины, которые открывают, будят, останавливают и убирают сессии, как Host, и часы, что идут до тишины.
-import { fail, type Frame, ok, type Reply, type SessionRow, takesMessages, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
+// Стенд Верфи: проект «site» с yard.json в репозитории ролей, машина (yard-machine.ts), которая ведёт сессии, как Host, и часы, что идут до тишины.
+import { fail, type Frame, ok, type Reply, type SessionRow, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
 import { vi } from "vitest";
 import type { Env, Outside } from "../src/env.ts";
 import { records } from "../src/records.ts";
 import { env, fire, type Stand } from "./stand.ts";
 import { type Repo, repoFleet } from "./workshop.ts";
+import { machine } from "./yard-machine.ts";
 
 export const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const YURI = "~yuri@example.com";
@@ -31,7 +32,6 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
   vi.useFakeTimers({ toFake: ["Date"] });
   cut.after = Infinity;
   const repo: Repo = { files: { [FILE]: JSON.stringify({ project, ...def }) }, sha: "c1" }, s = await repoFleet(repo, { CH_URL, RECORDS });
-  let born = 100;
   const says = new Map<string, () => string>(), prs = new Map<number, () => unknown>(), net = s.state.net;
   Object.assign(s.state.projects[0]!, { root: serial(1), id: project });
   s.state.sessions = [session("root@laptop", 1), ...sessions].map((x) => (x.spec.project === "site" ? { ...x, spec: { ...x.spec, project } } : x));
@@ -43,43 +43,34 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
   };
   /** чего машина не может: тип кадра → отказ */
   const broken = new Map<string, string>();
-  const row = (c: string) => s.state.sessions.find((x) => x.callsign === c), put = (c: string, o: Partial<SessionRow>) => void (s.state.sessions = s.state.sessions.map((x) => (x.callsign === c ? { ...x, ...o } : x)));
-  s.state.answer = (f: Frame): Reply | null => {
-    const x = f as Frame & { name?: string; spec?: SessionRow["spec"]; run?: string; script?: string }, to = x.to as string, id = f.id!;
-    if (broken.has(f.type)) return fail(id, "offline", broken.get(f.type));
-    if (f.type === "shell.run") { const out = says.get(x.script!)?.() ?? "0", [code, text] = /^(\d+)!(.*)$/s.exec(out)?.slice(1) ?? ["0", out]; return ok(id, { state: code === "0" ? "done" : "failed", code: Number(code), out: text }); }
-    if (f.type === "role.wake") {
-      const callsign = `${x.name}@${to.slice(1)}`, was = row(callsign);
-      if (!was && !x.spec) return fail(id, "no_session", "нет");
-      if (was && !takesMessages(was.state)) return fail(id, "stopped", `${callsign}: сессия ${was.state}`);
-      if (!was) s.state.sessions = [...s.state.sessions, { callsign, serial: serial(born++), state: "idle", by: f.from!, since: Date.now(), last: Date.now(), spec: x.spec! }];
-      return ok(id, { callsign, queued: false, serial: row(callsign)!.serial });
-    }
-    // остановленной ввода не дать: Host отказывает (chat.ts · admit), запускает её session.start
-    if (f.type === "notice" || f.type === "message") { const was = row(to); if (!was || !takesMessages(was.state)) return fail(id, was ? "stopped" : "no_session", `${to}: сессия ${was?.state ?? "убрана"} — запускает session.start`); }
-    if (f.type === "session.start") put(to, { state: "idle", halt: undefined, last: Date.now() });
-    if (f.type === "session.stop") put(to, { state: "stopped", halt: { why: "stop", by: f.from! } });
-    if (f.type === "session.remove") s.state.sessions = s.state.sessions.filter((r) => r.callsign !== to);
-    return ok(id, {});
-  };
   /** Сбой работы по сроку в бою — строка журнала; тест обязан его увидеть. */
-  const errors: string[] = [], warns: string[] = [];
-  const outside: Outside = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn(...a: unknown[]) { warns.push(JSON.stringify(a)); }, error(...a: unknown[]) { errors.push(JSON.stringify(a)); }, with() { return this; } } as unknown as Outside["log"] };
-  /** Время флота встаёт на час at, и часы идут до тишины: всё, что к нему пришло, сделано. */
+  const errors: string[] = [], warns: string[] = [], rang: string[] = [], m = machine(s.state, { root: serial(1), fault: (why) => void errors.push(why) });
+  s.platform.sessions = async () => m.picture();
+  s.state.answer = (f: Frame): Reply | null => {
+    const { script } = f as Frame & { script?: string }, id = f.id!;
+    if (broken.has(f.type)) return fail(id, "offline", broken.get(f.type));
+    if (f.type === "shell.run") { const out = says.get(script!)?.() ?? "0", [code, text] = /^(\d+)!(.*)$/s.exec(out)?.slice(1) ?? ["0", out]; return ok(id, { state: code === "0" ? "done" : "failed", code: Number(code), out: text }); }
+    return m.answer(f);
+  };
+  /** Ответ машины в пути: она своё сделала, а службы о том ещё не знают; что за это время случилось — meanwhile. */
+  const late = new Map<string, (f: Frame) => Promise<unknown>>(), { deliver } = s.platform;
+  s.platform.deliver = async (fleet, f) => { const r = await deliver(fleet, f), meanwhile = late.get(f.type); if (meanwhile && r?.ok) await meanwhile(f); return r; };
+  const outside: Outside = { platform: s.platform, fetch: s.deps.fetch!, log: { info(...a: unknown[]) { rang.push(JSON.stringify(a)); }, warn(...a: unknown[]) { warns.push(JSON.stringify(a)); }, error(...a: unknown[]) { errors.push(JSON.stringify(a)); }, with() { return this; } } as unknown as Outside["log"] };
+  /** Время флота встаёт на час at, и часы идут до тишины: всё, что к нему пришло, сделано, а сессии прочли, что им дали, и кончили ход. */
   const run = async (at = Date.now() + 5): Promise<number> => {
     for (let n = 0, i = 0; i < 60; i++) {
       vi.setSystemTime(Math.max(at, Date.now() + 1));
       const k = await fire(s.env, s.fleet, outside);
       if (errors.length) throw new Error(errors.join("\n"));
-      if (!k) return n;
+      if (!k) return vi.setSystemTime(Date.now() + 5_000), n;
       n += k;
     }
-    throw new Error("часы не затихли: проход зовёт сам себя");
+    throw new Error(`часы не затихли: проход зовёт сам себя\n${rang.slice(-24).map((l) => /"id":"([^"]+)"/.exec(l)?.[1] ?? l.slice(0, 120)).join("\n")}`);
   };
-  const as = (callsign: string, type: string, fields: object = {}) => s.ask(type, { ...fields }, "klaptop", callsign), need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
+  const as = (callsign: string, type: string, fields: object = {}) => (m.acts(callsign), s.ask(type, { ...fields }, "klaptop", callsign)), need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
   const sent = (type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; ticket?: string; spec?: SessionRow["spec"]; kind?: string; uuid?: string })[];
   return {
-    s, repo, says, prs, broken, warns, outside, run, as, need, sent, row, put,
+    s, repo, says, prs, broken, late, warns, outside, run, as, need, sent, m, row: m.row, put: m.put,
     apply: (fields: object = {}) => s.ask("yard.apply", { project, ...fields }),
     act: (callsign: string, fields: object) => as(callsign, "yard.do", fields),
     /** действие, которое должно пройти: номер дела */

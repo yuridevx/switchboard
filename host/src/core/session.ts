@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, inTurn, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { type Broken, cutOf, HIDDEN, KILLED, loneAfter, missed, passed, twice, worth, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -1343,6 +1343,12 @@ export class Session {
     this.events.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     const up = this.risen(was, failed);
     await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
+  }
+
+  /** Спокойна ли: ход не идёт, непрочитанного ввода и фоновой работы нет; иначе — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. У упавшей читать некому. */
+  quiet(): void {
+    const busy = inTurn(this.state) || this.own.turn ? "идёт ход" : this.messages().length && this.state !== "failed" ? "ввод ещё не прочитан" : this.state === "idle" && this.tasks.length ? "идёт фоновая работа" : undefined;
+    if (busy) throw new Refusal("busy", `${this.callsign}: ${busy}`);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */

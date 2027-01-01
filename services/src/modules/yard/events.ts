@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, claim, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -72,11 +72,17 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
 /** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт
  *  фоновая работа, раздала поручения и ждёт их. С сессией говорит человек — слов нет. Ушла (gone) — что с её задачами, решит проход. */
 export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?: string; background?: boolean }): Promise<{ words?: string }> {
-  const p = placeIn(ctx, i.project), open = await p.d.all<{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number }>("SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.sent IS NOT NULL AND t.who = ? ORDER BY t.k", i.serial);
-  if (!open.length) return {};
+  const p = placeIn(ctx, i.project), FROM = "FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.sent IS", hands = () => p.d.batch([
+    [`SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told ${FROM} NOT NULL AND t.who = ? ORDER BY t.k`, i.serial], [`SELECT 1 ${FROM} NULL AND c.tag IS NOT NULL AND (t.who IS NULL OR t.who = ?) LIMIT 1`, i.serial],
+  ]) as unknown as Promise<[{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number }[], unknown[]]>;
+  let [open, [unsent]] = await hands();
+  if (!open.length && !unsent) return {};
   const y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial), now = Date.now();
   if (!y) return {};
   sameMachine(ctx, me?.callsign);
+  // за нею пусто, а чья-то задача ещё в пути: не её ли
+  if (!open.length) { await claim(p, sessions, me, now); [open] = await hands(); }
+  if (!open.length) return {};
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
   if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
   const given = !!(await p.d.first(`SELECT n FROM cases WHERE asker = ?1 AND ${OPEN} AND n IN (SELECT n FROM tasks WHERE over IS NULL AND who <> ?1)`, i.serial));
@@ -100,8 +106,10 @@ export async function give(ctx: Ctx, i: InputOf<typeof workGive>): Promise<{ id:
 }
 /** Что числится за сессией, которая убирает себя. Открытую Верфью она и убирает сама. */
 export async function owes(ctx: Ctx, i: { project: string; serial: string }): Promise<{ staff?: boolean; held: { id: string; title: string; how: string }[] }> {
-  const p = placeIn(ctx, i.project), y = await yardOf(p), held = await p.d.all<{ n: number; title: string; asker: string | null }>("SELECT DISTINCT c.n, c.title, c.asker FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.who = ?", i.serial);
-  if (y && bySerial(await y.sessions(), i.serial)?.by === YARD && !held.length) return { staff: true, held: [] };
+  const p = placeIn(ctx, i.project), y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial);
+  await claim(p, sessions, me);
+  const held = await p.d.all<{ n: number; title: string; asker: string | null }>("SELECT DISTINCT c.n, c.title, c.asker FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.who = ?", i.serial);
+  if (me?.by === YARD && !held.length) return { staff: true, held: [] };
   return { held: held.map((t) => ({ id: caseId(p.project, t.n), title: t.title, how: t.asker === i.serial ? 'сними: yard_do {do: "drop", ticket, line}' : 'сдай: yard_do {do: "done", ticket, line}' })) };
 }
 

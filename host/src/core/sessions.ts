@@ -447,8 +447,9 @@ export function coreModule(k: Kernel): CoreModule {
       return k.doze(!!force);
     },
 
-    async "session.stop"({ to }: { to: string }, ctx) {
+    async "session.stop"({ to, calm }: { to: string; calm?: true }, ctx) {
       await k.roots.keep(session(to), "остановить");
+      if (calm) session(to).quiet();
       await session(to).stop({ why: "stop", by: ctx.from });
       return {};
     },
@@ -458,9 +459,10 @@ export function coreModule(k: Kernel): CoreModule {
       return {};
     },
 
-    async "session.remove"({ to, after_turn: afterTurn }: { to: string; after_turn?: boolean }, ctx) {
+    async "session.remove"({ to, after_turn: afterTurn, calm }: { to: string; after_turn?: boolean; calm?: true }, ctx) {
       const s = session(to);
       await k.roots.keep(s, "убрать");
+      if (calm) s.quiet();
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
         s.later({ remove: { by: ctx.from } });

@@ -273,17 +273,19 @@ export const sessionNow = request("session.now", {
   output: z.object({ at: z.number(), note: z.string().optional() }),
 });
 
+/** Только спокойную: идёт ход, не прочитан ввод или жива фоновая работа — отказ busy. Так просит служба: о принятом вводе картина узнаёт, лишь когда начнётся ход. */
+const Calm = z.literal(true).optional();
 export const sessionStop = request("session.stop", {
-  owner: "host", target: "session", tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
-  input: toSession, output: Done,
+  owner: "host", target: "session", hidden: ["calm"], tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
+  input: toSession.extend({ calm: Calm }), output: Done,
 });
 export const sessionStart = request("session.start", {
   owner: "host", target: "session", tool: "Запустить остановленную сессию: разговор продолжается с того же места. Бери после отказа stopped у message.", example: {"to":"site@laptop"},
   input: toSession, output: Done,
 });
 export const sessionRemove = request("session.remove", {
-  owner: "host", target: "session", tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
-  input: z.object({ to: Callsign, after_turn: z.boolean().optional() }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
+  owner: "host", target: "session", hidden: ["calm"], tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
+  input: z.object({ to: Callsign, after_turn: z.boolean().optional(), calm: Calm }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
 });
 
 /** Действия над живой сессией: один список методов и форма ответа каждого — здесь. Ответ к форме приводит и сверяет движок харнеса на машине;
