@@ -249,10 +249,10 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
 };
 /** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
 export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
-/** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее, also — и второе дело пачки, row — определение то же, stops —
+/** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее и на месте, also — и второе дело пачки, row — определение то же, stops —
  *  свои условия действия: вернули строки — решали по прежнему, и не пишется ничего. Ответ — прошла ли. */
 export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pick<Case, "n" | "rev">, e: Edit, now: number, { also = c, stops = [] }: { also?: Pick<Case, "n" | "rev">; stops?: Op[] } = {}): Promise<boolean> {
-  const all: Op[] = [["SELECT 1 FROM cases WHERE (n = ? AND rev <> ?) OR (n = ? AND rev <> ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
+  const all: Op[] = [["SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?) OR NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
   return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */

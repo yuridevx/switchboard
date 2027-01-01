@@ -41,6 +41,13 @@ export type CoreModule = Module & { after(s: Session, op: After): Promise<(() =>
 export function coreModule(k: Kernel): CoreModule {
   const self: CoreModule = { name: "host", after: (s, op) => after(s, op) };
   const session = (callsign: string) => k.sessions.get(callsign)!, its = (to: string, whom: Meant) => (meant(k.sessions.get(to)?.rec, to, whom), session(to));
+  /** Сессия, о которой просят, — и не корневая. Пока спрашивали, под её именем могла встать другая, а сама она — уйти в другой проект и стать там корневой: о такой не просили. */
+  const plain = async (to: string, whom: Meant, what: "остановить" | "убрать"): Promise<Session> => {
+    const s = its(to, whom), { serial, spec: { project } } = s.rec;
+    await k.roots.keep(s, what);
+    if (its(to, { ...whom, serial }).rec.spec.project !== project) throw new Refusal("not_found", `${to}: сессия тем временем сменила проект`);
+    return s;
+  };
   const ledger = (what: string, callsign: string, text: string) => void k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` }));
   const text = (v: unknown) => {
     if (typeof v !== "string" || !v) throw new Refusal("bad_spec", "значение — непустая строка");
@@ -448,9 +455,7 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     async "session.stop"({ to, calm, ...whom }: { to: string; calm?: true } & Meant, ctx) {
-      const s = its(to, whom);
-      await k.roots.keep(s, "остановить");
-      its(to, { ...whom, serial: s.rec.serial });
+      const s = await plain(to, whom, "остановить");
       if (calm) s.quiet();
       await s.stop({ why: "stop", by: ctx.from });
       return {};
@@ -462,10 +467,7 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     async "session.remove"({ to, after_turn: afterTurn, calm, ...whom }: { to: string; after_turn?: boolean; calm?: true } & Meant, ctx) {
-      const s = its(to, whom);
-      await k.roots.keep(s, "убрать");
-      // пока спрашивали о корневой, под этим именем могла встать другая: о ней не просили
-      its(to, { ...whom, serial: s.rec.serial });
+      const s = await plain(to, whom, "убрать");
       if (calm) s.quiet();
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
