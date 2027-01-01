@@ -1,6 +1,6 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
 import { Refusal } from "@sb/protocol";
-import type { Action, Changed, FileNote, Frame, Halt, InputOf, Live, Logger, MarkRecord, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Action, Changed, FileNote, Frame, Halt, InputOf, Live, Logger, MarkRecord, Meant, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 import type { Broken } from "./broken.ts";
@@ -113,9 +113,10 @@ export interface SessionApi {
   called(c: { account?: string }): void;
 }
 
-/** Шлют по имени, а решали о сессии serial: имя тем временем могло достаться другой — ей чужого не отдать. */
-export function meant<T extends { readonly serial: string } | undefined>(s: T, callsign: string, serial: string | undefined): T {
+/** Шлют по имени, а решали о сессии serial проекта project: имя тем временем могло достаться другой, а она — уйти в другой проект; чужого ей не отдать. Ждали после сверки — сверяют снова. */
+export function meant<T extends { readonly serial: string; readonly spec: { project?: string } } | undefined>(s: T, callsign: string, { serial, project }: Meant): T {
   if (serial && s?.serial !== serial) throw new Refusal("not_found", `${callsign}: ${s ? "под этим именем другая сессия" : "этой сессии на машине больше нет"}`);
+  if (project && s && s.spec.project !== project) throw new Refusal("not_found", `${callsign}: сессия уже не в проекте ${project}`);
   return s;
 }
 /** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом

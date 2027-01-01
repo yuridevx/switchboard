@@ -9,7 +9,7 @@
 // Задача без решения возвращает ход со словами модели; который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия
 // остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { fleetList, fleetTool, machineOf, notice, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
+import { fleetList, fleetTool, machineOf, type Meant, notice, READ_MS, Refusal, type SessionRow, sessionUpdate, type Spec, within, workOwes, workTurn, WORKSHOP, YARD } from "@sb/protocol";
 import { type Ctx, type HostApi, meant, type Module, type ModulePoints, ownKid, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -102,11 +102,11 @@ export function make(): Module {
       host = h;
     },
     requests: {
-      async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string; serial?: string }, ctx: Ctx) {
+      async "role.wake"(i: { name: string; spec?: Spec; text: string; ticket?: string; uuid?: string } & Meant, ctx: Ctx) {
         const { from, trace } = ctx;
         if (from !== YARD && from !== WORKSHOP) throw new Refusal("forbidden", "сессии проекта будят службы «Мастерская» и «Верфь»: стук роли — role.knock");
         const cs = `${i.name}@${host.machine}`, want = i.spec;
-        let s = meant(host.session(cs), cs, i.serial);
+        let s = meant(host.session(cs), cs, i);
         if (!s) {
           // работника, которого нет, машина открывает по документу; папку его называет определение: её нет — создаётся
           if (!want) throw new Refusal("no_session", `сессии ${cs} нет`);
@@ -121,9 +121,9 @@ export function make(): Module {
           // смены модели побудка не ждёт: разговору больше окна новой сначала нужно сжатие; один уровень ждёт, чтобы ход шёл уже на нём
           if (want?.model) await (want.model === s.spec.model ? fit(s, want, trace) : void fit(s, want, trace));
         }
-        const { callsign, serial } = s;
+        const { callsign, serial } = s, whom = { serial, project: i.project ?? want?.project };
         // задача дела — тем же путём, что поручение: сама по себе, со сводкой не складывается
-        if (i.ticket) return { callsign, serial, queued: !!(await host.call(notice, { to: cs, kind: "task", ticket: i.ticket, text: i.text, uuid: i.uuid }, { from, trace })).queued };
+        if (i.ticket) return { callsign, serial, queued: !!(await host.call(notice, { to: cs, kind: "task", ticket: i.ticket, text: i.text, uuid: i.uuid, ...whom }, { from, trace })).queued };
         // ответ на прежнюю сводку потерялся, и служба шлёт её с тем же номером: сессия получает её один раз
         if (i.uuid && s.got(i.uuid)) return { callsign, serial, queued: false };
         // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
@@ -133,6 +133,7 @@ export function make(): Module {
           if (q.t !== "queue" || q.tag?.kind !== "wake" || q.status !== "queued") continue;
           if (await s.cancel(q.id)) text = `${q.text}\n${text}`;
         }
+        meant(host.session(cs), cs, whom);
         const queued = s.state !== "idle";
         // побудка — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него
         s.input(envelope(from, "wake", text), { priority: "later", uuid: i.uuid ?? randomUUID(), from, words: text, tag: { kind: "wake" } });
