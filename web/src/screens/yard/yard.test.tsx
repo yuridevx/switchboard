@@ -178,6 +178,15 @@ describe("вопрос человеку", () => {
     await seen(".gl-more li");
     expect(text('[data-deed="lavka-y18"] .gl-more li > span')).toContain("Подключать второй банк?");
   });
+  it("принимают замысел — в карточке сам замысел", async () => {
+    const { call } = apiModule.api;
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (d: any, i: any) => {
+      const r: any = await call.call(apiModule.api, d, i);
+      return r.case ? { case: { ...r.case, tasks: [{ kind: "plan", text: "замысел", at: 1, end: "done", over: 2, line: "сначала поиск, потом витрина" }, ...r.case.tasks.filter((t: any) => t.kind === "ask")] } } : r;
+    }) as typeof call);
+    open(`${HOME}/goals`);
+    await waitFor(() => expect(text(".gl-made")).toEqual(["сначала поиск, потом витрина"]));
+  });
   it("«нет» у приёмки открыто и в тесном списке; дело из вопроса раскрывается перед глазами", async () => {
     const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     open(`${HOME}/goals`);
