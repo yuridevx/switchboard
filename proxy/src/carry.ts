@@ -2,21 +2,21 @@
 // сессии (seats.ts) или ключ её пары. Посредник везёт вызов: применяет правила замены, ставит токен аккаунта или ключ провайдера, подставляет
 // имя модели пары и по вердикту на ответ (answer.ts) отдаёт его, шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу.
 // Тела ответа он не читает; у отказа провайдера читает причину — она идёт в строку журнала и в итог вызова.
-// Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
+// Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл. Файлы и приложения учётки — не вызовы модели: у них свой путь, apart.
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
 import { BASE_OF, CHATGPT, CLAUDE, GEMINI, isAccount, KIMI, keyTail, proxyCalled, Refusal, say, versioned, within, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
-import type { enter } from "./dialect.ts";
+import type { Aside, enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { countTokens, isLong, messages, sendJson, tokensOf, tooLong } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
-import { bytesOf, HOP, refusalText, send, silence, SILENT_MS, textOf } from "./upstream.ts";
+import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.ts";
 
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
@@ -55,8 +55,10 @@ export function headersOf(req: IncomingMessage, route: Pick<Route, "token" | "ke
 }
 
 export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; probed(account: string): void; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
-  /** Начатые загрузки файлов: путь двери → адрес хранилища и прокси аккаунта, которому его назвали. */
-  const uploads = new Map<string, { url: string; proxy?: string }>();
+  /** Начатые загрузки файлов: путь двери → адрес хранилища, аккаунт и его прокси. */
+  const uploads = new Map<string, { url: string; account?: string; proxy?: string }>();
+  /** Сессия → аккаунт её файлов и приложений: файл лежит у него, и место сессии за это время может смениться. */
+  const homes = new Map<string, string>();
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -87,7 +89,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     if (!isAccount(pair.key)) return keyRoute(pair);
     for (;;) {
       const ladder = await o.ladder.ready();
-      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder), commit: () => true };
+      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder, homes.get(s.serial)), commit: () => true };
       try {
         const route = await accountRoute(d.account, pair.key);
         // пока читалось значение ключа, сменилось место или лестница — «все сюда», второй вызов сессии, закрытый аккаунт: решение заново
@@ -124,8 +126,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     /** имя модели из вызова и имя, которым он ушёл */
     let asked: string | undefined, model: string | undefined;
     /** Итог вызова — Host: один на вызов, с аккаунтом или ключом, которым вызов ушёл в последний раз. */
+    const gate = d.gate?.(req.method ?? "GET", path) ?? {}, aside = "aside" in gate ? gate.aside : undefined;
     const called = (status: number, why?: string) =>
-      void o.send(proxyCalled, { ...(s ? { serial: s.serial } : { run: who.id }), ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), status, ms: o.now() - t0, ...(model ? { model } : {}), ...(why ? { why } : {}) });
+      void (aside || "why" in gate || o.send(proxyCalled, { ...(s ? { serial: s.serial } : { run: who.id }), ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), status, ms: o.now() - t0, ...(model ? { model } : {}), ...(why ? { why } : {}) }));
     /** Слушает ответ с этой минуты. ended — он кончился: молчал дольше порога — одна строка журнала: сколько, после скольких байт и кто кончил. */
     const listen = () => {
       const quiet = silence(o.now);
@@ -151,12 +154,47 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       called(e.status, why ? `${word}: ${why}` : word);
     };
     const tried = new Set<string>(), paused = new Set<string>();
+    /** Файлы и приложения учётки. Отказ здесь — «нет права» или «подожди» этому запросу, а не аккаунту: вердикта нет, на другой аккаунт запрос не уходит — файла там
+     *  нет, — и ответ идёт как есть; только 401 — как 403: по 401 Codex обновлял бы заглушку. Не дошёл или молчит — тоже 403: на нём Codex не повторяет, ход идёт без видео. */
+    const apart = async (a: Aside, sent: Buffer): Promise<void> => {
+      const said = a.read?.(sent) ?? { body: sent };
+      if ("why" in said) return refuse("forbidden", said.why);
+      const at = (route = await routeOf(who, tried, paused, false)), cut = new AbortController(), { ms } = said;
+      if (s && at.account) homes.set(s.serial, at.account);
+      const headers = headersOf(req, at);
+      if (at.token !== undefined) d.sign?.(headers, at.token);
+      const ask = async () => {
+        const up = await send(`${(d.root?.(at.to) ?? at.to).replace(/\/+$/, "")}${path}`, { method: "POST", headers, body: said.body, signal: AbortSignal.any([signal, cut.signal, ...(at.fly ? [at.fly.stop.signal] : [])]), decode: true, proxy: at.proxy });
+        return { up, whole: ms || a.upload || up.status >= 400 ? await bytesOf(up) : null };
+      };
+      const late = () => (cut.abort(), new Refusal("forbidden", `${path}: нет ответа за ${ms! / 1000} с`));
+      const { up, whole } = await (ms ? within(ask(), ms, late, o.clock) : ask()).catch((e: unknown) => {
+        throw e instanceof Refusal || signal.aborted || at.fly?.stop.signal.aborted ? e : new Refusal("forbidden", `${path}: ${say(e)}`);
+      });
+      const status = up.status === 401 ? 403 : up.status, why = up.status >= 400 ? refusalText(up.headers, whole!) : undefined;
+      o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, account: at.account, path, status: up.status, ms: o.now() - t0, ...(why ? { why } : {}) });
+      if (!a.upload || up.status >= 400) return pass(up, res, whole, status);
+      const answer = JSON.parse(whole!.toString("utf8")) as Json, url = a.upload.to(answer), door = `/upload/${randomUUID()}`;
+      if (!url) return refuse("upstream", `${path}: в ответе нет адреса загрузки`);
+      uploads.set(door, { url, account: at.account, proxy: at.proxy });
+      o.clock.setTimeout(() => uploads.delete(door), UPLOAD_MS);
+      sendJson(res, status, a.upload.lead(answer, `http://${req.headers.host}${req.url!.slice(0, -path.length)}${door}`, String(req.headers.authorization)));
+    };
     try {
-      const put = uploads.get(path);
-      if (put) return await pass(await send(put.url, { method: "PUT", headers: { ...headersOf(req, {}), "content-length": req.headers["content-length"] ?? "0" }, body: req, signal, proxy: put.proxy }), res, null);
+      const put = req.method === "PUT" ? uploads.get(path) : undefined;
+      if (put) {
+        const long = req.headers["content-length"];
+        const up = await send(put.url, { method: "PUT", headers: { ...headersOf(req, {}), ...(long ? { "content-length": long } : {}) }, body: req, signal, proxy: put.proxy });
+        o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, account: put.account, path: "/upload", status: up.status, ms: o.now() - t0 });
+        return await pass(up, res, null);
+      }
+      if ("why" in gate) {
+        // тело не читается: в нём может быть целый файл; соединение после отказа закрывается
+        res.setHeader("connection", "close");
+        return refuse("forbidden", gate.why);
+      }
       const body = await readBody(req);
-      const gate = d.gate?.(req.method ?? "GET", path, body);
-      if (gate?.why) return refuse("forbidden", gate.why);
+      if (aside) return await apart(aside, body);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;
       // Codex сжимает тело вызова модели (zstd): правила читают его распакованным, и провайдеру оно уходит распакованным
@@ -238,13 +276,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (route.token !== undefined) d.sign?.(headers, route.token);
         if (packed) for (const name of Object.keys(headers)) if (name.toLowerCase() === "content-encoding") delete headers[name];
         let up: Awaited<ReturnType<typeof send>>;
-        const late = new AbortController(), files = path === d.upload?.path;
         try {
-          const asked = send(`${(d.root?.(route.to) ?? route.to).replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers, body: sent.length ? sent : undefined, signal: AbortSignal.any([signal, late.signal, ...(route.fly ? [route.fly.stop.signal] : [])]), decode: files, proxy: route.proxy });
-          // отказ — словом, на котором харнес не повторяет: повторы стоили бы ходу ещё три таких срока
-          up = await (gate?.ms ? within(asked, gate.ms, () => (late.abort(), new Refusal("forbidden", `${path}: нет ответа за ${gate.ms! / 1000} с`)), o.clock) : asked);
+          up = await send(`${(d.root?.(route.to) ?? route.to).replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers, body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
         } catch (e) {
-          if (late.signal.aborted) throw e;
           await hop(e);
           continue;
         }
@@ -273,12 +307,6 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);
           // без слов отказа Host о нём человеку не скажет
           called(up.status, mends ? undefined : why);
-          if (files && !refused) {
-            const answer = JSON.parse(await textOf(up)) as Json, at = `/upload/${randomUUID()}`;
-            uploads.set(at, { url: d.upload!.to(answer), proxy: route.proxy });
-            o.clock.setTimeout(() => uploads.delete(at), UPLOAD_MS);
-            return sendJson(res, up.status, d.upload!.lead(answer, `http://${req.headers.host}${req.url!.slice(0, -path.length)}${at}`, String(req.headers.authorization)));
-          }
           const ear = listen();
           await pass(up, res, refused, d.status?.(up.status), ear);
           return ear.ended();
