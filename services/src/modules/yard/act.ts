@@ -131,7 +131,8 @@ async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> 
       },
       lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], ops: again ? [["UPDATE answers SET noes = 0 WHERE n = ?", n]] : [],
     }, now),
-    ...wordOps(y, into, "word", [head + whole, machine, past.length && was(past, "О нём говорили")].filter(Boolean).join("\n"), now, { by: me.who }),
+    // и той, кто слила сама: в дубле говорили и другие
+    ...wordOps(y, into, "word", [head + whole, machine, past.length && was(past, "О нём говорили")].filter(Boolean).join("\n"), now, {}),
     ...(lead && lead !== me.who ? [sayOp(n, lead, "news", head + whole, now)] : []),
   ];
 }

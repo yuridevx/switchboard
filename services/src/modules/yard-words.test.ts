@@ -398,6 +398,19 @@ describe("сказано дважды, слито, ждут слитого", () 
     await x.run();
     expect([read(x, "fight@laptop"), read(x)]).toEqual(["", expect.stringContaining(`слито ${own}`)]);
   });
+  // чьё: случайная проба 1 янв. 2027
+  it("дубль в своё дело влила сама работница: сказанное в нём другими она слышит", async () => {
+    const x = await moored(), main = await open(x, "Вход сломан"), dup = await x.does(R, { do: "case", title: "Дверь скрипит", in: "9h", machine: "строка журнала" });
+    await x.run();
+    await x.does(R, { do: "say", ticket: dup, line: "петлю не трогай" });
+    const mine = await x.does(W, { do: "case", title: "Дверь заедает", in: "9h" });
+    await x.does(R, { do: "say", ticket: mine, line: "и замок" });
+    x.m.read.length = 0;
+    x.need(await merges(x, mine, main, W));
+    x.need(await merges(x, dup, main));
+    await x.run();
+    expect(read(x)).toMatch(/и замок[^]*строка журнала[^]*петлю не трогай/);
+  });
   it("дубль уже делали: его работнице сказано, куда отдать сделанное", async () => {
     const x = await moored(), [main, dup] = [await open(x, "Вход сломан"), await open(x, "Дверь скрипит")], D = `${dup}@laptop`;
     await x.run();
