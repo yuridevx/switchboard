@@ -57,7 +57,7 @@ export function headersOf(req: IncomingMessage, route: Pick<Route, "token" | "ke
 export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; probed(account: string): void; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
   /** Начатые загрузки файлов: путь двери → адрес хранилища, аккаунт и его прокси. */
   const uploads = new Map<string, { url: string; account?: string; proxy?: string }>();
-  /** Сессия → аккаунт её файлов и приложений: файл лежит у него, и место сессии за это время может смениться. */
+  /** Сессия → аккаунт, где лежит её файл: место сессии за это время может смениться. Знают о нём только файлы и приложения — прочее служебное идёт, как шло. */
   const homes = new Map<string, string>();
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
@@ -78,7 +78,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
 
   /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; paused — те из них, кто просил подождать; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
    *  и ставит её ждать сброса, служебный запрос харнеса идёт аккаунтом проекта, места не трогая. */
-  async function routeOf(who: Caller, tried: Set<string>, paused: Set<string>, talks: boolean, asked?: string): Promise<Route> {
+  async function routeOf(who: Caller, tried: Set<string>, paused: Set<string>, talks: boolean, asked?: string, files?: string): Promise<Route> {
     // вызов пробы идёт названным аккаунтом и ни на какой другой не уходит
     if (who.run) {
       const name = who.run.account, kind = o.ladder.current()?.accounts.find((a) => a.name === name)?.kind;
@@ -89,7 +89,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     if (!isAccount(pair.key)) return keyRoute(pair);
     for (;;) {
       const ladder = await o.ladder.ready();
-      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder, homes.get(s.serial)), commit: () => true };
+      const d = talks ? o.seats.decide(s, tried, ladder, paused) : { account: o.seats.service(s, tried, ladder, files), commit: () => true };
       try {
         const route = await accountRoute(d.account, pair.key);
         // пока читалось значение ключа, сменилось место или лестница — «все сюда», второй вызов сессии, закрытый аккаунт: решение заново
@@ -159,17 +159,19 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     const apart = async (a: Aside, sent: Buffer): Promise<void> => {
       const said = a.read?.(sent) ?? { body: sent };
       if ("why" in said) return refuse("forbidden", said.why);
-      const at = (route = await routeOf(who, tried, paused, false)), cut = new AbortController(), { ms } = said;
-      if (s && at.account) homes.set(s.serial, at.account);
+      const at = (route = await routeOf(who, tried, paused, false, undefined, s && homes.get(s.serial))), cut = new AbortController(), { ms } = said;
+      // перевод сессии его не снимает: он не вызов модели, и ответ её от этого не оборван
+      if (at.fly) o.seats.done(at.fly);
+      if (s && at.account && a.upload) homes.set(s.serial, at.account);
       const headers = headersOf(req, at);
       if (at.token !== undefined) d.sign?.(headers, at.token);
       const ask = async () => {
-        const up = await send(`${(d.root?.(at.to) ?? at.to).replace(/\/+$/, "")}${path}`, { method: "POST", headers, body: said.body, signal: AbortSignal.any([signal, cut.signal, ...(at.fly ? [at.fly.stop.signal] : [])]), decode: true, proxy: at.proxy });
+        const up = await send(`${(d.root?.(at.to) ?? at.to).replace(/\/+$/, "")}${path}`, { method: "POST", headers, body: said.body, signal: AbortSignal.any([signal, cut.signal]), decode: true, proxy: at.proxy });
         return { up, whole: ms || a.upload || up.status >= 400 ? await bytesOf(up) : null };
       };
       const late = () => (cut.abort(), new Refusal("forbidden", `${path}: нет ответа за ${ms! / 1000} с`));
       const { up, whole } = await (ms ? within(ask(), ms, late, o.clock) : ask()).catch((e: unknown) => {
-        throw e instanceof Refusal || signal.aborted || at.fly?.stop.signal.aborted ? e : new Refusal("forbidden", `${path}: ${say(e)}`);
+        throw e instanceof Refusal || signal.aborted ? e : new Refusal("forbidden", `${path}: ${say(e)}`);
       });
       const status = up.status === 401 ? 403 : up.status, why = up.status >= 400 ? refusalText(up.headers, whole!) : undefined;
       o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, account: at.account, path, status: up.status, ms: o.now() - t0, ...(why ? { why } : {}) });

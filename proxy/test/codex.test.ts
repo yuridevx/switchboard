@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { AGY_ENTRY, proxySecret } from "@sb/protocol";
 import { T0, until } from "../stand/index.ts";
-import { A, asked, B, codex, frames, GPT, gpt, reply, S1, sent, TALK, token } from "./kit.ts";
+import { A, asked, B, changed, codex, frames, GPT, gpt, reply, S1, sent, TALK, token } from "./kit.ts";
 
 describe("дверь Codex", () => {
   it("вызов модели уходит в бэкенд подписки проходом: настоящий токен и номер его аккаунта вместо заглушки, тело распаковано; окна лимита из ответа — службе", async () => {
@@ -119,6 +119,33 @@ describe("дверь Codex", () => {
   it("загрузка по забытому адресу: отказ сразу, тела дверь не ждёт", async () => {
     const { s, stub } = await codex();
     expect(await raw(s.proxy.door, stub, "/backend-api/upload/00000000-0000-4000-8000-000000000000", "PUT", { headers: { "content-length": "200000000" }, body: "начало" })).toBe(403);
+  });
+
+  // чьё: второй круг совета о видео, 1 янв. 2027 — поиск уходил аккаунтом знакомства, и Host писал ему расход ответа модели
+  it("знакомство на одном аккаунте, модель на другом: поиск идёт аккаунтом модели — и до файла, и после него; перевод сессии список приложений не обрывает", async () => {
+    const { s, host, call, talk } = await codex([gpt(A, { pressure: 0.4 }), gpt(B)]);
+    const who = (q: Awaited<ReturnType<typeof sent>>) => q.req.headers["chatgpt-account-id"], post = (path: string, body: string) => call(`/backend-api/${path}`, { method: "POST", body });
+    const hello = post("ps/mcp", CALL("initialize")), first = who(await reply(s, 0));
+    await hello;
+    const turn = talk(), mine = who(await reply(s, 1));
+    await turn;
+    expect([first, mine]).toEqual([`acc-${A}`, `acc-${B}`]);
+    for (const [i, [path, body]] of [["codex/alpha/search", "{}"], ["files", "{}"], ["codex/alpha/search", "{}"]].entries()) {
+      const res = post(path!, body!);
+      expect(who(await reply(s, 2 + i, 200, {}, '{"upload_url":"http://store.test/b"}'))).toBe(mine);
+      await res;
+    }
+    await until(() => frames(host, "proxy.called").length === 3, "итоги модели и двух поисков");
+    expect(frames(host, "proxy.called").map((f) => f.account)).toEqual([B, B, B]);
+    // «все сюда» посреди списка приложений
+    const list = post("ps/mcp", CALL("tools/list"));
+    await sent(s, 5);
+    s.clock.advance(20);
+    s.fleet.ladder.accounts = [gpt(A, { pressure: 0.4, pull: s.clock.now() }), gpt(B)];
+    await changed(s, host, "keys");
+    const moved = await until(() => frames(host, "proxy.seat").find((f) => f.account === A), "перевод");
+    await reply(s, 5, 200, {}, "{}");
+    expect([moved.broken, (await list).status]).toEqual([undefined, 200]);
   });
 
   it("файл и видео — одним аккаунтом, хотя место сессии сменилось; ответ без адреса загрузки — отказ", async () => {
