@@ -7,6 +7,7 @@ import { cut, MIN, moored, number, session, site, type Site } from "../../test/y
 import { fire } from "../../test/stand.ts";
 import { records } from "../records.ts";
 import { drop } from "./clock/contract.ts";
+import { pr } from "./yard/events.ts";
 import { placeOf } from "./yard/base.ts";
 import { pass } from "./yard/pass.ts";
 
@@ -83,6 +84,27 @@ describe("слова GitHub и CI", () => {
     x.heard();
     await x.run(Date.now() + 7 * MIN);
     expect(x.heard().filter((h) => h.to === W)).toEqual([{ to: W, text: expect.stringMatching(/обходи справа[^]*столб стоит[^]*failure[^]*ревью просит тест[^]*обходи слева/) }]);
+  });
+  // чьё: случайная проба 1 янв. 2027
+  it("у дела две правки: о первой ревью просит исправить, а вторую слили — слова ревью доходят; слили и первую — спрашивают снова", async () => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }, PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), event = (n: number, outcome: string, text = "") => pr(x.s.env, x.outside, x.s.fleet, "site", { repo: "team/site", pr: `team/site#${n}`, outcome, text, by: "rev" } as Parameters<typeof pr>[4], `t${n}`);
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7", "team/site#8"] });
+    await x.run();
+    await event(7, "changes", "нужен тест");
+    await event(8, "merged");
+    x.heard();
+    await x.does("site-y1-judge@laptop", { do: "done", ticket: id });
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringMatching(/«правка слита» — «нет»: .*site#7 ревью просит правок.*нужен тест/) }]);
+    for (const n of [7, 8]) x.prs.set(n, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+    await x.does(W, { do: "done", ticket: id, line: "добавила тест" });
+    await x.run();
+    await event(7, "changes", "ещё одно");
+    await event(7, "merged");
+    await x.does("site-y1-judge@laptop", { do: "done", ticket: id });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
   });
   it("событие пришло, пока спрашивали GitHub: его «нет» не затёрто прежним «открыт»", async () => {
     const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), red = { text: "проверки team/site#7: failure", links: ["team/site#7"] };

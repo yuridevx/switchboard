@@ -50,7 +50,9 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
     const sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f), rows = isWork(open) ? [] : ready.flatMap((l): Op[] => {
       const row = keyOf(l), a = answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text : "";
       if (askerOf(l.ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
-      return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
+      // правку слили или закрыли — снято сказанное о ней; «нет» о другой правке дела остаётся со своими словами
+      const other = had.split("; ").filter((x) => ![...prs].some((pr) => x.includes(pr))).join("; ");
+      return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, other ? { ...a, text: other } : { ...a, at: 0 })] : [];
     });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${no}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
