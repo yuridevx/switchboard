@@ -51,6 +51,36 @@ describe("слова GitHub и CI", () => {
   });
 
   // чьё: приёмка запроса, 31 дек. 2026 — кто заметит правку, сданную как «правки не было»
+  // чьё: своя вычитка 1 янв. 2027 — строку о правке до конца приёмки не спрашивали, и упавшие проверки ложились только в хронологию
+  it("проверки упали, пока идёт приёмка: она кончается «да», и работнику — круг со словами CI; запрос слили — строку спрашивают заново", async () => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }, PR], hook: "ci" }), url = await link(x, "ci"), J = "site-y1-judge@laptop", id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    x.prs.set(7, () => ({ state: "open", merged: false }));
+    const sends = async () => { await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] }); await x.run(); x.heard(); await hook(x.s, url, { text: "проверки team/site#7: failure", links: ["team/site#7"] }); await x.run(); };
+    await sends();
+    await x.does(J, { do: "done", ticket: id });
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringContaining("«нет»: проверки team/site#7: failure") }]);
+    await sends();
+    x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+    await github(x.s, 7, true);
+    await x.does(J, { do: "done", ticket: id });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+  });
+  it("событие пришло, пока спрашивали GitHub: его «нет» не затёрто прежним «открыт»", async () => {
+    const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), red = { text: "проверки team/site#7: failure", links: ["team/site#7"] };
+    await x.run();
+    let asked: Promise<unknown> | undefined;
+    x.prs.set(7, () => { asked ??= hook(x.s, url, red); return { state: "open", merged: false }; });
+    // ответ «открыт» пишут после события: оно случится прямо перед этой записью
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+    const { fetch } = x.outside;
+    x.outside.fetch = async (...a: Parameters<typeof fetch>) => { const r = await fetch(...a); if (String(a[0]).includes("/pulls/7")) await asked; return r; };
+    x.heard();
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringContaining("«нет»: проверки team/site#7: failure") }]);
+  });
   // чьё: четвёртый круг совета — дело сменилось между чтением и записью, и событие пропадало: второй раз его не пришлют
   it("дело правят в тот же миг, что приходит событие: оно ложится всё равно — и слова CI, и «Закрывает», и повтор по ключу", async () => {
     const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });

@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, deedOf, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -39,16 +39,20 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   if (!e.key && e.links?.length) { const ns = await stir(y, new Set(e.links.map((l) => prOf(l) ?? l)), first, e.by, { no: first }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? `hook/${e.name}`, title: first, text: e.text, links: e.links, by: e.by })).id };
 }
-/** Дела с этой правкой: строка в хронологию; ждущую строку о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами. Работник ещё не сдал — слова ему. Кто ждёт
- *  саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+/** Дела с этой правкой: строка в хронологию; строку «готово» о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами, хотя бы до неё ещё не дошли: идёт приёмка
+ *  или проверка. Работник ещё не сдал — слова ему. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
-  const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its), asks = [...y.tree.of.values()].flatMap((g) => g.own.ready ?? []);
+  const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its);
   const landed: number[] = [];
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     if (!its(f)) return undefined;
-    const sent = sentAt(f), open = opened(f), pr = [...f.answers].filter(([row, a]) => a.word === "early" && a.at >= sent && [...asks, ...f.c.ready].some((l) => l.text === row && askerOf(l.ask).kind === "pr"));
+    const sent = sentAt(f), open = opened(f), rows = isWork(open) ? [] : deedOf(y.tree, f).ready.flatMap(({ text: row, ask }): Op[] => {
+      const a = f.answers.get(row);
+      if (askerOf(ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
+      return no ? [answerOp(n, row, answered(a, "no", no, now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
+    });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, n)}: ${no}`, now)] : [])] };
+    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, n)}: ${no}`, now)] : [])] };
   })) landed.push(n);
   if (landed.length) await callPass(y);
   return landed;

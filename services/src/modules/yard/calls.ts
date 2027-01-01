@@ -121,20 +121,22 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return { ...(await send(y, f, t, i.id)), unless: ["SELECT 1 FROM tasks WHERE k = ? AND (at <> ? OR sent IS NOT NULL OR over IS NOT NULL)", t.k, t.at] };
   },
   async ask(y, i) {
-    const row = i.row as string, [before] = await casesBy(y, "n = ?", i.n as number), line = before && deedOf(y.tree, before).ready.find((l) => l.text === row), a = line && askerOf(line.ask);
-    if (!before || before.c.over !== null || !a) return {};
-    const is = a.kind === "check" ? await checkSays(y, before, a.name) : await prSays(y, before.c.links), [f] = await casesBy(y, "n = ?", before.c.n), now = Date.now();
-    // пока спрашивали, сдали новую правку: ответ — о прежней
-    if (sentAt(f!) !== sentAt(before)) return { pass: true };
-    return { pass: true, ops: [answerOp(f!.c.n, row, answered(f!.answers.get(row), is.word, is.text, now, sentAt(f!))), ...lineOps(f!.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${row}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)] };
+    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => l.text === row), a = line && askerOf(line.ask);
+    if (!f || f.c.over !== null || !a) return {};
+    const was = f.answers.get(row), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
+    return {
+      // пока спрашивали, сдали новую правку или строке ответило событие: этот ответ — о прежнем
+      unless: ["SELECT 1 FROM answers WHERE n = ?1 AND row = ?2 AND at IS NOT ?3 UNION ALL SELECT 1 FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND over > ?4", f.c.n, row, was?.at ?? null, sent],
+      pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${row}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
+    };
   },
   /** ответ той, кто дала поручение или спросила человека; её уже нет — ответ остаётся в деле */
   async report(y, i) {
     const [f] = await casesBy(y, "n = ?", i.n as number);
     if (!f?.c.answer || f.c.over !== i.over) return {};
-    const { c } = f, id = caseId(y.project, c.n), sessions = await y.sessions(), row = c.asker ? bySerial(sessions, c.asker) : undefined, last = f.tasks.findLast((t) => t.over !== null), ops: Op[] = [["UPDATE cases SET answer = NULL WHERE n = ?", c.n]];
-    if (!row) return { ops: [...ops, ...lineOps(c.n, [{ text: "ответ отдать некому: спросившей больше нет", by: YARD, sys: true }], Date.now())] };
-    return { unless: ["SELECT 1 FROM cases WHERE n = ? AND over IS NOT ?", c.n, c.over], ...done(await hand(y, row, last?.who && last.who !== c.asker ? nameOf(last.who, sessions) : YARD, { kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}` }, i.id), ops) };
+    const { c } = f, id = caseId(y.project, c.n), sessions = await y.sessions(), row = c.asker ? bySerial(sessions, c.asker) : undefined, last = f.tasks.findLast((t) => t.over !== null), ops: Op[] = [["UPDATE cases SET answer = NULL WHERE n = ?", c.n]], unless: Op = ["SELECT 1 FROM cases WHERE n = ? AND over IS NOT ?", c.n, c.over];
+    if (!row) return { unless, ops: [...ops, ...lineOps(c.n, c.asker?.startsWith("~") ? [] : [{ text: "ответ отдать некому: спросившей больше нет", by: YARD, sys: true }], Date.now())] };
+    return { unless, ...done(await hand(y, row, last?.who && last.who !== c.asker ? nameOf(last.who, sessions) : YARD, { kind: "result", ticket: id, text: `${id} «${c.title}» — ${c.answer}` }, i.id), ops) };
   },
   async say(y, i) {
     const [s] = await y.d.all<Say>("SELECT * FROM says WHERE id = ?", i.id.slice(4)), row = s && bySerial(await y.sessions(), s.who);
@@ -172,8 +174,8 @@ on(CALL, async (env, fleet, input, w) => {
   if (!y || !run) return;
   const got = await run(y, i), late = "why" in got;
   if (late) w.log.warn("обращение Верфи не удалось", { module: NAME, fleet, project: i.project, call: i.id, why: got.why });
+  if (got.ops?.length) await p.d.batchUnless(got.unless ?? ["SELECT 1 WHERE 0"], [...got.ops, BUMP]);
   // отметку не снимают, пока не вышло: повторит проход — через её предел, а не сразу
-  const ops: Op[] = [...(got.ops ?? []), ...(late ? [] : [["DELETE FROM calls WHERE id = ?", i.id] as Op])];
-  if (ops.length) await p.d.batchUnless(got.unless ?? ["SELECT 1 WHERE 0"], got.ops?.length ? [...ops, BUMP] : ops);
+  if (!late) await p.d.run("DELETE FROM calls WHERE id = ?", i.id);
   if (got.pass) await callPass(p);
 });
