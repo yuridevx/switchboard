@@ -39,8 +39,8 @@ describe("человек сказал, да не ответил", () => {
 });
 
 describe("человек ответил", () => {
-  /** что переспрашивают у него: сдали заново или дело уже другое */
-  const ANEW = Object.fromEntries(["влили в делаемое", "влили в сданное", "влили дважды", "строку сняли, влили, у основного назвали", "правку сняли, влили, у основного назвали", "вернули в работу"].map((name) => [name, "спросили снова"]));
+  /** после этих действий сдают заново */
+  const anew = (what: string) => Object.fromEntries(["влили в делаемое", "влили в сданное", "влили дважды", "строку сняли, влили, у основного назвали", "правку сняли, влили, у основного назвали", "вернули в работу"].map((name) => [name, what]));
   it.each(["сам", "молчанием"])("строку принял %s: что бы с делом ни сделали, без новой сдачи второй раз не спрашивают", async (how) => {
     const { x, all } = await deeds(() => [PAGE, CLEAN], page);
     await sent(x, all, link);
@@ -48,15 +48,15 @@ describe("человек ответил", () => {
     await x.run();
     const at = await acted(x, all), times = async (id: string) => (await x.get(id)).tasks.filter((t) => t.kind === "ask").length;
     await driven(x, at.values(), 2);
-    expect(await outcomes(at, async (id) => ((await times(id)) > (all.some((d) => d.id === id) ? 1 : 0) ? "спросили снова" : (await x.get(id)).end ?? "стоит"))).toEqual(every(at, "done", ANEW));
+    expect(await outcomes(at, async (id) => ((await times(id)) > (all.some((d) => d.id === id) ? 1 : 0) ? "спросили снова" : (await x.get(id)).end ?? "стоит"))).toEqual(every(at, "done", anew("спросили снова")));
   }, 60_000);
-  it("«нет», после которого круги вышли: что бы с делом ни сделали, работница слышит его раньше, чем сдаст", async () => {
+  it("«нет», после которого круги вышли: дело стоит у ведущей, что бы она в нём ни правила, а вернули в работу — работница слышит его раньше, чем сдаст", async () => {
     const { x, all } = await deeds(() => [PAGE, CLEAN], page, { rounds: 1 }), heard = new Map<string, boolean>();
     await sent(x, all, link);
     for (const d of all) x.need(await x.answers(d.id, NO, { no: true }));
     await x.run();
     const at = await acted(x, all);
     await driven(x, at.values(), 1, (id, t) => { if (t.kind === "do" && !heard.has(id)) heard.set(id, read(x, t.who!).includes(NO)); });
-    expect(await outcomes(at, async (id) => (heard.has(id) ? (heard.get(id) ? "слышит" : "не слышит") : (await x.get(id)).state))).toEqual(every(at, "слышит", { "ничего": "stuck", "сменилась работница": "stuck" }));
+    expect(await outcomes(at, async (id) => (heard.has(id) ? (heard.get(id) ? "слышит" : "не слышит") : (await x.get(id)).state))).toEqual(every(at, "stuck", anew("слышит")));
   }, 60_000);
 });
