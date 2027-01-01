@@ -250,9 +250,9 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };
   return [...namedOps(e.set?.links ?? [], now, n), [`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
-/** Час правки прочитанного дела — позже каждой его задачи и не раньше её конца: сказанное о ней или о сданном не должно выйти сказанным прежде, хотя бы проход и правку записали в один миг или по
+/** Час правки прочитанного дела — позже каждой его задачи и её конца: сказанное о ней или о сданном не должно выйти сказанным прежде, хотя бы проход и правку записали в один миг или по
  *  разным часам. */
-export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => Math.max(t.at + 1, t.over ?? 0)));
+export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => Math.max(t.at, t.over ?? 0) + 1));
 /** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее и на месте, also — и второе дело пачки, row — определение то же, stops —
  *  свои условия действия: вернули строки — решали по прежнему, и не пишется ничего. Ответ — прошла ли. */
 export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pick<Case, "n" | "rev">, e: Edit, now: number, { also = c, stops = [] }: { also?: Pick<Case, "n" | "rev">; stops?: Op[] } = {}): Promise<boolean> {
