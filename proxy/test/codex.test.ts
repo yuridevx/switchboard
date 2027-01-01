@@ -42,6 +42,22 @@ describe("дверь Codex", () => {
     expect(s.provider.seen).toHaveLength(1);
   });
 
+  // чьё: поручение vizmem-lead 1 янв. 2027 — сессия видит из приложений учётки только видео, новое приложение закрыто само; что шлёт Codex — проба того же дня
+  it("приложения учётки: проходят знакомство, список, видео и загрузка файла; прочее — отказ словами, до провайдера не доходит", async () => {
+    const { s, call } = await codex();
+    const rpc = (method: string, name?: string) => call("/backend-api/ps/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: name ? { name } : {} }) });
+    const open = [() => rpc("initialize"), () => rpc("notifications/initialized"), () => rpc("tools/list"), () => rpc("tools/call", "video_understanding.video_view"), () => call("/backend-api/files", { method: "POST", body: "{}" }), () => call("/backend-api/files/file_1-a/uploaded", { method: "POST", body: "{}" })];
+    for (const [i, go] of open.entries()) {
+      const res = go();
+      await reply(s, i, 200, {}, "{}");
+      expect((await res).status).toBe(200);
+    }
+    const shut = [rpc("tools/call", "brandnew.read_mail"), rpc("tools/call"), rpc("resources/list"), rpc("resources/read"), rpc("prompts/list"), call("/backend-api/ps/mcp/"), call("/backend-api/wham/apps"), call("/backend-api/conversations"), call("/backend-api/codex/%2e%2e/conversations"), call("/backend-api/codex/..%2fconversations")];
+    for (const res of await Promise.all(shut)) expect([res.status, ((await res.json()) as { error: { type: string } }).error.type]).toEqual([403, "forbidden"]);
+    expect(((await (await rpc("tools/call", "brandnew.read_mail")).json()) as { error: { message: string } }).error.message).toContain("только видео: tools/call brandnew.read_mail");
+    expect(s.provider.seen).toHaveLength(open.length);
+  });
+
   it("статуса 401 Codex от двери не получает: негодный вход аккаунта — вызов уходит на следующий; сбой сервера входа провайдера — временный отказ", async () => {
     const { s, talk } = await codex([gpt(A), gpt(B)]);
     const res = talk();

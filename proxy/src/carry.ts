@@ -148,6 +148,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     const tried = new Set<string>(), paused = new Set<string>();
     try {
       const body = await readBody(req);
+      const shut = d.shut?.(path, body);
+      if (shut) return refuse("forbidden", shut);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;
       // Codex сжимает тело вызова модели (zstd): правила читают его распакованным, и провайдеру оно уходит распакованным

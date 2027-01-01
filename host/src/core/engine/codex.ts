@@ -46,18 +46,31 @@ const SERVERS_MS = 10_000;
 /** События Codex, на которые встают точки хода, и предел хука, секунды. */
 const HOOK_EVENTS = ["PreToolUse", "Stop"], HOOK_S = 60;
 const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/codex/hook";
-/** Общие настройки папки данных: обновления, аналитика и то, что ходит к бэкенду ChatGPT мимо вызовов модели, выключены. Сессионного
- *  здесь нет: папка одна на все сессии Codex машины. */
+/** Вход Codex к серверу приложений учётки ChatGPT: свой он прикладывает только к адресу chatgpt.com, а двери посредника — значение этой переменной
+ *  (проба 1 янв. 2027, 0.179.0-2). В ней та же заглушка, что в записи входа; от команд модели она скрыта, чтобы не легла в разговор. */
+const APPS_TOKEN = "CODEX_CONNECTORS_TOKEN";
+/** Общие настройки папки данных: обновления, аналитика и то, что ходит к бэкенду ChatGPT мимо вызовов модели, выключены. Из приложений учётки
+ *  модель видит одно — видео: прочие, и добавленные позже, закрыты по умолчанию; дверь посредника их вызовов не пускает (proxy/src/dialect.ts).
+ *  Сессионного здесь нет: папка одна на все сессии Codex машины. */
 const CONFIG = `check_for_update_on_startup = false
 
 [analytics]
 enabled = false
 
 [features]
-apps = false
+apps = true
 plugins = false
 recommended_plugins = false
 remote_models = false
+
+[apps._default]
+enabled = false
+
+[apps.connector_openai_video_tool]
+enabled = true
+
+[shell_environment_policy]
+exclude = ["${APPS_TOKEN}"]
 `;
 
 /** Команда хука: Node, скрипт и адрес двери. На Windows Codex исполняет команду хука в PowerShell: строка в кавычках там — выражение, а не
@@ -126,11 +139,11 @@ function usageOf(u: Record<string, number | undefined>): Usage {
   const cached = Number(u.cachedInputTokens ?? 0);
   return { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(typeof u.reasoningOutputTokens === "number" ? { think: u.reasoningOutputTokens } : {}), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
 }
-/** Текст итога вызова. */
+/** Текст итога вызова. Картинку внутри текста (так порой отвечает видео) разговор не хранит: это мегабайты base64. */
 function outputOf(it: Item): string {
   if (typeof it.aggregatedOutput === "string") return it.aggregatedOutput;
   if (it.error?.message) return String(it.error.message);
-  const text = ((it.result?.content ?? it.contentItems ?? []) as Array<{ text?: string }>).map((c) => c?.text ?? "").filter(Boolean).join("\n");
+  const text = ((it.result?.content ?? it.contentItems ?? []) as Array<{ text?: string }>).map((c) => c?.text ?? "").filter(Boolean).join("\n").replace(/[\w+/]{4000,}=*/g, "‹картинка›");
   return text || (it.type === "fileChange" ? ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n") : "");
 }
 /** Вызов не удался: статус элемента или код выхода команды. */
@@ -210,7 +223,7 @@ export function codexEngine(a: CodexOpts): Engine {
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
       // адрес бэкенда — с сегментом backend-api: по нему Codex выбирает пути служебных запросов бэкенда подписки (wham/…), дверь сегмент снимает
       const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}/backend-api"`];
-      const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir } });
+      const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir, ...(entry ? { [APPS_TOKEN]: codexStub(entry, {}) } : {}) } });
 
       /** свой тред Codex; у нового его называет thread/start */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;

@@ -142,6 +142,11 @@ describe("движок Codex", () => {
     const config = readFileSync(join(st!.home, "codex", "config.toml"), "utf8");
     expect(config).toContain("check_for_update_on_startup = false");
     expect(config).not.toContain(s.rec.serial);
+    // чьё: поручение vizmem-lead 1 янв. 2027 — из приложений учётки видно одно видео, прочие закрыты по умолчанию; вход к ним — заглушка, командам модели её не видно
+    expect(config).toContain("[apps._default]\nenabled = false");
+    expect(config.match(/\[apps\.(?!_default).+\]\nenabled = true/g)).toEqual(["[apps.connector_openai_video_tool]\nenabled = true"]);
+    expect(codexSecret(cx.env.CODEX_CONNECTORS_TOKEN!)).toBe(ENTRY);
+    expect(config).toContain('exclude = ["CODEX_CONNECTORS_TOKEN"]');
   });
 
   // чьё: находка 23 дек. 2026, dev-win — файл входа переписывал каждый запуск, Windows не дала подменить его под соседним Codex: EPERM, смена
@@ -174,6 +179,20 @@ describe("движок Codex", () => {
     const got = st!.talk();
     expect(got.find((r) => r.kind === "out")).toMatchObject({ parts: [{ t: "call", id: "v1", tool: "view_image", kind: "read", input: { path: file } }] });
     expect(got.find((r) => r.kind === "tool")).toMatchObject({ id: "v1", text: "", pics: [{ name: "shot.png", hash: createHash("sha256").update(png).digest("hex"), size: png.length }] });
+  });
+
+  // чьё: факт пробы 1 янв. 2027, 0.179.0-2 — video_view порой отвечает не картинками, а текстом, внутри которого они в base64
+  it("видео ответило картинкой внутри текста: в разговоре слова остаются, base64 — нет", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("посмотри ролик", 1);
+    await cx.settle();
+    cx.mcp("m1", "codex_apps", "video_understanding.video_view", { start: 1 }, `{"text":"Frame at 1 seconds."},{"data":"${"iVBOR/0+".repeat(5000)}=="}`);
+    cx.say("вижу");
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    expect(st!.talk().find((r) => r.kind === "tool")).toMatchObject({ id: "m1", text: '{"text":"Frame at 1 seconds."},{"data":"‹картинка›"}' });
   });
 
   // чьё: факт пробы 15–16 дек. — порядок уведомлений хода с командой: элемент команды, его итог, счёт токенов вызова, сообщение, счёт, конец
