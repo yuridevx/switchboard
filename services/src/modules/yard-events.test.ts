@@ -51,6 +51,29 @@ describe("слова GitHub и CI", () => {
   });
 
   // чьё: приёмка запроса, 31 дек. 2026 — кто заметит правку, сданную как «правки не было»
+  // чьё: четвёртый круг совета — дело сменилось между чтением и записью, и событие пропадало: второй раз его не пришлют
+  it("дело правят в тот же миг, что приходит событие: оно ложится всё равно — и слова CI, и «Закрывает», и повтор по ключу", async () => {
+    const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, links: ["team/site#7"] });
+    const texts = async (ticket = id) => (await x.get(ticket)).lines.map((l) => l.text).join("\n"), meanwhile = (line: string) => void (cut.before = () => x.does(W, { do: "say", ticket: id, line }));
+    meanwhile("смотрю");
+    expect((await hook(x.s, url, { text: "проверки team/site#7: failure", links: ["team/site#7"] })).ok).toBe(true);
+    await x.run();
+    expect(await texts()).toContain("проверки team/site#7: failure");
+    expect(x.heard()).toContainEqual({ to: W, text: expect.stringContaining("проверки team/site#7: failure") });
+    meanwhile("чиню");
+    expect(await github(x.s, 9, true, "closed", `Закрывает: ${id}`)).toBe(200);
+    await x.run();
+    expect([(await x.get(id)).links, await texts()]).toEqual([["team/site#7", "team/site#9"], expect.stringContaining("запрос team/site#9 слит")]);
+    // дело ключа закрыли, пока ложился повтор: событие — новым делом
+    await hook(x.s, url, { text: "диск полон", key: "disk" });
+    const was = (await x.page()).cases.find((c) => c.title === "диск полон")!.id;
+    cut.before = () => x.s.ask("yard.do", { project: "site", do: "drop", ticket: was, line: "починили" });
+    const again = (await (await hook(x.s, url, { text: "диск полон снова", key: "disk" })).json()) as { id?: string };
+    await x.run();
+    expect([(await x.get(was)).end, again.id === was, (await x.page()).cases.some((c) => c.title === "диск полон снова")]).toEqual(["dropped", false, true]);
+  });
   it("сдали как «правки не было», а слитый запрос дело закрывает: слышит ведущая, один раз", async () => {
     const x = await moored({ ready: [PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await x.run();

@@ -8,7 +8,7 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, type Place, placeOf, type Say, seatName, type Task, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, type Place, placeOf, type Say, seatName, type Task, type Yard, yardOf } from "./base.ts";
 import { rest } from "./decide.ts";
 import { answered, opened } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
@@ -71,13 +71,13 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
     await summon(y, y.def.call, { title: t.row ? t.text : c.tag === null ? c.title : t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
     return { ops: [gone()] };
   }
-  // given — поручение или дело, названное сессии: ввод от имени той, кто дала; прочее — от Верфи
-  const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", given = c.tag === null || (!!c.who && !judge), text = await wordsOf(y, f, t, sessions);
-  if (had || given) {
-    const r = had ? await hand(y, had, given ? nameOf(t.by, sessions) : YARD, { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет", unsure: undefined };
+  // названной сессии — от имени той, кто дала; прочее — от Верфи
+  const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", named = given(f, t), text = await wordsOf(y, f, t, sessions);
+  if (had || named) {
+    const r = had ? await hand(y, had, named ? nameOf(t.by, sessions) : YARD, { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет", unsure: undefined };
     if (r.ok) return { ops: [gone()] };
     // дошли ли слова, неизвестно — повторят с тем же номером; кончают задачу только по отказу
-    if (had && (r.unsure || (had.state !== "failed" && (!given || isDue(t))))) return late(r.why);
+    if (had && (r.unsure || (had.state !== "failed" && (!named || isDue(t))))) return late(r.why);
     // не взяла и держать её некому либо упала и не поднялась: та, кто дала, узнаёт сразу; дело — у ведущей
     return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
   }

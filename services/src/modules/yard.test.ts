@@ -636,6 +636,18 @@ describe("сессии", () => {
 });
 
 describe("поручения, вопросы, сроки", () => {
+  // чьё: четвёртый круг совета — дело названной сессии доставалось той, что стояла на его месте
+  it("дело отдали названной сессии, а её не стало раньше, чем дошли слова: прежней работнице его не отдают, слышит ведущая", async () => {
+    const x = await moored({}, [session("other@laptop", 6)]), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does("root@laptop", { do: "task", ticket: id, to: "other@laptop", title: "возьми ты" });
+    x.s.state.sessions = x.s.state.sessions.filter((s) => s.callsign !== "other@laptop");
+    await x.does("root@laptop", { do: "say", ticket: id, line: "это для other" });
+    x.heard();
+    await x.run(at + 10 * MIN);
+    expect(await x.get(id)).toMatchObject({ state: "stuck", step: expect.stringContaining("сессии нет") });
+    expect(x.heard().filter((h) => h.to === W && h.text.includes("возьми ты"))).toEqual([]);
+  });
   it("поручение: ввод от имени той, кто дала; ответ ей же; не то — та же сессия ещё раз", async () => {
     const x = await moored({}, [session("a@laptop", 5), session("b@laptop", 6)]);
     const id = await x.does("a@laptop", { do: "task", to: "b@laptop", title: "Посчитай прогоны", gist: "за сутки" });

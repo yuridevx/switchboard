@@ -16,13 +16,18 @@ export const session = (callsign: string, n: number, o: Partial<SessionRow> = {}
 /** Число, которое снимают командой на машине: ответ ей задаёт тест (Site.say). */
 export const number = (o: object = {}) => ({ title: "Число", goal: "= 0", every: "1h", check: { at: "@laptop", run: "true", for: "30s" }, ...o });
 
-/** Обрыв посреди записей: столько пишущих пачек пройдёт, следующая упадёт — так умирает Worker. */
-export const cut = { after: Infinity };
+/** Обрыв посреди записей: столько пишущих пачек пройдёт, следующая упадёт — так умирает Worker. before — что случится прямо перед ближайшей записью: строку сменят между чтением и ею. */
+export const cut: { after: number; before?: () => Promise<unknown> } = { after: Infinity };
 const writes = (sql: string) => !/^\s*SELECT/i.test(sql);
 /** Записи, у которых будильник молчит: часы стенда ведёт тест (Site.run). Настоящий забрал бы правило «сейчас» раньше него и унёс в очередь. */
 const RECORDS = { idFromName: (n: string) => env.RECORDS.idFromName(n), get: (id: DurableObjectId) => {
   const o = env.RECORDS.get(id);
-  return { run: (...a: Parameters<typeof o.run>) => { if (a[1].some(([sql]) => writes(String(sql))) && cut.after-- <= 0) throw new Error("обрыв"); return o.run(...a); }, wipe: () => o.wipe(), wake: async () => {} };
+  return { run: async (...a: Parameters<typeof o.run>) => {
+    const write = a[1].some(([sql]) => writes(String(sql))), { before } = cut;
+    if (write && cut.after-- <= 0) throw new Error("обрыв");
+    if (write && before) { cut.before = undefined; await before(); }
+    return o.run(...a);
+  }, wipe: () => o.wipe(), wake: async () => {} };
 } } as unknown as Env["RECORDS"];
 
 export type Site = Awaited<ReturnType<typeof site>>;
@@ -30,7 +35,7 @@ export type Site = Awaited<ReturnType<typeof site>>;
 export async function site(def: object = {}, sessions: SessionRow[] = [], project = "site") {
   // время ведёт тест: иначе проход жил бы завтра, а сдача и ответы — сегодня
   vi.useFakeTimers({ toFake: ["Date"] });
-  cut.after = Infinity;
+  Object.assign(cut, { after: Infinity, before: undefined });
   const repo: Repo = { files: { [FILE]: JSON.stringify({ project, ...def }) }, sha: "c1" }, s = await repoFleet(repo, { CH_URL, RECORDS });
   const says = new Map<string, () => string>(), prs = new Map<number, () => unknown>(), net = s.state.net;
   Object.assign(s.state.projects[0]!, { root: serial(1), id: project });

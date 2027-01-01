@@ -6,17 +6,17 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 import { sentAt } from "./world.ts";
 
-/** Событие по ключу: пока его дело открыто, повтор — строка в нём. tag — чья цель. */
+/** Событие по ключу: пока его дело открыто, повтор — строка в нём; закрыли тем временем — событие новое. tag — чья цель. */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
   const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`SELECT n FROM cases WHERE key = ? AND ${OPEN}`, e.key] }, now);
   const fresh = "n" in made, n = fresh ? made.n : made.was;
-  if (!fresh) await p.d.batch([...lineOps(n, [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], now), ["UPDATE cases SET moved = ? WHERE n = ?", now, n], BUMP]);
+  if (!fresh && "stopped" in (await p.d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND over IS NOT NULL", n], [...lineOps(n, [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], now), ["UPDATE cases SET moved = ? WHERE n = ?", now, n], BUMP]))) return landed(p, tag, e);
   await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
   return { id: caseId(p.project, n), note: !fresh };
 }
@@ -42,14 +42,16 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
 /** Дела с этой правкой: строка в хронологию; ждущую строку о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами. Работник ещё не сдал — слова ему. Кто ждёт
  *  саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
-  const now = Date.now(), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => f.c.links.some((l) => prs.has(prOf(l) ?? l))), asks = [...y.tree.of.values()].flatMap((g) => g.own.ready ?? []);
-  for (const f of all) {
+  const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its), asks = [...y.tree.of.values()].flatMap((g) => g.own.ready ?? []);
+  const landed: number[] = [];
+  for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
+    if (!its(f)) return undefined;
     const sent = sentAt(f), open = opened(f), pr = [...f.answers].filter(([row, a]) => a.word === "early" && a.at >= sent && [...asks, ...f.c.ready].some((l) => l.text === row && askerOf(l.ask).kind === "pr"));
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    await edit(y, f.c, { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, f.c.n)}: ${no}`, now)] : [])] }, now);
-  }
-  if (all.length) await callPass(y, now);
-  return all.map((f) => f.c.n);
+    return { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, n)}: ${no}`, now)] : [])] };
+  })) landed.push(n);
+  if (landed.length) await callPass(y);
+  return landed;
 }
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
 const soonOp = (t: { k: number; or: string | null }, what: string, now: number): Op => ["UPDATE tasks SET till = ?, word = ?, cond = NULL WHERE k = ?", now, `${what} (на срок было: ${t.or})`, t.k];
@@ -60,12 +62,13 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   const p = placeOf(env, w, fleet, project, trace), y = await quietly(p, "событие запроса на слияние не дошло до Верфи");
   if (!y) return;
   const named = e.outcome === "merged" ? [...(e.body ?? "").matchAll(/^Закрывает:(.*)$/gm)].flatMap((m) => m[1]!.split(/[\s,;]+/)).flatMap((id) => { const at = caseOf(id); return at?.project === project ? at.n : []; }) : [];
-  for (const [f] of await Promise.all(named.map((n) => casesBy(y, "n = ?", n)))) {
-    if (!f || f.c.tag === null || f.c.links.some((l) => prOf(l) === e.pr)) continue;
-    const { c } = f, id = caseId(project, c.n), bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag!, ...(c.place ? { place: c.place } : {}), ready: c.ready }), now = Date.now(), lead = bare ? (await y.leads(await y.sessions()))(goalOf(y.tree, c.tag))?.serial : undefined;
-    await edit(y, c, { set: { links: [...c.links, e.pr] }, ops: lead ? [sayOp(c.n, lead, "word", `${id} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] }, now);
-    await callPass(y, now);
-  }
+  const lead = named.length ? await y.leads(await y.sessions()) : undefined;
+  for (const n of named) await revise(y, n, ({ c }, now) => {
+    if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
+    const bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag!, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
+    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "word", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
+  });
+  if (named.length) await callPass(y);
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
 }
 
@@ -122,6 +125,7 @@ on(WHEN, async (env, fleet, input, w) => {
   const r = await ran(w, fleet, p.trace, YARD, { ...(t.cond as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
   if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, case: caseId(project, n), why: r.why });
   if (r.word === "early") return;
+  // не легло: дело тем временем сменили — команду спросят снова через её шаг
   const out = r.word === "pass" ? told(r.out) : [r.end, told(r.out)].filter(Boolean).join(": ");
   if (await edit(p, f.c, { ops: [soonOp(t, `условие ${r.word === "pass" ? "выполнено раньше срока" : "сломано"}${out ? `: ${out}` : ""}`, w.now)] }, w.now)) await callPass(p, w.now);
 });

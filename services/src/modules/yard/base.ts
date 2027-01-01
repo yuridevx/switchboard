@@ -142,13 +142,15 @@ export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
 /** С этой ли задачей сессию позвали на её место в деле: другой до неё там не было, и слова она прочла, раз пришла. Слова срока и новой задачи на том же месте ещё везут. */
 export const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task): boolean => !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && seatName(p.project, f, x) === seatName(p.project, f, t));
+/** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
+export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
 /** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */
 export const unsent = ({ c, tasks }: Pick<Full, "c" | "tasks">): Task | undefined => tasks.find((t) => t.over === null && t.sent === null && !(c.tag === null && c.asker === t.who));
 /** Чьи задачи этих дел, если служба того ещё не записала: ответ машины в пути или потерялся, а открытую сессию выдаёт имя. Номер ложится сразу: дальше её узнают по нему все.
  *  Отвезена задача, только если пришла она сама (me), а открыли её с нею. */
 export async function claim(p: Place, sessions: SessionRow[], cases: Full[], me: string, now = Date.now()): Promise<void> {
   const ops = cases.flatMap((f): Op[] => {
-    const t = unsent(f), s = t && t.kind !== "ask" ? sessions.find((x) => seats(p, f, t, x)) : undefined, sent = t && s?.serial === me && called(p, f, t) ? now : null;
+    const t = unsent(f), s = t && t.kind !== "ask" && !given(f, t) ? sessions.find((x) => seats(p, f, t, x)) : undefined, sent = t && s?.serial === me && called(p, f, t) ? now : null;
     if (!t || !s || (t.who === s.serial ? sent === null : bySerial(sessions, t.who))) return [];
     Object.assign(t, { who: s.serial, sent });
     return [["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND at = ? AND sent IS NULL", s.serial, sent, t.k, t.at]];
@@ -171,6 +173,15 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
 /** Записать правку прочитанного дела. Ответ — прошла ли: дело сменилось с чтения — не пишется ничего. */
 export async function edit({ d }: Pick<Place, "d">, c: Pick<Case, "n" | "rev">, e: Edit, now: number): Promise<boolean> {
   return "rows" in (await d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND rev <> ?", c.n, c.rev], [...editOps(c.n, e, now), BUMP]));
+}
+/** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
+export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
+  for (let i = 0; i < 9; i++) {
+    const [f] = await casesBy(p, "n = ?", n), now = Date.now(), e = f && change(f, now);
+    if (!e || (await edit(p, f!.c, e, now))) return !!e;
+  }
+  p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });
+  return false;
 }
 /** Новая задача. */
 export type Fresh = { kind: Task["kind"]; row?: string; who: string | null; by: string; text: string; options?: string[]; till?: number; or?: string; cond?: WsWhen };
