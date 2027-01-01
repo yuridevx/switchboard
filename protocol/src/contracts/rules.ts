@@ -28,7 +28,7 @@ const WORK = {
     ],
     ask: 'спросить некого — спроси человека: yard_do {do: "task", to: "human", title, in, or: "не делаю"}',
     task: [
-      '- task ticket="…" — задача тебе. Сделала — yard_do {do: "done", ticket, line, links: правка}, длинный ответ — в machine; не выходит — no: true, почему — в line.',
+      '- task ticket="…" — задача тебе, а с номером той, что уже в руках, — новые слова о ней. Сделала — yard_do {do: "done", ticket, line, links: правка}, длинный ответ — в machine; не выходит — no: true, почему — в line.',
       '  Ждёшь — назови срок: {do: "say", ticket, in, or}. Ход без решения вернётся к тебе один раз, потом задача уйдёт без ответа.',
     ],
     result: '- result ticket="…" — ответ на твоё поручение; закрывать нечего. Не то — yard_do {do: "task", ticket, title}: та же сессия сделает ещё.',

@@ -3,6 +3,7 @@ import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
 import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, sayOp, type Task, taskOp } from "./base.ts";
 import { answered, type Line, next, type Tell } from "./flow.ts";
+import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, sentAt, type World } from "./world.ts";
 
 /** Дальше стольких ходов подряд дело не идёт: строк у него меньше. */
@@ -44,7 +45,7 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     } else if (move.do === "give") {
       // под присмотром число ушло — дело снова в работе
       if (c.good !== null) { change({ good: null }); continue; }
-      if (c.who) { give({ kind: move.kind, who: c.who, text: wordsFor(c, move), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
+      if (c.who) { give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
     } else if (move.do === "due" || move.do === "lapse") {
       const t = f.tasks.find((x) => x.over === null)!, l = d.ready.find((x) => x.text === t.row);
       if (t.kind !== "ask") { ops.push(dueOp(t, now)); break; }
@@ -52,7 +53,7 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       const by = move.do === "due" ? `возражений нет: ${t.or}` : "возражений нет", how = l || move.do === "due" ? "done" as const : "lost" as const;
       ops.push(overOp(t.k, how, by, now));
       Object.assign(t, { over: now, end: how, line: by });
-      if (l) put(l, "yes", by); else ops.push(sayOp(c.n, t.by, "word", `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`, now));
+      if (l) put(l, "yes", by); else ops.push(sayOp(c.n, t.by, "news", `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`, now));
       continue;
     } else if (move.do === "good") { change({ good: now }); line("готово: каждая строка — «да»"); plan.log("good", c.n, c.title, { tag: c.tag, since: c.since }); continue; }
     else if (move.do === "over") { change({ over: now, end: "done" }); line("сделано"); plan.log("over", c.n, c.title, { tag: c.tag, since: c.since }); plan.soon(now); }
@@ -61,16 +62,20 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
   return { set, lines, ops };
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
-export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: false, over: null, end: null, line: null, ...t });
+export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: 0, over: null, end: null, line: null, ...t });
 /** Срок задачи пришёл: её отвезут снова — словами срока. С этого мига она новая и для памяти прохода: иначе в нём же сказали бы, что она давно не доходит. */
 export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
-  Object.assign(t, { text: dueText(t.or), till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
+  Object.assign(t, { text: dueText(t.or), till: null, or: null, cond: null, heard: now, at: now, sent: null, told: 0 });
   return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
 }
 
-/** Что сказать работнику: слова ведущей, иначе — «нет» его строки, иначе сделать дело или написать замысел. */
-export const wordsFor = (c: Case, move: { kind: "plan" | "do"; line?: Line; words?: string }): string => c.bid
-  ?? (move.line ? `строка «${move.line.text}» — «нет»${move.words ? `: ${move.words}` : ""}. Исправь и сдай снова` : move.kind === "plan" ? "напиши замысел: что сделаешь и как. Самого дела не начинай: замысел сначала примут" : "сделай дело");
+/** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, и второго круга ради него не нужно. Нет ни того, ни другого —
+ *  сделать дело или написать замысел. */
+export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
+  const { c } = f, sent = sentAt(f), noes = deedOf(tree, f).ready.flatMap((l) => { const a = f.answers.get(l.text); return !!l.plan === (kind === "plan") && a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; });
+  if (c.bid !== null || noes.length) return [c.bid ?? "", ...noes, c.bid === null ? "Исправь и сдай снова" : ""].filter(Boolean).join(". ");
+  return kind === "plan" ? "напиши замысел: что сделаешь и как. Самого дела не начинай: замысел сначала примут" : "сделай дело";
+}
 function told(id: string, title: string, { why, text, line }: Tell): string {
   const more = text ? `: ${cut(text)}` : "", head = `${id} «${title}»`;
   return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: line ? `${head}: приёмка строки «${line.text}» вернулась без решения${more}. Спросить снова — {do: "edit", ticket, in: "1m"}` : `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];

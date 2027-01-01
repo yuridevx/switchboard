@@ -67,23 +67,36 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
       vi.setSystemTime(Math.max(at, Date.now() + 1));
       const k = await fire(s.env, s.fleet, outside);
       if (errors.length) throw new Error(errors.join("\n"));
-      if (!k) return vi.setSystemTime(Date.now() + 5_000), n;
+      if (!k) return vi.setSystemTime(Date.now() + 5_000), m.picture(), n;
       n += k;
     }
     throw new Error(`часы не затихли: проход зовёт сам себя\n${rang.slice(-24).map((l) => /"id":"([^"]+)"/.exec(l)?.[1] ?? l.slice(0, 120)).join("\n")}`);
   };
-  const as = (callsign: string, type: string, fields: object = {}) => (m.acts(callsign), s.ask(type, { ...fields }, "klaptop", callsign)), need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
+  const as = async (callsign: string, type: string, fields: object = {}, blind = false): Promise<Reply> => {
+    m.acts(callsign, blind);
+    const over = m.calling(callsign), r = await s.ask(type, { ...fields }, "klaptop", callsign).finally(() => over());
+    if (m.speed.turn < Infinity) m.ends(callsign);
+    return r;
+  }, need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
   const sent = (type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; ticket?: string; spec?: SessionRow["spec"]; kind?: string; uuid?: string })[];
   return {
     s, repo, says, prs, broken, late, warns, outside, run, as, need, sent, m, row: m.row, put: m.put,
     apply: (fields: object = {}) => s.ask("yard.apply", { project, ...fields }),
-    act: (callsign: string, fields: object) => as(callsign, "yard.do", fields),
+    /** blind — вызов написан раньше, чем прочитан последний ввод */
+    act: (callsign: string, fields: object, blind = false) => as(callsign, "yard.do", fields, blind),
+    /** Конец хода: Host спрашивает о задачах, пока ход ещё идёт; со словами он продолжается. */
+    ends: async (callsign: string, o: object = {}): Promise<{ words?: string }> => {
+      m.acts(callsign, true);
+      const r = need<{ words?: string }>(await s.ask("work.turn", { project, serial: m.row(callsign)!.serial, ...o }, "klaptop"));
+      if (!r.words && m.speed.turn < Infinity) m.ends(callsign);
+      return r;
+    },
     /** действие, которое должно пройти: номер дела */
     does: async (callsign: string, fields: object): Promise<string> => need<{ id: string }>(await as(callsign, "yard.do", fields)).id,
     get: async (ticket: string) => need<{ case: YardCase }>(await s.ask("yard.get", { project, ticket })).case,
     page: async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: (YardRow & { text: string; options?: string[] })[] } }>(await s.ask("yard.get", { project, full: true })).page,
-    /** ввод, ушедший сессиям, — и сброс: кому и что */
-    heard: () => { const all = s.seen.delivered.filter((f) => ["role.wake", "notice", "message"].includes(f.type)) as (Frame & { to: string; name?: string; text: string })[]; s.seen.delivered.length = 0; return all.map((f) => ({ to: f.type === "role.wake" ? `${f.name}@${f.to.slice(1)}` : f.to, text: f.text })); },
+    /** ввод, ушедший сессиям, — и сброс: кому и что; повтор номера — вопрос машине, а не ввод */
+    heard: () => { const all = (s.seen.delivered.filter((f) => ["role.wake", "notice", "message"].includes(f.type)) as (Frame & { to: string; name?: string; text: string; uuid?: string })[]).filter((f, i, a) => !f.uuid || a.findIndex((q) => q.uuid === f.uuid) === i); s.seen.delivered.length = 0; return all.map((f) => ({ to: f.type === "role.wake" ? `${f.name}@${f.to.slice(1)}` : f.to, text: f.text })); },
     db: () => records(s.env, s.fleet, "yard", [], project),
   };
 }
