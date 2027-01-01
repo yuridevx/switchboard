@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import { yardDo } from "@sb/protocol";
+import { CallError, yardDo } from "@sb/protocol";
 import { useRefused } from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { Find } from "../../shell/Find.tsx";
@@ -148,6 +148,26 @@ describe("вопрос человеку", () => {
     void apiModule.api.call(yardDo, { do: "done", project: "lavka", ticket: "lavka-y18", question: 31, line: "решила ведущая" });
     await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «да, но только ночью» не ушёл: вопрос «Подключать второй банк? Он берёт на 0,3 % больше, а отказов станет втрое меньше.» уже решён"));
     expect(all(".gl-ask")).toHaveLength(0);
+  });
+  // чьё: восьмой круг совета 1 янв. — у изменённого вопроса новый номер; на ответ кончившемуся делу служба говорит closed, и слова пропадали
+  it("вопрос сменили — к новому слова не переходят, а человеку сказано о чём спрашивают теперь; дело кончилось раньше ответа — слова целы в отказе", async () => {
+    const { call } = apiModule.api, now = "Отключить первый банк насовсем?";
+    let swap = false;
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (d: any, i: any) => {
+      if (d.name === "yard.do" && i.do === "done") throw new CallError("closed", "lavka-y18 уже кончено: сделано");
+      const r: any = await call.call(apiModule.api, d, i);
+      return swap && r.page ? { page: { ...r.page, asks: r.page.asks.map((x: any) => (x.question === 31 ? { ...x, question: 41, text: now } : x)) } } : r;
+    }) as typeof call);
+    open(`${HOME}/goals?g=pay`);
+    fireEvent.change(await screen.findByLabelText("Ответить словами"), { target: { value: "только ночью" } });
+    swap = true;
+    void apiModule.api.call(yardDo, { do: "say", project: "lavka", ticket: "lavka-y14", line: "строка" });
+    await waitFor(() => expect(useRefused.getState().text).toMatch(/^Ответ «только ночью» не ушёл: вопрос «Подключать второй банк\?.*» сменили — теперь спрашивают «Отключить первый банк насовсем\?»$/));
+    const field = screen.getByLabelText<HTMLInputElement>("Ответить словами");
+    expect([text(".gl-ask p")[0].startsWith(now), field.value]).toEqual([true, ""]);
+    fireEvent.change(field, { target: { value: "оставить" } });
+    fireEvent.click(all(".gl-ask form button")[0]);
+    await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «оставить» не ушёл: lavka-y18 уже кончено: сделано"));
   });
   it("«нет» у приёмки открыто и в тесном списке; дело из вопроса раскрывается перед глазами", async () => {
     const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
