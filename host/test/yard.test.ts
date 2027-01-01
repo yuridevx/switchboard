@@ -41,6 +41,15 @@ describe("Верфь зовёт сессию", () => {
     expect(p.inputs).toHaveLength(1);
   });
 
+  // чьё: вопрос владельца 1 янв. 2027 — куча сессий внизу списка (y61): работниц держит папка под корневой
+  it("Верфь заводит папку под названной сессией: процесса у неё нет, в картине она остановлена и ни разу не запущена; занятое имя — отказ", async () => {
+    const { open, row } = await yard();
+    await open();
+    const folder = () => st.request("session.open", { to: "@laptop", spec: { name: "site-hands", title: "Работники Верфи", cwd: join(st.dir, "site"), project: "site" }, place: { under: CS }, stopped: true }, YARD);
+    expect(await folder()).toMatchObject({ ok: true, result: { callsign: "site-hands@laptop" } });
+    expect(st.kernel.sessions.get("site-hands@laptop")!.row()).toMatchObject({ state: "stopped", fresh: true, by: YARD, halt: { why: "folder", by: YARD }, spec: { title: "Работники Верфи", under: row().serial } });
+    expect(await folder()).toMatchObject({ ok: false, error: "name_taken" });
+  });
   // чьё: восьмой круг совета, 1 янв. 2027, 43 — картина службы отстаёт, и задачу прочла бы другая сессия под тем же именем
   it("под этим именем уже другая сессия: ни ввода, ни запуска, ни остановки ей не достаётся; номера нет или он её — всё как прежде", async () => {
     const { open, row, task } = await yard();

@@ -8,10 +8,10 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, spurn, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, FOLDER, folderIn, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, spurn, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
 import { answered, keyOf, kinOf, next, opened, sentAt } from "./flow.ts";
-import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
+import { type Goal, handFor, isCommit, leadOf, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
 
@@ -25,14 +25,16 @@ const done = (r: { callsign: string } | { ok: true } | { why: string }, ops: Op[
 /** Номер ввода — от номера обращения: повтор второго ввода не даёт. */
 async function uuidOf(y: Yard, key: string): Promise<string> { const h = await sha256hex(`${y.fleet}/${y.project}/${key}`); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; }
 
+/** Предмет для имени сессии: начало слов о нём, целыми словами. */
+const brief = (text: string): string => (text.length > NAME_FITS ? `${text.slice(0, text.lastIndexOf(" ", NAME_FITS) + 1 || NAME_FITS).replace(/[\s,.:;·—-]+$/, "")}…` : text);
 /** Чем открыть сессию имени name: документ с точной моделью и местом под ведущей. Точного имени нет — причина словами. */
 async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "worker" | "judge" | "lead"; name: string; title: string; first?: SessionDef; seat?: Goal }): Promise<{ to: string; spec: Record<string, unknown> } | { why: string }> {
   const root = await y.root(sessions), hand = handFor(o.g, o.who, { at: root ? `@${machineOf(root.callsign)}` : "", cwd: root?.spec.cwd ?? "~", key: root?.spec.key, model: root?.spec.model, effort: root?.spec.effort, tags: root?.spec.tags }, o.first);
   if (!hand.at || !hand.key || !hand.model) return { why: "чем открыть сессию, не сказано, а корневой у проекта нет: назови at, key и model в worker" };
   const x = await exact(y, { key: hand.key, model: hand.model, ...(hand.effort ? { effort: hand.effort } : {}) });
   if (!("model" in x)) return x;
-  const tags = tagsFor(hand, o.g, o.seat), above = o.who === "lead" ? undefined : (await y.leads(sessions))(o.g)?.serial;
-  return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: cut(o.title, NAME_FITS - 1), ...(above ? { under: above } : {}) } };
+  const tags = tagsFor(hand, o.g, o.seat), above = o.who === "lead" ? undefined : ((!leadOf(o.g).up && folderIn(y, sessions)) || (await y.leads(sessions))(o.g))?.serial;
+  return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: o.title, ...(above ? { under: above } : {}) } };
 }
 /** Ввод сессии, которая есть, от имени from. Стоящей машина ввода не даёт: уложенную самой Верфью и упавшую её дело сперва поднимает, а кого остановил человек, тех не поднимают —
  *  отказ и придёт. Номер и проект — чей ввод: картина отстаёт, под этим именем уже может стоять другая, а эта — работать в другом проекте. */
@@ -90,7 +92,7 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
     return { pass: true, ops: editOps(c.n, { ...(c.tag === null ? { set: { over: now, end: "dropped", answer: `задача не дошла: ${r.why}` } } : {}), ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now)], lines: [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }] }, now) };
   }
   const name = seatName(y.project, f, t), line = judge ? deedOf(y.tree, f).ready.find((l) => keyOf(l) === t.row) : undefined, a = line && askerOf(line.ask);
-  const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
+  const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${brief(c.title)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
   // под этим именем стоит другая: машина отдала бы задачу ей
   const other = "to" in made ? sessions.find((s) => s.callsign === `${name}${made.to}` && !seats(y, f, t, s)) : undefined;
   const got = "why" in made ? made : other ? { why: `имя ${other.callsign} занято` } : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
@@ -181,9 +183,13 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   async lead(y, i) {
     const g = y.tree.of.get(i.tag as string), sessions = await y.sessions();
     if (!g || (await y.leads(sessions))(g)) return {};
-    const made = await specFor(y, sessions, { g, who: "lead", name: g.tag, title: `ведущая: ${titleOf(g)}` });
+    const made = await specFor(y, sessions, { g, who: "lead", name: g.tag, title: `ведущая: ${brief(titleOf(g))}` });
     if ("why" in made) return made;
     return done(await open(y, made, g.tag, leadText(titleOf(g)), `lead/${g.tag}/${y.row.at}`));
+  },
+  async folder(y) {
+    const root = await y.root(await y.sessions()), { cwd, key, model } = root?.spec ?? {};
+    return root ? done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.open", to: `@${machineOf(root.callsign)}`, spec: { name: FOLDER(y.project), title: "Работники Верфи", cwd, key, model, project: y.project }, place: { under: root.callsign }, stopped: true })) : {};
   },
   async digest(y, i) {
     const { who, last, keys, count, text } = i as Input & { who: string; last: number; keys: string[]; count: number; text: string }, now = Date.now(), ops: Op[] = [["UPDATE told SET at = ? WHERE who = ? AND key IN (SELECT value FROM json_each(?))", now, who, JSON.stringify(keys)]];

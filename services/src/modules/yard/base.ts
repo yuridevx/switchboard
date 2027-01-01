@@ -340,13 +340,16 @@ export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => ed
 /* ===== Люди и сессии ===== */
 
 export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is Seated => !!s?.serial && s.spec.project === p.project;
+/** Папка рук верхней цели: под корневой они легли бы россыпью в сам список проекта. */
+export const FOLDER = (project: string): string => `${project}-hands`;
+export const folderIn = (p: Pick<Place, "project">, sessions: SessionRow[]): SessionRow | undefined => sessions.find((s) => s.by === YARD && ours(p, s) && s.spec.name === FOLDER(p.project));
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
 /** Остановила её не Верфь: такую она не поднимает и не убирает. Уложенную за тишину поднимает любое её дело. */
 export const held = (s: Pick<SessionRow, "state" | "halt"> | undefined): boolean => s?.state === "stopped" && s.halt?.by !== YARD;
 /** Ввода ей не дают: её остановил человек или она упала. Ради слов и ответов таких не поднимают — ждут, пока встанет; упавшую поднимает только новая задача. */
 export const down = (s: SessionRow | undefined): boolean => held(s) || s?.state === "failed";
-/** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
-export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
+/** До какого часа сессия с человеком: час тишины после его слова. Часа машина не назвала — говорил он раньше, чем его стали записывать. */
+export const withHuman = ({ humanAt = 0 }: Pick<SessionRow, "humanAt">, quiet: number): number => humanAt + quiet;
 
 /* ===== Вести ===== */
 

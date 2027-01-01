@@ -11,7 +11,7 @@ import { answered, isWork, keyOf, lastWork, opened, SAID, saidOf, sentAt, unsett
 import { rowOf } from "./read.ts";
 import { badPlan, type Goal, isEdit, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
 import { kept, was } from "./words.ts";
-import { ENDS, endsIn, mainOf } from "./world.ts";
+import { doerOf, ENDS, endsIn, mainOf } from "./world.ts";
 
 type Input = InputOf<typeof yardDo>;
 type Answer = OutputOf<typeof yardDo>;
@@ -172,9 +172,9 @@ const one = (y: Yard, n: number) => new Refusal("same_number", `об этом ч
 const leadOf = (c: Call, f: Full): string | undefined => c.lead(goalOf(c.y.tree, f.c.tag))?.serial;
 /** Слово о деле, которое никто не делает, работой само не станет: сказавшая это знает. У кого в деле своя задача, у кого оно — ожидание себе или вопрос, тем говорить незачем. */
 function unheard(c: Call, f: Full): NonNullable<Answer["notes"]> {
-  const { tag, over, asker } = f.c, last = f.tasks.findLast(isWork)?.who, boss = tag === null ? asker : leadOf(c, f);
+  const { tag, over, asker } = f.c, last = f.tasks.findLast(isWork)?.who, boss = tag === null ? asker : leadOf(c, f), hers = boss && boss !== c.me.who, gives = tag === null ? c.me.human || asker === c.me.who : leads(c, f.c);
   if (mine(c, f) || (tag === null && (!last || last === asker)) || !idle(c.y.tree, f, c.now)) return [];
-  return [{ sign: "некому", text: `${over === null ? "делать дело сейчас некому" : "дело кончено"}: ${boss && boss !== c.me.who ? `слово услышит ${tag === null ? "давшая" : "ведущая"}` : "слова не услышит никто"}. Нужна работа — ${over !== null && tag !== null ? 'заведи дело: do "case"' : 'скажи, что сделать: do "task" с ticket'}` }];
+  return [{ sign: "некому", text: `${over === null ? "делать дело сейчас некому" : "дело кончено"}: ${hers ? `слово услышит ${tag === null ? "давшая" : "ведущая"}` : "слова не услышит никто"}${over !== null && tag !== null ? '. Нужна работа — заведи дело: do "case"' : gives ? '. Нужна работа — скажи, что сделать: do "task" с ticket' : hers ? ", и нужна ли работа, решит она" : ""}` }];
 }
 
 /** Дубль f отдаёт делу into своё: строки, ссылки, части для машин, хронологию, место, срочность, просьбу человека и его слова, час, раньше которого не начинать; кто делает основное, для дубля —
@@ -273,10 +273,10 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} кончено: заведи новое — do "case"`);
     dated(c, term, human ? "human" : "other");
     const words = need(text, "что сделать: title или line");
-    // названной больше нет, а новую не назвали — делает работник
-    const named = i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null;
+    // названной больше нет, а новую не назвали, или назвали саму Верфь — делает её работник
+    const named = i.to === YARD ? null : i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null;
     if (named && f.tasks.some((t) => t.kind === "judge" && t.who === named)) throw new Refusal("not_given", `${i.to}: она принимает это дело, а кто принимает, тот не делает. Назови другую, а не назовёшь — сделает работница`);
-    const heir = human ? undefined : named ?? f.tasks.findLast(isWork)?.who ?? null;
+    const heir = human ? undefined : named ?? doerOf(c, f);
     // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
     const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : "задачу дали другую, эту не доделывай"}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
     const { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, words, [...off, settledOp(f.c.n)], named);

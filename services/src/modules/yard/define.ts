@@ -71,8 +71,10 @@ export const defineHandlers: Bound[] = [
     await models(ctx, def);
     const persist = await persisted(ctx, def, home, "bad_yard");
     // мастерская ещё ведёт проект, или переезд оборвался: определения у Верфи нет
-    const own = (await active(ctx.env, ctx.fleet, project)) === NAME && !!(await p.d.first("SELECT 1 FROM def")), y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
-    const notes = [...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
+    const was = (await active(ctx.env, ctx.fleet, project)) === NAME ? await p.d.first<{ json: string; persist: string | null }>("SELECT json, persist FROM def") : null, own = !!was, y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
+    // файл отправляет машина, и правка могла ещё не дойти: применилось бы прежнее, а ответ был бы «принято»
+    const same = was?.json === y.row.json && was.persist === (persist ?? null) ? [{ sign: "то же", text: "применено то же, что уже действовало: в файле ничего не сменилось. Правила его только что — машина правку ещё не отправила: повтори через полминуты" }] : [];
+    const notes = [...same, ...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
     await applying(ctx, project, def, home, "bad_yard");

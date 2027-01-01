@@ -7,9 +7,10 @@ export const okName = (name: string): boolean => NAME.test(name);
 export const nameIn = (addr: string): string => (addr.startsWith("@") ? addr.slice(1) : addr.split("~")[0]);
 /** Человек коротко: имя из почты. */
 export const shortPerson = (person: string): string => person.slice(1).split("@")[0];
+const SERVICE: Record<string, string> = { ".workshop": "мастерская", ".yard": "Верфь" };
 /** Остановка человеку: почему и кто просил; остановила сама машина — без имени: её называет строка сессии. */
 export const haltSays = (h: Halt): string => {
-  const person = personOf(h.by), by = person ? shortPerson(person) : h.by.startsWith("@") ? "" : h.by === ".workshop" ? "мастерская" : h.by;
+  const person = personOf(h.by), by = person ? shortPerson(person) : h.by.startsWith("@") ? "" : SERVICE[h.by] ?? h.by;
   return [haltWord(h), by].filter(Boolean).join(" · ");
 };
 /** Поле имени: пишется строчными. */

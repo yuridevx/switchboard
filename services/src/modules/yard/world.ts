@@ -1,6 +1,6 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
-import { askerOf, bySerial, caseOf, isUp, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
+import { askerOf, bySerial, caseOf, isUp, type SessionRow, YARD, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
 import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
@@ -35,8 +35,8 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
-/** Сессия, которая уже делала дело, и она на месте. */
-export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null;
+/** Работница Верфи, которая уже делала дело, и она на месте: названная сессия — не она. */
+export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && bySerial(w.sessions, t.who)?.by === YARD)?.who ?? null;
 
 /** Что сказало число по снимку новее часа floor и самого определения: прежде мерить могли иначе. Вне цели — «рано»: данные ещё идут; под присмотром (good) оно уже было в цели, и уход — «нет». */
 export function numberSays({ def, shot, row }: Pick<World, "def" | "shot" | "row">, a: { name: string; part?: string }, floor: number, good = false): { word: YardWord; text: string } {
