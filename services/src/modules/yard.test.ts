@@ -690,6 +690,20 @@ describe("сессии", () => {
       for (const h of [1, 1, 80]) await later(h);
       expect((await x.get(id)).end).toBe("done");
     });
+    // чьё: случайная проба 1 янв. 2027
+    it("названной сессии задача не дошла, а ведущая вернула дело правкой: слова её прежние, а не «сделай дело»", async () => {
+      const H = "helper@laptop", x = await moored({}, [session(H, 6)]), id = await x.does("root@laptop", { do: "case", title: "Вход сломан", to: H });
+      await x.run();
+      x.broken.set("notice", "Host обновляется");
+      await x.does("root@laptop", { do: "task", ticket: id, title: "петлю не трогай" });
+      await x.run();
+      x.broken.clear();
+      expect((await x.get(id)).state).toBe("stuck");
+      x.m.read.length = 0;
+      await x.does("root@laptop", { do: "edit", ticket: id, urgent: true });
+      await x.run();
+      expect(read(x, H)).toContain("Сейчас: петлю не трогай");
+    });
     it("дубль сливают, а основное дело в тот же миг сменили или кончили: слияние не прошло, и ничего не стёрто", async () => {
       const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Вход" }), dup = await x.does("root@laptop", { do: "case", title: "Дверь", in: "5h", ready: [LOOP] }), merge = { do: "drop", ticket: dup, into: id, line: "одно" };
       await x.run();
