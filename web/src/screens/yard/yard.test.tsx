@@ -11,6 +11,9 @@ import { Find } from "../../shell/Find.tsx";
 import { crown, frameOf } from "../../test-docs.tsx";
 import { page } from "../../test-fleet.tsx";
 import { all, open, path, seen, shopTests, text } from "../shop/test-shop.tsx";
+import { FailedBar } from "../../shell/FailedBar.tsx";
+import { Workshop } from "../shop/Shop.tsx";
+import { WorkshopTicket } from "../shop/Ticket.tsx";
 import { Work } from "../Work.tsx";
 
 vi.hoisted(() => {
@@ -87,6 +90,12 @@ describe("дело", () => {
     open(`${HOME}/goals?d=lavka-y27`);
     await seen(".gl-more");
     expect([text(".gl-title"), all(".gl-one").length]).toEqual([["Посчитай возвраты за неделю"], 0]);
+  });
+  // чьё: слово владельца 1 янв. 2027 — красная строка «доски» у проекта на Верфи, хотя всё работает
+  it("прежний адрес тикета открывает его дело на Верфи, и отказа досок человек не видит", async () => {
+    page(<><FailedBar /><Routes><Route path="/workshop/:project/t/:id" element={<WorkshopTicket />} /><Route path="/workshop/:project?/:tab?" element={<Workshop />} /></Routes></>, "/workshop/lavka/t/lavka-w9");
+    await seen(".gl-more");
+    expect([text(".gl-title"), all(".banner.bad").length]).toEqual([["Посчитай возвраты за неделю"], 0]);
   });
   it("человек принимает дело целиком — явно, с вопросом; строк больше не спросят", async () => {
     const calls = asked();
