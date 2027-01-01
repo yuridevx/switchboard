@@ -156,6 +156,9 @@ jobs:
           key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
+      # коробка выхода наружу не даёт: модули Keeper — на месте и тогда, когда кэш вытеснен
+      - run: go mod download
+        working-directory: keeper
       # проверка «установка службы машины» ставит службу пользователя: ей нужен systemd пользователя раннера
       - run: |
           sudo loginctl enable-linger "$USER"
@@ -258,6 +261,9 @@ jobs:
           key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
+      # коробка выхода наружу не даёт: модули Keeper — на месте и тогда, когда кэш вытеснен
+      - run: go mod download
+        working-directory: keeper
       # браузер проверок на Windows — свой chrome-headless-shell из Playwright (см. launchBrowser)
       - run: npx playwright-core install chromium-headless-shell
       # проверка «установка службы машины» ставит службу под пользователем раннера: ему нужен известный пароль — на один прогон
