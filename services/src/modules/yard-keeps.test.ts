@@ -30,6 +30,18 @@ describe("его «нет» × условие сменили, а работы н
     expect(await state(x, id)).toEqual(["you", undefined]);
   });
 });
+describe("его «нет» × правку сняли", () => {
+  // чьё: случайная проба 1 янв. 2027
+  it("строка о коде больше не действует, а дело вернулось в работу: работница слышит его слова всё равно, и один раз", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Кнопка", ready: [{ ...VIEW, code: true }, { text: "правка слита", ask: "pr" }] });
+    await x.run();
+    await sends(x, id, ["team/site#7"]);
+    x.need(await x.answers(id, "слишком яркая", { no: true }));
+    await x.does(R, { do: "edit", ticket: id, links: [] });
+    await x.run();
+    expect([(await x.get(id)).who, read(x, W).split("слишком яркая").length]).toEqual([W, 2]);
+  });
+});
 describe("его «да» × возразил позже", () => {
   it("принял одну строку сам, при вопросе о другой возразил, на другую ответил «да»: возражение в силе для первой — дело не кончено", async () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [DOOR, VIEW] });
