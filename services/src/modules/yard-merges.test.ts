@@ -327,6 +327,18 @@ describe("кто и на что ответил", () => {
     expect(await x.act("root@laptop", { do: "task", ticket: id, to: J, title: "доделай сама" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("кто принимает, тот не делает") });
     expect((await x.get(id)).who).toBe(J);
   });
+  // чьё: случайная проба 1 янв. 2027 — «нет» ещё не отвезли, а с дублем пришла другая правка: строка стала о новом наборе, и слов приёмки работница не слышала
+  it("приёмка сказала «нет», и в тот же миг влили дубль с другой правкой — работница слышит и его", async () => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session", code: true }] }), [id, dup] = [await x.does("root@laptop", { do: "case", title: "Крыльцо" }), await x.does("root@laptop", { do: "case", title: "Ступени" })], W1 = `${id}@laptop`;
+    await x.run();
+    await x.does(`${dup}@laptop`, { do: "say", ticket: dup, line: "запрос открыт", links: ["team/site#8"] });
+    await x.does(W1, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+    await x.run();
+    await x.does(`${id}-judge@laptop`, { do: "done", ticket: id, line: "перила шатаются", no: true });
+    await x.does("root@laptop", { do: "drop", ticket: dup, into: id, line: "одна беда" });
+    await x.run();
+    expect(x.m.read.filter((r) => r.to === W1 && String((r.frame as { text?: string }).text).includes("перила шатаются"))).toHaveLength(1);
+  });
   // чьё: случайная проба 1 янв. 2027 — приёмщицу открыли, а номер её записать не успели: в тот же миг в дело влили дубль
   it("номер приёмщицы в записи не лёг — её выдаёт место: работу ей всё равно не дать", async () => {
     const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), [id, dup] = [await x.does("root@laptop", { do: "case", title: "Крыльцо" }), await x.does("root@laptop", { do: "case", title: "Ступени" })];
