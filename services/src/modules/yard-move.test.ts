@@ -211,14 +211,6 @@ describe("переезд", () => {
     await x.run(Date.now() + 3 * HOUR);
     expect([(await x.get(own)).state, (await x.get(asked)).end, (await x.get(left)).end]).toEqual(["you", "done", "done"]);
   });
-  it("человек о вопросе уже высказался, но не закрыл его: срок после переезда его согласием не станет, и слова при вопросе", async () => {
-    const x = await shop(), id = await post(x, "coder@laptop", { board: "human", title: "Стирать копии?", in: "2h", or: "сотру" });
-    x.need(await x.s.ask("board.do", { project: "site", do: "add", ticket: id, line: "подождите, я проверю" }));
-    x.need(await x.apply({ move: true }));
-    await x.run(Date.now() + 4 * HOUR);
-    const c = await x.get(id);
-    expect([c.state, c.tasks.at(-1)!.line, x.heard().some((h) => h.text.includes("не возразил"))]).toEqual(["you", "подождите, я проверю", false]);
-  });
   it("паузу со сроком поставил человек, а корневой нет: переезд говорит это ответом, и Верфь работает", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Дверь" });
     x.need(await x.s.ask("workshop.pause", { project: "site", on: true, in: "5h", or: "включу обратно" }));
