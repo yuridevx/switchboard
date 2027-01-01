@@ -79,7 +79,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
       <ModelPicker data-use="open:model" value={s.spec} className={valClass(!!s.answers)} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`} {...able}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      {levels.length > 0 && <Chip data-use="open:effort" {...able} label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
+      {levels.length > 0 && <Chip data-use="tap:effort" {...able} label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}

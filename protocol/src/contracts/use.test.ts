@@ -5,10 +5,9 @@ import { actionOf, contract, USES, useAdd, z } from "../index.ts";
 const keys = Object.keys(USES), to = "site@laptop";
 
 describe("действие → фича", () => {
-  // чьё: дизайн d-usage, «Договор» — проба отката не действие, имя берёт самая точная строка
-  it("имя действия: точная строка раньше общей; проба, чтение и свой запрос страницы имени не получают", () => {
+  // чьё: дизайн d-usage, «Договор» — имя берёт самая точная строка
+  it("имя действия: точная строка раньше общей; чтение и свой запрос страницы имени не получают", () => {
     const named = (type: string, input: Record<string, unknown> = {}) => actionOf(type, { to, ...input });
-    expect(named("session.rewind", { upto: "u", files: true, dry: true })).toBeUndefined();
     expect(named("session.rewind", { upto: "u" })).toBe("session.rewind");
     // смена модели несёт и усилие, и режим, которых у новой нет, — это всё ещё смена модели
     expect(named("session.update", { patch: { key: "claude", model: "opus", effort: null, mode: "all" } })).toBe("session.update:model");
@@ -43,7 +42,7 @@ describe("действие → фича", () => {
   });
 
   it("use.add берёт только действия без запроса: ни своего слова, ни имени запроса через него не передать", () => {
-    const ok = (action: string) => useAdd.input.safeParse({ rows: [{ action, at: 1 }] }).success;
+    const ok = (action: string) => useAdd.input.safeParse({ rows: [{ action, ago: 1 }] }).success;
     expect([ok("screen:docs"), ok("screen:fleet:plan"), ok("open:model"), ok("tap:focus")]).toEqual([true, true, true, true]);
     expect([ok("message"), ok("session.update:model"), ok("screen:/work/секрет"), ok("")]).toEqual([false, false, false, false]);
   });

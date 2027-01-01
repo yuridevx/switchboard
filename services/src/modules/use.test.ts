@@ -48,6 +48,15 @@ describe("счёт по фичам", () => {
     expect(row("session-open", did(20 * MIN, "open:new"), did(19 * MIN, "session.open", { person: ANYA })).left).toBe(1);
   });
 
+  // чьё: дело y54 — 24, 26 и 29 дек. форму «Новая сессия» открыли и через 2–4 с вернулись к списку
+  it("взгляд на форму — не «бросил»: через 3 секунды занялся другим — ноль, через минуту — одна запинка", () => {
+    const form = (gone: number) => row("session-open", did(20 * MIN, "open:new"), did(20 * MIN - gone, "screen:work"));
+    expect([form(3 * S), form(MIN)].map((r) => [r.left, r.people.length])).toEqual([[0, 0], [1, 1]]);
+    // другой человек в ту же секунду — не уход; на усилие смотрят: нынешний уровень называет только меню
+    expect(row("session-open", did(20 * MIN, "open:new"), did(20 * MIN - S, "screen:work", { person: ANYA })).left).toBe(1);
+    expect(row("session-values", did(20 * MIN, "tap:effort"))).toMatchObject({ ...none, people: [{ n: 1 }] });
+  });
+
   it("серия отказов — один раз и одна запинка: следующие попытки в течение минуты после отказа её продолжают", () => {
     const crash = [90, 60, 30, 0].map((s) => did(HOUR + s * S, "session.open", no));
     expect(row("session-open", ...crash)).toMatchObject({ ...none, stuck: 1, refused: 1, people: [{ n: 1 }], sign: "ok" });
@@ -91,7 +100,16 @@ describe("вход служб", () => {
     expect(JSON.stringify(rows)).not.toContain("opus");
   });
 
-  it("без метки, пробой, чтением и от сессии строки о действии нет; отказ пишется с именем", async () => {
+  // чьё: дело y54 — 24 дек. отказ на показ отката в счёт не попал: кнопка «Откатить» после него выключена
+  it("форма отката получила отказ на показ — одна запинка «отказ» со словом", async () => {
+    const rows = history(), s = stand();
+    await s.ask("session.rewind", { to: "site@oleg-mac", upto: "u", dry: true, hand: "pc" }, "kanya1");
+    await vi.waitFor(() => expect(rows.filter((r) => r.data.use)).toHaveLength(1));
+    const { data: d } = rows.find((r) => r.data.use)!, of = { person: ANYA, ok: d.ok, word: d.word, ms: d.ms, to: d.to };
+    expect(row("rewind", did(20 * MIN, "open:rewind", { person: ANYA }), did(20 * MIN - 200, d.use, of))).toMatchObject({ ...none, stuck: 1, refused: 1, words: { forbidden: 1 }, people: [{ n: 1 }] });
+  });
+
+  it("без метки, удачным показом, чтением и от сессии строки о действии нет; отказ пишется с именем", async () => {
     const rows = history(), s = stand();
     await s.ask("session.update", { to: "site@laptop", patch: { model: "opus" } });
     await s.ask("session.rewind", { to: "site@laptop", dry: true, hand: "pc" });
@@ -104,6 +122,7 @@ describe("вход служб", () => {
 });
 
 describe("use.add и use.get", () => {
+  afterEach(() => void vi.useRealTimers());
   const T = Date.now();
   function base() {
     const s = stand(undefined, { env: { CH_URL: "https://ch.test:8443/" } }), rows: Record<string, any>[] = [], asked: URLSearchParams[] = [];
@@ -117,18 +136,28 @@ describe("use.add и use.get", () => {
     return { s, rows, asked };
   }
 
-  it("пачка открытий — одной вставкой, час строки — час нажатия; без метки человека — отказ", async () => {
+  it("пачка открытий — одной вставкой, час строки — час службы минус прошедшее с нажатия; без метки человека — отказ", async () => {
+    vi.useFakeTimers({ now: T, toFake: ["Date"] });
     const { s, rows } = base();
-    expect((await s.ask("use.add", { rows: [{ action: "screen:docs", at: T - 5000 }, { action: "open:model", at: T - 1000 }], hand: "phone" })).ok).toBe(true);
+    expect((await s.ask("use.add", { rows: [{ action: "screen:docs", ago: 5000 }, { action: "open:model", ago: 1000 }], hand: "phone" })).ok).toBe(true);
     expect(rows.map((r) => [Math.round(r.at * 1000), r.msg, r.data.use, r.data.hand, r.data.from])).toEqual([[T - 5000, "действие", "screen:docs", "phone", "pult~yuri@example.com"], [T - 1000, "действие", "open:model", "phone", "pult~yuri@example.com"]]);
     expect(s.seen.net.filter((n) => n.url.includes("INSERT"))).toHaveLength(1);
     expect((await s.ask("use.add", { rows: [] })).error).toBe("bad_input");
     expect((await s.ask("use.add", { rows: [], hand: "pc" }, "klaptop")).error).toBe("forbidden");
   });
 
+  // чьё: дело y54 — 27 и 29 дек. и 1 янв. телефон со спешащими часами ставил «открыл» позже самого выбора
+  it("открыл меню и выбрал — не «бросил»: час открытия ставит служба, как и час выбора", async () => {
+    const { s, rows } = base(), left = async () => ((await s.ask("use.get", {})).result as any).rows.find((r: any) => r.page === "model-switch").left;
+    await s.ask("use.add", { rows: [{ action: "open:model", ago: 15 * MIN }], hand: "phone" });
+    expect(await left()).toBe(1);
+    rows.push({ at: (Date.now() - 15 * MIN + 2 * S) / 1000, data: { use: "session.update:model", from: "pult~yuri@example.com", hand: "phone", ok: true } });
+    expect(await left()).toBe(0);
+  });
+
   it("админ видит всех, остальные и их сессии — только своё; окно дней — в отборе по ключу таблицы", async () => {
     const { s, asked } = base();
-    for (const who of ["kyura1", "kanya1", "koleg1"]) await s.ask("use.add", { rows: [{ action: "screen:docs", at: T - 1000 }], hand: "pc" }, who);
+    for (const who of ["kyura1", "kanya1", "koleg1"]) await s.ask("use.add", { rows: [{ action: "screen:docs", ago: 1000 }], hand: "pc" }, who);
     const seen = async (as: string, me?: string) => ((await s.ask("use.get", { days: 7 }, as, me)).result as any).rows.find((r: any) => r.page === "docs-screen").people.map((p: any) => p.person);
     expect(await seen("kyura1")).toEqual(["~yuri@example.com", "~anya@example.com", "~oleg@example.com"]);
     expect(await seen("kanya1")).toEqual(["~anya@example.com"]);
