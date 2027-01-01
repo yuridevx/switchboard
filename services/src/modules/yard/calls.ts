@@ -10,7 +10,7 @@ import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
 import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, opened, sentAt } from "./flow.ts";
+import { answered, keyOf, kinOf, opened, sentAt } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
@@ -59,10 +59,10 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 
 /** Слова задачи — сессии, у которой она в руках. */
 async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
-  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
+  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? kinOf(f.answers, t.row!).at(-1) : undefined;
   if (isDue(t) && here) return `${id} «${c.title}» — ${t.text}`;
   if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
-  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? before.text : undefined);
+  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? { text: before.text, same: f.answers.has(t.row!) } : undefined);
   return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
 }
 /** Отвезти задачу дела: работнику, чужой сессии, названной сессии, человеку. */
@@ -139,8 +139,7 @@ async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
   if ("why" in r) return { word: "early", text: `не запустилась: ${r.why}` };
   return { word: r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no", text: cut([r.word === "fail" ? r.end : "", told(r.out)].filter(Boolean).join(": ")) };
 }
-/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. О каком
- *  запросе ответ, сказано в его начале (aboutOf). */
+/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
 async function prSays(y: Yard, links: string[]): Promise<Says> {
   const prs = [...new Set(links.flatMap((l) => prOf(l) ?? []))], said = await Promise.all(prs.map(async (pr) => {
     const [repo, n] = pr.split("#") as [string, string];
@@ -165,7 +164,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return {
       // пока спрашивали, сдали новую правку, строке ответило событие или ведущая начала круги заново: этот ответ — о прежнем
       unless: ["SELECT 1 WHERE (SELECT at || '/' || noes FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was ? `${was.at}/${was.noes}` : null, sent],
-      pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
+      pass: true, ops: [answerOp(f.c.n, row, answered(f.answers, row, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },
   /** ответ той, кто дала поручение или спросила человека; её уже нет — ответ остаётся в деле */

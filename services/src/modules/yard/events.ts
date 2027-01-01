@@ -1,15 +1,15 @@
 // Что приходит Верфи со стороны: событие службы и адреса с секретом — делом цели, исход запроса на слияние — вопросом тем, кто его ждёт; конец хода сессии.
-import { askerOf, bySerial, caseId, caseOf, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
+import { bySerial, caseId, caseOf, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { aboutOf, acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Full, goalOf, history, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, reask, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Full, goalOf, history, NAME, nameOf, noOp, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
-import { answered, isWork, keyOf, opened, sentAt } from "./flow.ts";
-import { isEdit, termsOf, wantsEdit } from "./tree.ts";
+import { isWork, keyOf, opened, sentAt } from "./flow.ts";
+import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
 /** Событие по ключу: пока его дело — или то, с которым его слили, — не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. loose — ключ не свой, а
@@ -39,24 +39,20 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   if (!e.key && its.length) { const ns = await stir(y, new Set(its), first, e.by, { no: e.text }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by, loose: !e.key && !its.length })).id };
 }
-/** Дела с этой правкой: строка в хронологию; строку «готово» о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами, хотя бы до неё ещё не дошли: идёт приёмка
- *  или проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
-async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
-  const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its);
-  // «нет» о правках — по строке на событие, своя названа первой (aboutOf): слили её или закрыли — снято сказанное о ней, а о другой остаётся
-  const event = no && `${[...prs].join(", ")}: ${cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000)}`;
-  const landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
+/** Дела с этими правками: строка в хронологию; строку «готово» о них спрашивают сейчас, а названо no — она отвечает «нет» этими словами о каждой, хотя бы до неё ещё не дошли: идёт приёмка или
+ *  проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
+  const its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => its(f).length);
+  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
-    if (!its(f)) return undefined;
-    const sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f), rows = isWork(open) ? [] : ready.flatMap((l): Op[] => {
-      const row = keyOf(l), a = answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text.split("\n") : [];
-      if (askerOf(l.ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
-      if (event) return [answerOp(n, row, answered(a, "no", [...had.filter((x) => x !== event), event].slice(-12).join("\n"), now, sent))];
-      const other = had.filter((x) => !aboutOf(x).some((pr) => prs.has(pr))).join("\n");
-      return a ? [answerOp(n, row, other ? { ...a, text: other } : { ...a, at: 0 })] : [];
-    });
+    const mine = its(f), sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f);
+    if (!mine.length) return undefined;
+    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(event && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${event}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
+    return { lines: [{ text, by, sys: true }], ops: [
+      ...keys.flatMap((key): Op[] => [noOp(f, key, mine, words, now), ...(words ? [] : [["UPDATE answers SET at = 0 WHERE n = ? AND row = ?", n, key] as Op])]), ...waits,
+      ...(words && !keys.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : []),
+    ] };
   })) landed.push(n);
   if (landed.length) await callPass(y);
   return landed;
@@ -74,10 +70,8 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   for (const { n } of named.length ? await y.d.all<{ n: number }>(`${withMain(project, "SELECT value FROM json_each(?)")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND end IS NOT 'dup'`, JSON.stringify(named)) : []) await revise(y, n, (f, now) => {
     const { c } = f;
     if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
-    const bare = c.over !== null && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
-    // приёмка ещё впереди или идёт — и о новой правке: принятое до неё спросят снова, а та, что смотрит, узнаёт сейчас
-    const open = c.over === null ? [...reask(y.tree, f, [e.pr]), ...(opened(f)?.kind === "judge" ? wordOps(y, f, "word", `${caseId(project, n)} «${c.title}»: назвали правку ${e.pr}`, now, {}) : [])] : [];
-    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : open };
+    const bare = c.over !== null && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { ...c, tag: c.tag }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
+    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
   });
   if (named.length) await callPass(y);
   const said = (words = "") => `${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${words && `: ${words}`}`;

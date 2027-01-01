@@ -47,7 +47,8 @@ function cellOf(w: World, name: string): YardCell {
 /** Цель: её число, состояние, руки и дела — в ней самой; занята — когда чинят её или то, что под ней. */
 function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g: Goal) => { day?: number; waits?: number }): YardGoal {
   const x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
-  const states = all.map((f) => stepOf(w, f, w.sessions, w.now).state), hands = own.filter((f) => isWork(opened(f))).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
+  // не начатое, что ждёт часа или другого дела, целью не занимается
+  const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => isWork(opened(f))).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
   const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
   const { worker, judge, ready, pace } = g.own, rules = { ...(worker ? { worker } : {}), ...(judge ? { judge } : {}), ...(ready?.length ? { ready: ready.map((l) => l.text) } : {}), ...(pace ? { pace } : {}) };
   return {
@@ -73,7 +74,7 @@ export const readHandlers: Bound[] = [
       return { case: {
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),
         // и свои строки о коде, пока правка не названа: иначе ведущая, переписав «готово» по увиденному, стёрла бы их не глядя
-        ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
+        ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code && !l.plan && !d.ready.some((x) => x.ask === l.ask && x.text === l.text && !x.plan)))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, edits: __, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
         tasks: f.tasks.map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
         lines: [...(was?.lines ?? []), ...lines.map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) }))],
       } };

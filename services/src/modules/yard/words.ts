@@ -36,11 +36,11 @@ export const workText = (id: string, c: Case, goal: string, { kind, text }: Pick
   past.length && was(past),
   WAYS(id),
 ].filter(Boolean).join("\n\n");
-/** Приёмка строки. said — что о деле сказали после сдачи, before — что эта же сессия сказала в прошлый раз. */
-export const judgeText = (id: string, c: Case, line: Line, sent: string, said: Past[], before?: string): string => [
+/** Приёмка строки. said — что о деле сказали после сдачи, before — что эта же сессия сказала в прошлый раз; same — о той же правке. */
+export const judgeText = (id: string, c: Case, line: Line, sent: string, said: Past[], before?: { text: string; same: boolean }): string => [
   `Прими ${line.plan ? "замысел" : "работу"}: ${id} «${c.title}»`, c.gist, `Условие: ${line.text}`, `Сделано: ${sent || "сдано без слов"}`, c.links.length && `Правка: ${c.links.join(", ")}`,
   said.length && was(said, "После сдачи сказали"),
-  before && `В прошлый раз ты сказала «нет»: ${before}. Смотри только это: остальное ты уже приняла.`,
+  before && `В прошлый раз ты сказала «нет»: ${before.text}. ${before.same ? "Смотри только это: остальное ты уже приняла." : "С тех пор назвали другую правку: смотри и её."}`,
   `Ответь: yard_do {do: "done", ticket: "${id}", line} — «да», а no: true — «нет», и в line — что исправить. Сама не чини. Дело целиком — yard_get {ticket: "${id}"}.`,
 ].filter(Boolean).join("\n\n");
 /** Новой ведущей: чем она занята. */

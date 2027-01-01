@@ -2,15 +2,15 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { askerOf, bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, prOf, type ReadyLine, Refusal, type SessionRow, sessionName, termMs, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, termMs, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, rests, sentAt, type Task as Flow } from "./flow.ts";
-import { type Goal, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
+import { type Answer, answered, type Deed, isWork, keyOf, rests, sentAt, stemOf, type Task as Flow } from "./flow.ts";
+import { editsOf, type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
 const SCHEMA = [
@@ -33,7 +33,7 @@ const SCHEMA = [
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
   "CREATE INDEX IF NOT EXISTS tasks_open ON tasks (who) WHERE over IS NULL",
-  // ответ на строку «готово» row — пару «условие и ответчик» (keyOf): переписали любое из двух — её спросят заново. at — 0: спросить сейчас
+  // ответ на строку «готово»: row — вопрос целиком (keyOf), с набором правок; «нет» событий о самих правках лежит под условием без набора (stemOf). at — 0: спросить сейчас
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
   // хронология: sys — строку написала служба
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
@@ -135,30 +135,36 @@ export const OPEN = "over IS NULL";
 /** Дела seed и те, с кем их слили, до конца цепочки — таблицей at: на основное ведёт первая ссылка дубля, дописать к ней можно только сзади. */
 export const withMain = (project: string, seed: string): string => `WITH RECURSIVE at(n) AS (${seed} UNION SELECT CAST(substr(json_extract(links, '$[0]'), ${caseId(project, 0).length}) AS INTEGER) FROM cases JOIN at USING (n) WHERE end = 'dup')`;
 
-/** О каких правках строка ответа: их имена стоят в ней первыми, до двоеточия, — чужое имя в самих словах ничего не значит. */
-export const aboutOf = (said: string): string[] => said.split(": ")[0]!.split(", ").filter(isEdit);
-/** Действующие ответы: строку узнают целиком (keyOf), а ответ о правке — ещё и по правкам. «Да» — о тех запросах, что оно назвало: назвали делу ещё один, и её спрашивают заново. «Нет» и «рано»
- *  — построчно: правку у дела сменили — сказанного о прежней больше нет. */
-function liveOf(ready: Deed["ready"], links: string[], answers: Full["answers"]): Full["answers"] {
-  const edits = links.filter(isEdit).map((l) => prOf(l) ?? l), prs = edits.filter((l) => prOf(l)), live = new Map(answers);
-  for (const l of ready) {
-    const a = answers.get(keyOf(l));
-    if (!a || askerOf(l.ask).kind !== "pr") continue;
-    const left = a.word === "yes" ? (prs.every((pr) => aboutOf(a.text).includes(pr)) ? [a.text] : []) : a.text.split("\n").filter((x) => { const its = aboutOf(x); return its.length ? its.some((e) => edits.includes(e)) : !edits.length; });
-    live.set(keyOf(l), left.length ? { ...a, text: left.join("\n") } : { ...a, at: 0 });
+/** О какой правке строка «нет»: её имя стоит впереди, до двоеточия, — чужое имя в самих словах ничего не значит. */
+export const aboutOf = (said: string): string => said.split(": ")[0]!;
+/** «Нет» о правках its — словами события, по строке на каждую; слов нет — сказанное о них снято. Лежит оно у самого условия (stemOf), а не у набора правок: набор сменят, а ревью о той, что
+ *  осталась, всё так же ждёт ответа. */
+export function noOp({ c: { n }, tasks, answers }: Full, key: string, its: string[], words: string | undefined, now: number): Op {
+  const stem = stemOf(key), sent = sentAt({ tasks }), was = answers.get(stem), had = was && was.at >= sent ? was.text.split("\n") : [], said = words === undefined ? [] : its.map((x) => `${x}: ${words}`);
+  const left = [...had.filter((x) => !(words === undefined ? its.includes(aboutOf(x)) : said.includes(x))), ...said].slice(-NOES);
+  return left.length ? answerOp(n, stem, words === undefined ? { ...was!, text: left.join("\n") } : answered(answers, stem, "no", left.join("\n"), now, sent)) : ["DELETE FROM answers WHERE n = ? AND row = ?", n, stem];
+}
+/** Столько последних «нет» держит строка о правках: больше за один круг не прочесть. */
+const NOES = 12;
+/** Действующие ответы. Вопрос узнают целиком (keyOf), с набором правок: о другом наборе ответа просто нет. «Нет» о самих правках говорят события, и каждое живёт, пока его правка у дела. */
+function liveOf(ready: Deed["ready"], answers: Full["answers"], sent: number): Full["answers"] {
+  const live = new Map(answers);
+  for (const l of ready) if (l.ask === "pr") {
+    const no = answers.get(stemOf(keyOf(l))), its = (l.edits ?? "").split(", "), left = no && no.at >= sent ? no.text.split("\n").filter((x) => its.includes(aboutOf(x))) : [];
+    if (left.length) live.set(keyOf(l), { ...no!, text: left.join("\n") });
   }
   return live;
 }
-/** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. У поручения строк нет: примет его та, кто дала. Готово оно, пока на каждую действующую строку есть ответ, а
- *  ведущая не велела делать дальше: сменили условия — правкой, определением, слиянием, новой правкой кода, — и готовым оно ещё не было. */
+/** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. У поручения строк нет: примет его та, кто дала. Готово оно, пока каждая действующая строка —
+ *  «да», а ведущая не велела делать дальше: сменили условия или правку, ушло число — и готовым оно уже не считается. */
 export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
-  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), live = liveOf(ready, c.links, answers), sent = sentAt({ tasks });
-  const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return l.plan ? a?.word === "yes" : !!a && a.word !== "early" && a.at >= sent; });
+  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), sent = sentAt({ tasks }), live = liveOf(ready, answers, sent);
+  const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
 /** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
 export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
-  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");
+  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? stemOf(x.row!) : [])))].indexOf(stemOf(t.row ?? ""));
   return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
 }
 /** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот: это — по номеру, имя
@@ -181,7 +187,7 @@ export function onto({ c, tasks }: Pick<Full, "c" | "tasks">, kind: Task["kind"]
   return [!ask && (old === c.title || Object.values(BARE).includes(old)) ? "" : old, words].filter(Boolean).join(ask ? " " : ". Следом сказано: ");
 }
 /** Ведёт ли who дело без перерыва: прежняя отвезённая задача того же рода — её. Нет — дела она не видела или с тех пор его вела другая: «Что было» приходит вместе с задачей. */
-export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && x.row === t.row)?.who === who;
+export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && stemOf(x.row ?? "") === stemOf(t.row ?? ""))?.who === who;
 /** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
 export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
 /** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */
@@ -275,10 +281,7 @@ export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word"
 }
 
 /** Правки среди links, которых у дела ещё не было. */
-export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => { const had = new Set(c.links.map((l) => prOf(l) ?? l)); return links.filter((l) => isEdit(l) && !had.has(prOf(l) ?? l)); };
-/** Делу назвали новые правки (fresh): принятое до них — не о них, и строки о коде спросят снова. Саму правку спросит её строка: «да» её называет. */
-export const reask = (tree: Tree, f: Full, fresh: string[]): Op[] => (fresh.length
-  ? [["UPDATE answers SET at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", f.c.n, JSON.stringify(deedOf(tree, { ...f, c: { ...f.c, links: [...f.c.links, ...fresh] } }).ready.filter((l) => l.code).map(keyOf))]] : []);
+export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => editsOf(links).filter((l) => !editsOf(c.links).includes(l));
 
 /* ===== Люди и сессии ===== */
 

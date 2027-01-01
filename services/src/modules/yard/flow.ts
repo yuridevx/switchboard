@@ -2,10 +2,15 @@
 // а уходит один ход и, когда пора, слово ведущей. Тупика у правила нет: у каждого состояния есть ход или названный час — их перебирает yard-flow.test.ts.
 import { askerOf, type ReadyLine, type YardStage, type YardState, type YardWord } from "@sb/protocol";
 
-/** Строка «готово»; from — тег цели, чья она: у своей строки дела его нет; sense — знак того, что именно спрашивают у проверки и числа: команды, меры и цели. */
-export type Line = ReadyLine & { from?: string; sense?: string };
-/** Чей это ответ: условие целиком — слова, кто отвечает и что у него спрашивают, замысел ли это. Сменилось любое — строка другая: прежний ответ не о ней, и спросят заново. */
-export const keyOf = ({ ask, text, plan, sense }: Pick<Line, "ask" | "text" | "plan" | "sense">): string => `${plan ? "замысел · " : ""}${ask}${sense ? `#${sense}` : ""} · ${text}`;
+/** Строка «готово»; from — тег цели, чья она: у своей строки дела его нет; sense — знак того, что именно спрашивают у проверки и числа: команды, меры и цели; edits — о каких правках
+ *  дела она: у строки о коде и о самих правках. */
+export type Line = ReadyLine & { from?: string; sense?: string; edits?: string };
+/** О чём этот ответ — вопрос целиком: слова, кто отвечает и что у него спрашивают, замысел ли это и о каких правках. Сменилось любое — вопрос другой: прежний ответ не о нём, и спросят заново. */
+export const keyOf = ({ ask, text, plan, sense, edits }: Pick<Line, "ask" | "text" | "plan" | "sense" | "edits">): string => `${plan ? "замысел · " : ""}${ask}${sense ? `#${sense}` : ""} · ${text}${edits === undefined ? "" : ` ⟨${edits}⟩`}`;
+/** Само условие, о каких бы правках ни спрашивали: по нему считают круги и держат место приёмщицы. */
+export const stemOf = (key: string): string => key.replace(/ ⟨[^⟩]*⟩$/, "");
+/** Ответы на то же условие, последний — в конце. */
+export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer[] => [...answers].flatMap(([k, a]) => (stemOf(k) === stemOf(key) ? [a] : [])).sort((a, b) => a.at - b.at);
 /** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
  *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения; line — слова о ней: у открытого вопроса — что человек
  *  сказал, на него не ответив. */
@@ -63,11 +68,7 @@ export function next(d: Deed, now: number): Step {
     if (open.kind === "ask" && !row?.plan && open.line === null) return { move: { do: "lapse", task: open } };
     return { move: { do: "wait", till: now + terms.early }, tell: { why: open.kind === "ask" ? "asked" : "silent", text: open.line ?? "", ...(row ? { line: row } : {}) } };
   }
-  if (d.good !== null) {
-    const gone = lines.find((l) => isNumber(l) && d.answers.get(keyOf(l))?.word === "no"), till = d.good + terms.watch;
-    if (gone) return round("do", gone, d.answers.get(keyOf(gone))!);
-    return { move: !lines.some(isNumber) || now >= till ? { do: "over" } : { do: "wait", till } };
-  }
+  if (d.good !== null) { const till = d.good + terms.watch; return { move: !lines.some(isNumber) || now >= till ? { do: "over" } : { do: "wait", till } }; }
   if (d.after !== null && now < d.after) return { move: { do: "wait", till: d.after } };
   const last = lastWork(d);
   // ждёт другого дела — начнут после него, а велела ведущая — и раньше. Конец того дела — новость сразу, ждать часа незачем
@@ -90,10 +91,11 @@ export function next(d: Deed, now: number): Step {
 /** Сделанное сдано, и само дело в работу не вернётся: ждёт ответов или стоит под присмотром. Слово о нём работой уже не станет — нужна ли она, решает ведущая. */
 export const rests = (d: Deed, now: number): boolean => { const last = lastWork(d); return last?.kind === "do" && last.end === "done" && !isWork(opened(d)) && next(d, now).move.do !== "give"; };
 
-/** Новый ответ на строку поверх прежнего: «рано» помнит, с какого часа оно, а «нет» — сколько их было: одно на круг, сколько бы событий о том ни пришло. sent — последняя сдача. */
-export function answered(was: Answer | undefined, word: YardWord, text: string, now: number, sent: number): Answer {
-  const early = was?.word === "early" && was.since >= sent, no = was?.word === "no" && was.at >= sent;
-  return { word, text, at: now, since: word === "early" && early ? was.since : now, noes: (was?.noes ?? 0) + (word === "no" && !no ? 1 : 0) };
+/** Новый ответ на вопрос key поверх прежних: «рано» помнит, с какого часа оно, а «нет» — сколько их было на это условие: одно на круг, сколько бы событий о том ни пришло и сколько бы правок
+ *  ни назвали. sent — последняя сдача. */
+export function answered(answers: ReadonlyMap<string, Answer>, key: string, word: YardWord, text: string, now: number, sent: number): Answer {
+  const kin = kinOf(answers, key), last = kin.at(-1), no = kin.some((a) => a.word === "no" && a.at >= sent);
+  return { word, text, at: now, since: word === "early" && last?.word === "early" && last.since >= sent ? last.since : now, noes: Math.max(0, ...kin.map((a) => a.noes)) + (word === "no" && !no ? 1 : 0) };
 }
 
 /** Что с делом — человеку и сессиям: состояние, ступень и слова о том, что сейчас. */

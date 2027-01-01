@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -55,7 +55,7 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   }
   const who = s.who || t!.who, row = bySerial(w.sessions, who) ?? w.sessions.find((x) => x.by === YARD && ours(w, x) && sessionName(x.callsign) === who);
   // «остановись» опоздало, если та не на ногах или занята новой задачей дела
-  if (s.kind === "stop") return row ? (isUp(row.state) && !f?.tasks.some((x) => x.who === row.serial && x.at > s.at) ? row : undefined) : w.now - s.at < FLIGHT_MS ? look(s.at) : undefined;
+  if (s.kind === "stop") return row ? (isUp(row.state) && !f?.tasks.some((x) => x.who === row.serial && x.at >= s.at) ? row : undefined) : w.now - s.at < FLIGHT_MS ? look(s.at) : undefined;
   if (!row) return s.kind === "news" ? undefined : look(t!.sent!);
   return down(row) || (s.kind === "note" && !isUp(row.state)) ? Infinity : row;
 }
@@ -87,7 +87,7 @@ function step(w: World, f: Full, p: Plan): void {
 /** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием; ожидание дел из ссылок кончают и сами дела — раньше часа. */
 function errand(w: World, { c, tasks }: Full, p: Plan): void {
   const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", late = t.heard + termsOf(w.tree.top, c.pace).early;
-  const its = mine ? c.links.flatMap((id) => (caseOf(id) ? [{ id, ...caseSays(w, id) }] : [])) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
+  const its = mine ? c.links.flatMap((id) => { const at = caseOf(id); return at && (at.project ?? w.project) === w.project ? [{ id, ...caseSays(w, id) }] : []; }) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
   if (t.till !== null && !due && !came) return p.soon(t.till);
   if (came || (due && (human || mine))) {
     const said = came ? sooner(`дождалась: ${its.map((x) => `${x.id} — ${x.word === "no" ? "снято" : x.text}`).join(", ")}`, t.or) : human ? `человек не возразил — делай, как сказала: ${t.or}` : `час пришёл: ${t.or}`;
@@ -95,7 +95,8 @@ function errand(w: World, { c, tasks }: Full, p: Plan): void {
     put(p, c.n, { set: { over: now, end: "done", answer: said }, ops: [overOp(t.k, "done", came ? said : t.or, now)], lines: [{ text: human ? `возражений нет: ${t.or}` : said, by: YARD, sys: true }] }, now);
     p.soon(now);
   } else if (due) put(p, c.n, { ops: [dueOp(t, now)] }, now);
-  else if (!human && !mine) { if (now < late) p.soon(late); else p.news.push({ goal: w.tree.top, key: `silent:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${nameOf(t.who!, w.sessions)} молчит по поручению от ${nameOf(c.asker ?? "", w.sessions)}` }); }
+  // вопрос, о котором человек что-то сказал, сам уже не решится: решает спросившая, а молчит и она — скажет ведущая
+  else if (human ? t.line !== null : !mine) { if (now < late) p.soon(late); else p.news.push({ goal: w.tree.top, key: `silent:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${human ? `человек сказал «${cut(t.line!)}», а вопрос всё открыт — решает ${nameOf(c.asker ?? "", w.sessions)}` : `${nameOf(t.who!, w.sessions)} молчит по поручению от ${nameOf(c.asker ?? "", w.sessions)}`}` }); }
 }
 
 /** Раздать руки: делу — задача его работнику, красному числу — дело. Место уже чинят ради другой цели — дело отложено, а ведущую места спрашивают об одной причине. */
