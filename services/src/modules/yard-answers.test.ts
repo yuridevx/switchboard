@@ -144,11 +144,15 @@ describe("«да» и готовность — о нынешних услови�
     ["строку цели", { ...def(), tags: [{ ...GOAL.tags[0]!, ready: [PAGE] }, GOAL.tags[1]!] }],
     ["строку места", { ...def(), tags: [GOAL.tags[0]!, { ...GOAL.tags[1]!, ready: [PAGE] }] }],
   ])("определение добавило %s: дело под присмотром без ответа на неё не кончится", async (_what, next) => {
-    const { x, id } = await watched();
+    const { x, id } = await watched(), plan = _what === "строку замысла", line = async () => (await x.get(id)).ready.find((l) => l.ask === "human")?.word;
     await apply(x, next);
+    expect([(await x.get(id)).state, await line()]).toEqual(["you", undefined]);
+    // молчание принимает готовое, но не замысел
+    await later(x, 2 * DAY);
+    expect(await line()).toBe(plan ? undefined : "yes");
+    if (plan) x.need(await x.answers(id, "можно"));
     await later(x, 4 * DAY);
-    expect((await x.get(id)).state).toMatch(_what === "строку замысла" ? "you" : /you|over/);
-    expect((await x.get(id)).ready.find((l) => l.ask === "human")?.word).toBe(_what === "строку замысла" ? undefined : "yes");
+    expect((await x.get(id)).end).toBe("done");
   });
   it.each([["команду проверки", def({ run: "bad" }), CHECK.ask, "no"], ["цель числа", def({ goal: ">= 5" }), N.ask, "early"]])("у того же имени сменили %s: прежнее «да» не действует — спросят заново", async (_what, next, ask, word) => {
     const { x, id } = await watched();

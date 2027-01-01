@@ -98,7 +98,7 @@ describe("слова GitHub и CI", () => {
     x.heard();
     await judged();
     const [heard] = x.heard();
-    expect(heard).toEqual({ to: W, text: expect.stringMatching(/«правка слита» — «нет»: .*site#70: ревью просит правок.*нужен тест; и имя/) });
+    expect(heard).toEqual({ to: W, text: expect.stringMatching(/«правка слита» — «нет»: .*site#70: ревью просит правок.*нужен тест; · и имя/) });
     expect(heard!.text).not.toMatch(/почини вход|и выход/);
     for (const n of [7, 70]) x.prs.set(n, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
     await x.does(W, { do: "done", ticket: id, line: "добавила тест" });

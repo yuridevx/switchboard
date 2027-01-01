@@ -139,7 +139,8 @@ describe("проверили и записали — одной операцие
     const x = await moored({ pace: { size: 0 } }), [a, b, c] = [await x.does(R, { do: "case", title: "А" }), await x.does(R, { do: "case", title: "Б" }), await x.does(R, { do: "case", title: "В" })];
     await x.does(R, { do: "edit", ticket: b, ready: [{ text: "В", ask: c }] });
     await x.run();
-    cut.before = () => x.does(R, { do: "edit", ticket: c, ready: [{ text: "А", ask: a }] });
+    // встречная ложится между проверкой и записью
+    cut.before = async () => { cut.before = () => x.does(R, { do: "edit", ticket: c, ready: [{ text: "А", ask: a }] }); };
     expect(await x.act(R, { do: "drop", ticket: b, into: a, line: "одно" })).toMatchObject({ ok: false, error: "changed" });
     expect((await x.get(b)).state).not.toBe("over");
   });
