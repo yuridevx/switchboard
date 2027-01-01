@@ -171,11 +171,11 @@ describe("слова GitHub и CI", () => {
   it.each(["одно событие", "событие за событием"])("запрос открыли снова, пока GitHub ещё отвечал «закрыт», — %s: летящий ответ его не перекрывает", async (many) => {
     const x = await moored({ ready: [{ text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), says = (n: number, outcome: string) => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev" } as Parameters<typeof pr>[4], `t${n}${outcome}`);
     const closed = { state: "closed", merged: true, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() };
-    let again = 0;
+    let asked = 0;
     await x.run();
     x.prs.set(7, () => closed);
-    // ответ уже ушёл от GitHub, а к записям ещё не дошёл: в эту секунду запрос и открыли
-    x.prs.set(8, () => { if (again++ > (many === "одно событие" ? 0 : 1)) return { state: "open", merged: false }; cut.before = () => says(8, "reopened"); return closed; });
+    // первый раз ссылку сверяет сама сдача. Дальше — строка: ответ уже ушёл от GitHub, а к записям ещё не дошёл, и в эту секунду запрос открыли
+    x.prs.set(8, () => { const k = asked++; if (k > (many === "одно событие" ? 1 : 2)) return { state: "open", merged: false }; if (k) cut.before = () => says(8, "reopened"); return closed; });
     await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#7", "team/site#8"] });
     await x.run();
     expect([(await x.get(id)).state, (await x.get(id)).ready[0]]).toEqual(["wait", expect.objectContaining({ word: "early", note: expect.stringContaining("открыт") })]);
@@ -199,9 +199,11 @@ describe("слова GitHub и CI", () => {
     const x = await moored({ pace: { rounds: 3 }, ready: [{ text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), says = async (n: number, outcome: string) => { await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev", text: "криво" } as Parameters<typeof pr>[4], `t${n}${outcome}${Math.random()}`); }, states: string[] = [];
     await x.run();
     for (let i = 0; i < 3; i++) {
-      await x.does(W, { do: "done", ticket: id, line: `круг ${i}`, links: ["team/site#1", "team/site#2"] });
+      const other = i + 2;
+      await x.does(W, { do: "done", ticket: id, line: `круг ${i}`, links: ["team/site#1", `team/site#${other}`] });
       // сняли и сказали снова — круг всё тот же
-      if (how.startsWith("«")) { await says(2, "changes"); await says(2, "merged"); } else { await x.run(); await says(2, i % 2 ? "reopened" : "merged"); }
+      if (how.startsWith("«")) await says(other, "changes");
+      await says(other, "merged");
       await says(1, "changes");
       await x.run();
       states.push((await x.get(id)).state);
