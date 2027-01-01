@@ -156,6 +156,16 @@ describe("что видят службы", () => {
     expect(await queued(3)).toBe(false);
   });
 
+  // чьё: пятый круг совета — давшая переехала, и повтор её задачи получал отказ: службы считали взятое недошедшим
+  it("давшую переименовали или её уже нет: повтор номера — о прежнем вводе; сообщение с номером чужого — отказ", async () => {
+    const { give } = await rested(), id = uuid(9), letter = (from: string) => st.request("message", { to: CS, text: "к сведению", priority: "quiet", uuid: id }, from);
+    expect([await give(2, "boss@laptop"), await give(2, "boss@server"), await give(2)].map((r) => r.ok)).toEqual([true, true, true]);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    await st.settle(CS);
+    expect(st.proc(CS).inputs).toHaveLength(2);
+    expect([await letter("boss@laptop"), await letter("chief@laptop")].map((r) => r.error)).toEqual([undefined, "not_owner"]);
+  });
+
   it("упала: ввода не берёт, а запуск по имени её поднимает", async () => {
     const { give, task } = await rested(), dud = () => { const p = st.proc(CS); return p?.failInit && p.alive ? p : undefined; };
     st.holders.failInitNext = 1;
