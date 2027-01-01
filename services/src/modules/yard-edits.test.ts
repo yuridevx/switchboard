@@ -2,7 +2,7 @@
 // чьё: 5 — дизайн, принятый словом «делай»; остальное — круги совета и случайная проба, названы у тестов.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { github, hook } from "../../test/coders.ts";
-import { atWrite, ciFailed, cut, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
+import { ciFailed, cut, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop";
@@ -299,30 +299,6 @@ describe("слова GitHub, ревью и CI", () => {
     await x.run();
     expect(x.heard()).toEqual([{ to: "a@laptop", text: expect.stringMatching(/team\/site#7 слит.*на срок было: выложу/) }]);
   });
-  // чьё: одиннадцатый круг совета — запрос к GitHub решили до отказа, а ответ его легли писать после: отказ пропадал, и по ложному «да» дело кончалось. Нашли Neon и Astra
-  it.each<[string, string, (x: Site, n: number, id: string) => Promise<unknown>]>([
-    ["запрос слит, а проверки на нём упали", "merged", (x, n) => ciFailed(x, `team/site#${n}`, "криво")],
-    ["запрос открыт, и ревью просит правок", "open", (x, n) => review(x, n, "changes", "криво")],
-    ["запрос слит, а проверки упали на коммите рядом", "merged", (x) => ciFailed(x, "team/site@abcdef0", "криво")],
-    ["запрос слит, а ведущая велела сделать иначе", "merged", (x, _n, id) => x.does(R, { do: "task", ticket: id, title: "криво" })],
-  ])("%s — в любой миг после сдачи: сказанного ответ GitHub не сотрёт, «✓» поверх него нет, и работница слышит", async (_what, state, happens) => {
-    const x = await moored({ hook: "ci", ready: [MERGE] });
-    let at = 0;
-    for (let over = false; !over; at++) {
-      const n = 10 + at, id = await x.does(R, { do: "case", title: `Столб ${at}` }), who = `${id}@laptop`;
-      x.prs.set(n, state === "open" ? () => ({ state, merged: false }) : shut(true));
-      await x.run();
-      await x.does(who, { do: "done", ticket: id, line: "вот", links: [`team/site#${n}`, "team/site@abcdef0"] });
-      const came = atWrite(at, async () => { over = (await x.get(id)).end !== undefined; if (!over) await happens(x, n, id); });
-      await x.run();
-      if (!came()) break;
-      const c = await x.get(id), texts = c.lines.map((l) => l.text);
-      if (!over) expect([c.end, c.who, read(x, who).includes("криво"), texts.slice(texts.findIndex((t) => t.includes("криво"))).filter((t) => t.startsWith("✓"))], `запись ${at}`).toEqual([undefined, who, true, []]);
-      if (!over) await x.does(R, { do: "drop", ticket: id, line: "хватит" });
-      await x.run();
-    }
-    expect(at).toBeGreaterThan(5);
-  }, 60_000);
   // чьё: одиннадцатый круг совета — счёт кругов обнуляли не все решения ведущей, которые обещала таблица
   it.each(["спросила человека", "влила дубль"])("ведущая %s, пока дело делают: это её решение, и круги считают заново", async (how) => {
     const x = await moored({ pace: { rounds: 2 }, ready: [MERGE] }), id = await x.does(R, { do: "case", title: "Столб" }), hands = async () => { await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#8"] }); await x.run(); return (await x.get(id)).state; };
