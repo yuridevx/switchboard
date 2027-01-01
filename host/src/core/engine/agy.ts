@@ -11,7 +11,7 @@
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANSWER_BUDGET, ANTIGRAVITY, Refusal, type Action, type EngineRecord, type Live, type Mode, type Usage, within } from "@sb/protocol";
 import { answersTo, blocksOf, filledOf, formed, Unable, type Able, type Cut, type Engine, type Filled, type Input, type StartOpts, type Wire } from "./engine.ts";
@@ -34,6 +34,13 @@ const BINARY = /^Showing binary file\b/;
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
 const NO_TIMER = "schedule", NO_TIMER_WHY = 'таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; ждёшь чего-то к часу — назови час и что тогда сделаешь, как велят правила работы с флотом: «Ждёшь чего-то»';
+/** Ролик, который модель увидит целиком, байт: запас agy на видео в одном обращении — 24 МиБ в base64. Тяжелее — вместо кадров в обращение идёт подпись, и слов об этом в итоге
+ *  вызова нет (проба 1 янв. 2027, agy 1.6.1: 17 МиБ видны, 18,5 — нет; настройки у запаса нет). */
+const VIDEO_MAX = 18 * 1024 * 1024, VIDEO = /\.(mp4|webm)$/i;
+function heavy(path: unknown, cwd: string): string | undefined {
+  const file = typeof path === "string" && VIDEO.test(path) ? resolve(cwd, path) : undefined, size = file ? statSync(file, { throwIfNoEntry: false })?.size ?? 0 : 0;
+  return size > VIDEO_MAX ? `ролик весит ${Math.round(size / 1048576)} МиБ, а больше ${VIDEO_MAX / 1048576} ты не увидишь: вместо кадров пришла бы пустая подпись. Сделай лёгкую копию и открой её: ffmpeg -i ролик -vf scale=-2:720 -preset veryfast -crf 30 -c:a aac копия.mp4. Всё ещё тяжела — подними crf или вырежь отрезок (-ss, -t)` : undefined;
+}
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search", update_steps: "todos" };
 const actOf = (name: string, kind?: string): Action => KINDS[kind ?? ""] ?? TOOL_KINDS[name] ?? "other";
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
@@ -722,7 +729,7 @@ export function agyEngine(a: AgyOpts): Engine {
           if (name === "PreToolUse") {
             const c = call();
             if (c.tool === NO_TIMER) return { decision: "deny", reason: NO_TIMER_WHY };
-            const why = await p.before?.(c);
+            const why = (c.kind === "read" ? heavy(c.input.path, o.cwd) : undefined) ?? await p.before?.(c);
             if (why) return { decision: "deny", reason: why };
             // о правке файла agy в режиме «спрашивать» не спрашивает сам — спросить велит этот ответ; о командах спрашивает его режим
             return { decision: mode === "ask" && c.kind === "edit" ? "force_ask" : "allow" };
