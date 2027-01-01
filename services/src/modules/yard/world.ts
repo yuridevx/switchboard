@@ -3,7 +3,7 @@
 import { askerOf, bySerial, caseOf, isUp, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
-import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
+import { caseIn, cut, deedOf, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
 import { away, isWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
 import { type Goal, numbersIn, placeOf, termsOf } from "./tree.ts";
@@ -72,8 +72,9 @@ export function awaited(w: Pick<World, "open" | "tree" | "ends">): Map<number, s
   for (const { c } of w.open) if (c.tag !== null) for (const l of c.ready) { const a = askerOf(l.ask), n = a.kind === "case" ? mainOf(w.ends, caseOf(a.id)!.n) : undefined; if (n !== undefined) by.set(n, [...(by.get(n) ?? []), goalOf(w.tree, c.tag).tag]); }
   return by;
 }
-/** Занята ли делом рука: работница на ногах — или её ещё открывают — и не ждёт названного часа. Уложенная за тишину ждёт ответа на своё поручение, остановленная человеком — ведущую. */
-export const inHand = ({ tree, sessions }: Pick<World, "tree" | "sessions">, f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return isWork(t) && !away(t!, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state)); };
+/** Занята ли делом рука: работница на ногах — или задачу ей только что дали, и её откроют или поднимут: картина узнаёт об этом с опозданием — и не ждёт названного часа. Уложенная за тишину ждёт ответа
+ *  на своё поручение, остановленная человеком — ведущую. */
+export const inHand = ({ tree, sessions, now }: Pick<World, "tree" | "sessions" | "now">, f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return isWork(t) && !away(t!, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state) || (!held(s) && now - (t!.sent ?? now) < FLIGHT_MS)); };
 /** Дела, которым нужна рука, красные числа и порядок, в котором до них дойдут; now — те, кому рука нашлась сейчас. */
 export function queueOf(w: World): { order: Slot[]; now: Slot[] } {
   const at = (f: Full) => goalOf(w.tree, f.c.tag).tag, deeds = w.open.filter((f) => f.c.tag !== null), busy = new Map<string, number>(), waited = awaited(w);
