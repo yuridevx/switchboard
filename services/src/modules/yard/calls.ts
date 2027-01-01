@@ -10,7 +10,7 @@ import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
 import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, kinOf, opened, sentAt } from "./flow.ts";
+import { answered, keyOf, kinOf, opened, sentAt, stemOf } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
@@ -160,10 +160,11 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   async ask(y, i) {
     const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => keyOf(l) === row), a = line && askerOf(line.ask);
     if (!f || f.c.over !== null || !line || !a) return {};
-    const was = f.answers.get(row), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
+    const stem = stemOf(row), was = [...new Set([row, stem])].flatMap((k) => f.answers.get(k) ?? []), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
     return {
-      // пока спрашивали, сдали новую правку, строке ответило событие или ведущая начала круги заново: этот ответ — о прежнем
-      unless: ["SELECT 1 WHERE (SELECT at || '/' || noes FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was ? `${was.at}/${was.noes}` : null, sent],
+      // пока спрашивали, сдали новую правку, о прежней пришло событие или ведущая начала круги заново: этот ответ — о прежнем
+      unless: ["SELECT 1 WHERE (SELECT max(at) || '/' || max(since) || '/' || sum(noes) FROM answers WHERE n = ?1 AND row IN (?2, ?3)) IS NOT ?4 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?5", f.c.n, row, stem,
+        was.length ? [Math.max(...was.map((x) => x.at)), Math.max(...was.map((x) => x.since)), was.reduce((n, x) => n + x.noes, 0)].join("/") : null, sent],
       pass: true, ops: [answerOp(f.c.n, row, answered(f.answers, row, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },

@@ -6,9 +6,9 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOp, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
-import { isWork, keyOf, opened, sentAt } from "./flow.ts";
+import { answered, isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
@@ -45,17 +45,18 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этими правками: строка в хронологию; строку «готово» о них спрашивают сейчас, а названо no — она отвечает «нет» этими словами о каждой, хотя бы до неё ещё не дошли: идёт приёмка или
- *  проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+ *  проверка. Решилось (over) — прежнее «да» уже о том; открыли снова или забраковали — оно больше не в счёт, и летящий ответ GitHub — тоже: о них говорит since. Строки нет или работник ещё не
+ *  сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось или сломалось. */
 async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
   const its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => its(f).length);
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     const mine = its(f), sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f);
     if (!mine.length) return undefined;
-    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
+    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (over && a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [
-      ...keys.flatMap((key): Op[] => [noOp(f, key, mine, words, now), ...(words ? [] : [["UPDATE answers SET at = 0 WHERE n = ? AND row = ?", n, key] as Op])]), ...waits,
+      ...keys.flatMap((key): Op[] => [...(words || over ? noOps(f, key, mine, words, now) : []), ...(words ? [] : [answerOp(n, key, { ...answered(f.answers, key, "early", text, now, sent), at: 0, since: now })])]), ...waits,
       ...(words && !keys.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : []),
     ] };
   })) landed.push(n);
