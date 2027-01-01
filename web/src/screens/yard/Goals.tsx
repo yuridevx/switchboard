@@ -14,7 +14,7 @@ import { Spark } from "../shop/Spark.tsx";
 import { dueWord, nameOf } from "../shop/words.ts";
 import { Words } from "../shop/Words.tsx";
 import { onMap, seatOf } from "./marks.ts";
-import { type Goal, goalWord, handsIn, heldWord, holding, leadOf, nthOf, numberWord, pathOf, RANK, share, valueWord, type Yard } from "./model.ts";
+import { type Goal, goalWord, HANDS, handsIn, heldWord, holding, leadOf, nthOf, numberWord, pathOf, RANK, share, valueWord, type Yard } from "./model.ts";
 import { askKey, goalPath, hearsOf, typed, useWords, type YardOn } from "./useYard.ts";
 
 const DAY = 86_400_000;
@@ -34,7 +34,7 @@ function Way({ g, on }: { g: Goal; on: YardOn }) {
   return at === undefined ? null : <span className={`gl-way ${g.state}`} role="img" aria-label={`пройдено ${Math.round(at * 100)} % дороги`}><i style={{ width: `${at * 100}%` }} />{was !== undefined && Math.abs(was - at) > 0.015 && <b style={{ left: `${was * 100}%` }} title="сутки назад" />}</span>;
 }
 /** Руки, которые сейчас чинят цель и всё под ней, — тем же знаком, что работа во всём продукте. */
-const Hands = ({ of }: { of: YardRow[] }) => <span className="gl-marks">{of.map((d) => <i key={d.id} className="tmk work" title={d.title} />)}</span>;
+export const Hands = ({ of }: { of: YardRow[] }) => <span className="gl-marks">{of.length > HANDS ? <><i className="tmk work" />{of.length}</> : of.map((d) => <i key={d.id} className="tmk work" title={d.title} />)}</span>;
 const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */

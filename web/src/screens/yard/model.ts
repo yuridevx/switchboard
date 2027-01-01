@@ -26,6 +26,8 @@ export const led = (g: Goal): Goal[] => [g, ...g.kids.filter((k) => !k.lead).fla
 export const leadOf = (g: Goal): Goal | undefined => (g.lead ? g : g.over && leadOf(g.over));
 /** Дела, которые сейчас в чьих-то руках, — у цели со всем, что под ней. */
 export const handsIn = (g: Goal): YardRow[] => branch(g).flatMap((x) => x.own.filter((c) => c.state === "go"));
+/** Столько рук видно поштучно; больше — один знак и число: в строке цели и у места на карте. */
+export const HANDS = 4;
 /** Которая она в очереди за рукой среди целей: сколько у цели впереди дел и чисел, человеку не важно. */
 export const nthOf = ({ goals }: Yard, g: Goal): number => goals.filter((x) => x.queue !== undefined && x.queue < (g.queue ?? Infinity)).length + 1;
 /** Скольких целей держит место: чьи числа о нём сейчас красные. */
