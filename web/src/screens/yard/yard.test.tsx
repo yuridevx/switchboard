@@ -169,6 +169,15 @@ describe("вопрос человеку", () => {
     fireEvent.click(all(".gl-ask form button")[0]);
     await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «оставить» не ушёл: lavka-y18 уже кончено: сделано"));
   });
+  // чьё: обход дев-флота 1 янв. — работница ответила на «нет», а новая карточка повторяла прежние слова; у вопроса в ходе дела стояло, что будет без ответа
+  it("у приёмки видно, что сдала работница; в ходе дела у вопроса — сам вопрос, а не что будет без ответа", async () => {
+    open(`${HOME}/goals`);
+    await seen(".gl-made");
+    expect(text(".gl-made")).toEqual(["главная собрана: поиск сверху, под ним заказы недели"]);
+    fireEvent.click(screen.getByRole("link", { name: "Второй банк на случай отказа" }));
+    await seen(".gl-more li");
+    expect(text('[data-deed="lavka-y18"] .gl-more li > span')).toContain("Подключать второй банк?");
+  });
   it("«нет» у приёмки открыто и в тесном списке; дело из вопроса раскрывается перед глазами", async () => {
     const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     open(`${HOME}/goals`);
