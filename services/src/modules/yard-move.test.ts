@@ -230,6 +230,31 @@ describe("переезд", () => {
       expect([(await x.page()).cases.length, JSON.stringify([c.machine, c.lines]).includes("звонок в 8"), heard.includes("звонок в 8")], `запись ${at}`).toEqual([1, true, true]);
     }
   }, 120_000);
+  // чьё: одиннадцатый круг совета, 1 янв. 2027, 121 — запись поверх снятого дела проходила молча, а слово ключа оставалось
+  it("повтор прочёл временное дело, а склейка его сняла: слова — в переехавшем, и держательница их слышит; правка временного тоже у него", async () => {
+    const x = await shop(), id = (await said(x, "secret:db")).id, get = x.s.env.RECORDS.get, more = (text: string) => event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text, by: ".secrets", trace: "t2" });
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
+    const gate = () => { let open = () => {}; return { wait: new Promise<void>((r) => (open = r)), open: () => open() }; }, read = gate(), go = gate();
+    let step = 0, late: Promise<unknown> | undefined;
+    x.s.env.RECORDS.get = (...a) => {
+      const o = get(...a);
+      return Object.assign(Object.create(o), { run: async (...b: Parameters<typeof o.run>) => {
+        const sql = b[1].map(([q]) => String(q)).join();
+        if (!step && sql.includes("UPDATE tasks SET sent = at")) { step = 1; await more("звонок в 4"); await x.db().run("UPDATE cases SET links = ? WHERE was IS NULL", JSON.stringify(["team/site#9"])); }
+        if (step === 1 && sql.includes("f.machine AS text")) { step = 2; late = more("звонок в 8"); await read.wait; }
+        if (step === 2 && sql.includes("SELECT text, at FROM events")) { step = 3; const r = await o.run(...b); read.open(); await go.wait; return r; }
+        return o.run(...b);
+      } }) as typeof o;
+    };
+    x.need(await x.apply({ move: true }));
+    go.open();
+    await late;
+    x.s.env.RECORDS.get = get;
+    await x.run();
+    const c = await x.get(id);
+    expect([step, (await x.page()).cases.length, c.links]).toEqual([3, 1, ["team/site#9"]]);
+    for (const word of ["звонок в 4", "звонок в 8"]) expect([c.machine!.includes(word), x.m.read.some((r) => r.to === "coder@laptop" && (r.frame as { text?: string }).text?.includes(word))], word).toEqual([true, true]);
+  });
   it("паузу со сроком поставил человек, а корневой нет: переезд говорит это ответом, и Верфь работает", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Дверь" });
     x.need(await x.s.ask("workshop.pause", { project: "site", on: true, in: "5h", or: "включу обратно" }));
