@@ -518,6 +518,8 @@ describe("сессии", () => {
       await x.does("boss@laptop", word(id));
       x.m.ends("boss@laptop");
       await x.run();
+      // и словами её же: по отправителю машина знает, кого спрашивать о поручении
+      expect(x.sent("notice").map((f) => [f.from, f.kind])).toEqual([["boss@laptop", "task"], ["boss@laptop", "task"]]);
       expect((await x.act(H, { do: "done", ticket: id, line: "дверь готова" }, true)).error).toBe("changed");
       await x.does(H, { do: "done", ticket: id, line: "двери не трогала" });
     });
