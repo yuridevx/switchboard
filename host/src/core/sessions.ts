@@ -471,7 +471,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (calm) s.quiet();
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
-        s.later({ remove: { by: ctx.from, ...whom } });
+        s.later({ remove: { by: ctx.from, serial: s.rec.serial, project: s.rec.spec.project } });
         return { after_turn: true };
       }
       await s.remove(ctx.from);

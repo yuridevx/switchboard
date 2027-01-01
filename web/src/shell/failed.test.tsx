@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { Failed, useCall } from "../common.tsx";
 import { askSays } from "../lib/asks.ts";
+import { useProjectBoards } from "../lib/boards.ts";
 import { useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FailedBar } from "./FailedBar.tsx";
@@ -110,6 +111,19 @@ describe("отказ чтения", () => {
     expect([screen.getByText("Fable 5.2") !== null, bar()]).toEqual([true, []]);
     shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /><Word /><Offers /></QueryClientProvider></MantineProvider>);
     await waitFor(() => expect(bar()).toEqual([expect.stringContaining("сервер молчит")]));
+  });
+
+  // чьё: слово владельца 1 янв. 2027 — «Не загрузилось: доски» у проекта на Верфи: досок у него нет, и отказ их — ответ, а не поломка
+  it("проект на Верфи: доски отказали — строки нет, отказала сама Верфь — есть; у проекта на мастерской отказ досок на виду", async () => {
+    useFleet.setState({ sessions: { "site@laptop": { callsign: "site@laptop", spec: { name: "site", project: "sb" } } as never } });
+    answers["board.get"] = refuse("other_model", "проект sb — на Верфи");
+    answers["yard.get"] = refuse("unavailable", "база не ответила");
+    function Boards() { const { ready } = useProjectBoards([{ id: "sb", name: "Сайт", members: [] }]); return <div>{ready ? "готово" : "ждём"}</div>; }
+    page(<Boards />);
+    await waitFor(() => expect(bar()).toEqual([expect.stringContaining("база не ответила")]));
+    answers["board.get"] = refuse("unavailable", "доски не ответили");
+    await settle(() => qc.refetchQueries({ queryKey: ["board.get"] }));
+    await waitFor(() => expect(bar().join()).toContain("доски не ответили"));
   });
 
   // чьё: код — так было и до дизайна: когда связи нет, говорит одна полоса связи, а не каждый запрос

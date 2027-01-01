@@ -6,11 +6,13 @@ import { on } from "../clock/contract.ts";
 import { active } from "../work/contract.ts";
 import { BUMP, callOut, callPass, EVERY_MS, history, NAME, PASS, placeOf, type Place, quietly, said } from "./base.ts";
 import { decide } from "./decide.ts";
+import { drain } from "./events.ts";
 import { worldOf } from "./world.ts";
 
 export async function pass(p: Place, now = Date.now()): Promise<void> {
   const y = await quietly(p, "проход Верфи не прошёл");
   if (!y) return;
+  await drain(y);
   const w = await worldOf(y, now), { ops, calls, logs, till } = decide(w);
   const r = await p.d.batchUnless(["SELECT 1 FROM rev, def WHERE rev.n <> ? OR def.at <> ?", w.rev, y.row.at], ops.length ? [...ops, BUMP] : []);
   if ("stopped" in r) return callPass(p);

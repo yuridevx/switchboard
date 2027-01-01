@@ -37,7 +37,7 @@ model({
     };
   },
 });
-openBy(async (env, fleet, project) => (await db(env, fleet, project).first<{ n: number }>(`SELECT count(*) AS n FROM cases WHERE ${OPEN}`))!.n);
+openBy(async (env, fleet, project) => (await db(env, fleet, project).first<{ n: number }>(`SELECT (SELECT count(*) FROM cases WHERE ${OPEN}) + (SELECT count(*) FROM later) AS n`))!.n);
 
 export const yard: Module = {
   name: NAME,

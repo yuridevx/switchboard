@@ -42,7 +42,76 @@ describe("его «нет» × правку сняли", () => {
     expect([(await x.get(id)).who, read(x, W).split("слишком яркая").length]).toEqual([W, 2]);
   });
 });
+describe("известное «нет» × человека ещё спрашивают", () => {
+  const MERGE = { text: "правка слита", ask: "pr" };
+  // чьё: тринадцатый круг совета, C1 и A4 — отказ стоял за вопросом без срока, и его не слышал никто
+  it("принял вид, сказал «спасибо» — спросили снова, а ревью просит правок: вопрос сняли, работница слышит сейчас; починила — спрашивают заново", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [VIEW, MERGE] });
+    await x.run();
+    await sends(x, id, ["team/site#7"]);
+    x.need(await x.answers(id, "да"));
+    await says(x, id, "спасибо");
+    expect((await x.page()).asks.map((a) => a.text)).toEqual([VIEW.text]);
+    await review(x, 7, "changes", "дыра в крыше");
+    await x.run();
+    expect([(await x.page()).asks, (await x.get(id)).who, read(x, W).split("дыра в крыше").length]).toEqual([[], W, 2]);
+    await sends(x, id, ["team/site#7"]);
+    expect((await x.page()).asks.map((a) => [a.text, a.said])).toEqual([[VIEW.text, "спасибо"]]);
+  });
+  it("ведущая спросила его о своём, а ревью просит правок: она слышит сейчас, а работница — как только он ответит", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [MERGE] });
+    await x.run();
+    await sends(x, id, ["team/site#7"]);
+    await x.does(R, { do: "task", ticket: id, to: "human", title: "Красить?", in: "30h", or: "крашу" });
+    await x.run();
+    x.m.read.length = 0;
+    await review(x, 7, "changes", "дыра в крыше");
+    await x.run();
+    expect([read(x, R), read(x, W)]).toEqual([expect.stringContaining("дыра в крыше"), ""]);
+    x.need(await x.answers(id, "крась"));
+    await x.run();
+    expect([(await x.get(id)).who, read(x, W)]).toEqual([W, expect.stringContaining("дыра в крыше")]);
+  });
+  // чьё: тринадцатый круг совета, A5
+  it("он сказал «нет», свободных рук нет, а слитый запрос сам назвал дело: его не спрашивают снова — работница слышит, и круг засчитан", async () => {
+    const x = await moored({ pace: { size: 1, rounds: 2 } }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [{ ...VIEW, code: true }] });
+    await x.run();
+    await sends(x, id, ["team/site#7"]);
+    const other = await x.does(R, { do: "case", title: "Другое", urgent: true });
+    await x.run();
+    x.need(await x.answers(id, "слишком яркая", { no: true }));
+    await review(x, 9, "merged", "", `Закрывает: ${id}`);
+    await x.run();
+    expect([(await x.page()).asks, (await x.get(id)).state]).toEqual([[], "next"]);
+    await sends(x, other);
+    expect([(await x.get(id)).who, read(x, W)]).toEqual([W, expect.stringContaining("слишком яркая")]);
+    await sends(x, id, ["team/site#7"]);
+    x.need(await x.answers(id, "всё ещё яркая", { no: true }));
+    await x.run();
+    expect((await x.get(id)).state).toBe("stuck");
+  });
+});
 describe("его «да» × возразил позже", () => {
+  // чьё: приёмка code-triage, 1 янв. 2027
+  it("возразил, ответил на обе строки и возразил снова: на карточке — только то, что ещё в силе", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [DOOR, VIEW] });
+    await x.run();
+    await sends(x, id);
+    await says(x, id, "дверь скрипит");
+    for (const line of ["смазали — хорошо", "и вид хороший"]) { expect((await x.page()).asks[0]!.said).toBe("дверь скрипит"); x.need(await x.answers(id, line)); await x.run(); }
+    expect((await x.get(id)).end).toBe("done");
+    const again = await x.does(R, { do: "case", title: "Крыльцо снова", ready: [DOOR, VIEW, { text: "0 блокеров", ask: "session" }] });
+    await x.run();
+    await sends(x, again);
+    await says(x, again, "дверь скрипит");
+    await says(x, again, "и ручка");
+    expect((await x.page()).asks[0]!.said).toBe("дверь скрипит · и ручка");
+    for (const line of ["хорошо", "хорошо"]) { x.need(await x.answers(again, line)); await x.run(); }
+    await says(x, again, "а порог высокий");
+    await x.does(`${again}-judge@laptop`, { do: "done", ticket: again, line: "чисто" });
+    await x.run();
+    expect((await x.page()).asks.map((a) => a.said)).toEqual(["а порог высокий"]);
+  });
   it("принял одну строку сам, при вопросе о другой возразил, на другую ответил «да»: возражение в силе для первой — дело не кончено", async () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [DOOR, VIEW] });
     await x.run();
@@ -143,6 +212,17 @@ describe("поручение", () => {
     for (let i = 0; i < 3; i++) await later(x, 11 * MIN);
     expect(read(x, "hand@laptop").split("почини тест")).toHaveLength(2);
   });
+  // чьё: тринадцатый круг совета, 145
+  it.each(["вопрос ему", "работа"])("кончено (%s), он говорит «второй раз не надо», а давшая спрашивает в нём же «повторить?» со сроком: молчание — не согласие", async (kind) => {
+    const x = await moored({}, [session("hand@laptop", 2)]), ASK = { do: "task", to: "human", in: "2h", or: "повторяю" }, id = await x.does(R, kind === "работа" ? { do: "task", to: "hand@laptop", title: "спиши долг" } : { ...ASK, title: "Списать долг?" });
+    await x.run();
+    if (kind === "работа") await x.does("hand@laptop", { do: "done", ticket: id, line: "списала" }); else x.need(await x.answers(id, "да"));
+    await x.run();
+    await says(x, id, "второй раз не списывайте");
+    await x.does(R, { ...ASK, ticket: id, title: "Повторить?" });
+    await later(x, 5 * HOUR);
+    expect((await x.page()).asks.map((a) => a.said)).toEqual(["второй раз не списывайте"]);
+  });
 });
 describe("вопрос ведущей", () => {
   it("о вопросе дубля он сказал, не ответив; дубль слили с принимаемым, ведущая спросила то же снова со сроком: молчание не согласие", async () => {
@@ -160,6 +240,16 @@ describe("вопрос ведущей", () => {
   });
 });
 describe("«да» со словами", () => {
+  // чьё: тринадцатый круг совета, 146
+  it("принял замысел с оговоркой: её слышит и ведущая, и работница", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Чистка", ready: [{ text: "можно стирать", ask: "human", plan: true }] });
+    await x.run();
+    await sends(x, id);
+    x.m.read.length = 0;
+    x.need(await x.answers(id, "да, только кроме отчётов"));
+    await x.run();
+    expect([read(x, R), read(x, W)]).toEqual([expect.stringContaining("кроме отчётов"), expect.stringContaining("кроме отчётов")]);
+  });
   it("принял строку и добавил, что поправить: кто-то это слышит", async () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Крыльцо", ready: [{ text: "вид принят", ask: "human" }] });
     await x.run();
