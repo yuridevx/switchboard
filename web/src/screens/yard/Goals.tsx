@@ -40,9 +40,9 @@ const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */
 export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** сколько вопросов стоит за этим */ more?: number; /** на странице самой цели её имя лишнее */ here?: boolean }) {
   const key = askKey(on.project, a), [text, set] = useState(() => typed.get(key)?.text ?? ""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
-  // ответ — на тот вопрос, что на экране: его тем временем решили или сменили — он не уходит, и слова человека целы в отказе
-  const late = (e: unknown, line: string) => (e instanceof Refusal && e.word === "changed" ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
-  const write = (v: string) => { set(v); if (v.trim()) typed.set(key, { text: v, about: a.text }); else typed.delete(key); };
+  // ответ — на тот вопрос, что на экране: его тем временем решили или сменили (changed), само дело кончили (closed) — он не уходит, и слова человека целы в отказе
+  const late = (e: unknown, line: string) => (e instanceof Refusal && ["changed", "closed"].includes(e.word) ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
+  const write = (v: string) => { set(v); if (v.trim()) typed.set(key, { text: v, about: a.text, id: a.id }); else typed.delete(key); };
   const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
   return (
     <section className={here || a.accept ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
