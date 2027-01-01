@@ -24,7 +24,7 @@ describe("круги", () => {
   it("одно «нет» уже было: решила ведущая — счёт заново, не решала — следующее «нет» её", async () => {
     const b = await deeds(() => [CLEAN, { text: "рамка ровная", ask: "session" }], ([first]) => first, { rounds: 2 }), { x, all } = b;
     const no = async (id: string) => { const t = (await x.get(id)).tasks.at(-1)!; await x.does(t.who!, { do: "done", ticket: id, no: true, line: "криво" }); await x.run(); };
-    const upTo = async (id: string) => { for (let i = 0; i < 4; i++) { const c = await x.get(id), t = c.tasks.at(-1)!; if (t.kind === "judge" && !t.end) return; if (t.kind === "do" && !t.end) await x.does(t.who!, { do: "done", ticket: id, line: "готово", ...(c.links.length ? {} : { links: [] }) }); await x.run(); } };
+    const upTo = async (id: string) => { for (let i = 0; i < 4; i++) { const c = await x.get(id), t = c.tasks.at(-1)!; if (t.kind === "judge" && !t.end) return; if (t.kind === "ask" && !t.end) x.need(await x.answers(id, "да")); if (t.kind === "do" && !t.end) await x.does(t.who!, { do: "done", ticket: id, line: "готово", ...(c.links.length ? {} : { links: [] }) }); await x.run(); } };
     await sent(x, all, commit);
     for (const d of all) { await no(d.id); await upTo(d.id); }
     const at = await acted(b);
