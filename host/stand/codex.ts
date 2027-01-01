@@ -61,6 +61,8 @@ export class FakeCodex extends FakeHeld {
   /** ответ на turn/steer ждёт answerSteer: Host успевает смениться раньше */
   slowSteer = false;
   private steered?: () => void;
+  /** принятый ввод, которого модель ещё не видела */
+  private unread: any[] = [];
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
   noThread = false;
   noCompact = false;
@@ -247,7 +249,7 @@ export class FakeCodex extends FakeHeld {
         // ход сжатия ввода не берёт (отказ non_steerable_compact настоящей программы, 0.179.0-2)
         if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn || this.mem(this.sid).at(-1)?.items.some((i) => (i as { type?: string }).type === "contextCompaction")) return this.fail(id, -32600, "no active turn to steer");
         this.steers.push(p);
-        this.edit(this.sid, (t) => t.at(-1)!.items.push(this.user(p)));
+        this.unread.push(p);
         this.reply(id, { turnId: this.turn });
       };
       if (this.slowSteer) this.steered = answer;
@@ -308,8 +310,19 @@ export class FakeCodex extends FakeHeld {
     this.note(method, { item, threadId: this.sid, turnId: this.turn });
   }
 
+  /** Следующий запрос к модели: принятый посреди хода ввод — в нём, об этом — элемент хода (проба 1 янв. 2027, 0.179.0-2). */
+  read(): void {
+    for (const p of this.unread.splice(0)) {
+      const item = this.user(p);
+      this.edit(this.sid, (t) => t.at(-1)!.items.push(item));
+      this.item("item/started", item);
+      this.item("item/completed", item);
+    }
+  }
+
   /** Ответ модели: элемент сообщения — началом, кусками и концом. */
   say(text: string): void {
+    this.read();
     const id = `msg_${++this.items}`;
     this.item("item/started", { type: "agentMessage", id, text: "" });
     this.note("item/agentMessage/delta", { threadId: this.sid, turnId: this.turn, itemId: id, delta: text });
@@ -393,6 +406,8 @@ export class FakeCodex extends FakeHeld {
   /** Конец хода: статус и, у сбоя, слова ошибки. */
   end(status: "completed" | "interrupted" | "failed" = "completed", error?: string): void {
     if (this.turn === undefined) throw new Error(`${this.id}: хода нет — завершать нечего`);
+    // прерванный ход непрочитанное теряет, прочий без ответа на него не кончается
+    status === "interrupted" ? (this.unread = []) : this.read();
     const id = this.turn;
     this.turn = undefined;
     this.edit(this.sid, (t) => { const kept = t.find((x) => x.id === id); if (kept) kept.status = status; });

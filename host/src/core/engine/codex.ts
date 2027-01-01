@@ -8,7 +8,8 @@
 // процессу; с обоими адресами ключами запуска прямых соединений с chatgpt.com нет).
 // Точки хода модулей Codex даёт своими хуками-командами (hooks.json папки данных): команда шлёт событие в дверь событий Host. События и
 // ответы — формы хуков Claude Code: PreToolUse — before, Stop — end.
-// Ввод посреди хода — запросом turn/steer: Codex берёт его на границе шага.
+// Ввод посреди хода — запросом turn/steer: ответ на него — «принято», а модели Codex отдаёт ввод следующим запросом к ней и называет это
+// элементом userMessage. Идущую команду ввод отпускает, конца её модель не ждёт; прерванный раньше ход ввод теряет (пробы 1 янв. 2027, 0.179.0-2).
 // Действия над разговором — запросами app-server (пробы 15–16 дек. 2026, Codex 0.177.4): очистка — новый тред в том же процессе;
 // сжатие — thread/compact/start, отметка по элементу contextCompaction; откат — thread/revert до хода, копия — thread/fork по ход.
 // Место в памяти Codex — ход: сообщение флота находится по своему номеру, который Codex хранит при сообщении (clientUserMessageId).
@@ -170,9 +171,9 @@ const policyOf = (free: boolean) => (free ? { granular: { mcp_elicitations: true
 const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "failed", cancelled: "failed", authenticationRequired: "needs-auth", notStarted: "pending", starting: "pending", disabled: "disabled" };
 /** Память движка при курсоре. turn — идущий ход: его номер нужен прерыванию и вводу посреди хода; head и prompt — сообщение и запрос, которыми он начат;
  *  halted — его прерывают; runs и back — идущие команды и те из них, что в фоне; called — вызовы без итога, чья запись уже есть; streamed — элементы,
- *  чей текст приходит кусками; patches — файлы начатых правок; last — слово модели, уже ставшее записью: им кончится ход; stopping — что снимает флот. */
+ *  чей текст приходит кусками; given — принятый ходом ввод, которого модель ещё не видела; patches — файлы начатых правок; last — слово модели, уже ставшее записью: им кончится ход; stopping — что снимает флот. */
 type Kept = {
-  v: 1; turn: string | null; head?: string; prompt?: string; halted?: true; runs?: string[]; back?: string[]; called?: string[]; streamed?: string[]; patches?: Array<[string, string]>;
+  v: 1; turn: string | null; head?: string; prompt?: string; halted?: true; runs?: string[]; back?: string[]; called?: string[]; streamed?: string[]; given?: string[]; patches?: Array<[string, string]>;
   last?: string; said?: true; stopping?: string[]; filled?: Filled; counted?: number; subs?: Array<{ thread: string; call: string; turn?: string; model?: string; last?: string; runs: string[]; counted?: number }>;
 };
 /** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
@@ -234,6 +235,7 @@ export function codexEngine(a: CodexOpts): Engine {
       let { counted } = kept;
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set(kept.streamed);
+      const given = new Set(kept.given);
       /** файлы начатых в этом ходе правок: их называет вопрос о разрешении */
       const patches = new Map(kept.patches);
       const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
@@ -368,7 +370,7 @@ export function codexEngine(a: CodexOpts): Engine {
       const drop = (ids: Iterable<string>): void => { for (const id of ids) void halt(id).catch((e: unknown) => (stopping.delete(id), running.has(id) && complain(`команда ${id} не снята`, e))); };
       const complain = (why: string, e: unknown): void => conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: `${why}: ${(e as Error)?.message ?? String(e)}` }] });
       const state = (): Kept | undefined => reply.empty && ![...subs.values()].some((x) => x.parts.length) ? {
-        v: 1, turn: turnId ?? null, runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id), called: [...called], streamed: [...streamed], patches: [...patches], stopping: [...stopping],
+        v: 1, turn: turnId ?? null, runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id), called: [...called], streamed: [...streamed], given: [...given], patches: [...patches], stopping: [...stopping],
         last: reply.last || undefined, said: reply.said || undefined, head, prompt: conn.prompt(), halted: interrupted || undefined, filled, counted,
         subs: [...subs].map(([thread, { parts: _parts, runs, ...x }]) => ({ thread, ...x, runs: [...runs] })),
       } : undefined;
@@ -379,6 +381,8 @@ export function codexEngine(a: CodexOpts): Engine {
         head = undefined;
         conn.turned();
         conn.emit(step);
+        // ход кончился, а модель ввода не увидела: он снова у ядра
+        if (given.size) conn.emit({ back: [...given] }), given.clear();
         interrupted = false;
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of called) if (!running.has(id)) called.delete(id);
@@ -402,10 +406,11 @@ export function codexEngine(a: CodexOpts): Engine {
           else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") conn.emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
           else if (method === "item/started") {
             const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
+            if (it.type === "userMessage") return void (given.delete(it.clientId) && conn.emit({ taken: [it.clientId], moved: true }));
             if (it.type === "fileChange") patches.set(String(it.id), ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n"));
             if (step) return conn.emit({ ...step, moved: true });
-            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят; ввод посреди хода — слово не модели
-            const live = [...(it.type === "userMessage" ? [] : behind(it.type === "commandExecution" ? answers : Infinity)), ...began(it)], records = tool(it, false);
+            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят
+            const live = [...behind(it.type === "commandExecution" ? answers : Infinity), ...began(it)], records = tool(it, false);
             if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}) });
           } else if (method === "item/commandExecution/outputDelta") {
             const run = running.get(String(p.itemId)), delta = String(p.delta ?? "");
@@ -495,7 +500,7 @@ export function codexEngine(a: CodexOpts): Engine {
           stop();
         },
         fail: (why) => finish("error", why),
-        gave: (id, took) => conn.emit(took ? { taken: [id], moved: true } : { back: [id] }),
+        gave: (id, took) => void (!took && given.delete(id) && conn.emit({ back: [id] })),
       });
 
       drop(stopping);
@@ -511,6 +516,7 @@ export function codexEngine(a: CodexOpts): Engine {
           await conn.until(() => !conn.busy() || !!turnId);
           // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
           if (conn.busy() && turnId && m.priority !== "now" && !interrupted) {
+            conn.emit(conn.remember({ given: [...given.add(m.id)] }));
             if (await conn.give("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, m.id)) return;
             // ход ввода не берёт (сжатие) или кончается: следующий ввод — после его конца, и отвергнутое в очереди ядра снова первое
             await conn.until(() => !conn.busy());
@@ -606,6 +612,7 @@ export function codexEngine(a: CodexOpts): Engine {
           // место отката — из памяти самого Codex
           if (name === "rewindPoint") return cutOf(ask, sid, args[0] === undefined ? undefined : String(args[0]), head);
           if (name === "interrupt") return interrupt();
+          if (name === "cancelAsyncMessage") return false; // принятого ввода Codex назад не отдаёт
           if (name === "setModel" && typeof args[0] === "string") {
             // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ тоже отказ
             await conn.call("thread/settings/update", { threadId: sid, model: args[0] });

@@ -59,13 +59,14 @@ class Played extends FakeHeld implements Program {
   }
 
   private async play(): Promise<void> {
-    /** номер запроса Host в записи → номер, который он дал сейчас */
+    /** номер запроса или сообщения Host в записи → номер, который он дал сейчас */
     const ids = new Map<unknown, unknown>();
+    const said = (line: Msg): Msg => { const item = line.params?.item; return ids.has(item?.clientId) ? { ...line, params: { ...line.params, item: { ...item, clientId: ids.get(item.clientId) } } } : line; };
     let hosts = 1;
     for (const [n, e] of this.seen.entries()) {
       const where = `запись, строка ${n + 1}`;
       if (e.at === "attach") hosts++, await until(() => this.hosts === hosts, `${where}: подключение нового Host`);
-      else if (e.at === "out") this.write(e.line.method === undefined && ids.has(e.line.id) ? { ...e.line, id: ids.get(e.line.id) } : e.line);
+      else if (e.at === "out") this.write(e.line.method === undefined && ids.has(e.line.id) ? { ...e.line, id: ids.get(e.line.id) } : said(e.line));
       else if (e.at === "hook") {
         const { url, key } = this.door();
         const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(e.event) });
@@ -75,6 +76,7 @@ class Played extends FakeHeld implements Program {
         const x = await until(() => this.got.shift(), `${where}: ввод ${kindOf(e.line)}`);
         if (kindOf(x) !== kindOf(e.line)) throw new Error(`${where}: запись ждёт «${kindOf(e.line)}», Host прислал «${kindOf(x)}»`);
         if (x.id !== undefined && x.method !== undefined) ids.set(e.line.id, x.id);
+        if (x.params?.clientUserMessageId) ids.set(e.line.params.clientUserMessageId, x.params.clientUserMessageId);
       }
     }
     this.over = true;
