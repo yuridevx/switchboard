@@ -131,7 +131,7 @@ export const question = async (x: Site, id: string): Promise<number> => (await x
 /** запрос закрыт: слит или нет */
 export const shut = (merged: boolean) => () => ({ state: "closed", merged, merged_at: merged ? new Date().toISOString() : null, closed_at: new Date().toISOString() });
 /** GitHub или ревью сказали о запросе n */
-export const review = (x: Site, n: number, outcome: PrEvent["outcome"], text = ""): Promise<void> => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev", text }, `t${Math.random()}`);
+export const review = (x: Site, n: number, outcome: PrEvent["outcome"], text = "", body?: string): Promise<void> => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev", text, body }, `t${Math.random()}`);
 /** проверки правки упали */
 export const ciFailed = (x: Site, link: string, text = "упала сборка"): Promise<unknown> => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: [link], by: ".hook", text, trace: "t" });
 /** happens случится прямо перед записью номер at, считая с этого мига. Ответ — случилось ли: записей могло быть и меньше. */

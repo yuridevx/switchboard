@@ -256,14 +256,16 @@ export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pi
   const all: Op[] = [["SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?) OR NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
   return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
-/** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
-export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined | Promise<Edit | undefined>): Promise<boolean> {
+/** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова, а слитое тем временем с другим — правят то, другое. change вернул пусто —
+ *  править нечего. Ответ — номер дела, в которое правка легла. */
+export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined | Promise<Edit | undefined>): Promise<number | undefined> {
   for (let i = 0; i < 9; i++) {
-    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && (await change(f, now));
-    if (!e || (await edit({ d: p.d }, f.c, e, now))) return !!e;
+    const [f] = await casesBy(p, `n IN (${withMain(p.project, "SELECT ?")} SELECT n FROM at) AND end IS NOT 'dup'`, n), now = f ? after(f) : 0, e = f && (await change(f, now));
+    if (!f || !e) return undefined;
+    if (await edit({ d: p.d }, f.c, e, now)) return f.c.n;
   }
   p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });
-  return false;
+  return undefined;
 }
 /** Новая задача. */
 export type Fresh = { kind: Task["kind"]; row?: string; who: string | null; by: string; text: string; options?: string[]; till?: number; or?: string; cond?: WsWhen };
