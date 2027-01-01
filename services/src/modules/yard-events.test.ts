@@ -257,13 +257,14 @@ describe("слова GitHub и CI", () => {
   /** что сделали на время; own — строки дела: о правке GitHub уже спросили — или до этой строки ещё не дошли */
   const AWAY = [["уже спрошена", [MERGE, CLEAN]], ["ещё не спрошена", [CLEAN, MERGE]]].flatMap(([when, own]) => ([["добавили коммит", { links: [...LINKS, "team/site@abcdef0"] }, { links: LINKS }], ["убрали её саму", { links: ["team/site#7"] }, { links: LINKS }], ["переписали строку", { ready: [{ ...MERGE, text: "всё слито" }, CLEAN] }, { ready: own }], ["сняли строку", { ready: [CLEAN] }, { ready: own }]] as const).map(([what, away, back]) => [`${what} (${when})`, own as object[], away, back] as const));
   /** Дело с двумя правками сдано, #7 слит, #8 закрыт; смотрит приёмщица. Набор или строку сменили, о #8 пришло событие, вернули как было, и приёмщица сказала «да». */
-  const swapped = async (own: object[], away: object, back: object, happens: (x: Site) => Promise<unknown>) => {
+  const swapped = async (own: object[], away: object, back: object, happens: (x: Site) => Promise<unknown>, before?: (x: Site) => Promise<unknown>) => {
     const x = await moored({ hook: "ci" }), id = await x.does(R, { do: "case", title: "Столб", ready: own });
     x.prs.set(7, shut(true)); x.prs.set(8, shut(false));
     await x.run();
     await x.does(W, { do: "done", ticket: id, line: "вот", links: LINKS });
     await x.run();
     expect([(await x.get(id)).who, (await x.get(id)).ready.find((l) => l.ask === "pr")!.word]).toEqual([J, own[0] === MERGE ? "yes" : undefined]);
+    await before?.(x);
     await x.does(R, { do: "edit", ticket: id, ...away });
     await x.run();
     await happens(x);
@@ -285,7 +286,7 @@ describe("слова GitHub и CI", () => {
     expect(told).toMatch(/Сейчас: строка «правка слита» — «нет»: team\/site#8: упала сборка/);
   });
   it.each(AWAY)("на время %s, а забракованную #8 слили: вернули как было — отказ снят, и дело кончено", async (_what, own, away, back) => {
-    const { x, id } = await swapped(own, away, back, async (x) => { await says(x, "changes", { text: "криво" }); x.prs.set(8, shut(true)); await says(x, "merged"); });
+    const { x, id } = await swapped(own, away, back, async (x) => { x.prs.set(8, shut(true)); await says(x, "merged"); }, (x) => says(x, "changes", { text: "криво" }));
     expect((await x.get(id)).end).toBe("done");
   });
   // чьё: своя вычитка 1 янв. 2027
