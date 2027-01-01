@@ -126,7 +126,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     const was = f.answers.get(row), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
     return {
       // пока спрашивали, сдали новую правку или строке ответило событие: этот ответ — о прежнем
-      unless: ["SELECT 1 FROM answers WHERE n = ?1 AND row = ?2 AND at IS NOT ?3 UNION ALL SELECT 1 FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND over > ?4", f.c.n, row, was?.at ?? null, sent],
+      unless: ["SELECT 1 WHERE (SELECT at FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND over IS NOT NULL ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was?.at ?? null, sent],
       pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${row}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },
