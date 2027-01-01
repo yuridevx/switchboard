@@ -191,6 +191,30 @@ describe("форк сессии из ленты", () => {
     await waitFor(() => expect(screen.queryAllByRole("button", { name: "Форк отсюда" }).length).toBeGreaterThan(0));
   });
 
+  // чьё: дело y53 — 27 дек. копия готовилась четыре секунды, на странице ничего не менялось, и второе нажатие сделало вторую сессию
+  it.each(["ответа", "полученного сообщения", "меню «Ещё»"])("ответа на просьбу ещё нет, место — у %s: это видно у нажатой кнопки, второе нажатие ничего не просит; после отказа нажать можно снова", async (place) => {
+    open();
+    const real = apiModule.api.call.bind(apiModule.api), refuse: Array<() => void> = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionOpen ? new Promise((_, no) => refuse.push(() => no(new (class extends Error { word = "no_memory"; })("памяти до этого места нет")))) : real(def, input))) as never);
+    const links = await screen.findAllByRole("button", { name: "Форк отсюда" }), menu = place.startsWith("меню");
+    const more = within(screen.getByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" });
+    const button = menu ? more : links.filter((b) => b.closest(place === "ответа" ? ".reply" : ".me, .pcard")).at(-1)!, row = button.closest("[data-row]");
+    const mine = () => [...row!.querySelectorAll("button")].find((b) => /Форк отсюда|Копия готовится/.test(b.getAttribute("aria-label") ?? b.textContent));
+    const press = async () => { fireEvent.click(menu ? more : mine()!); if (menu && !more.hasAttribute("disabled")) fireEvent.click(await screen.findByText("Форк сессии")); };
+    await press();
+    await press();
+    expect(refuse).toHaveLength(1);
+    if (menu) expect(more.hasAttribute("data-loading")).toBe(true);
+    else expect(row!.querySelector('[aria-busy="true"]')?.textContent).toBe("Копия готовится…");
+    // и у других мест второй копии не попросить
+    for (const b of screen.queryAllByRole("button", { name: "Форк отсюда" })) fireEvent.click(b);
+    expect(refuse).toHaveLength(1);
+    refuse[0]();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Форк отсюда" }).filter((b) => !b.hasAttribute("disabled"))).toHaveLength(links.length));
+    await press();
+    expect(refuse).toHaveLength(2);
+  });
+
   it("флот отказал — причина словами, страница остаётся в исходной сессии", async () => {
     open();
     const real = apiModule.api.call.bind(apiModule.api);

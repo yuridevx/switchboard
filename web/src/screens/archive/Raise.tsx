@@ -4,7 +4,7 @@ import { Button, Group, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
-import { okName } from "../../lib/names.tsx";
+import { badName, NameInput } from "../../lib/names.tsx";
 import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
 
 export type RaiseKind = "raise" | "copy" | "move";
@@ -64,7 +64,7 @@ export function Raise({ kind, s, onDone, onClose }: { kind: RaiseKind; s: ArchSe
       setGoing({ words, why: sayError(e) });
     }
   };
-  const badName = kind !== "move" && !okName(name);
+  const wrong = kind !== "move" ? badName(name) : undefined;
   if (going) return (
     <Stack gap="sm">
       <div role="status" aria-label="Ход">
@@ -77,11 +77,11 @@ export function Raise({ kind, s, onDone, onClose }: { kind: RaiseKind; s: ArchSe
   return (
     <Stack gap="sm">
       <Select label="Машина" data={targets.map((m) => ({ value: m, label: m + (m === s.machine ? " · здесь была" : near.includes(m) ? " · проект уже здесь" : "") }))} value={machine} onChange={(m) => setMachine(m)} allowDeselect={false} error={!targets.length ? "Других машин на связи нет" : undefined} />
-      {(kind === "copy" || kind === "raise") && <TextInput label="Имя сессии" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} error={badName ? "латиница, цифры, дефис" : undefined} />}
+      {(kind === "copy" || kind === "raise") && <NameInput label="Имя сессии" value={name} onName={setName} error={wrong} />}
       <TextInput label="Папка" className="mono" value={cwd} onChange={(e) => setCwd(e.currentTarget.value)} />
       <ModelPicker field value={doc} onPick={(o) => setDoc({ key: o.key, model: o.model })} face={<span className={doc.model ? undefined : "muted"}>{offerWord(offers, doc.model)}</span>} />
       {kind === "move" && <Text size="sm">Разговор продолжится на новой машине; если она не поднимет сессию, прежняя запустит её снова.</Text>}
-      <Button w="fit-content" disabled={!machine || badName} onClick={() => void run()}>{kind === "copy" ? "Сделать копию" : kind === "move" ? "Перенести" : "Поднять"}</Button>
+      <Button w="fit-content" disabled={!machine || !!wrong} onClick={() => void run()}>{kind === "copy" ? "Сделать копию" : kind === "move" ? "Перенести" : "Поднять"}</Button>
     </Stack>
   );
 }

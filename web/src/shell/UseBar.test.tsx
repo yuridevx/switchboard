@@ -13,7 +13,7 @@ let go: NavigateFunction, sent: Frame[];
 let hold: Promise<void> | undefined;
 const Page = () => {
   go = useNavigate();
-  return <><UseBar /><button data-use="open:model" aria-expanded="false"><b>модель</b></button><button data-use="open:effort" aria-expanded="true">усилие</button><button data-use="tap:focus" aria-pressed="true">фокус</button><button>прочее</button></>;
+  return <><UseBar /><button data-use="open:model" aria-expanded="false"><b>модель</b></button><button data-use="tap:effort" aria-expanded="true">усилие</button><button data-use="tap:focus" aria-pressed="true">фокус</button><button>прочее</button></>;
 };
 const open = (at = "/work/tajna@laptop") => page(<Page />, at);
 const bar = () => screen.queryByText(/Флот записывает/), shown = () => waitFor(() => expect(bar()).toBeTruthy());
@@ -60,6 +60,14 @@ describe("счёт действий на странице", () => {
     expect(packs()).toEqual([["screen:work", "open:model"]]);
     await later(60_000);
     expect(packs()).toHaveLength(1);
+  });
+  it("часы устройства перевели — давность нажатия та же", async () => {
+    open();
+    await shown();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await later(31_000);
+    const [{ ago }] = sent.find((f) => f.type === useAdd.name)!.rows as [{ ago: number }];
+    expect(Math.round(ago / 1000)).toBe(30);
   });
   it("другая сессия в том же разделе — не новый экран", async () => {
     open();

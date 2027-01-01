@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, cut, deedOf, down, editOps, folderIn, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, folderIn, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -11,8 +11,6 @@ import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
 import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
-/** Столько ждут ответа обращения: три предела запроса. Дольше — Worker умер посреди, и обращаются снова: ввод несёт номер задачи, второго не будет. */
-export const FLIGHT_MS = 6 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
 export type Plan = {
   ops: Op[]; calls: { id: string; input: Record<string, unknown> }[]; news: News[]; logs: { kind: string; n: number; text: string; data: Record<string, unknown> }[]; till: number;
@@ -195,7 +193,7 @@ function brief(w: World, p: Plan): void {
 }
 function digest(w: World, g: Goal, mine: News[]): string {
   const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), branch = underLead(g), s = g.main ? w.shot.get(g.main) : undefined;
-  const live = open.filter((f) => f.c.tag !== null && branch.includes(goalOf(tree, f.c.tag)) && ["go", "wait"].includes(seen(deedOf(tree, f), now).state)).map((f) => `${id(f.c.n)} «${f.c.title}»`);
+  const live = open.filter((f) => f.c.tag !== null && branch.includes(goalOf(tree, f.c.tag))).flatMap((f) => { const { state } = seen(deedOf(tree, f), now); return state === "go" || state === "wait" ? `${id(f.c.n)} «${f.c.title}»${state === "wait" ? " — ждёт" : ""}` : []; });
   const rest = queueOf(w).order.filter((x) => branch.some((b) => b.tag === (x.want ?? x.red).tag)).map(({ want, red }: Slot) => (want ? `${id(want.n)} «${open.find((f) => f.c.n === want.n)!.c.title}»` : `число «${w.def.numbers[red.number]!.title}»${red.part ? ` · ${red.part}` : ""}`));
   return digestText(`Сводка цели «${titleOf(g)}»${s?.value === undefined ? "" : `: ${shown(s.value)} при цели ${w.def.numbers[g.main!]!.goal}`}`, mine, live, rest);
 }

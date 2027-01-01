@@ -85,6 +85,47 @@ describe("кто держит руку", () => {
     expect([x.row(w(1))!.state, read(x, w(1)).includes("42 прогона"), read(x, w(2)).includes("42 прогона"), ticketsOf(x, w(2))]).toEqual(["idle", true, false, [two]]);
     await x.does(w(1), { do: "done", ticket: one, links: [] });
   });
+  // чьё: совет 1 янв. 2027, Opus A1–A4 и Neon 1A, 1B — уложенную, которой только что дали задачу, картина показывает остановленной, и предел рук на возвращённые дела не действовал
+  it.each([[1, 5], [4, 12]])("рук %i, а «нет» вернулось на %i дел, и все работницы уложены: работают не больше предела, прочие ждут рук", async (size, n) => {
+    const x = await moored({ pace: { size, early: "3d" } }), ids: string[] = [];
+    for (let i = 1; i <= n; i++) { const id = await x.does(R, { do: "case", title: `Дело ${i}`, ready: [{ text: "вид принят", ask: "human" }] }); ids.push(id); await x.run(); await x.does(`${id}@laptop`, { do: "done", ticket: id, links: [] }); await x.run(); }
+    await later(x, 2 * HOUR);
+    await later(x, 11 * MIN);
+    expect(new Set(ids.map((id) => x.row(`${id}@laptop`)!.state))).toEqual(new Set(["stopped"]));
+    busy(x);
+    for (const id of ids) x.need(await x.answers(id, "криво", { no: true }));
+    await x.does(R, { do: "case", title: "Новое" });
+    await x.run();
+    expect(await atWork(x)).toEqual(ids.slice(0, size));
+    for (const id of ids.slice(0, size)) { await x.does(`${id}@laptop`, { do: "done", ticket: id, links: [] }); }
+    await x.run();
+    expect(await atWork(x)).toEqual(ids.slice(size, size * 2));
+  }, 60_000);
+  it("машина уложенную не поднимает — рука всё равно занята: сверх предела не раздают", async () => {
+    const x = await moored({ pace: { size: 1, early: "3d" } }), ids: string[] = [];
+    for (let i = 1; i <= 3; i++) { const id = await x.does(R, { do: "case", title: `Дело ${i}`, ready: [{ text: "вид принят", ask: "human" }] }); ids.push(id); await x.run(); await x.does(`${id}@laptop`, { do: "done", ticket: id, links: [] }); await x.run(); }
+    await later(x, 2 * HOUR);
+    await later(x, 11 * MIN);
+    x.broken.set("session.start", "машины нет на связи");
+    for (const id of ids) x.need(await x.answers(id, "криво", { no: true }));
+    await x.run();
+    await later(x, 30 * MIN);
+    expect(await atWork(x)).toEqual([ids[0]]);
+  });
+  it("час пришёл уложенной — рука занята с этого мига: новое дело в тот же проход не начинают", async () => {
+    const { x, ids: [one, two] } = await deeds(1, 2), at = Date.now();
+    await waits(x, one!, "3h");
+    await x.run();
+    await x.does(w(2), { do: "done", ticket: two, links: [] });
+    // новое готово к работе в тот же час, что и ждущая
+    const three = await x.does(R, { do: "case", title: "Дело 3", in: "3h" });
+    busy(x);
+    await x.run(at + 2 * HOUR);
+    expect(x.row(w(1))!.state).toBe("stopped");
+    await x.run(at + 3 * HOUR + MIN);
+    expect(await atWork(x)).toEqual([one]);
+    expect((await x.get(three)).state).toBe("next");
+  });
   it("ждущая цель брошенной не считается, и слова о её деле ждут её часа, а не будят другую", async () => {
     const { x, ids: [one, two] } = await deeds(1, 2);
     await waits(x, one!, "3h");
@@ -98,7 +139,7 @@ describe("кто держит руку", () => {
 
 describe("кто принимает", () => {
   const A = { text: "0 блокеров", ask: "session" }, B = { text: "на телефоне видно", ask: "session" }, OTHER = { text: "второе мнение", ask: "session:openai/gpt-6.2-astra" };
-  const J = "site-y1-judge@laptop", judges = (x: Site) => [...new Set(x.sent("role.wake").flatMap((f) => (f.name!.includes("judge") ? f.name! : [])))];
+  const J = "site-y1-judge@laptop", ASTRA = "site-y1-judge-openai-gpt-6-2-astra@laptop", judges = (x: Site) => [...new Set(x.sent("role.wake").flatMap((f) => (f.name!.includes("judge") ? f.name! : [])))];
   it("строки одного ответчика принимает одна сессия, и она не та, что делала; у другой модели — своя", async () => {
     const x = await moored({ ready: [A] }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [B, OTHER] });
     await x.run();
@@ -110,10 +151,25 @@ describe("кто принимает", () => {
     expect([read(x, J).includes(`Условие: ${B.text}`), judges(x), (await x.get(id)).who]).toEqual([true, ["site-y1-judge"], J]);
     await x.does(J, { do: "done", ticket: id, line: "видно" });
     await x.run();
-    expect([judges(x), (await x.get(id)).who]).toEqual([["site-y1-judge", "site-y1-judge-2"], "site-y1-judge-2@laptop"]);
-    await x.does("site-y1-judge-2@laptop", { do: "done", ticket: id, line: "согласна" });
+    expect([judges(x), (await x.get(id)).who, x.row(ASTRA)!.spec.model]).toEqual([["site-y1-judge", "site-y1-judge-openai-gpt-6-2-astra"], ASTRA, "gpt-6.2-astra"]);
+    await x.does(ASTRA, { do: "done", ticket: id, line: "согласна" });
     await x.run();
     expect([(await x.get(id)).end, read(x, w(1)).includes("Прими")]).toEqual(["done", false]);
+  });
+  // чьё: стоп совета 1 янв. 2027, Astra 156, — строку, где модель названа прямо, принимала приёмщица другой модели, и дело кончалось её «да»: место отдавали по одному имени
+  it("под нужным именем стоит та, что отвечала за другого, — строки другой модели ей не дают, и ведущая это слышит; имя освободили — принимает названная", async () => {
+    const x = await moored({ ready: [A] }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [OTHER] });
+    await x.run();
+    await x.does(w(1), { do: "done", ticket: id, links: [] });
+    await x.run();
+    await x.does(J, { do: "done", ticket: id, line: "чисто" });
+    x.put(J, { callsign: ASTRA, spec: { ...x.row(J)!.spec, name: ASTRA.split("@")[0]! } });
+    await x.run();
+    await later(x, 40 * MIN);
+    expect([(await x.get(id)).tasks.at(-1)!.who, read(x, ASTRA).includes(OTHER.text), read(x, R).includes(`имя ${ASTRA} занято`)]).toEqual([undefined, false, true]);
+    x.put(ASTRA, { callsign: J, spec: { ...x.row(ASTRA)!.spec, name: J.split("@")[0]! } });
+    await later(x, 20 * MIN);
+    expect([(await x.get(id)).who, x.row(ASTRA)?.spec.model]).toEqual([ASTRA, "gpt-6.2-astra"]);
   });
   it("«нет» по второй строке возвращается к той же: смотрит только исправленное, а первую после правки — заново", async () => {
     const x = await moored({ ready: [A] }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [B] });

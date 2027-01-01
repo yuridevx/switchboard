@@ -10,11 +10,11 @@ import { mapPath } from "../../lib/map.ts";
 import { confirmDanger } from "../../lib/Page.tsx";
 import { ago, back } from "../../lib/time.ts";
 import { Say } from "../shop/Say.tsx";
-import { Spark } from "../shop/Spark.tsx";
+import { Spark, valueWord } from "../shop/Spark.tsx";
 import { dueWord, nameOf } from "../shop/words.ts";
 import { Words } from "../shop/Words.tsx";
 import { onMap, seatOf } from "./marks.ts";
-import { type Goal, goalWord, handsIn, heldWord, holding, leadOf, nthOf, numberWord, pathOf, RANK, share, valueWord, type Yard } from "./model.ts";
+import { type Goal, goalWord, HANDS, handsIn, heldWord, holding, leadOf, nearWord, nthOf, numberWord, pathOf, RANK, share, type Yard } from "./model.ts";
 import { askKey, goalPath, hearsOf, typed, useWords, type YardOn } from "./useYard.ts";
 
 const DAY = 86_400_000;
@@ -34,7 +34,7 @@ function Way({ g, on }: { g: Goal; on: YardOn }) {
   return at === undefined ? null : <span className={`gl-way ${g.state}`} role="img" aria-label={`пройдено ${Math.round(at * 100)} % дороги`}><i style={{ width: `${at * 100}%` }} />{was !== undefined && Math.abs(was - at) > 0.015 && <b style={{ left: `${was * 100}%` }} title="сутки назад" />}</span>;
 }
 /** Руки, которые сейчас чинят цель и всё под ней, — тем же знаком, что работа во всём продукте. */
-const Hands = ({ of }: { of: YardRow[] }) => <span className="gl-marks">{of.map((d) => <i key={d.id} className="tmk work" title={d.title} />)}</span>;
+export const Hands = ({ of }: { of: YardRow[] }) => <span className="gl-marks">{of.length > HANDS ? <><i className="tmk work" />{of.length}</> : of.map((d) => <i key={d.id} className="tmk work" title={d.title} />)}</span>;
 const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */
@@ -61,10 +61,10 @@ export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** ск�
 
 const ICON: Record<YardWord, ReactNode> = { yes: <IconCheck size={14} stroke={2.6} />, no: <IconX size={14} stroke={2.6} />, early: null };
 const Bullet = ({ word }: { word: YardWord | "go" | "next" }) => <i className={`gl-dot ${word}`}>{word === "yes" || word === "no" ? ICON[word] : null}</i>;
-/** Ступени дела: пройденные залиты, нынешняя — в его цвете, дальше пусто; замысла нет — места под него не видно. */
+/** Ступени дела: пройденные залиты, нынешняя — в его цвете, дальше пусто; замысла нет — места под него не видно. Ждёт часа или другого дела — его не делают; сняли — ничего не пройдено. */
 function Steps({ d }: { d: YardRow }) {
-  const at = d.state === "over" ? STAGES.length : STAGES.findIndex(([s]) => s === d.stage), tone = d.state === "you" || d.state === "stuck" ? "ask" : d.state === "next" ? undefined : d.state === "watch" ? "past watch" : "go";
-  return <span className="gl-steps" role="img" aria-label={`ступень: ${STAGES[at]?.[1] ?? "готово"}`}>{STAGES.map(([s], i) => <i key={s} className={!i && !d.plan ? "none" : i < at ? "past" : i === at ? tone : undefined} />)}</span>;
+  const at = d.end ? (d.end === "done" ? STAGES.length : -1) : STAGES.findIndex(([s]) => s === d.stage), tone = d.state === "you" || d.state === "stuck" ? "ask" : d.state === "next" || (d.state === "wait" && d.stage !== "judge") ? undefined : d.state === "watch" ? "past watch" : "go";
+  return <span className="gl-steps" role="img" aria-label={`ступень: ${STAGES[at]?.[1] ?? d.step}`}>{STAGES.map(([s], i) => <i key={s} className={!i && !d.plan ? "none" : i < at ? "past" : i === at ? tone : undefined} />)}</span>;
 }
 const TASK = { plan: "замысел", do: "работа", judge: "приёмка", ask: "вопрос вам" };
 /** Дело целиком: по чему его примут, кто что сделал и что о нём сказали. */
@@ -92,7 +92,7 @@ function DeedRow({ on, d, open, flip, far }: { on: YardOn; d: YardRow; open: boo
   useEffect(() => { if (open) box.current!.scrollIntoView({ block: "center" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={d.id}>
-      <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
+      <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.end ?? d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
       {open && (c ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className="gl-more" />)}
     </div>
   );
@@ -115,7 +115,7 @@ function Parts({ on, g }: { on: YardOn; g: Goal }) {
   const to = (c: YardCell) => (out ? of.get(c.tag) : c.from ? of.get(c.from) : goals.find((x) => x.place && x.place === c.place)) ?? g;
   return cells.length ? (
     <div className="gl-parts">
-      {shown.map((c) => { const at = to(c); return <Link key={c.number} to={c.case ? `${on.home}?d=${c.case}` : goalPath(on, at.tag)} className={c.out ? c.case ? "go" : "red" : "ok"}><span>{at === g ? c.title : at.title}</span><b>{c.value === undefined ? "—" : valueWord(c.value, c.goal)}{c.out && <i> → {goalWord(c.goal)}</i>}</b>{at !== g && <small>{c.title}</small>}</Link>; })}
+      {shown.map((c) => { const at = to(c); return <Link key={c.number} to={c.case ? `${on.home}?d=${c.case}` : goalPath(on, at.tag)} className={c.out ? c.case ? "go" : "red" : "ok"}><span>{at === g ? c.title : at.title}</span><b>{c.value === undefined ? "—" : c.out ? <>{nearWord(c.value, c.goal)}<i> → {goalWord(c.goal)}</i></> : valueWord(c)}</b>{at !== g && <small>{c.title}</small>}</Link>; })}
       {!all && good.length > 0 && <button type="button" className="ok" onClick={() => open(true)}><IconCheck size={17} stroke={2.4} />в порядке {good.length}</button>}
     </div>
   ) : null;
@@ -124,8 +124,8 @@ function Parts({ on, g }: { on: YardOn; g: Goal }) {
 function Strip({ on, g }: { on: YardOn; g: Goal }) {
   const parts = g.parts!, [key, pick] = useState(parts[0]?.key), p = parts.find((x) => x.key === key) ?? parts[0];
   return p ? (
-    <div className="gl-strip"><div>{parts.map((x) => <button type="button" key={x.key} className={partState(x)} aria-pressed={x === p} aria-label={`${x.key}: ${valueWord(x.value, g.goal!)}`} title={x.key} onClick={() => pick(x.key)} />)}</div>
-      <p><b>{p.key}</b><span>{valueWord(p.value, g.goal!)}{p.out && ` → ${goalWord(g.goal!)}`}</span>{p.case && <Link to={`${on.home}?d=${p.case}`}>дело {p.case.split("-").at(-1)}</Link>}</p></div>
+    <div className="gl-strip"><div>{parts.map((x) => <button type="button" key={x.key} className={partState(x)} aria-pressed={x === p} aria-label={`${x.key}: ${valueWord({ value: x.value, goal: g.goal! })}`} title={x.key} onClick={() => pick(x.key)} />)}</div>
+      <p><b>{p.key}</b><span>{p.out ? `${nearWord(p.value, g.goal!)} → ${goalWord(g.goal!)}` : valueWord({ value: p.value, goal: g.goal! })}</span>{p.case && <Link to={`${on.home}?d=${p.case}`}>дело {p.case.split("-").at(-1)}</Link>}</p></div>
   ) : null;
 }
 
@@ -203,5 +203,5 @@ export function Goals({ on, map }: { on: YardOn; map?: string }) {
 /** Работа без цели на странице: поручение, вопрос или дело, которое кончилось давно. */
 function Lone({ on, id, d }: { on: YardOn; id: string; d?: YardRow }) {
   const got = useCall(yardGet, { project: on.project, ticket: id }), c = got.data?.case;
-  return got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : c ? <div className="gl-deeds"><div className="gl-deed open"><div className="gl-line"><span className="gl-title">{c.title}</span><Steps d={d ?? c} /><span className={`gl-step ${c.state}`}>{c.step}</span><span className="gl-who">{c.who && c.who !== HUMAN ? nameOf(c.who) : ""}</span><span className="gl-when">{ago(c.moved, on.now)}</span></div><More on={on} c={c} me={d ?? c} /></div></div> : <div className="sh-wait" />;
+  return got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : c ? <div className="gl-deeds"><div className="gl-deed open"><div className="gl-line"><span className="gl-title">{c.title}</span><Steps d={d ?? c} /><span className={`gl-step ${c.end ?? c.state}`}>{c.step}</span><span className="gl-who">{c.who && c.who !== HUMAN ? nameOf(c.who) : ""}</span><span className="gl-when">{ago(c.moved, on.now)}</span></div><More on={on} c={c} me={d ?? c} /></div></div> : <div className="sh-wait" />;
 }

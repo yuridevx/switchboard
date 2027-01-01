@@ -1,16 +1,16 @@
 // Экраны проекта на Верфи: цели, дело, вопрос человеку, карта со словами целей, «Устройство», проект строкой в списке, меню и поиске. Мок — «Лавка».
 // чьё: карта главная и места не теряет, целей бывает больше ста — слово владельца 31 дек.; остальное — дизайн page/d-workshop-lead, принятый словом «делай».
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import { CallError, yardDo } from "@sb/protocol";
+import { CallError, yardDo, yardGet } from "@sb/protocol";
 import { useRefused } from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { Find } from "../../shell/Find.tsx";
 import { crown, frameOf } from "../../test-docs.tsx";
 import { page } from "../../test-fleet.tsx";
-import { all, open, path, seen, shopTests, text } from "../shop/test-shop.tsx";
+import { all, open, path, seen, served, shopTests, text } from "../shop/test-shop.tsx";
 import { FailedBar } from "../../shell/FailedBar.tsx";
 import { Workshop } from "../shop/Shop.tsx";
 import { WorkshopTicket } from "../shop/Ticket.tsx";
@@ -41,6 +41,18 @@ describe("цели", () => {
     expect(text('[data-goal="yards"] em')).toEqual(["3-я в очереди"]);
     fireEvent.click(all(".gl-fold")[0]);
     expect(goals(".gl-slim")).toHaveLength(8);
+  });
+  // чьё: слово приёмки 1 янв. — «сколько рук на деле, не прочесть»; мера «больше четырёх» — та же, что у места на карте
+  it("до четырёх рук — знак на каждую, больше — один знак и число: в строке цели и в «Устройстве»", async () => {
+    served((def, r) => (def === "yard.get" && r.page ? { page: { ...r.page, cases: [...r.page.cases, ...Array.from({ length: 17 }, (_, i) => ({ ...r.page.cases[0], id: `lavka-y${100 + i}`, tag: "project" }))] } } : r));
+    open(`${HOME}/goals`);
+    await seen(".gl-row");
+    const hands = (at: string) => [all(`${at} .gl-marks .tmk`).length, text(`${at} .gl-marks`)[0]];
+    expect([hands('[data-goal="project"]'), hands('[data-goal="delivery"]')]).toEqual([[1, "20"], [2, ""]]);
+    cleanup();
+    open(`${HOME}/setup`);
+    await seen(".gl-leads");
+    expect(hands(".gl-leads tbody tr:first-child")).toEqual([1, "18"]);
   });
   it("слова о цели — её ведущей; ведёт не она — что видно по делам; говорят ведущей, а нет своей — ближайшей сверху", async () => {
     const calls = asked();
@@ -85,6 +97,26 @@ describe("дело", () => {
     expect([within(more).getByRole("link", { name: "lavka-y14" }).getAttribute("href"), all('[data-deed="lavka-y14"] .gl-steps i').map((x) => x.className)]).toEqual(["/work/lavka-y14@server", ["none", "go", "", ""]]);
     fireEvent.click(screen.getByRole("link", { name: "Доставка" }));
     expect(all('[data-deed="lavka-y14"] mark').map((x) => x.textContent)).toEqual(["Курьеры"]);
+  });
+  // чьё: осмотр рабочего после переезда, 1 янв. 2027 — отложенное стояло «в работе», снятое — зелёным
+  it("ступени говорят правду: отложенное не делают, у снятого ничего не пройдено и «снято» не зелёное, сделанное — всё", async () => {
+    const steps = (n: number) => [all(`[data-deed="lavka-y${n}"] .gl-steps i`).map((x) => x.className), all(`[data-deed="lavka-y${n}"] .gl-step`).map((x) => x.className), document.querySelector(`[data-deed="lavka-y${n}"] .gl-steps`)?.getAttribute("aria-label")];
+    open(`${HOME}/goals?d=lavka-y28`);
+    await seen(".gl-more");
+    expect(steps(28)).toEqual([["none", "", "", ""], ["gl-step wait"], "ступень: работа"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Не нужно" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Снять" }));
+    await waitFor(() => expect(steps(28)).toEqual([["none", "", "", ""], ["gl-step dropped"], "ступень: снято"]));
+    document.body.innerHTML = "";
+    open(`${HOME}/goals?d=lavka-y24`);
+    await seen(".gl-more");
+    expect(steps(24)).toEqual([["none", "past", "past", "past"], ["gl-step done"], "ступень: сделано"]);
+    // тикет, закрытый до переезда: ступеней у него нет, есть исход
+    served((def, r) => (def === yardGet.name && r.case ? { case: { ...r.case, stage: undefined, state: "over", step: "сделано", end: "done" } } : r));
+    document.body.innerHTML = "";
+    open(`${HOME}/goals?d=lavka-w9`);
+    await seen(".gl-more");
+    expect([all(".gl-steps i").map((x) => x.className), all(".gl-step").map((x) => x.className)]).toEqual([["none", "past", "past", "past"], ["gl-step done"]]);
   });
   it("поручение и давно законченное — без цели: одно на странице", async () => {
     open(`${HOME}/goals?d=lavka-y27`);

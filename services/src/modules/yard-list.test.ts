@@ -95,6 +95,24 @@ describe("мелочи первого дня", () => {
     await x.run();
     expect([(await x.get(id)).who, read(x, H).includes("доски привезли")]).toEqual([H, true]);
   });
+  // чьё: совет 1 янв. 2027, Astra 153 и 154 — рук на странице, в ответе и в очереди считали по-разному
+  it("рук в ответе столько, сколько считает очередь: названная сессия не в счёт; уснувшая и остановленная — «ждёт», а не «делает», и сводка ведущей их так и называет", async () => {
+    const x = await moored({ pace: { size: 2 } }, [session(H, 6)]), at = Date.now(), named = await x.does(R, { do: "case", title: "Названной", to: H }), ids = [await x.does(R, { do: "case", title: "Первое" }), await x.does(R, { do: "case", title: "Второе" })];
+    await x.run();
+    const seen = async () => { const p = await x.page(); return [p.goals[0]!.hands, ...p.cases.map((c) => `${c.id} ${c.state} ${c.step}`)]; };
+    expect(await seen()).toEqual([2, `${named} go делает`, `${ids[0]} go делает`, `${ids[1]} go делает`]);
+    await x.does(H, { do: "say", ticket: named, line: "считаю" });
+    await x.does(`${ids[0]}@laptop`, { do: "task", to: H, title: "Посчитай прогоны" });
+    await x.does(`${ids[0]}@laptop`, { do: "say", ticket: ids[0], line: "жду счёта" });
+    x.put(`${ids[1]}@laptop`, { state: "stopped", halt: { why: "stop", by: YURI } });
+    await x.run(at + 90 * MIN);
+    expect(x.row(`${ids[0]}@laptop`)!.state).toBe("stopped");
+    expect(await seen()).toEqual([0, `${named} go делает`, `${ids[0]} wait ждёт: жду счёта`, `${ids[1]} wait ждёт`]);
+    await x.does(H, { do: "say", ticket: named, line: "жду", in: "5h", or: "сниму" });
+    await x.does(H, { do: "case", title: "От соседки" });
+    await x.run(at + 3 * HOUR);
+    expect(read(x, R)).toContain("«Названной» — ждёт");
+  });
   it("слово о сданном деле: кто вправе дать работу, тому сказано как; прочим — что решит ведущая", async () => {
     const x = await moored({ ready: [CLEAN], tags: [{ name: "road", lead: {} }] }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Забор", tag: "road" });
     await x.run();

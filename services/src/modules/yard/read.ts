@@ -1,12 +1,12 @@
 // Чтение Верфи: цели и дела складываются в момент вопроса из записей и тех же чистых правил, по которым идёт проход. Ответ сессии не растёт с числом целей: один
 // уровень, занятые и пять следующих, прочее — счётом. Странице — всё разом.
-import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf, Refusal, type SessionRow, TOP, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
+import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, TOP, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
+import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
-import { awaited, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { atWork, awaited, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
@@ -17,12 +17,13 @@ function stepOf(y: Pick<Yard, "tree">, f: Full, sessions: SessionRow[], now: num
   const { c } = f, open = opened(f), who = open?.who ? (open.who === "human" ? "человек" : nameOf(open.who, sessions)) : undefined;
   if (c.over !== null) return { state: "over", step: { done: "сделано", dropped: c.tag === null ? "не вышло" : "снято", dup: `дубль ${c.links[0] ?? ""}` }[c.end ?? "done"] };
   if (c.tag === null) return open?.kind === "ask" ? { state: "you", step: open.till ? `без ответа — ${open.or}` : "ждёт человека", ...(open.till ? { till: open.till } : {}) } : { state: c.asker === open?.who ? "wait" : "go", step: c.asker === open?.who ? `ждёт часа: ${open?.or ?? ""}` : open?.line ?? "у исполнителя", ...(open?.till ? { till: open.till } : {}) };
-  const d = deedOf(y.tree, f), s = seen(d, now), a = s.line ? d.answers.get(keyOf(s.line)) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
+  // работница уснула или её остановили — дела сейчас не делают, хотя задача у неё
+  const d = deedOf(y.tree, f), s = seen(d, now), state = s.state === "go" && isWork(open) && !atWork({ tree: y.tree, sessions, now }, f) ? "wait" : s.state, said = open?.or ?? open?.line, a = s.line ? d.answers.get(keyOf(s.line)) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
   const step = {
-    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.text ?? ""}`, wait: open ? `ждёт: ${open.or}` : s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
+    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.text ?? ""}`, wait: open ? `ждёт${said ? `: ${said}` : ""}` : s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
     next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: `${s.tell?.why === "rounds" ? "круги вышли" : s.tell?.why === "gone" ? "ждёт снятого" : s.line ? "приёмка вернулась" : "вернулось"}${s.line ? ` — ${s.line.text}` : ""}${s.tell?.text ? `: ${cut(s.tell.text, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
-  }[s.state];
-  return { state: s.state, step, stage: s.stage, ...(s.till !== undefined ? { till: s.till } : {}) };
+  }[state];
+  return { state, step, stage: s.stage, ...(s.till !== undefined ? { till: s.till } : {}) };
 }
 /** Строка дела — одна у списка, страницы и ответа действия. */
 export function rowOf(y: Pick<Yard, "tree" | "project">, f: Full, sessions: SessionRow[], now: number, { queue, also = [] }: { queue?: ReadonlyMap<number, number>; also?: string[] } = {}): YardRow {
@@ -69,7 +70,7 @@ export const readHandlers: Bound[] = [
       // прежний тикет: стал делом — оно; закрыт до переезда — как был. Его хронология и часть для машин остались у него
       const past = f?.c.was ?? old, was = past && /-w[1-9]\d*$/.test(past) ? await former().past(ctx.env, ctx.fleet, y.project, past) : undefined;
       if (!f && !was) throw new Refusal("no_ticket", `дела ${i.ticket} нет: номер — y41, у прежнего тикета — w41`);
-      if (!f) return { case: { id: was!.from, title: was!.title, state: "over", step: was!.end ?? "закрыт", since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
+      if (!f) return { case: { id: was!.from, title: was!.title, state: "over", ...(was!.end ? { step: OUTCOME_WORD[was!.end], end: was!.end === "false" ? "dropped" : was!.end } : { step: "закрыт" }), since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
       const { c } = f, d = deedOf(y.tree, f), lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
       return { case: {
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),

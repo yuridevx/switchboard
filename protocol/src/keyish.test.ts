@@ -15,7 +15,7 @@ describe("похоже на ключ", () => {
   it.each([
     ["CLOUDFLARE_API_TOKEN", () => `cfut_${rnd(40)}`], ["ANTHROPIC_API_KEY", () => `sk-ant-oat01-${rnd(60)}`], ["OPENAI_API_KEY", () => `sk-proj-${rnd(48)}`], ["STRIPE_API_KEY", () => `sk_live_${rnd(24)}`],
     ["GH_TOKEN", () => `ghp_${rnd(36)}`], ["AWS_ACCESS_KEY_ID", () => `AKIA${rnd(16).toUpperCase()}`], ["GOOGLE_API_KEY", () => `AIza${rnd(35)}`], ["GOOGLE_CLIENT_SECRET", () => `GOCSPX-${rnd(28)}`],
-    ["GOOGLE_REFRESH_TOKEN", () => `1//0${rnd(60)}`], ["SLACK_TOKEN", () => `xoxb-${rnd(40)}`], ["SECRET", () => rnd(40)], ["SECRET", () => `${rnd(43)}#${rnd(43)}`],
+    ["GOOGLE_REFRESH_TOKEN", () => `1//0${rnd(60)}`], ["GOOGLE_AUTH_CODE", () => `4/0A${rnd(69)}`], ["GOOGLE_AUTH_CODE", () => `4/1A${rnd(69)}`], ["SLACK_TOKEN", () => `xoxb-${rnd(40)}`], ["SECRET", () => rnd(40)], ["SECRET", () => `${rnd(43)}#${rnd(43)}`],
     ["PRIVATE_KEY", () => `-----BEGIN OPENSSH PRIVATE KEY-----\n${rnd(64)}\n${rnd(30)}/+==\n-----END OPENSSH PRIVATE KEY-----`],
   ])("%s", (name, make) => {
     const key = make(), got: Array<{ name: string; value: string }> = [];
@@ -38,9 +38,10 @@ describe("похоже на ключ", () => {
       ...many(20, () => `https://dash.example.com/Profile/API-Tokens/${rnd(44)}`), ...many(20, () => `https://auth.example.com/o/authorize?state=${rnd(43)}&code_challenge=${rnd(43)}`),
       ...many(15, (i) => `/home/User${i}/Projects2026/${rnd(20)}/node_modules/@scope/Package.${i}.min.js`), ...many(15, () => `C:\\Users\\Admin2025\\AppData\\Local\\${rnd(40)}`),
       ...many(15, (i) => `Screenshot_2026-12-24-${10 + i}-30-55-Chrome.Beta.png`), ...many(15, () => `AAAAC3NzaC1lZDI1NTE5AAAAI${rnd(43)}`), ...many(10, () => `${rnd(30)}@${rnd(20)}.iam.gserviceaccount.com`),
+      ...many(5, (i) => `4/1April-release-notes-${i}`), ...many(5, () => `objects/4/0A${hex("sha1").slice(4)}`),
       ...many(10, (i) => `testUserLoginWithOAuth2AndSessionRefreshAfterReconnect${i}`),
     ];
-    expect(words).toHaveLength(200);
+    expect(words).toHaveLength(210);
     expect(words.filter((w) => found(`смотри ${w}, это он`).length)).toEqual([]);
   });
 
