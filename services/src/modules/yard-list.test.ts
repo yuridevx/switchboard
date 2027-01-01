@@ -68,15 +68,6 @@ describe("мелочи первого дня", () => {
     x.repo.files[FILE] = JSON.stringify({ project: "site", pace: { size: 3 } });
     expect([await notes(), await notes()]).toEqual([undefined, expect.stringContaining("то же, что уже действовало")]);
   });
-  it("пометка «с человеком» без часа его слова — он говорил давно: ход возвращают словами, и сводку ведущая слышит", async () => {
-    const x = await moored(), id = await x.does(R, { do: "case", title: "Забор" });
-    await x.run();
-    for (const c of [W, R]) x.put(c, { spec: { ...x.row(c)!.spec, human: YURI } });
-    expect((await x.ends(W)).words).toContain(`${id} «Забор»`);
-    await x.does(W, { do: "done", ticket: id, no: true, line: "нет доступа" });
-    await x.run();
-    expect(read(x, R)).toContain("нет доступа");
-  });
   it("ведущая упала — ведущая выше слышит это сразу; поднялась — повода нет; остановил человек — не повод", async () => {
     const x = await moored({ tags: [{ name: "road", lead: {} }] }), heard = () => x.heard().filter((h) => h.to === R && h.text.includes("ведущая цели «road», упала"));
     await x.run();

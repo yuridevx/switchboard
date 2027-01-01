@@ -1,6 +1,6 @@
 // Верфь и сессии: кого открывают, будят и укладывают, что делать с потерянным ответом машины и с ходом без решения. Номера — дизайна page/d-workshop-lead.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOUR, MIN, moored, session, serial, type Site, site, YURI } from "../../test/yard.ts";
+import { HOUR, MIN, moored, session, type Site, site, YURI } from "../../test/yard.ts";
 
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
@@ -441,16 +441,17 @@ describe("сессии", () => {
     x.put("coder@laptop", { state: "stopped", halt: { why: "stop", by: YURI } });
     expect(await x.act("root@laptop", { do: "case", title: "Ещё одно", to: "coder@laptop" })).toMatchObject({ ok: false, error: "not_given" });
   });
-  // чьё: стоп совета 1 янв. 2027 — часа слова человека у давно открытых сессий и у машин на прежней сборке нет, а пометка «с человеком» есть
-  it("с сессией человек: часа его слова нет, а пометка стоит — не трогают и слов в конце хода нет; пометку сняли — уложена", async () => {
-    const x = await moored({}, [session("coder@laptop", 7, { by: ".workshop", spec: { name: "coder", cwd: "~", human: YURI } })]), at = Date.now(), end = async () => (await x.s.ask("work.turn", { project: "site", serial: serial(7) }, "klaptop")).result;
-    await x.does("root@laptop", { do: "task", to: "coder@laptop", title: "Посчитай прогоны" });
+  // чьё: стоп совета 1 янв. 2027 — часа у давно открытых сессий и у машин на прежней сборке не было, и помеченных не трогали вовсе. Снят в тот же день (y20, нашла ведущая): машины час уже
+  // называют, нет его у тех, кому человек писал раньше, — во флоте 52 сессии, у следующего проекта 14, — и о задаче без ответа им не сказал бы никто
+  it("пометка «с человеком» стоит, а часа его слова нет — говорил он давно: ход возвращают словами, а молчит час — уложена", async () => {
+    const x = await moored({}, [session("coder@laptop", 7, { by: ".workshop", spec: { name: "coder", cwd: "~", human: YURI } })]), at = Date.now();
+    const errand = await x.does("root@laptop", { do: "task", to: "coder@laptop", title: "Посчитай прогоны" });
     await x.run();
-    await x.run(at + 5 * HOUR);
-    expect([x.row("coder@laptop")!.state, await end()]).toEqual(["idle", {}]);
-    x.put("coder@laptop", { spec: { name: "coder", cwd: "~", project: "site" } });
-    expect(await end()).toMatchObject({ words: expect.any(String) });
-    await x.run(at + 5 * HOUR + 11 * MIN);
+    expect((await x.ends("coder@laptop")).words).toContain("Посчитай прогоны");
+    await x.does("coder@laptop", { do: "say", ticket: errand, line: "считаю", in: "3h", or: "досчитаю" });
+    await x.run(at + 50 * MIN);
+    expect(x.row("coder@laptop")!.state).toBe("idle");
+    await x.run(at + 90 * MIN);
     expect(x.row("coder@laptop")!.state).toBe("stopped");
   });
   // чьё: факт — живая проверка в коробке 31 дек. 2026: сроки короткие, дело кончено, а работник стоял в списке ещё шесть минут
