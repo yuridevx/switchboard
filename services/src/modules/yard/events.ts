@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, claim, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, claim, cut, edit, goalOf, history, homeOf, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -81,7 +81,7 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   if (!y) return {};
   sameMachine(ctx, me?.callsign);
   // за нею пусто, а чья-то задача ещё в пути: не её ли
-  if (!open.length) { await claim(p, sessions, me, now); [open] = await hands(); }
+  if (!open.length) { await claim(p, sessions, await homeOf(p, me), i.serial, now); [open] = await hands(); }
   if (!open.length) return {};
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
   if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
@@ -107,7 +107,7 @@ export async function give(ctx: Ctx, i: InputOf<typeof workGive>): Promise<{ id:
 /** Что числится за сессией, которая убирает себя. Открытую Верфью она и убирает сама. */
 export async function owes(ctx: Ctx, i: { project: string; serial: string }): Promise<{ staff?: boolean; held: { id: string; title: string; how: string }[] }> {
   const p = placeIn(ctx, i.project), y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial);
-  await claim(p, sessions, me);
+  await claim(p, sessions, await homeOf(p, me), i.serial);
   const held = await p.d.all<{ n: number; title: string; asker: string | null }>("SELECT DISTINCT c.n, c.title, c.asker FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.who = ?", i.serial);
   if (me?.by === YARD && !held.length) return { staff: true, held: [] };
   return { held: held.map((t) => ({ id: caseId(p.project, t.n), title: t.title, how: t.asker === i.serial ? 'сними: yard_do {do: "drop", ticket, line}' : 'сдай: yard_do {do: "done", ticket, line}' })) };

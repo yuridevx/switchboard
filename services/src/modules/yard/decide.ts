@@ -37,12 +37,13 @@ export function decide(w: World): Plan {
   w.open = w.open.filter((f) => f.c.over === null);
   hands(w, p);
   for (const f of w.open) carry(w, f, p);
-  // спросившую остановил человек — ответ ждёт её запуска
-  for (const c of w.unsaid) { const row = bySerial(w.sessions, c.asker); if (!held(row)) p.call(`report/${c.n}`, { n: c.n }); }
+  for (const c of w.unsaid) if (!asleep(w, c)) p.call(`report/${c.n}`, { n: c.n });
   sweep(w, p);
   brief(w, p);
   return p;
 }
+/** Ответ ждёт, пока спросившая встанет: остановил её человек либо она упала и ради этого ответа уже не поднялась — поднимают один раз. */
+const asleep = (w: World, c: Full["c"]): boolean => { const row = bySerial(w.sessions, c.asker); return held(row) || (row?.state === "failed" && w.calls.has(`report/${c.n}`)); };
 /** Правка дела: пустая записи не трогает. */
 const put = (p: Plan, n: number, e: Parameters<typeof editOps>[1], now: number): void => { if (Object.keys(e.set ?? {}).length || e.ops?.length || e.lines?.length) p.ops.push(...editOps(n, e, now)); };
 
@@ -117,7 +118,7 @@ function carry(w: World, f: Full, p: Plan): void {
  *  отпустил. Ввод к ней в пути — не трогают вовсе. */
 export function rest(w: World): (s: SessionRow) => { type: "session.stop" | "session.remove"; at: number } | undefined {
   const { tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
-  const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.map((c) => c.asker)]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
+  const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.flatMap((c) => (asleep(w, c) ? [] : c.asker))]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
   const needed = new Map<string, Full["c"] | undefined>([...sessions.map((s) => s.spec.under), ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   return (s) => {

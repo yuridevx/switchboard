@@ -168,6 +168,9 @@ describe("что видят службы", () => {
     expect([shown()!.background, await ask()]).toEqual([true, ["busy", "busy"]]);
     st.proc(CS).send({ type: "system", subtype: "task_notification", task_id: "bg1", status: "completed", output_file: "", summary: "готово" });
     await until(() => !shown()!.background, "фоновая работа кончилась");
+    // итога модель ещё не взяла: остановили бы — он пропал бы
+    expect(await ask()).toEqual(["busy", "busy"]);
+    await st.turn(CS, [says("собрано")]);
     expect(await ask()).toEqual([undefined, undefined]);
   });
 

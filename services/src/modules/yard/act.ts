@@ -1,11 +1,12 @@
 // Действие на Верфи — yard.do: завести дело, дать задачу, сдать, сказать, переписать, снять. Вызов пишет только своё — дело и задачи; что из этого следует, решает
 // проход: его зовут следом.
-import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
+import { askerOf, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, answerOp, callOut, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
+import { add, answerOp, called, callOut, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, isDue, lineOps, nameOf, OPEN, ours, overOp, said, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
+import { wordsOf } from "./calls.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { type Goal, isEdit, numbersIn, seatOf, upward, wantsEdit } from "./tree.ts";
@@ -34,11 +35,12 @@ function mayLead(c: Call, f: Full, what: string): void {
   if (leads(c, f.c) || (f.c.by === c.me.addr && !f.tasks.length)) return;
   throw new Refusal("not_yours", `${what} дело ${caseId(c.y.project, f.c.n)} может ведущая цели или места, те, что выше, и человек (его слово — word), а завёвшая — пока его не начали. Остальные дописывают: do "say"`);
 }
-async function load({ y }: Call, id: string): Promise<Full> {
+async function load({ y, sessions, me, now }: Call, id: string): Promise<Full> {
   const at = caseOf(id);
   if (!at || (at.project && at.project !== y.project)) throw new Refusal("no_ticket", `дела ${id} в проекте ${y.project} нет: номер дела — y41`);
   const [f] = await casesBy(y, "n = ?", at.n);
   if (!f) throw new Refusal("no_ticket", `дела ${id} нет`);
+  await claim(y, sessions, f, me.who, now);
   return f;
 }
 /** Открытая задача вызвавшего; вопрос человеку — его: ответил он сам или (word) его слово принесла сессия. */
@@ -154,6 +156,11 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
       log(c, f.c.n, "over", f.c.title, { tag: f.c.tag, way: "human", since: f.c.since });
       return done(c, f.c.n, {}, released(c, f.tasks, `${id} «${f.c.title}»: человек закрыл — ${words}. Делать дальше не нужно`));
     }
+    // задачу ей тем временем дали другую, а слова ещё в пути: отдаёт их сам отказ
+    if (t.sent === null && !ask && !isDue(t) && t.who !== f.c.asker && !called(y, f, t)) {
+      await y.d.run("UPDATE tasks SET sent = ?1, heard = ?1 WHERE k = ?2 AND sent IS NULL", now, t.k);
+      throw new Refusal("changed", `ты сдаёшь прежнюю задачу, а она уже другая. ${await wordsOf(y, f, t, sessions)}`);
+    }
     if (i.no && !i.line) throw bad("«нет» — со словами: line — почему");
     const links = [...new Set([...f.c.links, ...(i.links ?? [])])], work = t.kind === "do" || t.kind === "plan", errand = f.c.tag === null;
     if (work && !errand && !i.no && t.kind === "do" && i.links === undefined && !f.c.links.some(isEdit) && wantsEdit(y.tree, { tag: f.c.tag!, ...(f.c.place ? { place: f.c.place } : {}), ready: f.c.ready }))
@@ -176,7 +183,9 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (term && (!t || me.human)) throw new Refusal("not_yours", `срок называют своей открытой задаче; отложить дело ${id} — do "edit" с in`);
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
-    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?1, told = 0, sent = coalesce(sent, ?1), line = coalesce(?2, line) WHERE k = ?3", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
+    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
+    // новый срок сменил прежний: слов о том уже не везут
+    if (t && term && isDue(t)) ops.push(["UPDATE tasks SET sent = ? WHERE k = ? AND sent IS NULL", now, t.k]);
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     if (!(await edit(y, f.c, { set: i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}, ops, lines }, now))) throw stale(id);
     if (term) watch(c, f.c.n);
@@ -227,7 +236,6 @@ export const actHandlers: Bound[] = [
   handle(yardDo, async (raw, ctx) => {
     const y = await yardIn(ctx, raw.project ?? (raw.ticket ? caseOf(raw.ticket)?.project : undefined)), sessions = await y.sessions(), now = Date.now();
     const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions }), spoke = await spoken(ctx, sessions, y.project, i.word, me.human ? undefined : me.addr, "в дело");
-    await claim(y, sessions, bySerial(sessions, me.who), now);
     return ACTIONS[i.do]({ i, ctx, y, sessions, now, me, spoke, lead: await y.leads(sessions) });
   }),
 ];

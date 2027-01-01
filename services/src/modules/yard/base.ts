@@ -135,11 +135,25 @@ export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks"
 export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): s is Seated => s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t);
 /** Была ли у сессии who в деле задача до этой: нет — дела она ещё не видела. */
 export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k">, who: string | null): boolean => tasks.some((x) => x.k !== t.k && x.who === who && x.sent !== null);
-/** Сессия пришла сама — а служба ещё не записала, кого открыла машина. Место её, ввод она прочла: номер ложится сразу, и дальше её задачу узнают по нему все. */
-export async function claim(p: Place, sessions: SessionRow[], s: SessionRow | undefined, now = Date.now()): Promise<void> {
-  const at = s?.by === YARD ? caseOf(sessionName(s.callsign).replace(/-judge(-\d+)?$/, "")) : undefined, [f] = at?.project === p.project ? await casesBy(p, `n = ? AND ${OPEN}`, at.n) : [], t = f?.tasks.find((x) => x.over === null && x.sent === null);
-  if (!s || !f || !t || !seats(p, f, t, s) || met(f, t, s.serial) || (t.who !== s.serial && bySerial(sessions, t.who))) return;
-  await p.d.batch([["UPDATE tasks SET who = ?, sent = ?, heard = ? WHERE k = ? AND sent IS NULL", s.serial, now, now, t.k], BUMP]);
+const DUE = "Срок пришёл: ";
+export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
+export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
+/** С этой ли задачей сессию позвали на её место в деле: другой до неё там не было, и слова она прочла, раз пришла. Слова срока и новой задачи на том же месте ещё везут. */
+export const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task): boolean => !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && seatName(p.project, f, x) === seatName(p.project, f, t));
+/** Чья открытая задача дела, если служба этого ещё не записала: сессию открыли, а ответ машины в пути или потерялся, — её выдаёт имя. Номер ложится сразу: дальше её узнают по
+ *  нему все. Отвезена задача, только если пришла она сама (me) и позвали её с нею. */
+export async function claim(p: Place, sessions: SessionRow[], f: Full | undefined, me: string, now = Date.now()): Promise<void> {
+  const t = f?.tasks.find((x) => x.over === null && x.sent === null && x.kind !== "ask"), s = t && sessions.find((x) => seats(p, f!, t, x));
+  if (!f || !t || !s || (t.who !== s.serial && bySerial(sessions, t.who))) return;
+  const sent = s.serial === me && called(p, f, t) ? now : null;
+  if (t.who === s.serial && sent === null) return;
+  Object.assign(t, { who: s.serial, sent });
+  await p.d.batch([["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND sent IS NULL", s.serial, sent, t.k], BUMP]);
+}
+/** Открытое дело, на чьё место Верфь открыла сессию: его называет её имя. */
+export async function homeOf(p: Place, s: SessionRow | undefined): Promise<Full | undefined> {
+  const at = s?.by === YARD ? caseOf(sessionName(s.callsign).replace(/-judge(-\d+)?$/, "")) : undefined;
+  return at?.project === p.project ? (await casesBy(p, `n = ? AND ${OPEN}`, at.n))[0] : undefined;
 }
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 

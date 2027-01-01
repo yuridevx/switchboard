@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, inTurn, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { type Broken, cutOf, HIDDEN, KILLED, loneAfter, missed, passed, twice, worth, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -944,7 +944,7 @@ export class Session {
     return (this.state === "idle" && !this.tasks.length && !this.events.armed("told")) || this.state === "stopped" || this.state === "failed";
   }
 
-  /** Что не даёт компьютеру под сессией уснуть, словами; ничего — null. Остановленную и упавшую поднимает просьба: ждать на компьютере им нечего. */
+  /** Что не даёт компьютеру под сессией уснуть, а службе — её остановить, словами; ничего — null. Остановленную и упавшую поднимает просьба: ждать на компьютере им нечего. */
   get occupied(): string | null {
     if (!isUp(this.state)) return null;
     if (!this.free) return "идёт ход или фоновая работа";
@@ -1345,10 +1345,9 @@ export class Session {
     await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
   }
 
-  /** Спокойна ли: ход не идёт, непрочитанного ввода и фоновой работы нет; иначе — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. У упавшей читать некому. */
+  /** Просят только спокойную: занята — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. */
   quiet(): void {
-    const busy = inTurn(this.state) || this.own.turn ? "идёт ход" : this.messages().length && this.state !== "failed" ? "ввод ещё не прочитан" : this.state === "idle" && this.tasks.length ? "идёт фоновая работа" : undefined;
-    if (busy) throw new Refusal("busy", `${this.callsign}: ${busy}`);
+    if (this.occupied) throw new Refusal("busy", `${this.callsign}: ${this.occupied}`);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */

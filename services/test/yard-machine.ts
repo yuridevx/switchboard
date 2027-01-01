@@ -55,7 +55,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   const no = (f: Frame, word: string, c: string, s?: SessionRow) => fail(f.id!, word, `${c}: ${s ? `сессия ${s.state}` : "нет такой"}`);
 
   return {
-    speed, row, read,
+    speed, row, read, got,
     /** картина флота: строки приходят в неё с опозданием */
     picture: (): SessionRow[] => (tick(), shown.findLast((x) => x.at <= Date.now() - speed.seen)?.rows ?? shown[0]!.rows),
     /** что случилось с сессией само: её остановил человек, она упала, её запустили. Процесса не стало — непрочитанное ждёт запуска, а оборванный ход часа не двигает */

@@ -1,7 +1,7 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, type Case, cut, deedOf, type Edit, type Fresh, type Full, goalOf, overOp, type Task, taskOp } from "./base.ts";
+import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, type Task, taskOp } from "./base.ts";
 import { answered, type Line, next, type Tell } from "./flow.ts";
 import { caseSays, numberSays, sentAt, type World } from "./world.ts";
 
@@ -62,13 +62,11 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
 export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: false, over: null, end: null, line: null, ...t });
-const DUE = "Срок пришёл: ";
 /** Срок задачи пришёл: её отвезут снова — словами срока. С этого мига она новая и для памяти прохода: иначе в нём же сказали бы, что она давно не доходит. */
 export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
-  Object.assign(t, { text: `${DUE}${t.or ?? ""}`, till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
+  Object.assign(t, { text: dueText(t.or), till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
   return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
 }
-export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
 
 /** Что сказать работнику: слова ведущей, иначе — «нет» его строки, иначе сделать дело или написать замысел. */
 export const wordsFor = (c: Case, move: { kind: "plan" | "do"; line?: Line; words?: string }): string => c.bid
