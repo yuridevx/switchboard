@@ -2,7 +2,7 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { askerOf, bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, prOf, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -127,10 +127,16 @@ export function fullOf(cases: StoredCase[], tasks: StoredTask[], answers: (Answe
 export const casesBy = async ({ d }: Pick<Place, "d">, which: string, ...params: (string | number)[]): Promise<Full[]> => fullOf(...((await d.batch(READ(which, ...params))) as unknown as Parameters<typeof fullOf>));
 export const OPEN = "over IS NULL";
 
-/** Дело глазами правила хода: действующие строки и сроки — от дела и его целей. */
-export const deedOf = (tree: Tree, { c, tasks, answers }: Full): Deed => ({
-  ready: readyOf(tree, { tag: c.tag ?? "", ...(c.place ? { place: c.place } : {}), ready: c.ready, links: c.links }), tasks, answers, after: c.after, decided: c.decided, bid: c.bid !== null, good: c.good, terms: termsOf(goalOf(tree, c.tag), c.pace),
-});
+/** Действующие ответы. «Да» о правке — о тех запросах, что оно назвало: назвали делу ещё один, и строку спрашивают заново. */
+function liveOf(ready: Deed["ready"], links: string[], answers: Full["answers"]): Full["answers"] {
+  const prs = links.flatMap((l) => prOf(l) ?? []), stale = ready.flatMap(({ text, ask }) => { const a = answers.get(text); return a?.word === "yes" && askerOf(ask).kind === "pr" && prs.some((pr) => !a.text.split(", ").includes(pr)) ? [[text, { ...a, at: 0 }] as const] : []; });
+  return stale.length ? new Map([...answers, ...stale]) : answers;
+}
+/** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. */
+export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
+  const ready = readyOf(tree, { tag: c.tag ?? "", ...(c.place ? { place: c.place } : {}), ready: c.ready, links: c.links });
+  return { ready, tasks, answers: liveOf(ready, c.links, answers), after: c.after, decided: c.decided, bid: c.bid !== null, good: c.good, terms: termsOf(goalOf(tree, c.tag), c.pace) };
+}
 /** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
 export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
   const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");

@@ -133,7 +133,7 @@ async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
   if ("why" in r) return { word: "early", text: `не запустилась: ${r.why}` };
   return { word: r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no", text: cut([r.word === "fail" ? r.end : "", told(r.out)].filter(Boolean).join(": ")) };
 }
-/** Правка: слит хоть один запрос и открытых нет — «да», коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
+/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
 async function prSays(y: Yard, links: string[]): Promise<Says> {
   const prs = [...new Set(links.flatMap((l) => prOf(l) ?? []))], said = await Promise.all(prs.map(async (pr) => {
     const [repo, n] = pr.split("#") as [string, string];
@@ -142,7 +142,7 @@ async function prSays(y: Yard, links: string[]): Promise<Says> {
   const mute = said.find((x) => x.why), open = said.filter((x) => !x.end).map((x) => x.pr), merged = said.filter((x) => x.end?.word === "merged").map((x) => x.pr);
   if (mute) return { word: "early", text: `${mute.pr}: ${mute.why}` };
   if (open.length) return { word: "early", text: `открыт ${open.join(", ")}` };
-  return merged.length || links.some(isCommit) ? { word: "yes", text: merged.join(", ") } : { word: "no", text: prs.length ? `закрыт без слияния: ${prs.join(", ")}. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
+  return merged.length || links.some(isCommit) ? { word: "yes", text: prs.join(", ") } : { word: "no", text: prs.length ? `закрыт без слияния: ${prs.join(", ")}. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
 }
 
 const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {

@@ -671,6 +671,25 @@ describe("сессии", () => {
       await x.run();
       expect((await x.get(id)).state).toBe("wait");
     });
+    // чьё: приёмка 1 янв. 2027 — «да» о первой правке отвечало и за вторую, открытую
+    it.each(["сдано, идёт приёмка", "под присмотром"])("назвали вторую правку, ещё открытую: %s — дело не кончится, пока и её не сольют", async (state) => {
+      const x = await moored({ numbers: { red: number() }, ready: [PR] }), J = { text: "0 блокеров", ask: "session" }, merged = { state: "closed", merged: true, merged_at: new Date().toISOString() }, two = { state: "open", merged: false }, later = async (h: number) => { for (const ms of [h * HOUR, 5]) await x.run(Date.now() + ms); };
+      const id = await x.does("root@laptop", { do: "case", title: "Вход сломан", ready: [state === "под присмотром" ? N : J] });
+      x.says.set("true", () => "0");
+      x.prs.set(7, () => merged).set(8, () => two);
+      await x.run();
+      await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+      for (const h of [1, 1]) await later(h);
+      expect((await x.get(id)).state).toBe(state === "под присмотром" ? "watch" : "go");
+      await x.does("root@laptop", { do: "say", ticket: id, line: "вот вторая", links: ["team/site#8"] });
+      await x.run();
+      if (state !== "под присмотром") await x.does("site-y1-judge@laptop", { do: "done", ticket: id });
+      await later(1);
+      expect((await x.get(id)).ready.find((l) => l.text === PR.text)).toMatchObject({ word: "early", note: expect.stringContaining("team/site#8") });
+      Object.assign(two, merged);
+      for (const h of [1, 1, 80]) await later(h);
+      expect((await x.get(id)).end).toBe("done");
+    });
     it("дубль сливают, а основное дело в тот же миг сменили или кончили: слияние не прошло, и ничего не стёрто", async () => {
       const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Вход" }), dup = await x.does("root@laptop", { do: "case", title: "Дверь", in: "5h", ready: [LOOP] }), merge = { do: "drop", ticket: dup, into: id, line: "одно" };
       await x.run();

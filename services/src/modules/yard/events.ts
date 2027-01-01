@@ -47,8 +47,8 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
   const landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     if (!its(f)) return undefined;
-    const sent = sentAt(f), open = opened(f), rows = isWork(open) ? [] : deedOf(y.tree, f).ready.flatMap(({ text: row, ask }): Op[] => {
-      const a = f.answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text : "";
+    const sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f), rows = isWork(open) ? [] : ready.flatMap(({ text: row, ask }): Op[] => {
+      const a = answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text : "";
       if (askerOf(ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
       return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
     });
