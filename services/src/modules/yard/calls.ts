@@ -1,7 +1,7 @@
 // Обращения Верфи наружу: отвезти задачу, спросить GitHub и проверку, вернуть ответ, открыть ведущую, прислать сводку, отпустить сессию. Каждое — своим правилом часов и со
 // своим пределом. Удалось — итог в записях, отметки «в пути» нет; не удалось — отметка стоит, и через её предел проход обратится снова. В номере обращения — версия того, что
 // везут: им же помечен ввод, и второго машина не примет, а итог о прежних словах в новые не запишется.
-import { askerOf, bySerial, caseId, casePath, errFields, fill, isUp, kindOf, machineOf, NAME_FITS, prOf, Refusal, type SessionDef, type SessionRow, sessionName, sha256hex, shopPath, YARD } from "@sb/protocol";
+import { askerOf, bySerial, caseId, casePath, errFields, fill, isUp, kindOf, machineOf, NAME_FITS, Refusal, type SessionDef, type SessionRow, sessionName, sha256hex, shopPath, YARD } from "@sb/protocol";
 import { ask as toMachine, ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { on } from "../clock/contract.ts";
@@ -10,7 +10,7 @@ import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
 import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, kinOf, opened, sentAt, stemOf } from "./flow.ts";
+import { answered, keyOf, kinOf, opened, sentAt } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
@@ -140,16 +140,10 @@ async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
   if ("why" in r) return { word: "early", text: `не запустилась: ${r.why}` };
   return { word: r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no", text: cut([r.word === "fail" ? r.end : "", told(r.out)].filter(Boolean).join(": ")) };
 }
-/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
-async function prSays(y: Yard, links: string[]): Promise<Says> {
-  const prs = [...new Set(links.flatMap((l) => prOf(l) ?? []))], said = await Promise.all(prs.map(async (pr) => {
-    const [repo, n] = pr.split("#") as [string, string];
-    return prOutcome({ env: y.env, fleet: y.fleet, fetch: y.w.fetch }, repo, Number(n)).then((end) => ({ pr, end, why: "" }), (e: unknown) => ({ pr, end: null, why: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) }));
-  }));
-  const mute = said.find((x) => x.why), open = said.filter((x) => !x.end).map((x) => x.pr), merged = said.filter((x) => x.end?.word === "merged").map((x) => x.pr);
-  if (mute) return { word: "early", text: `${mute.pr}: ${mute.why}` };
-  if (open.length) return { word: "early", text: `${open.join(", ")}: открыт` };
-  return merged.length || links.some(isCommit) ? { word: "yes", text: prs.join(", ") } : { word: "no", text: prs.length ? `${prs.join(", ")}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
+/** Что с запросом: слит — «да», открыт — «рано», закрыт без слияния — «нет» без слов. GitHub молчит — «рано» с причиной. */
+async function prSays(y: Yard, pr: string): Promise<Says> {
+  const [repo, n] = pr.split("#") as [string, string];
+  return prOutcome({ env: y.env, fleet: y.fleet, fetch: y.w.fetch }, repo, Number(n)).then((end) => ({ word: !end ? "early" : end.word === "merged" ? "yes" : "no", text: "" }), (e: unknown) => ({ word: "early", text: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) }));
 }
 
 const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
@@ -161,12 +155,14 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   async ask(y, i) {
     const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => keyOf(l) === row), a = line && askerOf(line.ask);
     if (!f || f.c.over !== null || !line || !a) return {};
-    const stem = stemOf(row), was = [...new Set([row, stem])].flatMap((k) => f.answers.get(k) ?? []), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
+    // о правках спрашивают порознь: сказанное о каждой — её записи
+    const of = a.kind === "pr" ? line.edits!.split(", ").filter((x) => !isCommit(x)) : [row], sent = sentAt(f), is = await Promise.all(of.map((x) => (a.kind === "check" ? checkSays(y, f, a.name) : prSays(y, x)))), now = Date.now();
+    const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = of.map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });
     return {
-      // пока спрашивали, сдали новую правку, о прежней пришло событие или ведущая начала круги заново: этот ответ — о прежнем
-      unless: ["SELECT 1 WHERE (SELECT max(at) || '/' || max(since) || '/' || sum(noes) FROM answers WHERE n = ?1 AND row IN (?2, ?3)) IS NOT ?4 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?5", f.c.n, row, stem,
-        was.length ? [Math.max(...was.map((x) => x.at)), Math.max(...was.map((x) => x.since)), was.reduce((n, x) => n + x.noes, 0)].join("/") : null, sent],
-      pass: true, ops: [answerOp(f.c.n, row, answered(f.answers, row, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
+      // пока спрашивали, сдали новую правку, сменили их набор, о спрошенной пришло событие или ведущая начала круги заново: этот ответ — о прежнем
+      unless: [`SELECT 1 FROM json_each(?1) k LEFT JOIN answers x ON x.n = ?2 AND x.row = json_extract(k.value, '$[0]') WHERE coalesce(x.word || '/' || x.at || '/' || x.since || '/' || x.noes, '') <> json_extract(k.value, '$[1]')
+        UNION ALL SELECT 1 FROM cases WHERE n = ?2 AND links <> ?3 UNION ALL SELECT 1 WHERE coalesce((SELECT over FROM tasks WHERE n = ?2 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4`, JSON.stringify(seen), f.c.n, JSON.stringify(f.c.links), sent],
+      pass: true, ops: [...got.map(([k, x]) => answerOp(f.c.n, k, x)), ...lineOps(f.c.n, !says || says.word === "early" ? [] : [{ text: `${says.word === "yes" ? "✓" : "✕"} ${line.text}${says.text ? ` — ${says.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },
   /** ответ той, кто дала поручение или спросила человека; её уже нет — ответ остаётся в деле */

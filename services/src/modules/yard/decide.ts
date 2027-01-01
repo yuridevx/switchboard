@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -88,7 +88,7 @@ function step(w: World, f: Full, p: Plan): void {
 }
 /** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием; ожидание дел из ссылок кончают и сами дела — раньше часа. */
 function errand(w: World, { c, tasks, answers }: Full, p: Plan): void {
-  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ answers }), late = t.heard + termsOf(w.tree.top, c.pace).early;
+  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ answers }, null), late = t.heard + termsOf(w.tree.top, c.pace).early;
   const its = mine ? c.links.flatMap((id) => { const at = caseOf(id); return at && (at.project ?? w.project) === w.project ? [{ id, ...caseSays(w, id) }] : []; }) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
   if (t.till !== null && !due && !came) return p.soon(t.till);
   if (came || (due && (human || mine))) {
@@ -109,7 +109,7 @@ function hands(w: World, p: Plan): void {
       const f = w.open.find((x) => x.c.n === s.want.n)!, { move } = next(deedOf(tree, f), now);
       if (move.do !== "give") continue;
       const t = { kind: move.kind, who: doerOf(w, f), by: YARD, text: wordsFor(tree, f, move.kind) };
-      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now)] }, now);
+      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...(move.line ? roundOps(tree, f) : [])] }, now);
       f.tasks.push(madeTask(f.c.n, t, now));
       p.log("hand", f.c.n, t.text, { tag: f.c.tag });
       continue;

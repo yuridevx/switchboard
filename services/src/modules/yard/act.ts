@@ -5,9 +5,9 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { prOutcome } from "../github/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
+import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, settles, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
 import { caughtUp, machineText, pastOf, report } from "./calls.ts";
-import { answered, isWork, keyOf, lastWork, opened, SAID, sentAt, unsettled } from "./flow.ts";
+import { answered, isWork, keyOf, lastWork, opened, SAID, saidOf, sentAt, unsettled } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { badPlan, type Goal, isEdit, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
 import { kept, was } from "./words.ts";
@@ -86,10 +86,10 @@ function answering({ i, me }: Call, f: Full): Task {
 /** Человек сказал о деле, где его спросили, а на сам вопрос не ответил: согласием его молчание уже не станет, и спросившая слышит его сейчас. Вопрос только что сняли и ещё не задали снова —
  *  писал он всё равно о нём. still — слова о том, что вопрос ещё открыт; anew — его тут же переписали, и номер у него уже другой. */
 function overheard(c: Call, f: Full, text: string, anew = false): { ops: Op[]; still?: string } {
-  const { i, me, now } = c, last = f.tasks.at(-1), q = (me.human || c.spoke) && i.line ? questionOf(f) ?? (last?.kind === "ask" && last.end === "lost" ? last : undefined) : undefined, hears = q?.by === YARD ? leadOf(c, f) : q?.by;
+  const { i, me, now } = c, last = f.tasks.at(-1), q = (me.human || c.spoke) && i.line ? questionOf(f) ?? (last?.kind === "ask" && last.end === "lost" && (f.c.over === null || f.c.tag === null) ? last : undefined) : undefined, hears = q?.by === YARD ? leadOf(c, f) : q?.by;
   if (!q) return { ops: [] };
   const still = `Вопрос «${q.text}» человеку ${q.over === null ? "ещё открыт, но сам" : "сняли; зададут снова — сам"} собою уже не решится. ${RESOLVE(anew || q.over !== null ? undefined : q.k)}`;
-  return { still, ops: [...saidOps(f, q.row ? SAID.row : SAID.own, i.line!, now), ...(hears && hears !== me.who ? [sayOp(f.c.n, hears, "news", `${text}\n${still}`, now)] : [])] };
+  return { still, ops: [...saidOps(f, saidOf(q.row), i.line!, now), ...(hears && hears !== me.who ? [sayOp(f.c.n, hears, "news", `${text}\n${still}`, now)] : [])] };
 }
 const RESOLVE = (k?: number) => `Это был ответ — сдай его: do "done", question: ${k ?? "номер из yard_get"}, word; не ответ — реши сама`;
 /** Снять у дела f всё открытое — задачу, приёмку, вопрос человеку, — и сказать тем, у кого оно: иначе доделывали бы впустую, а спросившая ждала бы ответа. line — почему снято; text — слова тем, кто
@@ -99,15 +99,22 @@ const lift = (c: Call, f: Full, line: string | null, text: string, { heir, inste
     : t.who !== c.me.who && t.who !== heir ? [sayOp(f.c.n, t.who ?? seatName(c.y.project, f, t), "stop", text, c.now)] : [])]));
 /** Сдано: замысел или работа, и сейчас дела не делает никто — его принимают, о нём спросили, оно ждёт рук или стоит под присмотром. */
 const handed = (f: Full): boolean => !isWork(opened(f)) && lastWork(f)?.end === "done";
-/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново. who — кому: прежней названной больше нет — работнику. */
-const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n]] });
+/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново; о чём ведущая спрашивала человека, решено и без него. who — кому: прежней названной больше нет —
+ *  работнику. */
+const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...(questionOf(f)?.row === null ? [settledOp(f.c.n, [SAID.own])] : [])] });
 /** Вопрос человеку поверх того, на который он не ответил: слова прежнего и, не названо своих, его варианты. О прежнем он говорил — срока нет и у нового: молчание не решит и его. */
 const asking = ({ i, me }: Call, f: Full, words: string, term: ReturnType<typeof termIn>): Fresh => {
   const options = i.options ?? questionOf(f)?.options;
-  return { kind: "ask", who: "human", by: me.who, text: onto(f, "ask", words), ...(options ? { options } : {}), ...(unsettled(f) === undefined ? term : {}) };
+  return { kind: "ask", who: "human", by: me.who, text: onto(f, "ask", words), ...(options ? { options } : {}), ...(unsettled(f, null) === undefined ? term : {}) };
 };
 /** Спросившая думает, что без ответа сделает по-своему в назначенный час: сказать, что часа не будет. */
-const undated = (f: Full): Partial<Answer> => { const said = unsettled(f); return said === undefined ? {} : { notes: [{ sign: "срока нет", text: `Человек здесь уже сказал «${cut(said)}» и не ответил: молчание его — не согласие, и срока у вопроса нет. ${RESOLVE()}` }] }; };
+const undated = (f: Full): Partial<Answer> => { const said = unsettled(f, null); return said === undefined ? {} : { notes: [{ sign: "срока нет", text: `Человек здесь уже сказал «${cut(said)}» и не ответил: молчание его — не согласие, и срока у вопроса нет. ${RESOLVE()}` }] }; };
+
+/** Человек говорил о дубле f, да не ответил, а у основного into ему открыт вопрос: сам собою не решится и он. Кому это знать и какими словами. */
+function silenced(c: Call, f: Full, into: Full): { who?: string; text: string } | undefined {
+  const q = handed(into) ? undefined : questionOf(into), said = Object.values(SAID).flatMap((k) => f.answers.get(k)?.text ?? []).join(" · ");
+  return q && said ? { who: q.by === YARD ? leadOf(c, into) : q.by, text: `${caseId(c.y.project, into.c.n)} «${into.c.title}»: о влитом «${f.c.title}» человек сказал «${cut(said)}» и не ответил, поэтому и вопрос «${q.text}» сам собою теперь не решится. ${RESOLVE(q.k)}` } : undefined;
+}
 
 /** Кому дают задачу: сессии проекта, которая работает или уложена самой Верфью, не ведущей. */
 function doer(c: Call, to: string): string {
@@ -176,12 +183,12 @@ async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> 
   const [own, all] = [old.ready, rows(old)].map((x) => new Set(x.map(same))), ready = await ringless(c, [...old.ready, ...rows(f.c).flatMap(({ from, ...l }) => ((from ? all : own)!.has(same(l)) || (from && askerOf(l.ask).kind === "number") ? [] : [l]))], n, f.c.n), more = ready.filter((l) => !old.ready.includes(l));
   const past = kept(await pastOf(y, f.c, now)), machine = [f.c.after !== null && f.c.after > now && `начать просили не раньше ${utcWord(f.c.after)}`, await machineText(y, f.c), f.c.machine, i.machine].filter(Boolean).join("\n");
   const whole = [`слито ${id} «${f.c.title}» — ${why}`, more.length && `к «готово» прибавилось: ${more.map((l) => l.text).join("; ")}`].filter(Boolean).join(". "), full = [f.c.gist, machine].filter(Boolean).join("\n");
-  const poured = `в дело влито ${id} «${f.c.title}»`, again = handed(into) ? rework(c, into, `${poured}: сделай и это`, lift(c, into, poured, `${caseId(y.project, n)} «${old.title}»: ${poured}, и работа пойдёт дальше. Приёмку не доделывай: о готовом спрошу заново`, { instead: `${caseId(y.project, n)} «${old.title}»: ${poured}, сперва сделают и его` })) : undefined;
+  const hush = silenced(c, f, into), poured = `в дело влито ${id} «${f.c.title}»`, again = handed(into) ? rework(c, into, `${poured}: сделай и это`, lift(c, into, poured, `${caseId(y.project, n)} «${old.title}»: ${poured}, и работа пойдёт дальше. Приёмку не доделывай: о готовом спрошу заново`, { instead: `${caseId(y.project, n)} «${old.title}»: ${poured}, сперва сделают и его` })) : undefined;
   return [
     ...editOps(n, {
       set: { ready, links: [...new Set([...old.links, ...f.c.links])], machine: [old.machine, full && `${id} «${f.c.title}»: ${full}`].filter(Boolean).join("\n"), place: old.place ?? f.c.place, urgent: old.urgent || f.c.urgent, human: old.human || f.c.human, ...again?.set },
-      // человек говорил о дубле, да не ответил — не ответил он и основному
-      lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], ops: [...(again?.ops ?? []), ...Object.values(SAID).flatMap((k) => { const told = f.answers.get(k); return told ? saidOps(into, k, told.text, now) : []; })],
+      // человек говорил о дубле, да не ответил — не ответил он и основному. Сказанное не о готовом держит лишь вопрос, который там открыт
+      lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], ops: [...(again?.ops ?? []), ...[SAID.row, ...(hush ? [SAID.own] : [])].flatMap((k) => { const told = f.answers.get(k); return told ? saidOps(into, k, told.text, now) : []; }), ...(hush?.who && hush.who !== me.who ? [sayOp(n, hush.who, "news", hush.text, now)] : [])],
     }, now),
     // и той, кто слила сама: в дубле говорили и другие
     ...wordOps(y, into, "word", [head + whole, full, past.length && was(past, "О нём говорили")].filter(Boolean).join("\n"), now, {}),
@@ -283,7 +290,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (i.all) {
       if (!human) throw new Refusal("not_yours", "целиком дело принимает человек: его слово — word");
       const words = i.line ?? "принято";
-      await write(c, f, { set: { over: now, end: "done", ...(errand ? { answer: `человек закрыл: ${words}` } : {}), ...details(c, f) }, ops: [...lift(c, f, null, `${id} «${f.c.title}»: человек закрыл — ${words}. Делать дальше не нужно`, { end: "done" }), settledOp(f.c.n, "")], lines: [{ by, text: words }] });
+      await write(c, f, { set: { over: now, end: "done", ...(errand ? { answer: `человек закрыл: ${words}` } : {}), ...details(c, f) }, ops: [...lift(c, f, null, `${id} «${f.c.title}»: человек закрыл — ${words}. Делать дальше не нужно`, { end: "done" }), settledOp(f.c.n, Object.values(SAID))], lines: [{ by, text: words }] });
       log(c, f.c.n, "over", f.c.title, { tag: f.c.tag, way: "human", since: f.c.since });
       return done(c, f.c.n);
     }
@@ -295,7 +302,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const links = [...new Set([...f.c.links, ...(i.links ?? [])])], work = isWork(t);
     if (work && !errand && !i.no && t.kind === "do" && i.links === undefined && !f.c.links.some(isEdit) && wantsEdit(y.tree, { ...f.c, tag: f.c.tag! }))
       throw bad('назови правку: links — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — links: []. Без неё строки о коде не спросят');
-    const line = i.line ?? (ask ? "да" : ""), lines: NonNullable<Edit["lines"]> = [{ by, text: `${i.no ? (work ? "не выходит" : "нет") : work ? "сдала" : "да"}${line ? ` — ${line}` : ""}` }], ops = [overOp(t.k, i.no ? "no" : "done", line || null, now), ...(ask ? [["UPDATE tasks SET who = ? WHERE k = ?", c.spoke?.by ?? me.who, t.k] as Op, settledOp(f.c.n, t.row)] : [])];
+    const line = i.line ?? (ask ? "да" : ""), lines: NonNullable<Edit["lines"]> = [{ by, text: `${i.no ? (work ? "не выходит" : "нет") : work ? "сдала" : "да"}${line ? ` — ${line}` : ""}` }], ops = [overOp(t.k, i.no ? "no" : "done", line || null, now), ...(ask ? [["UPDATE tasks SET who = ? WHERE k = ?", c.spoke?.by ?? me.who, t.k] as Op, settledOp(f.c.n, settles(y.tree, f, t.row))] : [])];
     if (t.row) ops.push(answerOp(f.c.n, t.row, answered(f.answers, t.row, i.no ? "no" : "yes", line, now, sentAt(f))));
     // кончила сама давшая — своё ожидание или свой вопрос, на который человек ответил ей в разговоре, — слать ей её же слова незачем
     const said = [[i.no ? "не выходит" : "", line].filter(Boolean).join(": ") || "сделано", i.machine, i.links?.length && `Ссылки: ${i.links.join(", ")}`].filter(Boolean).join("\n"), over = errand ? { over: now, end: (i.no ? "dropped" : "done") as Case["end"], ...(f.c.asker === me.who ? {} : { answer: said }) } : {};
@@ -368,8 +375,8 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     await write(c, f, { set: { over: now, end: into ? "dup" : "dropped", ...details(c, f), ...told, ...(into ? { links: [to!, ...f.c.links] } : {}) }, ops: [...lift(c, f, "дело снято", `${id} «${f.c.title}» ${into ? `слито с ${to}: ${why}. Эту задачу не доделывай, а что успела — скажи туда: yard_do {do: "say", ticket: "${to}"}` : `снято: ${why}. Делать его больше не нужно`}`), ...(into ? await merged(c, f, into, why) : [])], lines: [{ by: me.addr, text: `${into ? `слила с ${to}` : "сняла"} — ${why}` }, ...spokenLine(c)] }, into);
     log(c, f.c.n, "drop", why, { tag: f.c.tag, end: into ? "dup" : "dropped" });
     // сняли и её собственное в основном — вопрос или приёмку: вестью себе самой об этом не скажут
-    const own = into && handed(into) ? opened(into) : undefined, mine = own && (own.kind === "ask" ? !own.row && own.by === me.who : own.who === me.who);
-    return done(c, f.c.n, mine ? { notes: [{ sign: "снято", text: `${to} снова в работе: ${own.kind === "ask" ? `твой вопрос человеку «${own.text}» снят. Сдадут — спроси заново, если ещё нужно` : "твою приёмку сняли, о готовом спросят заново"}` }] } : {});
+    const own = into && handed(into) ? opened(into) : undefined, mine = own && (own.kind === "ask" ? !own.row && own.by === me.who : own.who === me.who), hush = into && silenced(c, f, into);
+    return done(c, f.c.n, hush?.who === me.who ? { notes: [{ sign: "срока нет", text: hush.text }] } : mine ? { notes: [{ sign: "снято", text: `${to} снова в работе: ${own.kind === "ask" ? `твой вопрос человеку «${own.text}» снят. Сдадут — спроси заново, если ещё нужно` : "твою приёмку сняли, о готовом спросят заново"}` }] } : {});
   },
 };
 

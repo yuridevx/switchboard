@@ -144,8 +144,9 @@ export const YardGoal = z.object({
 });
 export type YardGoal = z.infer<typeof YardGoal>;
 
-/** Вопрос человеку: question — его номер, ответ — на него; text — о чём, options — варианты, or — что сделают без ответа; accept — это приёмка: «да» или «нет» со словами. */
-export const YardAsk = YardRow.extend({ question: z.number(), text: z.string(), options: z.array(z.string()).optional(), or: z.string().optional(), accept: z.literal(true).optional() });
+/** Вопрос человеку: question — его номер, ответ — на него; text — о чём, options — варианты, or — что сделают без ответа; accept — это приёмка: «да» или «нет» со словами; said — что он уже сказал,
+ *  не ответив: молчание такой вопрос не решит. */
+export const YardAsk = YardRow.extend({ question: z.number(), text: z.string(), options: z.array(z.string()).optional(), or: z.string().optional(), accept: z.literal(true).optional(), said: z.string().optional() });
 export type YardAsk = z.infer<typeof YardAsk>;
 
 /** Цель одной строкой: hands, cases и day — рук, открытых дел и сделанных за сутки у неё со всем, что под ней. */

@@ -9,7 +9,6 @@ let k = 0;
 const task = (o: Partial<Task> = {}): Task => ({ k: ++k, kind: "do", row: null, who: "s-1", at: 0, heard: 0, till: null, or: null, over: null, end: null, line: null, ...o });
 const done = (over: number, o: Partial<Task> = {}): Task => task({ over, end: "done", ...o });
 const line = (text: string, ask = "pr", o: Partial<Line> = {}): Line => ({ text, ask, ...o });
-const one = (a: Answer) => new Map([["k", a]]);
 const said = (word: Answer["word"], o: Partial<Answer> = {}): Answer => ({ word, text: "", at: 100, since: 100, noes: word === "no" ? 1 : 0, ...o });
 const deed = (o: Partial<Omit<Deed, "answers">> & { answers?: Record<string, Answer> } = {}): Deed => ({ ready: [], tasks: [], after: null, decided: 0, bid: false, good: null, terms, ...o, answers: new Map(Object.entries(o.answers ?? {})) });
 const A = line("в стволе"), B = line("приёмка", "session"), N = line("число в цели", "number:crash");
@@ -29,16 +28,15 @@ describe("ход дела", () => {
   });
   it("эталон 3 · «нет» — новая задача; третье на ту же строку — ведущей; решила — счёт новый", () => {
     const of = (noes: number, decided = 0) => next(deed({ ready: [A], tasks: [done(50)], decided, answers: { [keyOf(A)]: said("no", { text: "красные проверки", noes }) } }), 200);
-    expect(of(1).move).toEqual({ do: "give", kind: "do", line: A });
-    expect(of(2).move.do).toBe("give");
-    expect(of(3)).toEqual({ move: { do: "stuck" }, tell: { why: "rounds", text: "красные проверки", line: A } });
-    const all = new Map<string, Answer>();
-    for (const word of ["no", "yes", "no", "early", "no"] as const) all.set("k", answered(all, "k", word, "", 10, 0));
-    expect(all.get("k")!.noes).toBe(3);
+    // noes — сколько раз из-за строки дело уже возвращали
+    expect(of(0).move).toEqual({ do: "give", kind: "do", line: A });
+    expect(of(1).move.do).toBe("give");
+    expect(of(2)).toEqual({ move: { do: "stuck" }, tell: { why: "rounds", text: "красные проверки", line: A } });
+    // ответ круга не засчитывает, сколько бы их ни пришло: засчитывает возврат в работу
+    expect((["no", "yes", "early"] as const).map((word) => answered(new Map([["k", said("no", { noes: 1 })]]), "k", word, "", 200, 50).noes)).toEqual([1, 1, 1]);
     // правку назвали другую — вопрос другой, а счёт кругов у условия один
-    expect(answered(new Map([["k ⟨a/b#1⟩", said("no", { noes: 2 })]]), "k ⟨a/b#1, a/b#2⟩", "no", "", 200, 150).noes).toBe(3);
-    // событий в круге бывает много, а круг один: следующий начинает сдача
-    expect([answered(one(said("no")), "k", "no", "", 200, 50).noes, answered(one(said("no")), "k", "no", "", 200, 150).noes]).toEqual([1, 2]);
+    const K = line("код чист", "session", { code: true, edits: "a/b#1, a/b#2" }), was = keyOf({ ...K, edits: "a/b#1" });
+    expect(next(deed({ ready: [K], tasks: [done(50)], answers: { [was]: said("no", { at: 10, noes: 2 }), [keyOf(K)]: said("no", { noes: 0 }) } }), 200).move.do).toBe("stuck");
   });
   it("эталон 4 · «рано» никого не будит и спрашивается раз в beat; через early — слово ведущей; час «рано» считается от сдачи", () => {
     const of = (now: number, a: Partial<Answer> = {}) => next(deed({ ready: [N], tasks: [done(50)], answers: { [keyOf(N)]: said("early", a) } }), now);
@@ -47,8 +45,8 @@ describe("ход дела", () => {
     expect(of(100 + DAY).tell).toMatchObject({ why: "early", line: N });
     // событие ставит at в ноль — спросить сейчас, а час «рано» прежний
     expect(of(200, { at: 0 })).toEqual({ move: { do: "ask", line: N } });
-    expect(answered(one(said("early", { at: 0 })), "k", "early", "снимка нет", 900, 50)).toMatchObject({ at: 900, since: 100 });
-    expect(answered(one(said("early")), "k", "early", "", 900, 500).since).toBe(900);
+    const again = (o: Partial<Answer>, sent: number) => answered(new Map([["k", said("early", o)]]), "k", "early", "снимка нет", 900, sent);
+    expect([again({ at: 0 }, 50), again({}, 500)]).toEqual([expect.objectContaining({ at: 900, since: 100 }), expect.objectContaining({ since: 900 })]);
   });
   it("эталон 5 · верхняя не «да» — следующую не спрашивают; замысел раньше всех и один раз", () => {
     const P = line("замысел принят", "session", { plan: true }), ready = [P, A];
@@ -114,13 +112,11 @@ describe("ход дела", () => {
     expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: keyOf(P), who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", line: P } });
   });
   // чьё: девятый круг совета, 1 янв. 2027
-  it("человек говорил здесь и не ответил — о готовом или о своём: молчание не решает ни строки, ни вопроса без строки, а ведущая слышит его слова", () => {
-    const H = line("посмотрел", "human"), ask = (row: string | null) => task({ kind: "ask", row, who: "human" });
-    for (const key of Object.values(SAID)) for (const row of [keyOf(H), null]) for (const at of [1, 9 * DAY]) {
-      const d = deed({ ready: [H], tasks: [done(5), ask(row)], answers: { [key]: said("early", { at, text: "слишком яркая" }) } });
-      expect(next(d, 10 * DAY)).toEqual({ move: { do: "wait", till: 11 * DAY }, tell: { why: "asked", text: "слишком яркая", ...(row ? { line: H } : {}) } });
-      expect(next({ ...d, answers: new Map() }, 10 * DAY).move.do).toBe("lapse");
-    }
+  it("человек говорил здесь и не ответил: сказанное о готовом держит любой вопрос, о прочем — только такой же; ведущая слышит его слова", () => {
+    const H = line("посмотрел", "human"), of = (key: string, row: string | null, at: number) => next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row, who: "human" })], answers: { [key]: said("early", { at, text: "слишком яркая" }) } }), 10 * DAY);
+    for (const at of [1, 9 * DAY]) for (const [key, row] of [[SAID.row, keyOf(H)], [SAID.row, null], [SAID.own, null]] as const)
+      expect(of(key, row, at)).toEqual({ move: { do: "wait", till: 11 * DAY }, tell: { why: "asked", text: "слишком яркая", ...(row ? { line: H } : {}) } });
+    expect([of(SAID.own, keyOf(H), 1).move.do, of("k", null, 1).move.do]).toEqual(["lapse", "lapse"]);
   });
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
