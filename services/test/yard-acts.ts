@@ -20,13 +20,8 @@ export const ACTS: Record<string, (b: Bench, d: Deed) => Promise<string | undefi
   "влили дважды": async ({ x, main }, d) => join(x, await join(x, d.id, main()), main()),
   "строку сняли и вернули": async ({ x }, d) => d.row && (await edit(x, d.id, less(d)), edit(x, d.id, { ready: d.ready })),
   "строку сняли, влили, у основного назвали": async ({ x, main }, d) => d.row && (await edit(x, d.id, less(d)), edit(x, await join(x, d.id, main()), { ready: d.ready })),
-  "строку разбили на две, о другой он сказал «да»": async ({ x }, d) => {
-    if (!d.row) return undefined;
-    await edit(x, d.id, { ready: [WORDS, ...d.ready.map((l) => (l === d.row ? { ...l, text: `${l.text} и на телефоне` } : l))] });
-    if ((await x.page()).asks.some((a) => a.id === d.id && a.text === WORDS.text)) x.need(await x.answers(d.id, "да"));
-    await x.run();
-    return d.id;
-  },
+  // о другой строке его спросят, когда до неё дойдёт: «да» он скажет тогда (driven)
+  "строку разбили на две, о другой он сказал «да»": async ({ x }, d) => d.row && edit(x, d.id, { ready: [WORDS, ...d.ready.map((l) => (l === d.row ? { ...l, text: `${l.text} и на телефоне` } : l))] }),
   "правку сняли и вернули": async ({ x }, d) => d.link && (await edit(x, d.id, { links: [] }), edit(x, d.id, { links: [d.link] })),
   "правку сняли, влили, у основного назвали": async ({ x, main }, d) => d.link && (await edit(x, d.id, { links: [] }), edit(x, await join(x, d.id, main()), { links: [d.link] })),
   "вернули в работу": async ({ x }, d) => { await x.does(ROOT, { do: "task", ticket: d.id, title: "и рамку" }); await x.run(); return d.id; },
@@ -66,13 +61,14 @@ export async function acted(b: Bench): Promise<Map<string, string>> {
   for (const [k, name] of NAMES.entries()) { const id = await ACTS[name]!(b, b.all[k]!); if (id) at.set(name, id); }
   return at;
 }
-/** Сессии делают своё — сдают и принимают, — а человек молчит; проходит days дней. before — прямо перед тем, как сессия ответит. */
+/** Сессии делают своё — сдают и принимают, — а человек молчит, и только о второй половине разбитой строки говорит «да»; проходит days дней. before — прямо перед тем, как сессия ответит. */
 export async function driven(x: Site, ids: Iterable<string>, days: number, before: (id: string, t: YardTask) => unknown = () => {}): Promise<void> {
   const all = [...new Set(ids)];
   for (let i = 0; i < days; i++) {
     for (const id of all) for (let k = 0; k < 6; k++) {
       const c = await x.get(id), t = c.tasks.at(-1);
-      if (c.end || !t?.who || t.end || t.kind === "ask") break;
+      if (c.end || !t?.who || t.end || (t.kind === "ask" && t.text !== WORDS.text)) break;
+      if (t.kind === "ask") { x.need(await x.answers(id, "да")); await x.run(); continue; }
       await before(id, t);
       await x.does(t.who, { do: "done", ticket: id, line: "готово", ...(t.kind === "judge" || c.links.length ? {} : { links: [] }) });
       await x.run();
