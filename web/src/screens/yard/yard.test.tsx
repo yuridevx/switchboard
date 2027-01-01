@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
+import { useRefused } from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { Find } from "../../shell/Find.tsx";
 import { crown, frameOf } from "../../test-docs.tsx";
@@ -86,6 +87,16 @@ describe("дело", () => {
     await seen(".gl-more");
     expect([text(".gl-title"), all(".gl-one").length]).toEqual([["Посчитай возвраты за неделю"], 0]);
   });
+  it("человек принимает дело целиком — явно, с вопросом; строк больше не спросят", async () => {
+    const calls = asked();
+    open(`${HOME}/goals?d=lavka-y14`);
+    await seen(".gl-more li");
+    fireEvent.click(screen.getByRole("button", { name: "Принять" }));
+    expect(calls("yard.do")).toEqual([]);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Принять" }));
+    await waitFor(() => expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y14", all: true, line: "принято" }]));
+    await waitFor(() => expect(text('[data-deed="lavka-y14"] .gl-step')).toEqual(["сделано"]));
+  });
   it("ждёт рук — «Сначала это»; «Не нужно» — с вопросом, и только потом снято", async () => {
     const calls = asked();
     open(`${HOME}/goals?g=delivery`);
@@ -112,7 +123,17 @@ describe("вопрос человеку", () => {
     fireEvent.change(screen.getByLabelText("Нет: что исправить"), { target: { value: "кнопка мелкая" } });
     fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
     await waitFor(() => expect([all(".gl-ask").length, all(".sh-ask").length]).toEqual([0, 0]));
-    expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y18", line: "Подключать" }, { do: "done", project: "lavka", ticket: "lavka-y22", line: "кнопка мелкая", no: true }]);
+    expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y18", question: 31, line: "Подключать" }, { do: "done", project: "lavka", ticket: "lavka-y22", question: 32, line: "кнопка мелкая", no: true }]);
+  });
+  it("вопрос решили, пока он был на экране: ответ не уходит, и слова человека целы — вместе с тем, чем вопрос кончился", async () => {
+    open(`${HOME}/goals`);
+    await seen(".gl-ask");
+    const { call } = apiModule.api;
+    vi.spyOn(apiModule.api, "call").mockImplementation(((d: any, i: any) => (d.name === "yard.do" ? call.call(apiModule.api, d, { ...i, question: 1 }) : call.call(apiModule.api, d, i))) as typeof call);
+    fireEvent.change(screen.getByLabelText("Ответить словами"), { target: { value: "пока не надо" } });
+    fireEvent.click(all(".gl-ask form button")[0]);
+    await waitFor(() => expect(useRefused.getState().text).toBe("Ответ «пока не надо» не ушёл: вопрос уже решён: возражений нет"));
+    expect(all(".gl-ask")).toHaveLength(2);
   });
 });
 

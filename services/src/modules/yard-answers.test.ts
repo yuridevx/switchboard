@@ -46,7 +46,7 @@ describe("ответ человека — на вопрос, который он
   it("вопроса нет вовсе — «нет» дела не кончает; номер не назван — отказ называет его; со словом человека свою задачу не сдать", async () => {
     const { x, id } = await asked(), word = wrote(x, "пока не трогайте");
     for (const who of [W, R]) expect(await x.act(who, { do: "done", ticket: id, line: "пока не трогать", no: true, word: who === R ? word : { ...word, session: R } })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("ни о чём не спрашивают") });
-    expect((await x.answers(id, "не подходит", { no: true })).ok).toBe(false);
+    expect(await x.answers(id, "не подходит", { no: true })).toMatchObject({ ok: false, why: "этого вопроса уже нет" });
     expect((await x.get(id)).state).toBe("go");
     await x.does(R, { ticket: id, ...ASK });
     const q = await question(x, id);
@@ -151,6 +151,7 @@ describe("«да» и готовность — о нынешних услови�
     await later(x, 2 * DAY);
     expect(await line()).toBe(plan ? undefined : "yes");
     if (plan) x.need(await x.answers(id, "можно"));
+    await x.run();
     await later(x, 4 * DAY);
     expect((await x.get(id)).end).toBe("done");
   });

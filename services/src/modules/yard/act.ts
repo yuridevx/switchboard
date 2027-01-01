@@ -76,10 +76,11 @@ const questionOf = (f: Full): Task | undefined => f.tasks.find((t) => t.over ===
 function answering({ i, me }: Call, f: Full): Task {
   const open = questionOf(f), was = f.tasks.find((t) => t.k === i.question && t.kind === "ask" && t.over !== null);
   if (open && open.k === i.question) return open;
-  throw new Refusal(i.question === undefined ? "bad_input" : "changed", [
-    was ? `вопрос «${was.text}» решён ${utcWord(was.over!)}: ${was.line ?? "снят"}` : i.question === undefined && open && "ответ — на вопрос: назови его номер, question",
+  const how = was && `вопрос «${was.text}» уже решён: ${was.line ?? "снят"}`;
+  throw new Refusal(i.question === undefined ? "bad_input" : "changed", me.human ? how ?? "этого вопроса уже нет" : [
+    how ?? (i.question === undefined && open && "ответ — на вопрос: назови его номер, question"),
     open ? `сейчас спрашивают «${open.text}» — question: ${open.k}` : "сейчас человека ни о чём не спрашивают",
-    !me.human && 'сказать его слово — do "say"; своя задача — без word; он принял дело целиком — all: true',
+    'сказать его слово — do "say"; своя задача — без word; он принял дело целиком — all: true',
   ].filter(Boolean).join("; "));
 }
 /** Человек сказал о деле, где его спросили, а на сам вопрос не ответил: согласием его молчание уже не станет, и спросившая слышит его сейчас. still — слова о том, что вопрос ещё открыт. */

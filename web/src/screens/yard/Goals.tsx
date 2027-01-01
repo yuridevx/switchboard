@@ -4,7 +4,7 @@ import { caseOf, HUMAN, Refusal, type YardAsk, type YardCase, type YardCell, yar
 import { IconArrowUp, IconCheck, IconChevronLeft, IconMap2, IconMessage, IconX } from "@tabler/icons-react";
 import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { act, sayError } from "../../api.ts";
+import { act } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { mapPath } from "../../lib/map.ts";
 import { confirmDanger } from "../../lib/Page.tsx";
@@ -41,7 +41,7 @@ const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** сколько вопросов стоит за этим */ more?: number; /** на странице самой цели её имя лишнее */ here?: boolean }) {
   const [text, set] = useState(""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
   // ответ — на тот вопрос, что на экране: его тем временем решили или сменили — он не уходит, и слова человека целы в отказе
-  const late = (e: unknown, line: string) => (e instanceof Refusal && e.word === "changed" ? `Ответ «${line}» не ушёл: ${sayError(e)}` : undefined);
+  const late = (e: unknown, line: string) => (e instanceof Refusal && e.word === "changed" ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
   const send = async (line: string, no?: true) => { wait(true); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line)))) wait(false); };
   return (
     <section className={here ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
