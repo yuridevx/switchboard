@@ -110,9 +110,10 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
         case "session.stop": case "session.remove": {
           if (!s) return no(f, "not_found", c);
           if (s.serial === root) return no(f, "root", c, s);
-          const busy = s.state === "starting" || s.state === "busy" || (s.state !== "failed" && inbox.has(s.serial));
+          // мерка машины: у стоящей хода нет, а непрочитанное у неё цело, пока она на месте
+          const unread = s.state !== "failed" && inbox.has(s.serial), busy = s.state === "starting" || s.state === "busy" || (unread && s.state !== "stopped");
           if (x.calm && busy) return no(f, "busy", c, s);
-          if (f.from === YARD && busy) fault(`Верфь ${f.type === "session.stop" ? "остановила" : "убрала"} ${c}, а та ${s.state === "busy" ? "ведёт ход" : "ввода ещё не прочла"}`);
+          if (f.from === YARD && (busy || unread)) fault(`Верфь ${f.type === "session.stop" ? "остановила" : "убрала"} ${c}, а та ${s.state === "busy" ? "ведёт ход" : "ввода ещё не прочла"}`);
           off(s.serial);
           if (f.type === "session.remove") { inbox.delete(s.serial); show(state.sessions.filter((r) => r.serial !== s.serial)); } else if (s.state !== "stopped") set(s.serial, { state: "stopped", halt: { why: "stop", by: f.from! } });
           return ok(id, {});

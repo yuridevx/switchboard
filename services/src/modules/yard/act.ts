@@ -40,7 +40,7 @@ async function load({ y, sessions, me, now }: Call, id: string): Promise<Full> {
   if (!at || (at.project && at.project !== y.project)) throw new Refusal("no_ticket", `дела ${id} в проекте ${y.project} нет: номер дела — y41`);
   const [f] = await casesBy(y, "n = ?", at.n);
   if (!f) throw new Refusal("no_ticket", `дела ${id} нет`);
-  await claim(y, sessions, f, me.who, now);
+  await claim(y, sessions, [f], me.who, now);
   return f;
 }
 /** Открытая задача вызвавшего; вопрос человеку — его: ответил он сам или (word) его слово принесла сессия. */

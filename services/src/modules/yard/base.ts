@@ -2,7 +2,7 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { bySerial, caseId, caseOf, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -140,21 +140,19 @@ export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
 /** С этой ли задачей сессию позвали на её место в деле: другой до неё там не было, и слова она прочла, раз пришла. Слова срока и новой задачи на том же месте ещё везут. */
 export const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task): boolean => !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && seatName(p.project, f, x) === seatName(p.project, f, t));
-/** Чья открытая задача дела, если служба этого ещё не записала: сессию открыли, а ответ машины в пути или потерялся, — её выдаёт имя. Номер ложится сразу: дальше её узнают по
- *  нему все. Отвезена задача, только если пришла она сама (me) и позвали её с нею. */
-export async function claim(p: Place, sessions: SessionRow[], f: Full | undefined, me: string, now = Date.now()): Promise<void> {
-  const t = f?.tasks.find((x) => x.over === null && x.sent === null && x.kind !== "ask"), s = t && sessions.find((x) => seats(p, f!, t, x));
-  if (!f || !t || !s || (t.who !== s.serial && bySerial(sessions, t.who))) return;
-  const sent = s.serial === me && called(p, f, t) ? now : null;
-  if (t.who === s.serial && sent === null) return;
-  Object.assign(t, { who: s.serial, sent });
-  await p.d.batch([["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND sent IS NULL", s.serial, sent, t.k], BUMP]);
+/** Чьи задачи этих дел, если служба того ещё не записала: сессию открыли, а ответ машины в пути или потерялся, — её выдаёт имя. Номер ложится сразу: дальше её узнают по нему все.
+ *  Отвезена задача, только если пришла она сама (me) и позвали её с нею. */
+export async function claim(p: Place, sessions: SessionRow[], cases: Full[], me: string, now = Date.now()): Promise<void> {
+  const ops = cases.flatMap((f): Op[] => {
+    const t = f.tasks.find((x) => x.over === null && x.sent === null && x.kind !== "ask"), s = t && sessions.find((x) => seats(p, f, t, x)), sent = t && s?.serial === me && called(p, f, t) ? now : null;
+    if (!t || !s || (t.who === s.serial ? sent === null : bySerial(sessions, t.who))) return [];
+    Object.assign(t, { who: s.serial, sent });
+    return [["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND at = ? AND sent IS NULL", s.serial, sent, t.k, t.at]];
+  });
+  if (ops.length) await p.d.batch([...ops, BUMP]);
 }
-/** Открытое дело, на чьё место Верфь открыла сессию: его называет её имя. */
-export async function homeOf(p: Place, s: SessionRow | undefined): Promise<Full | undefined> {
-  const at = s?.by === YARD ? caseOf(sessionName(s.callsign).replace(/-judge(-\d+)?$/, "")) : undefined;
-  return at?.project === p.project ? (await casesBy(p, `n = ? AND ${OPEN}`, at.n))[0] : undefined;
-}
+/** Дела, чьи задачи ещё не отвезены. */
+export const UNSENT = "n IN (SELECT n FROM tasks WHERE over IS NULL AND sent IS NULL)";
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 
 /** Правка дела: поля, новые строки хронологии и записи рядом — задачи, ответы. */
