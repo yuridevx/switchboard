@@ -127,6 +127,14 @@ describe("вопрос человеку", () => {
     await waitFor(() => expect([all(".gl-ask").length, all(".sh-ask").length]).toEqual([0, 0]));
     expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y18", question: 31, line: "Подключать" }, { do: "done", project: "lavka", ticket: "lavka-y22", question: 32, line: "кнопка мелкая", no: true }]);
   });
+  it("«Принять» — ответ без слов: название кнопки ведущей не передают", async () => {
+    const calls = asked();
+    open(`${HOME}/goals`);
+    await seen(".gl-ask");
+    fireEvent.click(screen.getByRole("button", { name: "Принять" }));
+    await waitFor(() => expect(calls("yard.do")).toEqual([{ do: "done", project: "lavka", ticket: "lavka-y22", question: 32 }]));
+    await waitFor(() => expect(all(".gl-ask")).toHaveLength(1));
+  });
   it("вопрос решили, пока он был на экране: ответ не уходит, и слова человека целы — вместе с тем, чем вопрос кончился", async () => {
     open(`${HOME}/goals`);
     await seen(".gl-ask");
