@@ -65,7 +65,7 @@ export function wordsOf(y: Yard, g: Goal): string {
 
 /* ===== Проект одной строкой ===== */
 
-const WORD: Partial<Record<YardGoal["state"], Verdict>> = { won: { word: "цель взята", tone: "ok" }, paused: { word: "на паузе", tone: "stop" }, go: { word: "ждёт ответа", tone: "ok" }, stands: { word: "стоит", tone: "stop" }, waits: { word: "стоит", tone: "stop" } };
+const WORD: Partial<Record<YardGoal["state"], Verdict>> = { won: { word: "цель взята", tone: "ok" }, paused: { word: "на паузе", tone: "stop" }, go: { word: "в работе", tone: "ok" }, stands: { word: "стоит", tone: "stop" }, waits: { word: "стоит", tone: "stop" } };
 /** Проект на Верфи строкой списка: идёт, пока кто-то работает; иначе — что с верхней целью. Дел и чисел у него нет — ничего. */
 export function briefOf({ goals = [], mine = [] }: OutputOf<typeof yardGet>, going: boolean): Brief | undefined {
   const top = goals[0], word = going ? { word: "идёт", tone: "go" as const } : top && WORD[top.state];

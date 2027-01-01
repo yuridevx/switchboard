@@ -40,13 +40,15 @@ const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */
 export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** сколько вопросов стоит за этим */ more?: number; /** на странице самой цели её имя лишнее */ here?: boolean }) {
   const key = askKey(on.project, a), [text, set] = useState(() => typed.get(key)?.text ?? ""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
+  // принимают сделанное или замысел: что сказала сдавшая — рядом с вопросом, иначе после «нет» карточка та же, что была
+  const made = useCall(yardGet, a.accept ? { project: on.project, ticket: a.id } : null).data?.case?.tasks.findLast((t) => (t.kind === "do" || t.kind === "plan") && t.end === "done")?.line;
   // ответ — на тот вопрос, что на экране: его тем временем решили или сменили (changed), само дело кончили (closed) — он не уходит, и слова человека целы в отказе
   const late = (e: unknown, line: string) => (e instanceof Refusal && ["changed", "closed"].includes(e.word) ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
   const write = (v: string) => { set(v); if (v.trim()) typed.set(key, { text: v, about: a.text, id: a.id }); else typed.delete(key); };
   const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
   return (
     <section className={here || a.accept ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
-      <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} /><small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
+      <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} />{made && <span className="gl-made"><Words text={made} /></span>}<small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
       <div>
         {(a.accept ? ["Принять"] : a.options ?? []).map((o) => <button type="button" key={o} disabled={busy} onClick={() => void send(o)}>{o}</button>)}
         <form onSubmit={(e) => { e.preventDefault(); if (words && !busy) void send(words, a.accept); }}><input value={text} onChange={(e) => write(e.currentTarget.value)} placeholder={a.accept ? "Нет: что исправить" : "Ответить словами"} aria-label={a.accept ? "Нет: что исправить" : "Ответить словами"} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!words || busy}><IconArrowUp size={17} stroke={2.2} /></button></form>
@@ -72,7 +74,7 @@ function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
     <div className="gl-more">
       {c.gist && <p className="gl-gist"><Words text={c.gist} /></p>}
       {c.ready.length > 0 && <section><h3>Готово, когда</h3><ul>{c.ready.map((r) => <li key={`${r.ask} ${r.text}`}><Bullet word={r.word === "early" ? "go" : r.word ?? "next"} /><span><Words text={r.text} />{r.note && <small><Words text={r.note} /></small>}</span></li>)}</ul></section>}
-      {c.tasks.length > 0 && <section><h3>Кто что делал</h3><ul>{c.tasks.map((t, i) => <li key={i}><Bullet word={!t.end ? "go" : t.end === "done" ? "yes" : "no"} /><span><Words text={t.line ?? (t.or && !t.end ? `ждёт: ${t.or}` : t.text)} /></span><em>{t.who === HUMAN ? "вы" : t.who ? nameOf(t.who) : ""} · {TASK[t.kind]}{t.over ? ` · ${ago(t.over, on.now)}` : ""}</em></li>)}</ul></section>}
+      {c.tasks.length > 0 && <section><h3>Кто что делал</h3><ul>{c.tasks.map((t, i) => <li key={i}><Bullet word={!t.end ? "go" : t.end === "done" ? "yes" : "no"} /><span><Words text={t.line ?? (t.or && !t.end && t.kind !== "ask" ? `ждёт: ${t.or}` : t.text)} /></span><em>{t.who === HUMAN ? "вы" : t.who ? nameOf(t.who) : ""} · {TASK[t.kind]}{t.over ? ` · ${ago(t.over, on.now)}` : ""}</em></li>)}</ul></section>}
       {said.length > 0 && <section className="gl-said"><h3>Сказали</h3><ul>{said.map((l, i) => <li key={i}><span><Words text={l.text} /></span><em>{nameOf(l.by)} · {ago(l.at, on.now)}</em></li>)}</ul></section>}
       {me.state !== "over" && <footer>
         {doer && <Link to={`/work/${doer}`} data-session={doer}><IconMessage size={16} stroke={1.8} />{nameOf(doer)}</Link>}

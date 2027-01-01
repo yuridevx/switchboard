@@ -34,7 +34,7 @@ export function Rules({ on }: { on: YardOn }) {
     <div className="gl">
       <Safe project={project} now={now} />
       <Branches on={on} />
-      {root && <Say to={root} at={`${project}/setup`} ask="Поменять словом: у «Доставки» жди ответа проверки три дня" head="Устройство" />}
+      {root && <Say to={root} at={`${project}/setup`} ask={`Поменять словом: «${(y.top.kids[0] ?? y.top).title}» — жди ответа проверки три дня`} head="Устройство" />}
       <div className="gl-list gl-rules"><table><thead><tr><th /><th>делает</th><th>принимает</th>{PACES.map(([k, w]) => <th key={k}>{w}</th>)}</tr></thead>
         <tbody>{rows.map((g) => { const { worker, judge, ready, pace } = g.rules ?? {}, all = { ...PACE, size: g.up ? SIZE : SIZE_ALL }; return (
           <tr key={g.tag} className={g.up ? "" : "root"}><th>{g.up ? <Link to={goalPath(on, g.tag)}>{g.title}</Link> : g.title}{!!ready?.length && <small>{ready.join(" · ")}</small>}</th>
