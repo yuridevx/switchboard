@@ -213,4 +213,14 @@ describe("беды Claude — одна таблица на машине", () => 
       ["error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted."],
     ]);
   });
+
+  // чьё: w1734 — первый ход серверов не ждёт: мёртвый в его init ещё «подключается», отказом его называет init следующего
+  it("сервер флота не поднялся уже после начала первого хода — беда названа со следующим ходом, одна на процесс", async () => {
+    st = await stand();
+    const { proc } = await st.open("site");
+    const init = (status: string) => ({ type: "system", subtype: "init", model: "m", claude_code_version: "2.1.357", cwd: "/w", permissionMode: "bypassPermissions", mcp_servers: [{ name: "fleet", status }] });
+    for (const status of ["pending", "failed", "failed"]) proc.send(init(status)), proc.send({ type: "result", subtype: "success", result: "ок" });
+    await proc.settle();
+    expect(journal("sdk.init").map((l) => [l.level, l.why])).toEqual([["info", expect.stringContaining("claude 2.1.357")], ["error", "серверы инструментов не поднялись: fleet"]]);
+  });
 });

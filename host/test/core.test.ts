@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Refusal, Serial } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
+import { SERVERS_WAIT } from "../src/core/engine/claude.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeHolders, FakeProxy, PINNED, stand, until, type Stand } from "../stand/index.ts";
 
@@ -29,6 +30,8 @@ describe("ядро Host", () => {
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн часов флота, развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
     expect(opts.env.CLAUDE_CODE_DISABLE_CRON).toBe("1");
+    // чьё: w1734 — молчащий сервер инструментов первый ход не держит; что предел делает, держит servers-wait.test.ts
+    expect(opts.env).toMatchObject(SERVERS_WAIT);
     const last = st.link.rows("site@laptop").at(-1)!;
     expect(last.row).toMatchObject({ callsign: "site@laptop", state: "idle", by: "pult~yuri@example.com", spec: { name: "site", model: "claude-fable-5-2" } });
     expect(st.kernel.disk.records()[0]).toMatchObject({ callsign: "site@laptop", spec: { name: "site" } });

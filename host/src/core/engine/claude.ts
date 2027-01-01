@@ -135,24 +135,19 @@ const EMPTY: Translated = { v: 1, kinds: [], refused: null };
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
 function translator(sent: (id: string) => boolean, now: () => number, kept: Translated | undefined, calls: Array<[string, Call]> | undefined) {
   const t = translate(sent, now, kept, calls);
-  /** init приходит на каждый ход: строка о процессе — один раз на процесс */
-  let inited = false;
-  /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
-  const strange = new Set<string>();
+  /** о чём строка журнала уже есть — одна на процесс: init приходит на каждый ход, сообщения незнакомого вида — сотнями. Сервер инструментов, который
+   *  к первому ходу ещё подключался и не поднялся, называет init следующего */
+  const told = new Set<string>();
+  const once = (l: Line) => !told.has(`${l.level} ${l.msg} ${l.word}`) && !!told.add(`${l.level} ${l.msg} ${l.word}`);
   return {
     keep: t.keep,
     calls: t.calls,
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[]; open?: Call[] } {
-      const init = m?.type === "system" && m.subtype === "init";
-      // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
-      const lines = !m || typeof m !== "object" || (init && inited) ? [] : troubles(m);
-      if (init && !inited) {
-        inited = true;
-        lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
-      }
+      const bad = m && typeof m === "object" ? troubles(m) : [], init = m?.type === "system" && m.subtype === "init";
+      const lines = init ? [{ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` } as Line, ...bad].filter(once) : bad;
       const { records, live, unknown, open } = t.step(m);
-      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала, одна на вид
-      if (unknown && !strange.has(unknown)) strange.add(unknown), lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
+      // вид сообщения, которого переводчик не знает: в ленту оно не попало
+      if (unknown) lines.push(...[{ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` } as Line].filter(once));
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
       return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines, ...(open ? { open } : {}) };
@@ -227,6 +222,9 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
  *  до её конца не кончает. Без строки давние сессии сторожат её циклом: 24 дек. 2026 из 1000 писем 29 ждали его дольше двух минут. Порог назван
  *  словами: на «долгое — сразу в фон» Opus уводил туда и сорокасекундное, 10 из 10, — лишнее обращение к модели на каждую команду. */
 const OWN_WORK = "Следующему шагу нужен итог твоей фоновой работы (Bash с run_in_background, субагент) — кончи ход: её конец разбудит тебя сам, и ты продолжишь с того же места. Циклом со sleep её не сторожи: пока он идёт, письма сессий и слова человека до тебя не доходят. Команду короче пары минут выполняй в ходе, не в фоне. Дольше — сразу с run_in_background: о конце nohup и «&» тебе никто не скажет.";
+/** Предел, сколько первый ход ждёт серверы инструментов. Иначе один молчащий сервер из настроек машины держит его 30 с (w1734), а к серверу флота 99 % сессий
+ *  подключаются за 3 с; опоздавший подключается дальше сам, и инструменты его приходят посреди хода. */
+export const SERVERS_WAIT = { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "3000" };
 /** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
@@ -242,7 +240,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     mcpServersDelivery: "initialize",
     cwd: o.cwd,
     // своего входа у процесса нет: вместо токена — секрет сессии, настоящий ключ ставит посредник машины
-    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
+    env: { ...o.env, ...SERVERS_WAIT, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
     ...(o.model ? { model: procModel(o.model, o.window) } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", append: [o.append, OWN_WORK].filter(Boolean).join("\n\n") },
