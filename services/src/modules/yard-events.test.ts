@@ -81,7 +81,7 @@ describe("проход", () => {
     expect(await x.db().all("SELECT n FROM tasks")).toHaveLength(1);
     const ran = await x.run();
     expect(ran).toBeLessThan(8);
-    expect(x.s.state.sessions.filter((s) => s.by === ".yard")).toHaveLength(1);
+    expect(x.s.state.sessions.filter((s) => s.by === ".yard" && !s.fresh)).toHaveLength(1);
   });
 
   it.each([

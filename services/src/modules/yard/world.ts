@@ -1,6 +1,6 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
-import { askerOf, bySerial, caseOf, isUp, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
+import { askerOf, bySerial, caseOf, isUp, type SessionRow, YARD, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
 import { caseIn, cut, deedOf, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
@@ -35,8 +35,8 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
-/** Сессия, которая уже делала дело, и она на месте. */
-export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null;
+/** Работница, которую Верфь уже ставила на это дело, и она на месте. Названная сессия — не она, хотя бы и работница другого дела. */
+export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && t.by === YARD && bySerial(w.sessions, t.who)?.by === YARD)?.who ?? null;
 
 /** Что сказало число по снимку новее часа floor и самого определения: прежде мерить могли иначе. Вне цели — «рано»: данные ещё идут; под присмотром (good) оно уже было в цели, и уход — «нет». */
 export function numberSays({ def, shot, row }: Pick<World, "def" | "shot" | "row">, a: { name: string; part?: string }, floor: number, good = false): { word: YardWord; text: string } {
@@ -72,14 +72,16 @@ export function awaited(w: Pick<World, "open" | "tree" | "ends">): Map<number, s
   for (const { c } of w.open) if (c.tag !== null) for (const l of c.ready) { const a = askerOf(l.ask), n = a.kind === "case" ? mainOf(w.ends, caseOf(a.id)!.n) : undefined; if (n !== undefined) by.set(n, [...(by.get(n) ?? []), goalOf(w.tree, c.tag).tag]); }
   return by;
 }
-/** Занята ли делом рука: работница на ногах — или задачу ей только что дали, и её откроют или поднимут: картина узнаёт об этом с опозданием — и не ждёт названного часа. Уложенная за тишину ждёт ответа
+/** Делают ли дело сейчас: работница на ногах — или задачу ей только что дали, и её откроют или поднимут: картина узнаёт об этом с опозданием — и не ждёт названного часа. Уложенная за тишину ждёт ответа
  *  на своё поручение, остановленная человеком — ведущую. */
-export const inHand = ({ tree, sessions, now }: Pick<World, "tree" | "sessions" | "now">, f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return isWork(t) && !away(t!, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state) || (!held(s) && now - (t!.sent ?? now) < FLIGHT_MS)); };
+export const atWork = ({ tree, sessions, now }: Pick<World, "tree" | "now"> & { sessions: SessionRow[] }, f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return isWork(t) && !away(t!, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state) || (!held(s) && now - (t!.sent ?? now) < FLIGHT_MS)); };
+/** Держит ли дело руку из предела: названная сессия её не занимает. */
+export const inHand = (w: Parameters<typeof atWork>[0], f: Full): boolean => !f.c.who && atWork(w, f);
 /** Дела, которым нужна рука, красные числа и порядок, в котором до них дойдут; now — те, кому рука нашлась сейчас. */
 export function queueOf(w: World): { order: Slot[]; now: Slot[] } {
   const at = (f: Full) => goalOf(w.tree, f.c.tag).tag, deeds = w.open.filter((f) => f.c.tag !== null), busy = new Map<string, number>(), waited = awaited(w);
   const wants = deeds.flatMap((f): Want[] => {
-    if (!f.c.who && inHand(w, f)) busy.set(at(f), (busy.get(at(f)) ?? 0) + 1);
+    if (inHand(w, f)) busy.set(at(f), (busy.get(at(f)) ?? 0) + 1);
     const { move } = f.c.who ? { move: undefined } : next(deedOf(w.tree, f), w.now);
     return move?.do === "give" ? [{ n: f.c.n, tag: at(f), since: f.c.since, ...(f.c.urgent ? { urgent: true } : {}), ...(f.c.human ? { human: true } : {}), ...(move.line || f.c.bid !== null ? { again: true } : {}), ...(waited.has(f.c.n) ? { for: waited.get(f.c.n)! } : {}) }] : [];
   });

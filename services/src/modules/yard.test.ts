@@ -12,7 +12,7 @@ describe("дело от начала до конца", () => {
     expect(id).toBe("site-y1");
     await x.run();
     const [open] = x.sent("role.wake");
-    expect(open).toMatchObject({ to: "@laptop", name: "site-y1", ticket: "site-y1", from: ".yard", spec: { name: "site-y1", project: "site", cwd: "~/work/site", key: "claude", model: "claude-opus-5-6", title: "работник: весь проект", under: serial(1) } });
+    expect(open).toMatchObject({ to: "@laptop", name: "site-y1", ticket: "site-y1", from: ".yard", spec: { name: "site-y1", project: "site", cwd: "~/work/site", key: "claude", model: "claude-opus-5-6", title: "работник: Герой застревает у…", under: serial(1) } });
     expect(open!.text).toContain("Герой застревает у столба");
     expect(open!.text).toContain('yard_do {do: "done", ticket: "site-y1"');
     expect(await x.get(id)).toMatchObject({ state: "go", stage: "work", who: W, tasks: [{ kind: "do", who: W }] });

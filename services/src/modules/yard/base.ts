@@ -34,7 +34,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
   "CREATE INDEX IF NOT EXISTS tasks_open ON tasks (who) WHERE over IS NULL",
   // ответ: row — на что. Строка «готово» — вопросом целиком (keyOf), с набором правок. Что известно о самой правке — под её именем: «да» — слита, «рано» — открыта, «нет» — закрыта без
-  // слияния, — а отказ о ней отдельно, под «✕ имя»; строку pr выводят отсюда. Слова человека, которыми он вопроса не решил, — под SAID. at — 0: спросить сейчас; noes — сколько раз из-за этого возвращали в работу
+  // слияния, — а отказ о ней отдельно, под «✕ имя», и since у него — кто его слышал; строку pr выводят отсюда. Слова человека, которыми он вопроса не решил, — под SAID. at — 0: спросить сейчас; noes — сколько раз из-за этого возвращали в работу
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
   "CREATE INDEX IF NOT EXISTS answers_row ON answers (row)",
   // хронология: sys — строку написала служба
@@ -145,24 +145,27 @@ export const withMain = (project: string, seed: string): string => `WITH RECURSI
 const NOES = 12;
 /** Отказ о правке x — ревью или CI — лежит отдельно от того, что с нею: спрошенное у GitHub его не сотрёт, когда бы ни ответило. */
 export const spurn = (x: string): string => `✕ ${x}`;
-/** Отказы о правках names, что в силе: сказаны после сдачи или не слышал ещё никто — сдача им не ответ, и стоят они, как сказанные с нею. */
-const spurned = (names: string[], answers: Full["answers"], sent: number): { x: string; a: Answer }[] => names.flatMap((x) => { const a = answers.get(spurn(x)); return a && (a.at >= sent || a.since === 0) ? [{ x, a: { ...a, at: Math.max(a.at, sent) } }] : []; });
+/** Кто слышал отказ — его since: 0 — никто, 1 — приёмщица и ведущая, позже — час, когда его услышала работница. */
+const LED = 1;
+const unheard = (a: Answer, to: "work" | "lead"): boolean => a.since < (to === "work" ? LED + 1 : LED);
+/** Отказы о правках names, что в силе: сказаны после сдачи или работница их ещё не слышала — сдача им не ответ, и стоят они, как сказанные с нею. */
+const spurned = (names: string[], answers: Full["answers"], sent: number): { x: string; a: Answer }[] => names.flatMap((x) => { const a = answers.get(spurn(x)); return a && (a.at >= sent || a.since <= LED) ? [{ x, a: { ...a, at: Math.max(a.at, sent) } }] : []; });
 const told = (all: { x: string; a: Answer }[]): string[] => all.flatMap(({ x, a }) => a.text.split("\n").map((t) => `${x}: ${t}`));
 /** Событие о правке x дела f: words — слова отказа, новые — вслед за прежними; end — слита («да») или закрыта («нет»), и отказ снят; ни того ни другого — открыли снова. Что с правкой на самом деле,
- *  скажет GitHub: его спросят сейчас, если об этом исходе ещё не знают. row — отказ скажет строка о правках: пока о нём не знает никто, since — 0. */
-export function learntOps({ c: { n }, tasks, answers }: Full, x: string, { words, end, row }: { words?: string[]; end?: "yes" | "no"; row?: boolean }, now: number): Op[] {
+ *  скажет GitHub: его спросят сейчас, если об этом исходе ещё не знают. to — кому об отказе говорят тем же разом: пусто — никому, скажет строка о правках или проход. */
+export function learntOps({ c: { n }, tasks, answers }: Full, x: string, { words, end, to }: { words?: string[]; end?: "yes" | "no"; to?: "work" | "lead" }, now: number): Op[] {
   const sent = sentAt({ tasks }), [live] = spurned([x], answers, sent), was = answers.get(x);
-  if (words) return [answerOp(n, spurn(x), { word: "no", text: [...(live ? live.a.text.split("\n").filter((t) => !words.includes(t)) : []), ...words].slice(-NOES).join("\n"), at: now, since: row || live?.a.since === 0 ? 0 : now, noes: 0 })];
+  if (words) return [answerOp(n, spurn(x), { word: "no", text: [...(live ? live.a.text.split("\n").filter((t) => !words.includes(t)) : []), ...words].slice(-NOES).join("\n"), at: now, since: Math.min(to === "work" ? now : to ? LED : 0, live && live.a.since <= LED ? live.a.since : now), noes: 0 })];
   return [...(end ? [["DELETE FROM answers WHERE n = ? AND row = ?", n, spurn(x)] as Op] : []), ...(was && !(end && was.at >= sent && was.word === end) ? [answerOp(n, x, { word: "early", text: "", at: 0, since: now, noes: was.noes })] : [])];
 }
-/** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. fresh — только те, о которых ещё не знает никто. */
-export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], fresh = false): string[] => (ready.some((l) => l.ask === "pr") ? [] : told(spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => !fresh || a.since === 0)));
-/** Об отказах, что в силе у правок дела, с этого мига знают. */
-export const heardOps = ({ c, tasks, answers }: Full, now: number): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => a.since === 0); return all.length ? [["UPDATE answers SET at = ?1, since = ?1 WHERE n = ?2 AND row IN (SELECT value FROM json_each(?3))", now, c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
+/** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. to — только те, которых не слышала работница или, пока она не за делом, никто. */
+export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], to?: "work" | "lead"): string[] => (ready.some((l) => l.ask === "pr") ? [] : told(spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => !to || unheard(a, to))));
+/** Об отказах, что в силе у правок дела, с этого мига знает работница, а сказали не ей (lead) — приёмщица и ведущая. */
+export const heardOps = ({ c, tasks, answers }: Full, now: number, to: "work" | "lead" = "work"): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => unheard(a, to)); return all.length ? [["UPDATE answers SET at = ?1, since = ?2 WHERE n = ?3 AND row IN (SELECT value FROM json_each(?4))", now, to === "work" ? now : LED, c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
 /** Дубль f отдаёт основному into записи всех правок, что ему называли, и снятых на время тоже: событие о них найдёт основное. Отказы в силе — с этого мига: там их не слышал никто. */
 export function broughtOps(into: Full, f: Full, now: number): Op[] {
   const names = [...f.answers.keys()].filter(isEdit);
-  return [...namedOps(names, now, into.c.n), ...spurned(names, f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n"), row: true }, now))];
+  return [...namedOps(names, now, into.c.n), ...spurned(names, f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n") }, now))];
 }
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
@@ -342,13 +345,16 @@ export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => ed
 /* ===== Люди и сессии ===== */
 
 export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is Seated => !!s?.serial && s.spec.project === p.project;
+/** Папка рук верхней цели: под корневой они легли бы россыпью в сам список проекта. */
+export const FOLDER = (project: string): string => `${project}-hands`;
+export const folderIn = (p: Pick<Place, "project">, sessions: SessionRow[]): SessionRow | undefined => sessions.find((s) => s.by === YARD && ours(p, s) && s.spec.name === FOLDER(p.project));
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
 /** Остановила её не Верфь: такую она не поднимает и не убирает. Уложенную за тишину поднимает любое её дело. */
 export const held = (s: Pick<SessionRow, "state" | "halt"> | undefined): boolean => s?.state === "stopped" && s.halt?.by !== YARD;
 /** Ввода ей не дают: её остановил человек или она упала. Ради слов и ответов таких не поднимают — ждут, пока встанет; упавшую поднимает только новая задача. */
 export const down = (s: SessionRow | undefined): boolean => held(s) || s?.state === "failed";
-/** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
-export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
+/** До какого часа сессия с человеком: час тишины после его слова. Часа машина не назвала — говорил он раньше, чем его стали записывать. */
+export const withHuman = ({ humanAt = 0 }: Pick<SessionRow, "humanAt">, quiet: number): number => humanAt + quiet;
 
 /* ===== Вести ===== */
 
