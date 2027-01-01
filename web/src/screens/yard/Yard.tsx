@@ -49,6 +49,6 @@ function YardMap({ project, own, words, on, root }: { project: string; own: Proj
   if (!book.data) return <div className="sh-wait" />;
   const press = (tag: string) => { const g = y?.of.get(tag); if (on && g) void go(g !== by && onMap(g) ? `${mapPath(project)}?by=${encodeURIComponent(tag)}` : goalPath(on, tag)); };
   return <MapView docs={book.data.docs} top={top} places={words.places} of={of} project={project} root={root} name={own.name} onBy={press}
-    over={on && asks[0] && <Asked key={asks[0].id} on={on} a={asks[0]} more={asks.length - 1} here={!!(by || chain)} />} here={on && here && (numberWord(here) || here.lead || here.own.length > 0) && <Here on={on} g={here} full={!!by} />}
+    over={on && asks[0] && <Asked key={asks[0].question} on={on} a={asks[0]} more={asks.length - 1} here={!!(by || chain)} />} here={on && here && (numberWord(here) || here.lead || here.own.length > 0) && <Here on={on} g={here} full={!!by} />}
     by={by && { title: by.title, back: mapPath(project, by.place && seatOf(by.place, top).leaf), words: `${by.title}: ${by.holds.length && !by.number ? "кого держит" : "что держит"}` }} />;
 }

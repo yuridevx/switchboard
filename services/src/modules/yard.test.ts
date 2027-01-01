@@ -35,7 +35,7 @@ describe("дело от начала до конца", () => {
     x.prs.set(7, () => ({ state: "open", merged: false }));
     await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
     await x.run();
-    expect(await x.get(id)).toMatchObject({ state: "wait", stage: "judge", ready: [{ text: "в стволе", word: "early", note: "открыт team/site#7" }, { text: "0 блокеров" }] });
+    expect(await x.get(id)).toMatchObject({ state: "wait", stage: "judge", ready: [{ text: "в стволе", word: "early", note: "team/site#7: открыт" }, { text: "0 блокеров" }] });
     expect(x.sent("role.wake").some((f) => f.name!.includes("judge"))).toBe(false);
     x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
     await x.run(Date.now() + 31 * MIN);
@@ -112,6 +112,18 @@ describe("числа и руки", () => {
     expect([again.state, again.lines.some((l) => l.text.includes("✕ Падения: = 0 — 5 при цели = 0"))]).toEqual(["next", true]);
     expect((await x.page()).cases.filter((c) => c.title === "Падения")).toHaveLength(1);
   });
+  // чьё: стопы совета 1 янв. 2027 — дело числа минует замысел, а имя с большой буквы кладёт весь проект
+  it("у дела от числа тот же ход, что у любого: есть строка замысла — с неё; имена чисел и проверок — любые, какие пускает определение", async () => {
+    const x = await moored({ ready: [{ text: "замысел принят", ask: "human", plan: true }], checks: { Lint: { title: "Чисто", at: "@laptop", run: "lint", for: "30s" } }, numbers: { CI: number({ tag: "project" }) } });
+    x.says.set("true", () => "1");
+    await x.run(Date.now() + HOUR + MIN);
+    expect(await x.get("y1")).toMatchObject({ state: "go", stage: "plan", ready: [{ plan: true }, { ask: "number:CI" }], tasks: [{ kind: "plan", text: "напиши замысел" }] });
+    await x.does(W, { do: "done", ticket: "y1", line: "поправлю сборку" });
+    await x.run();
+    expect((await x.page()).asks).toMatchObject([{ id: "site-y1", text: "замысел принят", accept: true }]);
+    const id = await x.does("root@laptop", { do: "case", title: "Прибрать", ready: [{ text: "чисто", ask: "check:Lint" }] });
+    expect((await x.page()).cases.map((c) => c.id)).toEqual(expect.arrayContaining(["site-y1", id]));
+  });
   it("эталон 17 · одно и то же у многих: рука берёт худшего, следующее дело — о следующем", async () => {
     const x = await moored({ pace: { size: 2 }, tags: [{ name: "bosses", pace: { size: 2 } }], numbers: { bosses: number({ title: "Побед", tag: "bosses", goal: "≥ 80 %", each: true, check: { at: "@laptop", run: "bosses", for: "30s" } }) } });
     x.says.set("bosses", () => "90 Гром\n12 Зарох\n40 Лич\n30 Старый кузнец");
@@ -177,7 +189,7 @@ describe("ведущие и человек", () => {
     const mine = x.need<{ id: string }>(await x.s.ask("yard.do", { project: "site", do: "case", title: "Моё" })).id;
     await x.run();
     expect(x.sent("role.wake").map((f) => f.name).filter((n) => n !== "root")).toEqual([mine]);
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: mine, line: "вижу, хорошо" }));
+    x.need(await x.answers(mine, "вижу, хорошо", { all: true }));
     expect(await x.get(mine)).toMatchObject({ end: "done" });
   });
 });
@@ -189,7 +201,7 @@ describe("дело кончено, а работница ещё нужна", () 
     const x = await moored({}, sessions), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await x.run();
     const got = await before(x);
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: id, line: "ок" }));
+    x.need(await x.answers(id, "ок", { all: true }));
     await x.run(at + 20 * MIN);
     return { x, at, got: got as string };
   }
@@ -257,14 +269,13 @@ describe("дело кончено, а работница ещё нужна", () 
 });
 
 // чьё: приёмка запроса, 31 дек. 2026 — на рабочем флоте три проекта с «y» в имени: их дела ждали бы друг друга вечно
-it("дело ждёт другое у проекта, в чьём имени есть «y»: полный номер и короткий; то кончено — и это готово", async () => {
-  const P = "pmy0yard", x = await moored({}, [], P), open = (title: string, o: object = {}) => x.does("root@laptop", { do: "case", title, ...o }), over = async (id: string) => x.does(`${id}@laptop`, { do: "done", ticket: id, line: "сделала" });
-  const [one, two] = [await open("Первое"), await open("Второе")], full = await open("Ждёт первого", { ready: [{ text: "кончено", ask: one }] }), short = await open("Ждёт второго", { ready: [{ text: "кончено", ask: "y2" }] });
+it.each(["pmy0yard", "Shop-Y2"])("дело ждёт другое у проекта, в чьём имени есть «y» или большая буква, — %s: полный номер и короткий; то кончено — начато и это, сняли — слышит ведущая", async (P) => {
+  const x = await moored({}, [], P), open = (title: string, o: object = {}) => x.does("root@laptop", { do: "case", title, ...o }), over = async (id: string) => x.does(`${id}@laptop`, { do: "done", ticket: id, line: "сделала" });
+  const [one, two, gone] = [await open("Первое"), await open("Второе"), await open("Третье", { in: "9h" })], never = await open("Ждёт снятого", { ready: [{ text: "кончено", ask: gone }] }), full = await open("Ждёт первого", { ready: [{ text: "кончено", ask: one }] }), short = await open("Ждёт второго", { ready: [{ text: "кончено", ask: "y2" }] });
+  await x.does("root@laptop", { do: "drop", ticket: gone, line: "не нужно" });
   await x.run();
-  for (const id of [full, short]) await over(id);
-  await x.run();
-  expect([one, two, ...(await Promise.all([full, short].map(async (id) => (await x.get(id)).ready[0]!.note)))]).toEqual([`${P}-y1`, `${P}-y2`, "ещё не кончено", "ещё не кончено"]);
-  for (const id of [one, two]) await over(id);
-  await x.run();
+  const now = (ids: string[]) => Promise.all(ids.map(async (id) => { const c = await x.get(id); return [c.state, c.step, !!x.row(`${id}@laptop`)]; }));
+  expect([one, two, ...(await now([full, short, never]))]).toEqual([`${P}-y1`, `${P}-y2`, ["wait", "кончено — «рано»: ещё не кончено", false], ["wait", "кончено — «рано»: ещё не кончено", false], ["stuck", `ждёт снятого — кончено: ${gone} снято`, false]]);
+  for (const ids of [[one, two], [full, short]]) { for (const id of ids) await over(id); await x.run(); }
   expect([(await x.get(full)).end, (await x.get(short)).end]).toEqual(["done", "done"]);
 });

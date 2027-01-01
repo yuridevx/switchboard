@@ -45,7 +45,7 @@ describe("переезд", () => {
   it("эталон 19 · без move — план, и ничего не записано; с move — у каждого открытого одно дело с его номером, и всё при нём", async () => {
     const x = await shop(), t = await full(x);
     const before = await x.s.ask("board.get", { project: "site" }), { plan } = x.need<{ plan: YardMove }>(await x.apply());
-    expect(plan).toEqual({ cases: 4, errands: 1, questions: 1, waits: 1, events: 0, goals: { problems: 3, fight: 1 }, leads: ["root@laptop", "fight@laptop"], leaving: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"] });
+    expect(plan).toEqual({ cases: 4, errands: 1, questions: 1, waits: 1, returned: 0, events: 0, goals: { problems: 3, fight: 1 }, leads: ["root@laptop", "fight@laptop"], leaving: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"] });
     expect((await x.s.ask("board.get", { project: "site" })).result).toEqual(before.result);
     expect(await x.s.ask("yard.get", { project: "site" })).toMatchObject({ ok: false, error: "no_yard" });
 
@@ -68,6 +68,88 @@ describe("переезд", () => {
     // повтор — обычное применение: дел не прибавилось
     expect(x.need(await x.apply({ move: true }))).not.toHaveProperty("moved");
     expect(await all(x)).toHaveLength(7);
+  });
+  // чьё: стоп совета 1 янв. 2027 — срок переезжал, а команда, что приводит его раньше, оставалась в мастерской
+  it("ожидание с командой переехало: её спрашивают и на новом месте, и час приходит раньше срока", async () => {
+    const x = await shop(), wait = await post(x, "coder@laptop", { board: undefined, to: "coder@laptop", title: "жду сборку", in: "12h", or: "проверю сборку", when: { run: "ci", for: "10s", every: "5m" } });
+    x.says.set("ci", () => "75!рано");
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 6 * MIN);
+    expect((await x.get(wait)).state).toBe("wait");
+    x.says.set("ci", () => "собрано");
+    await x.run(Date.now() + 6 * MIN);
+    await x.run();
+    expect([(await x.get(wait)).end, x.heard().filter((h) => h.to === "coder@laptop").at(-1)!.text]).toEqual(["done", expect.stringMatching(/собрано.*проверю сборку/)]);
+  });
+  // чьё: стоп 8 совета 1 янв. 2027 — без часа задача в чьих-то руках вставала молча; таблица родов — в описании запроса
+  const MINE = { do: "post", board: undefined }, tomorrow = async (x: Site) => { await x.run(Date.now() + HOUR + MIN); await x.run(); return (to: string) => x.heard().filter((h) => h.to === to).map((h) => h.text).join("\n"); };
+  it("вернувшееся поручение: час тишины — и давшей скажут, что ответ у неё; в плане оно своим числом", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Посчитай прогоны", ready: "число названо" });
+    x.need(await act(x.s, "coder@laptop", { do: "give", ticket: id, line: "сорок два" }));
+    expect(x.need<{ plan: YardMove }>(await x.apply()).plan).toMatchObject({ returned: 1, waits: 0, errands: 0 });
+    expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved).toMatchObject({ returned: 1, waits: 0, errands: 0 });
+    expect((await x.get(id)).gist).toContain("Готово, когда: число названо");
+    expect((await tomorrow(x))("root@laptop")).toContain("поручение вернулось");
+    expect(await x.get(id)).toMatchObject({ state: "over" });
+  });
+  it("ожидание себе без срока: чего ждала, названо новым номером, и час у него есть", async () => {
+    const x = await shop(), base = await post(x, "root@laptop", { title: "Обойти столб" }), id = await post(x, "coder@laptop", { ...MINE, to: "coder@laptop", title: "жду столб", links: [base] });
+    x.need(await x.apply({ move: true }));
+    const now = (await x.get(base)).id;
+    expect((await x.get(id)).machine).toContain(now);
+    // то дело застряло: запасной час — через сутки, а не через час тишины
+    expect((await tomorrow(x))("coder@laptop")).not.toContain("жду столб");
+    await x.run(Date.now() + 24 * HOUR);
+    expect((await tomorrow(x))("coder@laptop")).toMatch(new RegExp(`жду столб.*ждала: ${now}`, "s"));
+  });
+  it("взятое и поручение без срока: через час тишины держащей напомнят; успела назвать свой срок — нет", async () => {
+    const x = await shop(), one = await post(x, "root@laptop", { title: "Обойти столб" }), two = await post(x, "root@laptop", { ...MINE, to: "coder-2@laptop", title: "Посчитай прогоны", ready: "число", links: ["https://example.com/run"] });
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: one }));
+    x.need(await x.apply({ move: true }));
+    expect(await x.get(two)).toMatchObject({ gist: expect.stringContaining("Готово, когда: число"), machine: expect.stringContaining("example.com/run") });
+    await x.does("coder@laptop", { do: "say", ticket: (await x.get(one)).id, in: "6h", or: "проверю столб" });
+    const said = await tomorrow(x), all = x.s.seen.delivered.map((f) => JSON.stringify(f)).join("\n");
+    expect(all).not.toContain("Обойти столб» — Срок пришёл");
+    expect(said("coder-2@laptop")).toContain("проект переехал на Верфь");
+  });
+  it("взятое человеком с доски роли — вопрос ему: сутки молчания работнику ничего не дают, а «сделано» дело кончает", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { title: "Договор с банком" });
+    x.need(await x.s.ask("board.do", { project: "site", do: "take", ticket: id }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 26 * HOUR);
+    expect(await x.get(id)).toMatchObject({ state: "you", asker: "root@laptop" });
+    x.need(await x.answers((await x.get(id)).id, "подписал"));
+    x.heard();
+    await x.run();
+    const c = await x.get(id);
+    expect([c.end, c.tasks.map((t) => t.kind), x.heard().some((h) => h.to === "root@laptop" && h.text.includes("подписал"))]).toEqual(["done", ["ask"], true]);
+  });
+  it("свободное со сроком: слова срока получает та, кому дали дело", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { title: "Обойти столб" });
+    x.need(await x.s.ask("board.do", { project: "site", do: "add", ticket: id, in: "3h", or: "замерить заново" }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 2 * HOUR);
+    expect(await x.get(id)).toMatchObject({ state: "wait" });
+    await x.run(Date.now() + 2 * HOUR);
+    expect((await x.get(id)).tasks.at(-1)).toMatchObject({ kind: "do", text: expect.stringContaining("замерить заново") });
+  });
+  it("событие того же ключа посреди переезда: дело одно — переехавшее, слова обоих в нём", async () => {
+    const x = await shop(), id = (await said(x, "secret:db")).id, sessions = x.s.platform.sessions;
+    let calls = 0;
+    x.s.platform.sessions = async (f) => { if (++calls === 2) await event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "секрет снова не подошёл", by: ".secrets", trace: "t2" }); return sessions(f); };
+    x.need(await x.apply({ move: true }));
+    x.s.platform.sessions = sessions;
+    const all = await x.db().all<{ n: number; was: string }>("SELECT n, was FROM cases WHERE key = 'secret:db' AND over IS NULL");
+    expect(all.map((c) => c.was)).toEqual([id]);
+    expect(JSON.stringify((await x.get(id)).lines)).toContain("секрет снова не подошёл");
+  });
+  // чьё: седьмой круг совета — «часть для машин» переехавшего осталась в тикете, и со слиянием терялась
+  it("переехавший тикет слили с другим делом: часть для машин и сказанное в тикете — у основного", async () => {
+    const x = await shop(), t = await full(x);
+    x.need(await x.apply({ move: true }));
+    const main = await x.does("root@laptop", { do: "case", title: "Дверь не открывается", machine: "проба 7" }), dup = (await x.get(t.free)).id;
+    x.need(await x.act("root@laptop", { do: "drop", ticket: dup, into: main, line: "то же" }));
+    expect((await x.get(main)).machine).toMatch(/^проба 7\n[^]*run 41$/);
   });
 
   it("эталон 21 · модель у проекта одна: доски отказывают с новым номером, такт и число мастерской молчат, прежний закрытый тикет читается", async () => {
@@ -150,7 +232,9 @@ describe("переезд", () => {
         met.add(on);
         expect([own.error ?? "", board.error ?? "", book.error ?? "", give.error ?? "", back.ok], at).toEqual([...{ Верфь: ["", "other_model", "", ""], переезжает: ["no_yard", "other_model", "no_yard", "no_yard"], мастерская: ["no_yard", "", "", ""] }[on], true]);
         if (on === "мастерская") x.need(await x.s.ask("board.do", { project: "site", do: "close", ticket: (give.result as { id: string }).id, outcome: "dropped", line: "проба" }));
-        x.need(await x.apply({ move: true }));
+        // что перевёз оборванный, повтор называет вместе со своим; переезд дошёл до определения — повтор уже обычное применение
+        const again = x.need<{ moved?: YardMove }>(await x.apply({ move: true })).moved;
+        if (on === "Верфь") expect(again, at).toBeUndefined(); else expect(again, at).toMatchObject({ cases: 2, errands: 1, goals: { problems: 2 } });
       }
       expect((await all(x)).map((c) => c.was), at).toEqual([one, two, three]);
       const [a, b, c] = [await x.get(one), await x.get(two), await x.get(three)];

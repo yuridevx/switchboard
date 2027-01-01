@@ -4,8 +4,8 @@ import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf,
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { isWork, opened, seen } from "./flow.ts";
-import { branchOf, type Goal, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
+import { isWork, keyOf, type Line, opened, seen } from "./flow.ts";
+import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { awaited, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
@@ -15,12 +15,12 @@ const DAY = 86_400_000, NEXT = 5, FOUND = 40, LOOKED = 2000;
 /** Что сейчас с делом — одной фразой. */
 function stepOf(y: Pick<Yard, "tree">, f: Full, sessions: SessionRow[], now: number): Pick<YardRow, "state" | "step"> & { stage?: YardRow["stage"]; till?: number } {
   const { c } = f, open = opened(f), who = open?.who ? (open.who === "human" ? "человек" : nameOf(open.who, sessions)) : undefined;
-  if (c.over !== null) return { state: "over", step: { done: "сделано", dropped: c.tag === null ? "не вышло" : "снято", dup: `дубль ${c.links.at(-1) ?? ""}` }[c.end ?? "done"] };
+  if (c.over !== null) return { state: "over", step: { done: "сделано", dropped: c.tag === null ? "не вышло" : "снято", dup: `дубль ${c.links[0] ?? ""}` }[c.end ?? "done"] };
   if (c.tag === null) return open?.kind === "ask" ? { state: "you", step: open.till ? `без ответа — ${open.or}` : "ждёт человека", ...(open.till ? { till: open.till } : {}) } : { state: c.asker === open?.who ? "wait" : "go", step: c.asker === open?.who ? `ждёт часа: ${open?.or ?? ""}` : open?.line ?? "у исполнителя", ...(open?.till ? { till: open.till } : {}) };
-  const d = deedOf(y.tree, f), s = seen(d, now), a = s.line ? f.answers.get(s.line.text) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
+  const d = deedOf(y.tree, f), s = seen(d, now), a = s.line ? d.answers.get(keyOf(s.line)) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
   const step = {
-    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.row ?? open?.text ?? ""}`, wait: s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
-    next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: `${s.tell?.why === "rounds" ? "круги вышли" : s.line ? "приёмка вернулась" : "вернулось"}${s.line ? ` — ${s.line.text}` : ""}${s.tell?.text ? `: ${cut(s.tell.text, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
+    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.text ?? ""}`, wait: s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
+    next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: `${s.tell?.why === "rounds" ? "круги вышли" : s.tell?.why === "gone" ? "ждёт снятого" : s.line ? "приёмка вернулась" : "вернулось"}${s.line ? ` — ${s.line.text}` : ""}${s.tell?.text ? `: ${cut(s.tell.text, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
   }[s.state];
   return { state: s.state, step, stage: s.stage, ...(s.till !== undefined ? { till: s.till } : {}) };
 }
@@ -62,16 +62,19 @@ export const readHandlers: Bound[] = [
   handle(yardGet, async (i, ctx): Promise<Answer> => {
     const y = await yardIn(ctx, i.project ?? (i.ticket ? caseOf(i.ticket)?.project : undefined)), now = Date.now();
     if (i.ticket !== undefined) {
-      const at = caseOf(i.ticket), old = at ? undefined : i.ticket.startsWith("w") ? `${y.project}-${i.ticket}` : i.ticket, sessions = await y.sessions(), f = (at ? await casesBy(y, "n = ?", at.n) : await casesBy(y, "was = ?", old!)).at(-1);
+      const at = caseOf(i.ticket), old = at ? undefined : /^w\d+$/.test(i.ticket) ? `${y.project}-${i.ticket}` : i.ticket;
+      if (at?.project && at.project !== y.project) throw new Refusal("no_ticket", `дела ${i.ticket} в проекте ${y.project} нет`);
+      const sessions = await y.everyone(), f = (at ? await casesBy(y, "n = ?", at.n) : await casesBy(y, "was = ?", old!)).at(-1);
       // прежний тикет: стал делом — оно; закрыт до переезда — как был. Его хронология и часть для машин остались у него
       const past = f?.c.was ?? old, was = past && /-w[1-9]\d*$/.test(past) ? await former().past(ctx.env, ctx.fleet, y.project, past) : undefined;
       if (!f && !was) throw new Refusal("no_ticket", `дела ${i.ticket} нет: номер — y41, у прежнего тикета — w41`);
       if (!f) return { case: { id: was!.from, title: was!.title, state: "over", step: was!.end ?? "закрыт", since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
-      const { c } = f, lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
+      const { c } = f, d = deedOf(y.tree, f), lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
       return { case: {
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),
-        ready: (c.tag === null ? [] : deedOf(y.tree, f).ready).map((l) => { const a = f.answers.get(l.text); return { ...l, ...(a ? { word: a.word, at: a.at || a.since, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
-        tasks: f.tasks.map((t) => ({ kind: t.kind, ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
+        // и свои строки о коде, пока правка не названа: иначе ведущая, переписав «готово» по увиденному, стёрла бы их не глядя
+        ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
+        tasks: f.tasks.map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
         lines: [...(was?.lines ?? []), ...lines.map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) }))],
       } };
     }
@@ -84,7 +87,7 @@ export const readHandlers: Bound[] = [
     }
     if (i.full) {
       const day = new Map((await y.d.all<{ who: string; c: number }>("SELECT who, count(*) AS c FROM told WHERE first > ? AND who <> '' GROUP BY who", now - DAY)).map((x) => [x.who, x.c])), waits = new Map((await y.d.all<{ who: string; f: number }>("SELECT who, min(first) AS f FROM told WHERE key NOT LIKE 'new:%' AND key NOT LIKE 'won:%' AND key NOT LIKE 'left:%' GROUP BY who")).map((x) => [x.who, x.f]));
-      const ended = await casesBy(y, "over > ? AND tag IS NOT NULL", now - 2 * DAY), asks = w.open.flatMap((f) => { const t = opened(f); return t?.kind === "ask" ? [{ ...row(f), text: t.row ? t.text : f.c.tag === null ? f.c.gist || f.c.title : t.text, ...(t.options ? { options: t.options } : {}), ...(t.or ? { or: t.or } : {}), ...(t.row ? { accept: true as const } : {}) }] : []; });
+      const ended = await casesBy(y, "over > ? AND tag IS NOT NULL", now - 2 * DAY), asks = w.open.flatMap((f) => { const t = opened(f); return t?.kind === "ask" ? [{ ...row(f), question: t.k, text: f.c.tag === null && t.text === f.c.title ? f.c.gist || t.text : t.text, ...(t.options ? { options: t.options } : {}), ...(t.or ? { or: t.or } : {}), ...(t.row ? { accept: true as const } : {}) }] : []; });
       return { page: {
         goals: goals.map((g) => goalView(w, g, at, (x) => ({ day: day.get(x.tag) ?? 0, ...(waits.has(x.tag) ? { waits: waits.get(x.tag)! } : {}) }))), cells: Object.entries(w.def.numbers).flatMap(([name, x]) => (x.tag && !x.main && w.tree.of.has(x.tag) ? [cellOf(w, name)] : [])),
         cases: [...deeds, ...ended].map(row), asks, at: y.row.at, commit: y.row.sha,

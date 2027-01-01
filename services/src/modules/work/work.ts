@@ -22,9 +22,9 @@ export type HookEvent = { project: string; name: string; key?: string; text: str
 /** Автор положил работу: запись памяти или сайт. */
 export type Worked = { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; trace: string };
 /** Работа прежней модели для переезда и чтения прежнего номера: from — номер, end — чем кончилась, нет — открыта. holder и asker — постоянные номера сессий или
- *  адрес человека; human — ждёт человека; lines — хронология. */
+ *  адрес человека; passes — сколько раз поручение передали, возврат тоже: 0 — ожидание себе; human — ждёт человека; lines — хронология. */
 export type Past = {
-  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: string; holder?: string; asker?: string; human?: boolean; urgent?: boolean; key?: string;
+  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: string; holder?: string; asker?: string; passes?: number; human?: boolean; urgent?: boolean; key?: string;
   term?: { at: number; or: string; when?: WsWhen }; lines: { at: number; by: string; text: string; sys?: boolean }[];
 };
 /** Событие, ждавшее побудки роли: тикета у него нет. */

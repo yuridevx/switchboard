@@ -1,5 +1,5 @@
 // Стенд Верфи: проект «site» с yard.json в репозитории ролей, машина (yard-machine.ts), которая ведёт сессии, как Host, и часы, что идут до тишины.
-import { fail, type Frame, ok, type Reply, type SessionRow, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, type YardAsk, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
 import { vi } from "vitest";
 import type { Env, Outside } from "../src/env.ts";
 import { records } from "../src/records.ts";
@@ -46,14 +46,14 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     if (n) return Response.json(prs.get(Number(n))?.() ?? { state: "open", merged: false });
     return net(url, init);
   };
-  /** чего машина не может: тип кадра → отказ */
+  /** чего машина не может: тип кадра → почему; слово отказа впереди — «open_failed: процесс не встал», а нет его — машины нет на связи */
   const broken = new Map<string, string>();
   /** Сбой работы по сроку в бою — строка журнала; тест обязан его увидеть. */
   const errors: string[] = [], warns: string[] = [], rang: string[] = [], m = machine(s.state, { root: serial(1), fault: (why) => void errors.push(why) });
   s.platform.sessions = async () => m.picture();
   s.state.answer = (f: Frame): Reply | null => {
     const { script } = f as Frame & { script?: string }, id = f.id!;
-    if (broken.has(f.type)) return fail(id, "offline", broken.get(f.type));
+    if (broken.has(f.type)) { const why = broken.get(f.type)!, [, word, rest] = /^([a-z_]+): (.*)$/.exec(why) ?? []; return fail(id, word ?? "offline", rest ?? why); }
     if (f.type === "shell.run") { const out = says.get(script!)?.() ?? "0", [code, text] = /^(\d+)!(.*)$/s.exec(out)?.slice(1) ?? ["0", out]; return ok(id, { state: code === "0" ? "done" : "failed", code: Number(code), out: text }); }
     return m.answer(f);
   };
@@ -78,6 +78,7 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     if (m.speed.turn < Infinity) m.ends(callsign);
     return r;
   }, need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
+  const page = async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: YardAsk[] } }>(await s.ask("yard.get", { project, full: true })).page;
   const sent = (type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; ticket?: string; spec?: SessionRow["spec"]; kind?: string; uuid?: string })[];
   return {
     s, repo, says, prs, broken, late, warns, outside, run, as, need, sent, m, row: m.row, put: m.put,
@@ -94,9 +95,11 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     /** действие, которое должно пройти: номер дела */
     does: async (callsign: string, fields: object): Promise<string> => need<{ id: string }>(await as(callsign, "yard.do", fields)).id,
     get: async (ticket: string) => need<{ case: YardCase }>(await s.ask("yard.get", { project, ticket })).case,
-    page: async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: (YardRow & { text: string; options?: string[] })[] } }>(await s.ask("yard.get", { project, full: true })).page,
+    page,
+    /** Человек отвечает на странице: карточка шлёт и номер вопроса, который он видит. all — принимает дело целиком. */
+    answers: async (ticket: string, line: string, o: object = {}): Promise<Reply> => s.ask("yard.do", { project, do: "done", ticket, line, question: (await page()).asks.find((q) => q.id === ticket)?.question, ...o }),
     /** ввод, ушедший сессиям, — и сброс: кому и что; повтор номера — вопрос машине, а не ввод */
-    heard: () => { const all = (s.seen.delivered.filter((f) => ["role.wake", "notice", "message"].includes(f.type)) as (Frame & { to: string; name?: string; text: string; uuid?: string })[]).filter((f, i, a) => !f.uuid || a.findIndex((q) => q.uuid === f.uuid) === i); s.seen.delivered.length = 0; return all.map((f) => ({ to: f.type === "role.wake" ? `${f.name}@${f.to.slice(1)}` : f.to, text: f.text })); },
+    heard: () => { const all = (s.seen.delivered.filter((f) => ["role.wake", "notice", "message"].includes(f.type)) as (Frame & { to: string; name?: string; text: string; uuid?: string })[]).filter((f, i, a) => !m.again.has(f) && (!f.uuid || a.findIndex((q) => q.uuid === f.uuid) === i)); s.seen.delivered.length = 0; return all.map((f) => ({ to: f.type === "role.wake" ? `${f.name}@${f.to.slice(1)}` : f.to, text: f.text })); },
     db: () => records(s.env, s.fleet, "yard", [], project),
   };
 }

@@ -51,7 +51,7 @@ describe("поручения, вопросы, сроки", () => {
     x.s.state.answer = answer;
     x.heard();
     await x.run(Date.now() + 7 * MIN);
-    expect(x.heard().filter((h) => h.to === "b@laptop")).toEqual([{ to: "b@laptop", text: expect.stringContaining("без пустых. и по машинам") }]);
+    expect(x.heard().filter((h) => h.to === "b@laptop")).toEqual([{ to: "b@laptop", text: expect.stringContaining("без пустых. Следом сказано: и по машинам") }]);
     // отдали другой: ей — поручение целиком и что не так, прежней — «не доделывай»
     await x.does("a@laptop", { do: "task", ticket: id, to: "c@laptop", title: "а по дням?" });
     x.heard();
@@ -65,7 +65,7 @@ describe("поручения, вопросы, сроки", () => {
     const one = await x.does("a@laptop", ask), two = await x.does("a@laptop", { ...ask, title: "Стереть старое?" });
     await x.run();
     expect((await x.page()).asks.map((q) => [q.title, q.state, q.options])).toEqual([["Покупать реликвии?", "you", ["Покупать", "Не покупать"]], ["Стереть старое?", "you", ["Покупать", "Не покупать"]]]);
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: one, line: "Покупать" }));
+    x.need(await x.answers(one, "Покупать"));
     x.heard();
     await x.run();
     expect(x.heard()).toEqual([{ to: "a@laptop", text: expect.stringContaining("Покупать") }]);
@@ -130,9 +130,9 @@ describe("слово человека и снятая задача", () => {
     await x.run();
     expect(x.heard()).toEqual([{ to: W, text: expect.stringContaining("Остановись: дело ждёт ответа") }]);
     wrote(x, "да, справа");
-    await x.does("root@laptop", { do: "done", ticket: id, line: "обходить справа", word: { text: "да, справа" } });
+    await x.does("root@laptop", { do: "done", ticket: id, line: "обходить справа", word: { text: "да, справа" }, question: (await x.get(id)).tasks.at(-1)!.question });
     const c = await x.get(id);
-    expect([c.state, c.tasks.at(-1)]).toEqual(["stuck", expect.objectContaining({ kind: "ask", who: YURI, end: "done", line: "обходить справа" })]);
+    expect([c.state, c.tasks.at(-1)]).toEqual(["next", expect.objectContaining({ kind: "ask", who: YURI, end: "done", line: "обходить справа" })]);
     await x.does("root@laptop", { do: "task", ticket: id, title: "обойди справа" });
     await x.run();
     await x.does(W, { do: "done", ticket: id, line: "обошла" });
@@ -173,7 +173,7 @@ describe("слово человека и снятая задача", () => {
     expect((await x.act(W, { do: "done", ticket: id, line: "обошла" })).error).toBe("not_yours");
   });
 
-  it.each([["закрыл", { do: "done", line: "уже знаю: 41" }, "человек закрыл: уже знаю: 41"], ["снял", { do: "drop", line: "не нужно" }, "снято: не нужно"]])("человек %s чужое поручение: давшая получает ответ, делавшая — слово остановиться", async (_what, fields, answer) => {
+  it.each([["закрыл", { do: "done", all: true, line: "уже знаю: 41" }, "человек закрыл: уже знаю: 41"], ["снял", { do: "drop", line: "не нужно" }, "снято: не нужно"]])("человек %s чужое поручение: давшая получает ответ, делавшая — слово остановиться", async (_what, fields, answer) => {
     const x = await moored({}, [session("a@laptop", 5), session("b@laptop", 6)]), id = await x.does("a@laptop", { do: "task", to: "b@laptop", title: "посчитай прогоны" });
     await x.run();
     x.heard();

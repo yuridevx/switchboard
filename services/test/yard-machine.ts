@@ -17,8 +17,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   /** чей вызов сейчас в пути: шаг не кончен, и ввода она не берёт. deaf — чей ход вернули словами: нового ввода модель в ответе на них ещё не видит (проба настоящего Claude Code,
    *  1 янв. 2027), и прочтёт его после следующего шага */
   const mid = new Set<string>(), deaf = new Set<string>();
-  /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано */
-  const inbox = new Map<string, Frame[]>(), got = new Map<string, Map<string, string>>(), read: { to: string; who: string; frame: Frame }[] = [];
+  /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано; повторы принятого — вопрос о прежнем, а не ввод */
+  const inbox = new Map<string, Frame[]>(), got = new Map<string, Map<string, string>>(), read: { to: string; who: string; frame: Frame }[] = [], again = new WeakSet<Frame>();
 
   const show = (rows: SessionRow[], at = Date.now()): void => { state.sessions = rows; shown.push({ at, rows }); };
   const set = (who: string, patch: Patch, at = Date.now()): void => show(state.sessions.map((x) => (x.serial === who ? { ...x, ...(typeof patch === "function" ? patch(at) : patch) } : x)), at);
@@ -58,7 +58,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   const no = (f: Frame, word: string, c: string, s?: SessionRow) => fail(f.id!, word, `${c}: ${s ? `сессия ${s.state}` : "нет такой"}`);
 
   return {
-    speed, row, read, got,
+    speed, row, read, got, again,
     /** пришедшее, но ходом ещё не прочитанное */
     unread: (c: string): Frame[] => inbox.get(row(c)?.serial ?? "") ?? [],
     /** картина флота: строки приходят в неё с опозданием */
@@ -97,7 +97,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       /** Ввод принят; queued — ход его ещё не прочёл. Повтор принятого — ответ о прежнем: ждёт ли оно хода. */
       const take = (who: Row): { queued: boolean } => {
         const busy = who.state !== "idle";
-        if (known) return { queued: busy && !!inbox.get(who.serial)?.some((q) => (q as { uuid?: string }).uuid === x.uuid) };
+        if (known) return again.add(f), { queued: busy && !!inbox.get(who.serial)?.some((q) => (q as { uuid?: string }).uuid === x.uuid) };
         if (x.uuid) got.set(who.serial, new Map(got.get(who.serial)).set(x.uuid, f.from!));
         if (f.priority === "quiet") return { queued: true };
         input(c, f);
@@ -106,6 +106,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       switch (f.type) {
         case "role.wake": {
           if (!s && !x.spec) return no(f, "no_session", c);
+          if (s && x.spec?.project && s.spec.project !== x.spec.project) return no(f, "name_taken", c, s);
           if (s && s.state === "failed") return no(f, "failed", c, s);
           if (s && !takesMessages(s.state)) return no(f, "stopped", c, s);
           if (!s) {

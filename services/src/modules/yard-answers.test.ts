@@ -1,0 +1,226 @@
+// Ответ — о том, что спросили: человек отвечает на вопрос, который видел; его слово — не молчание; «да» и готовность — о нынешних условиях.
+// чьё: предварительное чтение совета 1 янв. 2027, роды 1, 2 и 3 — три модели независимо; пробы — prod163.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { placeOf } from "./yard/base.ts";
+import { pass } from "./yard/pass.ts";
+import { pr } from "./yard/events.ts";
+import { cut, DAY, FILE, HOUR, MIN, moored, number, session, type Site, YURI } from "../../test/yard.ts";
+
+afterEach(() => void vi.useRealTimers());
+const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", DB = "db@laptop", H = "helper@laptop";
+const PAGE = { text: "вид принят", ask: "human" }, PLAN = { text: "можно стирать", ask: "human", plan: true }, CLEAN = { text: "0 блокеров", ask: "session" };
+/** что прочла сессия */
+const read = (x: Site, who: string) => x.m.read.filter((r) => r.to === who).map((r) => (r.frame as { text?: string }).text).join("\n");
+const later = (x: Site, ms: number) => x.run(Date.now() + ms);
+const apply = async (x: Site, def: object) => { x.repo.files[FILE] = JSON.stringify({ project: "site", ...def }); x.repo.sha += "+"; x.need(await x.apply()); await x.run(); };
+/** человек сказал это в разговоре с корневой */
+const wrote = (x: Site, text: string) => {
+  const rest = x.s.state.net;
+  x.s.state.net = (url, init) => { const u = new URL(url), p = u.searchParams; return u.host === "ch.test:8443" && (p.get("query") ?? "").includes("talk IN (SELECT talk") ? Response.json({ data: p.get("param_session") === R ? [{ data: JSON.stringify({ kind: "in", id: "m1", from: "pult~yuri@example.com", text }) }] : [] }) : rest(url, init); };
+  return { text };
+};
+const question = async (x: Site, id: string) => (await x.get(id)).tasks.findLast((t) => t.kind === "ask")!.question!;
+const sends = async (x: Site, id: string) => { await x.does(W, { do: "done", ticket: id, line: "готово", links: [] }); await x.run(); };
+
+describe("ответ человека — на вопрос, который он видел", () => {
+  const ASK = { do: "task", to: "human", title: "Стирать старое?", in: "1h", or: "сотру" };
+  const asked = async (o: object = {}) => { const x = await moored({}, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Чистка базы", ...o }); await x.run(); return { x, id }; };
+  it.each([
+    ["срок прошёл, решено умолчанием", async (x: Site, id: string) => { await x.does(R, { ticket: id, ...ASK }); await x.run(); return [await question(x, id), () => later(x, 61 * MIN)]; }, "возражений нет: сотру"],
+    ["ведущая дала работу, не дождавшись", async (x: Site, id: string) => { await x.does(R, { ticket: id, ...ASK }); await x.run(); return [await question(x, id), () => x.does(R, { do: "task", ticket: id, title: "сотри, кроме отчётов" })]; }, "дали другую"],
+    ["спросили о другом", async (x: Site, id: string) => { await x.does(R, { ticket: id, ...ASK }); const q = await question(x, id); return [q, async () => { await x.answers(id, "нет"); await x.does(R, { ticket: id, ...ASK, title: "А копии?" }); }]; }, "решён"],
+    ["другой человек уже ответил", async (x: Site, id: string) => { await x.does(R, { do: "edit", ticket: id, ready: [PAGE, CLEAN] }); await x.run(); await sends(x, id); const q = await question(x, id); return [q, async () => x.need(await x.answers(id, "да"))]; }, "решён"],
+    ["строку переписали", async (x: Site, id: string) => { await x.does(R, { do: "edit", ticket: id, ready: [PAGE] }); await x.run(); await sends(x, id); return [await question(x, id), () => x.does(R, { do: "edit", ticket: id, ready: [{ ...PAGE, text: "вид принят на телефоне" }] })]; }, "строку сменили"],
+  ] as [string, (x: Site, id: string) => Promise<[number, () => Promise<unknown>]>, string][])("%s: и «да», и «нет», и слово, что принесла сессия, — отказ с тем, чем тот кончился; дело идёт, как шло", async (_what, ask, how) => {
+    const { x, id } = await asked(), [q, meanwhile] = await ask(x, id);
+    await meanwhile();
+    await x.run();
+    const was = await x.get(id), word = wrote(x, "нет, не стирай");
+    for (const o of [{ line: "да" }, { line: "там отчёты", no: true }]) {
+      expect(await x.s.ask("yard.do", { project: "site", do: "done", ticket: id, question: q, ...o })).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining(how) });
+      expect(await x.act(R, { do: "done", ticket: id, question: q, word, ...o })).toMatchObject({ ok: false, error: "changed" });
+    }
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: was.state, ready: was.ready, tasks: was.tasks });
+  });
+  it("вопроса нет вовсе — «нет» дела не кончает; номер не назван — отказ называет его; со словом человека свою задачу не сдать", async () => {
+    const { x, id } = await asked(), word = wrote(x, "пока не трогайте");
+    for (const who of [W, R]) expect(await x.act(who, { do: "done", ticket: id, line: "пока не трогать", no: true, word: who === R ? word : { ...word, session: R } })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("ни о чём не спрашивают") });
+    expect(await x.answers(id, "не подходит", { no: true })).toMatchObject({ ok: false, why: "этого вопроса уже нет" });
+    expect((await x.get(id)).state).toBe("go");
+    await x.does(R, { ticket: id, ...ASK });
+    const q = await question(x, id);
+    expect(await x.answers(id, "нет", { question: undefined })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("сейчас спрашивают «Стирать старое?»") });
+    expect(await x.act(R, { do: "done", ticket: id, line: "не стирать", word })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`question: ${q}`) });
+    await x.does(R, { do: "done", ticket: id, line: "не стирать: там отчёты", no: true, question: q, word });
+    await x.run();
+    // прерванное ради вопроса продолжает та же работница — уже с ответом
+    expect([(await x.get(id)).state, read(x, W).split("человек ответил — не выходит: не стирать: там отчёты").length]).toEqual(["go", 2]);
+  });
+  it("дело целиком принимает человек, и явно: сам или словом, что принесла сессия; строк больше не спросят", async () => {
+    const { x, id } = await asked({ ready: [CLEAN] }), two = await x.does(R, { do: "case", title: "Второе", ready: [CLEAN] });
+    expect(await x.act(R, { do: "done", ticket: id, all: true })).toMatchObject({ ok: false, error: "not_yours" });
+    expect(await x.answers(id, "нет", { all: true, no: true })).toMatchObject({ ok: false, error: "bad_input" });
+    x.need(await x.answers(id, "вижу, хорошо", { all: true }));
+    await x.does(R, { do: "done", ticket: two, all: true, line: "хватит и этого", word: wrote(x, "хватит") });
+    await x.run();
+    expect([await x.get(id), await x.get(two)].map((c) => [c.end, c.lines.at(-1)!.by])).toEqual([["done", YURI], ["done", YURI]]);
+    expect(read(x, W)).toContain("человек закрыл — вижу, хорошо");
+  });
+  it("спросили посреди приёмки: ответил — приёмку спрашивают снова сами; промолчал без умолчания — решает ведущая", async () => {
+    const { x, id } = await asked({ ready: [CLEAN] });
+    await sends(x, id);
+    await x.does(R, { ticket: id, ...ASK });
+    await x.run();
+    x.need(await x.answers(id, "да"));
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "go", stage: "judge", who: J });
+    await x.does(R, { do: "task", ticket: id, to: "human", title: "Показать?", line: "просил показать", word: wrote(x, "покажи") });
+    await x.run();
+    await later(x, DAY + MIN);
+    expect([(await x.get(id)).state, read(x, R)]).toEqual(["stuck", expect.stringContaining("человек не ответил — решай сама")]);
+  });
+  it("решено умолчанием — его знает и та, кто дело делает: оно в хронологии", async () => {
+    const { x, id } = await asked();
+    await x.does(R, { ticket: id, ...ASK });
+    await later(x, 61 * MIN);
+    expect([read(x, W), (await x.get(id)).lines.map((l) => l.text).join()]).toEqual([expect.stringContaining("он не возразил — сотру"), expect.stringContaining("«Стирать старое?»: возражений нет: сотру")]);
+  });
+  it("команду к сроку вопроса человеку не принимают: её некому исполнить", async () => {
+    const { x, id } = await asked();
+    for (const ticket of [undefined, id]) expect(await x.act(R, { ...ASK, ...(ticket ? { ticket } : {}), when: { run: "true", for: "10s", every: "1m" } })).toMatchObject({ ok: false, error: "bad_input" });
+  });
+});
+
+describe("слово человека — не молчание", () => {
+  it.each(["вопрос дела", "вопрос без дела", "приёмка человеком"])("%s: он сказал, а на вопрос не ответил — спросившая слышит сразу, и согласием это не станет ни в час, ни через сутки", async (kind) => {
+    const x = await moored({ tags: [{ name: "db", lead: {} }] }), accept = kind === "приёмка человеком";
+    await x.run();
+    let id = kind === "вопрос без дела" ? "" : await x.does(R, { do: "case", title: "Чистка базы", tag: "db", ...(accept ? { ready: [PAGE] } : {}) });
+    await x.run();
+    if (accept) await sends(x, id);
+    else id = await x.does(DB, { do: "task", ...(id ? { ticket: id } : {}), to: "human", title: "Стирать старое?", in: "2h", or: "сотру" });
+    await x.run();
+    x.m.read.length = 0;
+    const said = x.need<{ notes?: { text: string }[] }>(await x.act(R, { do: "say", ticket: id, line: "не стирать: там отчёты", word: wrote(x, "не стирай") }));
+    expect(said.notes).toEqual([expect.objectContaining({ text: expect.stringContaining(`question: ${await question(x, id)}`) })]);
+    await x.run();
+    expect(read(x, DB).split("там отчёты")).toHaveLength(2);
+    await later(x, 3 * HOUR);
+    await later(x, 2 * DAY);
+    expect([read(x, DB), (await x.get(id)).state]).toEqual([expect.not.stringContaining("не возразил"), "you"]);
+    x.need(await x.answers(id, "не стирай", accept ? { no: true } : {}));
+    await x.run();
+    expect((await x.get(id)).state).not.toBe("you");
+  });
+  it("его слово принесли правкой дела — вопрос в нём тоже больше не решается молчанием", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Чистка базы" });
+    await x.run();
+    await x.does(W, { do: "task", to: "human", title: "А журнал?", in: "1h", or: "сотру" });
+    await x.does(R, { do: "task", ticket: id, to: "human", title: "Стирать?", in: "2h", or: "сотру" });
+    await x.does(R, { do: "edit", ticket: id, gist: "кроме отчётов", line: "отчёты не трогать", word: wrote(x, "отчёты не трогай") });
+    await later(x, 3 * HOUR);
+    expect((await x.get(id)).state).toBe("you");
+  });
+});
+
+describe("«да» и готовность — о нынешних условиях", () => {
+  const N = { text: "число в цели", ask: "number:loops" }, CHECK = { text: "чисто", ask: "check:lint" };
+  const def = (o: { goal?: string; run?: string } = {}) => ({ numbers: { loops: number({ tag: "project", goal: o.goal ?? "= 0", check: { at: "@laptop", run: "loops", for: "30s" } }) }, checks: { lint: { title: "Чисто", at: "@laptop", run: o.run ?? "lint", for: "30s" } } });
+  const AT = { place: "system/web" }, GOAL = { tags: [{ name: "fight", place: "system/fight" }, { name: "web", place: "system/web" }] };
+  /** Дело под присмотром: сдано, проверка и число — «да». */
+  const watched = async () => {
+    const x = await moored({ ...def(), ...GOAL });
+    x.says.set("lint", () => "ok"); x.says.set("bad", () => "1!упала"); x.says.set("loops", () => "0");
+    const id = await x.does(R, { do: "case", title: "Вход сломан", tag: "fight", ...AT, ready: [CHECK, N] });
+    await x.run();
+    await sends(x, id);
+    await later(x, 61 * MIN);
+    expect((await x.get(id)).state).toBe("watch");
+    return { x, id };
+  };
+  it.each([
+    ["строку проекта", { ...def(), ...GOAL, ready: [PAGE] }],
+    ["строку замысла", { ...def(), ...GOAL, ready: [PLAN] }],
+    ["строку цели", { ...def(), tags: [{ ...GOAL.tags[0]!, ready: [PAGE] }, GOAL.tags[1]!] }],
+    ["строку места", { ...def(), tags: [GOAL.tags[0]!, { ...GOAL.tags[1]!, ready: [PAGE] }] }],
+  ])("определение добавило %s: дело под присмотром без ответа на неё не кончится", async (_what, next) => {
+    const { x, id } = await watched(), plan = _what === "строку замысла", line = async () => (await x.get(id)).ready.find((l) => l.ask === "human")?.word;
+    await apply(x, next);
+    expect([(await x.get(id)).state, await line()]).toEqual(["you", undefined]);
+    // молчание принимает готовое, но не замысел
+    await later(x, 2 * DAY);
+    expect(await line()).toBe(plan ? undefined : "yes");
+    if (plan) x.need(await x.answers(id, "можно"));
+    await x.run();
+    await later(x, 4 * DAY);
+    expect((await x.get(id)).end).toBe("done");
+  });
+  it.each([["команду проверки", def({ run: "bad" }), CHECK.ask, "no"], ["цель числа", def({ goal: ">= 5" }), N.ask, "early"]])("у того же имени сменили %s: прежнее «да» не действует — спросят заново", async (_what, next, ask, word) => {
+    const { x, id } = await watched();
+    await apply(x, { ...next, ...GOAL });
+    await later(x, 61 * MIN);
+    const c = await x.get(id);
+    expect([c.ready.find((l) => l.ask === ask)?.word, c.state]).toEqual([word, expect.not.stringMatching(/watch|over/)]);
+  });
+  it("команду сменили, пока прежняя ещё отвечала или шла приёмка за нею: её «да» не о новой", async () => {
+    const x = await moored(def()), id = await x.does(R, { do: "case", title: "Сдача", ready: [CHECK, CLEAN] });
+    x.says.set("lint", () => "ok"); x.says.set("bad", () => "1!упала");
+    await x.run();
+    x.late.set("shell.run", async () => { x.late.clear(); x.repo.files[FILE] = JSON.stringify({ project: "site", ...def({ run: "bad" }) }); x.repo.sha += "+"; x.need(await x.apply()); });
+    await sends(x, id);
+    expect((await x.get(id)).ready[0]).toMatchObject({ word: "no", note: expect.stringContaining("упала") });
+  });
+  it("определение сменилось, пока проход писал: решённое по прежнему не ложится", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Выпуск" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "сдала", links: [] });
+    cut.before = async () => { x.repo.files[FILE] = JSON.stringify({ project: "site", ready: [PAGE] }); x.repo.sha = "c2"; x.need(await x.apply()); };
+    await pass(placeOf(x.s.env, x.outside, x.s.fleet, "site"));
+    await x.run();
+    expect((await x.get(id)).state).toBe("you");
+  });
+  it("одно условие у проекта и у дела, а строгость разная — действует строже: замысел принимают словом, хотя бы строка стояла и простой", async () => {
+    const x = await moored({ ready: [{ text: PLAN.text, ask: "human" }] }), id = await x.does(R, { do: "case", title: "Запуск", ready: [PLAN] });
+    await x.run();
+    await sends(x, id);
+    await later(x, 2 * DAY);
+    expect(await x.get(id)).toMatchObject({ state: "you", stage: "plan", ready: [{ text: PLAN.text, plan: true }] });
+  });
+  it.each(["правкой", "словом"])("правку дела сменили %s: сказанное о прежней не действует, и летящий ответ о ней — тоже", async (how) => {
+    const x = await moored({ pace: { rounds: 1 }, ready: [{ text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), closed = (merged: boolean) => () => ({ state: "closed", merged, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() });
+    x.prs.set(1, closed(false)); x.prs.set(2, closed(true));
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#1"] });
+    await x.run();
+    expect((await x.get(id)).state).toBe("stuck");
+    await x.does(R, { do: how === "правкой" ? "edit" : "task", ticket: id, ...(how === "правкой" ? { links: ["team/site#2"] } : { title: "новым запросом" }) });
+    await x.run();
+    if (how === "словом") { await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#2"] }); await x.run(); }
+    expect((await x.get(id)).end).toBe("done");
+  });
+  // чьё: случайная проба 1 янв. 2027 — ведущая переписала «готово» по увиденному, и строка о коде, которой ей не показали, исчезла
+  it("строка о коде видна и раньше, чем названа правка, — переписывая «готово», её не потеряют; кончено без правки — её и нет", async () => {
+    const CODE = { text: "правка слита", ask: "pr", code: true }, x = await moored({ ready: [{ ...CLEAN, code: true }] }), id = await x.does(R, { do: "case", title: "Столб", ready: [PAGE, CODE] });
+    await x.run();
+    const { ready } = await x.get(id);
+    expect(ready).toEqual([PAGE, CODE]);
+    await x.does(R, { do: "edit", ticket: id, ready: ready.filter((l) => l.ask !== "human") });
+    expect((await x.get(id)).ready).toEqual([CODE]);
+    await x.run();
+    await sends(x, id);
+    expect(await x.get(id)).toMatchObject({ end: "done", ready: [] });
+  });
+  it("в словах ревью об одной правке названа другая, и ту слили: сказанное о первой цело", async () => {
+    const x = await moored({ ready: [CLEAN, { text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Правки" }), event = (n: number, outcome: string, text = "") => pr(x.s.env, x.outside, x.s.fleet, "site", { repo: "team/site", pr: `team/site#${n}`, outcome, text, by: "rev" } as Parameters<typeof pr>[4], `t${n}${outcome}`);
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#71", "team/site#7"] });
+    await x.run();
+    await event(71, "changes", "нужны измерения, как в team/site#7: там они есть");
+    await event(7, "merged");
+    x.m.read.length = 0;
+    await x.does(J, { do: "done", ticket: id });
+    await x.run();
+    expect(read(x, W)).toContain("нужны измерения");
+  });
+});
