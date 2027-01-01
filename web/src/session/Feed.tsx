@@ -48,6 +48,8 @@ export type FeedEnv = {
   edit?(text: string): void;
   /** откатить разговор к этому сообщению человека */
   rewind?(uuid: string): void;
+  /** харнес режет память только по началу хода: к сообщению, взятому посреди хода, не откатить */
+  byTurn?: boolean;
   /** новая сессия с копией разговора до записи upto (без upto — весь); text — что поставить ей в поле ввода; from — нажатая кнопка: по ней запоминается место ленты */
   fork?(o: { upto?: number; text?: string; from: Element }): void;
   /** номер вызова инструмента, который ждёт решения человека */
@@ -330,10 +332,10 @@ const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", 
 
 /** Действия с места сообщения, которое сессия получила: откатить разговор к нему и взять копию разговора до него с его текстом в поле ввода.
  *  Нечего — пусто. icons — значками в шапке карточки, иначе словами. */
-function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
+function fromHere({ canAct, rewind, byTurn, fork }: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
   if (!canAct) return [];
   return [
-    ...(rewind && r.uuid ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => rewind(r.uuid!)} />] : []),
+    ...(rewind && r.uuid && !(byTurn && r.mid) ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => rewind(r.uuid!)} />] : []),
     ...(fork && r.seq !== undefined ? [<Here key="fork" word="Форк отсюда" I={icons && IconGitFork} onClick={(e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })} />] : []),
   ];
 }

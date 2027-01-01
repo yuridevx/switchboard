@@ -380,7 +380,7 @@ describe("кто написал и чем кончился ход", () => {
     expect(v.open).toBe(true);
     const w = feed(say("Вопрос", T), reply([text("Ответ")], T), done(T, 2000), say("Ещё", T));
     expect(w.rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
-    expect(w.open).toBe(false);
+    expect(w.open).toBe(true);
   });
   it("своё сообщение видно сразу: уходит, принято, не ушло; конец хода переводит принятое в очередь в «отправлено»", () => {
     const base = [...seated([say("Начни", T), reply([text("Работаю")], T)], "site@laptop")];

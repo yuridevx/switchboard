@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, CallError, CLAUDE, effortPick, hireGet, hireRelease, inTurn, isReady, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet, yardGet } from "@sb/protocol";
+import { aboveOf, CallError, CLAUDE, effortPick, harnessOf, hireGet, hireRelease, inTurn, isReady, isUp, laterWord, machineOf, modeOn, nameOfRow, NO_REPLY, Refusal, roleOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, type SessionRow, sessionStart, sessionStop, sessionUpdate, workshopGet, yardGet } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { confirmDanger, Page } from "../lib/Page.tsx";
@@ -384,9 +384,9 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     // снятое с очереди сообщение возвращает свой текст в поле ввода
     cancel: (id) => void cancel(id).then((text) => text && composer.current?.put(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
     edit: (text) => composer.current?.put(text),
-    rewind: setRewindAt,
+    rewind: setRewindAt, byTurn: harnessOf(s.spec.key) !== CLAUDE,
     fork: (o) => void fork(o),
-  }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork]);
+  }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, s.spec.key, cancel, resend, forget, fork]);
   const acts = slot ? /* колонка чужого экрана: только кнопки сессии, остальным управляют на экране «Работа» */ <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} /></div> : <DocActs s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
   return (
     <>

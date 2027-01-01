@@ -22,8 +22,8 @@ type Chunk<T extends Live["t"]> = Extract<Live, { t: T }>;
 type Input = Record<string, any>;
 export type Part = { k: "text"; text: string; live?: boolean } | { k: "think"; text: string; live?: boolean; /** оценка харнеса, сколько токенов размышления уже набрано */ tokens?: number | null } | { k: "tool"; tool: Tool };
 export type Row =
-  | { k: "me"; key: string; uuid?: string; /** номер записи разговора: у сообщения, которое сессия получила */ seq?: number; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
-  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина; у прежних записей бывает и снятый */ kind?: string; /** поручение, с которым входящее пришло */ ticket?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled"; /** письмо «к сведению»: ждёт ближайшего хода, своего не начинает */ quiet?: true }
+  | { k: "me"; key: string; uuid?: string; /** номер записи разговора: у сообщения, которое сессия получила */ seq?: number; /** взято посреди хода: ход начат не им */ mid?: true; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
+  | { k: "in"; key: string; uuid?: string; seq?: number; mid?: true; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина; у прежних записей бывает и снятый */ kind?: string; /** поручение, с которым входящее пришло */ ticket?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled"; /** письмо «к сведению»: ждёт ближайшего хода, своего не начинает */ quiet?: true }
   | { k: "reply"; key: string; parts: Part[]; /** чей ответ — имя модели из записи; у печати его ещё нет */ model?: string; /** номер записи ответа */ seq?: number; /** ответ кончает ход: копия разговора «вместе с ним» — до записи upto; без upto — весь разговор */ end?: { upto?: number } }
   | { k: "cmd"; key: string; name: string; args: string; out?: string }
   | { k: "sys"; key: string; icon: string; text: string; tone?: "wait" | "swap"; retry?: boolean }
@@ -54,7 +54,7 @@ export type View = {
   compacting: boolean;
   thinking: number | null;
   model?: string;
-  /** ход открыт: был ответ в основном разговоре, а записи конца хода после него ещё нет */
+  /** ход открыт: сессия взяла сообщение или ответила, а записи конца хода ещё нет */
   open: boolean;
 };
 
@@ -112,7 +112,7 @@ const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "se
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice; quiet?: true }, state?: "queued" | "cancelled") {
   const files = m.files?.length ? { files: m.files } : {};
   // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
-  const at = !state && w.at !== undefined ? { seq: w.at } : {};
+  const at = !state && w.at !== undefined ? { seq: w.at, ...(w.v.open ? { mid: true as const } : {}) } : {};
   const list = state === "queued" ? w.waiting : w.v.rows, key = state ? { key: `m${m.id}` } : {};
   if (isHuman(m.from) || !m.from) return push(w, { ...key, k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) }, list);
   const ticket = m.tag?.ticket;
@@ -131,10 +131,11 @@ function incoming(w: Work, r: Rec<"in">) {
   // входящее субагента — его задача: она видна в карточке вызова
   if (r.under) return void (writing(w) && w.gist!.turn.push(r));
   w.v.hint = "";
-  if (r.tag?.kind === GIST) return void (w.gist = { turn: [r] });
+  if (r.tag?.kind === GIST) return void ((w.v.open = true), (w.gist = { turn: [r] }));
   usual(w);
   if (r.from) {
     const row = message(w, r);
+    w.v.open = true;
     if (row.k === "me") w.said = r.text;
     return;
   }
@@ -260,12 +261,14 @@ function mark(w: Work, r: Rec<"mark">) {
   } else if (r.what === "clear") {
     // всё, что выше, уходит: и живое, у которого места среди записей нет, — беды, снятое с очереди, итоги работ
     v.rows.length = 0;
+    v.open = false;
     w.steps = 0;
     push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
     w.gist = undefined;
     // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
   } else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
   else if (r.what === "open") {
+    v.open = false;
     // новый разговор с прошлым другого начинается отметкой: поднятую или перенесённую сессию называет машина (text), без слов — это копия. Место в исходном
     // разговоре записей этого не скрывает
     if (r.from) push(w, r.text ? { k: "sys", icon: "archive", text: r.text } : { k: "sys", icon: "git-branch", text: "Копия разговора" });
