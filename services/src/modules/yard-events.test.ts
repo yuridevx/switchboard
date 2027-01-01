@@ -279,7 +279,7 @@ describe("проход", () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Дверь" });
     await x.db().run("INSERT INTO says (n, who, kind, text, at) VALUES (0, '', ?, 'некому', ?), (1, '', ?, 'некому', ?)", kind, Date.now(), kind, Date.now());
     await x.run();
-    expect([await x.db().all("SELECT id FROM says"), (await x.get(id)).state, x.m.read.some((r) => r.frame.text?.includes("некому"))]).toEqual([[], "go", false]);
+    expect([await x.db().all("SELECT id FROM says"), (await x.get(id)).state, x.m.read.some((r) => String(r.frame.text).includes("некому"))]).toEqual([[], "go", false]);
   });
   it("эталон 22 · два прохода разом: пишет один, руки сверх предела не открыты; сорок событий — не сорок проходов", async () => {
     const x = await moored({ pace: { size: 1 } }), p = placeOf(x.s.env, x.outside, x.s.fleet, "site");
