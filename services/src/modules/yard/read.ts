@@ -1,6 +1,6 @@
 // Чтение Верфи: цели и дела складываются в момент вопроса из записей и тех же чистых правил, по которым идёт проход. Ответ сессии не растёт с числом целей: один
 // уровень, занятые и пять следующих, прочее — счётом. Странице — всё разом.
-import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf, Refusal, type SessionRow, TOP, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
+import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, TOP, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
@@ -69,7 +69,7 @@ export const readHandlers: Bound[] = [
       // прежний тикет: стал делом — оно; закрыт до переезда — как был. Его хронология и часть для машин остались у него
       const past = f?.c.was ?? old, was = past && /-w[1-9]\d*$/.test(past) ? await former().past(ctx.env, ctx.fleet, y.project, past) : undefined;
       if (!f && !was) throw new Refusal("no_ticket", `дела ${i.ticket} нет: номер — y41, у прежнего тикета — w41`);
-      if (!f) return { case: { id: was!.from, title: was!.title, state: "over", step: was!.end ?? "закрыт", since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
+      if (!f) return { case: { id: was!.from, title: was!.title, state: "over", ...(was!.end ? { step: OUTCOME_WORD[was!.end], end: was!.end === "false" ? "dropped" : was!.end } : { step: "закрыт" }), since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
       const { c } = f, d = deedOf(y.tree, f), lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
       return { case: {
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),
