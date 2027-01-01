@@ -80,7 +80,7 @@ describe("статический прокси аккаунта", () => {
     (await via(p)).res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ file_id: "file_1", upload_url: "http://store.test/blob?sig=1", upload_headers: { "x-ms-version": "1" } }));
     const file = (await (await made).json()) as { file_id: string; upload_url: string; upload_headers: Record<string, string> };
     expect([file.file_id, file.upload_url.startsWith(`${s.proxy.door}/codex/${S1}/backend-api/upload/`)]).toEqual(["file_1", true]);
-    const bytes = "кадр".repeat(300_000);
+    const bytes = "0123456789abcdef".repeat(75_000);
     const put = fetch(file.upload_url, { method: "PUT", headers: { ...file.upload_headers, "x-ms-blob-type": "BlockBlob" }, body: bytes });
     const q = await via(p, 1);
     q.res.writeHead(201).end();
