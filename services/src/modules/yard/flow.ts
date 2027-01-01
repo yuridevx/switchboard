@@ -10,6 +10,8 @@ const PLAN = "замысел · ";
 export const keyOf = ({ ask, text, plan, sense, edits }: Pick<Line, "ask" | "text" | "plan" | "sense" | "edits">): string => `${plan ? PLAN : ""}${ask}${sense ? `#${sense}` : ""} · ${text}${edits === undefined ? "" : ` ⟨${edits}⟩`}`;
 /** Само условие, о каких бы правках ни спрашивали: по нему считают круги и держат место приёмщицы. */
 export const stemOf = (key: string): string => key.replace(/ ⟨[^⟩]*⟩$/, "");
+/** Кто отвечает на вопрос key: строки одного ответчика принимает одна сессия. */
+export const askOf = (key: string): string => (key.startsWith(PLAN) ? key.slice(PLAN.length) : key).split(" · ")[0]!;
 /** Ответы на то же условие, последний — в конце. */
 export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer[] => [...answers].flatMap(([k, a]) => (stemOf(k) === stemOf(key) ? [a] : [])).sort((a, b) => a.at - b.at);
 /** Под этими именами у дела лежит — ответом «рано» — то, что человек сказал, да не ответил: own — любое его слово, оно держит вопросы ведущей и замысел; row — сказанное о готовом, возражение:
@@ -53,6 +55,8 @@ export const isWork = (t: Pick<Task, "kind"> | undefined): boolean => t?.kind ==
 export const opened = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.find((t) => t.over === null);
 /** Последняя задача работника. */
 export const lastWork = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.findLast(isWork);
+/** Ждёт ли задача названного часа дольше тишины: сессию к нему уложат, и руки она не держит. Час пришёл — она снова при деле, есть свободная рука или нет: начатое не бросают. */
+export const away = (t: Pick<Task, "till" | "heard">, { quiet }: Pick<Terms, "quiet">): boolean => t.till !== null && t.till - t.heard > quiet;
 /** Строка, о которой после сдачи уже известно «нет»: дело вернётся в работу, что бы ни ответили прочие. */
 export const refused = ({ answers }: Pick<Deed, "answers">, of: Line[], sent: number): Line | undefined => of.find((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent; });
 /** Час последней сдачи работника: ответы раньше неё не в счёт, а позже — держатся до следующей, сколько бы задач между ними ни сняли. */
@@ -121,7 +125,7 @@ export function answered(answers: ReadonlyMap<string, Answer>, key: string, word
 /** Что с делом — человеку и сессиям: состояние, ступень и слова о том, что сейчас. */
 export function seen(d: Deed, now: number): { state: YardState; stage: YardStage; line?: Line; till?: number; tell?: Tell } {
   const { move, tell } = next(d, now), open = opened(d), last = lastWork(d), row = open?.row ? d.ready.find((l) => keyOf(l) === open.row) : undefined;
-  if (open) return { state: open.kind === "ask" ? "you" : "go", stage: open.kind === "plan" || row?.plan ? "plan" : open.kind === "do" ? "work" : "judge", ...(row ? { line: row } : {}), ...(open.till !== null ? { till: open.till } : {}) };
+  if (open) return { state: open.kind === "ask" ? "you" : away(open, d.terms) ? "wait" : "go", stage: open.kind === "plan" || row?.plan ? "plan" : open.kind === "do" ? "work" : "judge", ...(row ? { line: row } : {}), ...(open.till !== null ? { till: open.till } : {}) };
   const planned = !last ? d.ready.some((l) => l.plan) : last.kind === "plan";
   switch (move.do) {
     case "give": return { state: "next", stage: move.kind === "plan" ? "plan" : "work", ...(move.line ? { line: move.line } : {}) };

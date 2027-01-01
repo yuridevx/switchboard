@@ -31,7 +31,7 @@ export const was = (past: Past[], head = "Что было"): string => [`${head}
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
 export const workText = (id: string, c: Case, goal: string, { kind, text }: Pick<Task, "kind" | "text">, ready: Line[], past: Past[], old = ""): string => [
   `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${text}`, kind === "plan" && "Это замысел: что сделаешь и как. Самого дела не начинай — замысел сначала примут.",
-  ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
+  ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}\nОтвет на каждую строку спросит Верфь, когда сдашь: слияния, снимка числа и приёмки не жди — «нет» вернётся к тебе.`,
   c.links.length && `Уже названо: ${c.links.join(", ")}`,
   past.length && was(past),
   WAYS(id),

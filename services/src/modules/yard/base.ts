@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, kinOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf, unsettled } from "./flow.ts";
+import { type Answer, askOf, type Deed, isWork, keyOf, kinOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf, unsettled } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -198,9 +198,9 @@ export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
   const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
-/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
+/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: у второго ответчика — вторая. */
 export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
-  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? stemOf(x.row!) : [])))].indexOf(stemOf(t.row ?? ""));
+  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? askOf(x.row!) : [])))].indexOf(askOf(t.row ?? ""));
   return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
 }
 /** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот: это — по номеру, имя

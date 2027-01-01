@@ -1,12 +1,12 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
-import { askerOf, bySerial, caseOf, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
+import { askerOf, bySerial, caseOf, isUp, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
 import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
-import { isWork, next, opened } from "./flow.ts";
+import { away, isWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
-import { type Goal, numbersIn, placeOf } from "./tree.ts";
+import { type Goal, numbersIn, placeOf, termsOf } from "./tree.ts";
 
 /** Чем кончились дела, которых ждут открытые, и те, с кем их слили. */
 export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
@@ -72,11 +72,13 @@ export function awaited(w: Pick<World, "open" | "tree" | "ends">): Map<number, s
   for (const { c } of w.open) if (c.tag !== null) for (const l of c.ready) { const a = askerOf(l.ask), n = a.kind === "case" ? mainOf(w.ends, caseOf(a.id)!.n) : undefined; if (n !== undefined) by.set(n, [...(by.get(n) ?? []), goalOf(w.tree, c.tag).tag]); }
   return by;
 }
+/** Занята ли делом рука: работница на ногах — или её ещё открывают — и не ждёт названного часа. Уложенная за тишину ждёт ответа на своё поручение, остановленная человеком — ведущую. */
+export const inHand = ({ tree, sessions }: Pick<World, "tree" | "sessions">, f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return isWork(t) && !away(t!, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state)); };
 /** Дела, которым нужна рука, красные числа и порядок, в котором до них дойдут; now — те, кому рука нашлась сейчас. */
 export function queueOf(w: World): { order: Slot[]; now: Slot[] } {
   const at = (f: Full) => goalOf(w.tree, f.c.tag).tag, deeds = w.open.filter((f) => f.c.tag !== null), busy = new Map<string, number>(), waited = awaited(w);
   const wants = deeds.flatMap((f): Want[] => {
-    if (!f.c.who && isWork(opened(f))) busy.set(at(f), (busy.get(at(f)) ?? 0) + 1);
+    if (!f.c.who && inHand(w, f)) busy.set(at(f), (busy.get(at(f)) ?? 0) + 1);
     const { move } = f.c.who ? { move: undefined } : next(deedOf(w.tree, f), w.now);
     return move?.do === "give" ? [{ n: f.c.n, tag: at(f), since: f.c.since, ...(f.c.urgent ? { urgent: true } : {}), ...(f.c.human ? { human: true } : {}), ...(move.line || f.c.bid !== null ? { again: true } : {}), ...(waited.has(f.c.n) ? { for: waited.get(f.c.n)! } : {}) }] : [];
   });
