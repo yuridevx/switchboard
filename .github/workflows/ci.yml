@@ -40,7 +40,7 @@ jobs:
         run: node tools/test/changed.mjs ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   part:
-    name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
+    name: ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
     needs: changes
     strategy:
       fail-fast: false
@@ -83,6 +83,7 @@ jobs:
         if: matrix.part != 'keeper' || runner.os != 'Linux'
         # Windows: временные папки тестов — на диске рабочей папки раннера: настоящий git памяти на системном диске медленнее
         env:
+          SB2_SHARD: ${{ matrix.shard }}
           TEMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
           TMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
       # список «Работы» сам не прыгает: 60 смен состояния всего большого проекта в настоящем браузере, 1280 и 390, место каждой строки прежнее
