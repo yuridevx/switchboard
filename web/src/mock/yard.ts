@@ -38,7 +38,7 @@ function goalsOf(T: number): YardGoal[] {
     { tag: "speed", title: "Скорость", about: "Ничего не ждать", place: at("speed"), state: "waits" },
     { tag: "letters", title: "Письма", about: "Не лишнее", place: at("letters"), state: "paused", ...n("spam", "Отписок", 2.1, "≤ 1 %"), rules: { pace: { size: 0 } } },
     { tag: "catalog", title: "Каталог", about: "Карточка отвечает на все вопросы", place: at("catalog"), state: "won", ...n("cards", "Полных карточек", 98, "≥ 95 %") },
-    { tag: "stock", title: "Остатки", about: "Что видно, то и есть", place: at("stock"), state: "won", ...n("ghost", "Продано без остатка", 0, "= 0") },
+    { tag: "stock", title: "Остатки", about: "Что видно, то и есть", place: at("stock"), state: "won", ...n("ghost", "Полка отстаёт от склада", 0.01, "≤ 1 дн") },
     { tag: "couriers", title: "Курьеры", about: "Находят дверь с первого раза", place: at("delivery.couriers"), up: "delivery", state: "go", ...n("lost", "Не нашли двери", 9, "≤ 4 %") },
     { tag: "cities", title: "Города", about: "Везде одинаково вовремя", place: at("delivery.cities"), up: "delivery", state: "go", ...n("cities", "Вовремя", cities.filter(([, v]) => v >= 90).length, "≥ 90 %"), parts: cities.map(([key, value], i) => ({ key, value, ...(value < 90 ? { out: true } : {}), ...(i ? {} : { case: `${P}y21` }) })) },
     { tag: "points", title: "Пункты выдачи", place: at("delivery.points"), up: "delivery", state: "blank" },

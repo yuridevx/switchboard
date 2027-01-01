@@ -1,7 +1,7 @@
 // Число книги: значение и цель словами, знак «в цели или нет» и как оно менялось.
 import { type BookNumber, goalOf, termMs } from "@sb/protocol";
 
-export const valueWord = (n: BookNumber, v = n.value!) => [v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), goalOf(n.goal).unit].filter(Boolean).join(" ");
+export const valueWord = ({ value, goal }: Pick<BookNumber, "value" | "goal">, v = value!) => { const { at, unit } = goalOf(goal); return [/* сотые доли при цели в единицах */ v > 0 && v < 0.1 && v * 10 <= at ? "почти 0" : v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), unit].filter(Boolean).join(" "); };
 /** В цели число или нет — знаком, а не одним цветом. */
 export const Sign = ({ n }: { n: BookNumber }) => (n.value === undefined ? null : <i className="sign">{n.out ? "✕" : "✓"}</i>);
 /** Мера молчит: не ответила или снимок старше двух сроков. Такое число ни в цели, ни вне её — оно прошлое. */
