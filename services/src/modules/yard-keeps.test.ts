@@ -2,7 +2,7 @@
 // посреди и после слова.
 // чьё: второй взгляд code-2 на таблицу, 1 янв. 2027; у прочих названо.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apply, atWrite, DAY, HOUR, later, MIN, moored, read, review, session, shut, type Site } from "../../test/yard.ts";
+import { apply, atWrite, ciFailed, DAY, HOUR, later, MIN, moored, number, read, review, session, shut, type Site } from "../../test/yard.ts";
 import { event } from "./work/contract.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", L = "fight@laptop", VIEW = { text: "вид принят", ask: "human" }, DOOR = { text: "дверь ровная", ask: "human" }, LED = { places: [{ path: "system", title: "Бот" }], tags: [{ name: "fight", title: "Бой", place: "system/fight", lead: {} }] };
@@ -196,6 +196,24 @@ describe("ведущая", () => {
     x.need(await x.s.ask("yard.do", { project: "site", do: "say", ticket: id, line: "не красить, менять" }));
     await later(x, 60 * MIN);
     expect(read(x, L)).toContain("не красить, менять");
+  });
+});
+describe("под присмотром числа", () => {
+  // чьё: двенадцатый круг совета, B1
+  it("на правке упали проверки: дело снова в работе, работница слышит отказ один раз, починила — кончено", async () => {
+    const x = await moored({ hook: "ci", numbers: { err: number({ tag: "project" }) } }), id = await x.does(R, { do: "case", title: "Дверь", ready: [{ text: "правка слита", ask: "pr" }, { text: "ошибок нет", ask: "number:err" }] });
+    x.prs.set(7, shut(true));
+    await x.run();
+    await sends(x, id, ["team/site#7"]);
+    for (let i = 0; i < 2; i++) await later(x, 2 * HOUR);
+    expect((await x.get(id)).state).toBe("watch");
+    await ciFailed(x, "team/site#7");
+    await x.run();
+    // пришла уже другая работница: слова отказа у неё и в задаче, и в «Что было», а ввод один
+    expect([(await x.get(id)).who, x.m.read.filter((r) => r.to === W && String((r.frame as { text?: string }).text).includes("упала сборка")).length]).toEqual([W, 1]);
+    await sends(x, id, ["team/site#7"]);
+    for (let i = 0; i < 5; i++) await later(x, DAY + MIN);
+    expect((await x.get(id)).end).toBe("done");
   });
 });
 describe("приёмка", () => {
