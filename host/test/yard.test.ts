@@ -2,7 +2,7 @@
 // чьё: 11 — слово владельца о сроках; остальное — дизайн page/d-workshop-lead, «Машина», принятый словом «делай».
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { RULES, type SessionRow, YARD_RULES } from "@sb/protocol";
+import { CALL_MS, RULES, type SessionRow, YARD_RULES } from "@sb/protocol";
 import { modeText } from "../src/modules/persist/mode.ts";
 import { fleetPrompt } from "../src/core/prompt.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -282,7 +282,7 @@ describe("что видят службы", () => {
     dud()!.exit(1);
     await until(() => shown()!.state === "failed", "упала");
     expect([await give(2), await task(3, "ещё")]).toMatchObject([{ error: "stopped" }, { error: "failed" }]);
-    expect(st.kernel.sessions.get(CS)!.quiet()).toBeUndefined();
+    expect(st.kernel.sessions.get(CS)!.quiet("убрать")).toBeUndefined();
     expect((await st.request("session.start", { to: CS }, YARD)).ok).toBe(true);
     expect([shown()!.state, (await give(2)).ok]).toEqual(["idle", true]);
   });
@@ -303,6 +303,48 @@ describe("что видят службы", () => {
     expect(await ask()).toEqual(["busy", "busy"]);
     await st.turn(CS, [says("собрано")]);
     expect(await ask()).toEqual([undefined, undefined]);
+  });
+
+  // чьё: совет о сборке 175, 1 янв. 2027, пункт 1 — просьба ехала, а человек успел написать и получить ответ
+  it("человек только что говорил: спокойную (calm) не остановить и не убрать, а с его пометкой — не убрать и позже; без calm — как прежде", async () => {
+    await rested();
+    const ask = async (type: string) => (await st.request(type, { to: CS, calm: true }, YARD)).error;
+    await st.request("message", { to: CS, text: "проверь данные" }, PULT);
+    await until(() => st.proc(CS).inputs.length === 2, "слово человека во вводе");
+    await st.turn(CS);
+    await until(() => !!shown()!.spec.human, "с человеком");
+    expect([await ask("session.stop"), await ask("session.remove"), shown()!.state]).toEqual(["busy", "busy", "idle"]);
+    st.clock.advance(CALL_MS);
+    expect([await ask("session.remove"), await ask("session.stop"), shown()!.state]).toEqual(["busy", undefined, "stopped"]);
+    expect([await ask("session.remove"), (await st.request("session.remove", { to: CS }, PULT)).ok]).toEqual(["busy", true]);
+  });
+
+  it("человек отпустил её: пометки нет, слова его давние — спокойная уходит", async () => {
+    const { row } = await rested();
+    await st.request("message", { to: CS, text: "проверь данные" }, PULT);
+    await until(() => st.proc(CS).inputs.length === 2, "слово человека во вводе");
+    await st.turn(CS);
+    await until(() => !!row().spec.human, "с человеком");
+    expect((await st.request("session.update", { to: CS, patch: { human: null } }, CS)).ok).toBe(true);
+    const remove = () => st.request("session.remove", { to: CS, calm: true }, YARD);
+    expect((await remove()).error).toBe("busy");
+    st.clock.advance(CALL_MS);
+    expect((await remove()).ok).toBe(true);
+  });
+
+  it.each(["session.stop", "session.remove"])("%s: человек написал и получил ответ, пока сверяли корневую, — отказ, и она цела", async (type) => {
+    await rested();
+    const people = st.services.handlers["people.list"]!;
+    let asked = false, go!: () => void;
+    const held = new Promise<void>((done) => { go = done; });
+    st.services.handlers["people.list"] = async (...a) => { st.services.handlers["people.list"] = people; asked = true; await held; return people(...a); };
+    const late = st.request(type, { to: CS, calm: true }, YARD);
+    await until(() => asked, "сверяют корневую");
+    await st.request("message", { to: CS, text: "проверь данные" }, PULT);
+    await until(() => st.proc(CS).inputs.length === 2, "слово человека во вводе");
+    await st.turn(CS);
+    go();
+    expect([(await late).error, shown()?.state]).toEqual(["busy", "idle"]);
   });
 
   it("корневую не остановить и не убрать", async () => {
