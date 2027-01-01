@@ -55,7 +55,7 @@ export function next(d: Deed, now: number): Step {
       const a = d.answers.get(keyOf(line)), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === keyOf(line) && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
       // приёмка вернулась без решения — ведущей, как и работа: звать ту же снова и снова некому
       if (left && (!a || a.at < sent)) return stuck("back", left.line ?? "", line);
-      if (!a || a.at < sent) return { move: { do: "ask", line }, ...(a?.word === "early" && a.since >= sent && now - a.since >= terms.early ? { tell: { why: "early" as const, text: a.text, line } } : {}) };
+      if (!a || a.at < sent) return { move: { do: "ask", line } };
       if (a.word === "yes") continue;
       if (a.word === "no") return round(kind, line, a);
       const again = a.at + terms.beat;

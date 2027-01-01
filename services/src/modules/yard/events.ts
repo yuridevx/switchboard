@@ -8,7 +8,7 @@ import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
 import { acting, add, addOps, answerOp, BUMP, callPass, type Case, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
-import { answered, isWork, keyOf, opened, sentAt } from "./flow.ts";
+import { isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
@@ -62,7 +62,7 @@ async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: strin
     const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (over && a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [
-      ...keys.flatMap((key): Op[] => [...(words || over ? noOps(f, key, mine, words, now) : []), ...(words ? [] : [answerOp(n, key, { ...answered(f.answers, key, "early", text, now, sent), at: 0, since: now })])]), ...waits,
+      ...keys.flatMap((key): Op[] => [...(words || over ? noOps(f, key, mine, words, now) : []), ...(words ? [] : [answerOp(n, key, { word: "early", text, at: 0, since: now, noes: f.answers.get(key)?.noes ?? 0 })])]), ...waits,
       ...(words && !keys.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : []),
     ] };
   })) landed.push(n);

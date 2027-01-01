@@ -7,13 +7,13 @@ import { cut, MIN, moored, number, session, site, type Site } from "../../test/y
 import { fire } from "../../test/stand.ts";
 import { records } from "../records.ts";
 import { drop } from "./clock/contract.ts";
-import { landed, pr } from "./yard/events.ts";
+import { hooked, landed, pr } from "./yard/events.ts";
 import { placeOf } from "./yard/base.ts";
 import { pass } from "./yard/pass.ts";
 import { raise } from "./work/contract.ts";
 
 afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
-const W = "site-y1@laptop", PR = { text: "правка слита", ask: "pr", code: true };
+const R = "root@laptop", W = "site-y1@laptop", PR = { text: "правка слита", ask: "pr", code: true };
 const link = async (x: Site, name: string) => x.need<{ url: string }>(await x.s.ask("hook.url", { project: "site", name })).url;
 
 describe("слова GitHub и CI", () => {
@@ -150,6 +150,64 @@ describe("слова GitHub и CI", () => {
     expect(x.heard()).toEqual([{ to: W, text: expect.stringMatching(/«замысел принят» — «нет»: слева короче.*«правка слита» — «нет»: .*нужен тест/) }]);
   });
   // чьё: чтение совета 1 янв. 2027 — под одним ключом адреса о втором запросе не узнавал никто
+  // чьё: девятый круг совета — #8 закрыли, «да»; открыли снова, пока смотрела приёмщица, — дело кончалось по прежнему «да»
+  it.each([["открыли снова", "reopened", "wait"], ["забраковало ревью", "changes", "go"], ["на нём упали проверки", "ci", "go"]])("слитый запрос, уже засчитанный, %s: «да» больше не в счёт, и дело по нему не кончится", async (_what, outcome, state) => {
+    const MERGE = { text: "правка слита", ask: "pr" }, x = await moored({ hook: "ci", ready: [MERGE, { text: "0 блокеров", ask: "session" }] }), id = await x.does(R, { do: "case", title: "Столб" }), closed = (merged: boolean) => () => ({ state: "closed", merged, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() });
+    x.prs.set(7, closed(true)); x.prs.set(8, closed(false));
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#7", "team/site#8"] });
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "go", stage: "judge", ready: [{ word: "yes" }, {}] });
+    if (outcome === "reopened") x.prs.delete(8);
+    if (outcome === "ci") await hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#8"], by: ".hook", text: "упала сборка", trace: "t" });
+    else await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#8", outcome, by: "rev", text: "упала сборка" } as Parameters<typeof pr>[4], "t8");
+    await x.does("site-y1-judge@laptop", { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect((await x.get(id)).state).toBe(state);
+    if (outcome !== "reopened") expect(x.m.read.filter((r) => r.to === W).at(-1)!.frame.text).toMatch(/Сейчас: строка «правка слита» — «нет»: team\/site#8: .*упала сборка/);
+    else { x.prs.set(8, closed(true)); await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#8", outcome: "merged", by: "rev" } as Parameters<typeof pr>[4], "t9"); await x.run(); }
+    expect((await x.get(id)).end).toBe(outcome === "reopened" ? "done" : undefined);
+  });
+  it.each(["одно событие", "событие за событием"])("запрос открыли снова, пока GitHub ещё отвечал «закрыт», — %s: летящий ответ его не перекрывает", async (many) => {
+    const x = await moored({ ready: [{ text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), says = (n: number, outcome: string) => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev" } as Parameters<typeof pr>[4], `t${n}${outcome}`);
+    const closed = { state: "closed", merged: true, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() };
+    let again = 0;
+    await x.run();
+    x.prs.set(7, () => closed);
+    // ответ уже ушёл от GitHub, а к записям ещё не дошёл: в эту секунду запрос и открыли
+    x.prs.set(8, () => { if (again++ > (many === "одно событие" ? 0 : 1)) return { state: "open", merged: false }; cut.before = () => says(8, "reopened"); return closed; });
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#7", "team/site#8"] });
+    await x.run();
+    expect([(await x.get(id)).state, (await x.get(id)).ready[0]]).toEqual(["wait", expect.objectContaining({ word: "early", note: expect.stringContaining("открыт") })]);
+  });
+  // чьё: девятый круг совета — память у всех правок строки была общая: двенадцать слов об одной вытесняли «нет» о другой, а снятое последнее «нет» обнуляло круги
+  it("сколько бы ни сказали об одной правке, «нет» о другой не вытеснить: первую слили — о второй работница слышит", async () => {
+    const x = await moored({ hook: "ci", ready: [{ text: "0 блокеров", ask: "session" }, { text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), ci = (n: number, text: string) => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: [`team/site#${n}`], by: ".hook", text, trace: "t" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#7", "team/site#8"] });
+    await x.run();
+    await ci(8, "упала сборка восьмого");
+    for (let i = 1; i <= 14; i++) await ci(7, `упал тест ${i}`);
+    expect((await x.get(id)).ready[1]!.note!.split("\n")).toEqual(["team/site#8: упала сборка восьмого", ...Array.from({ length: 12 }, (_, i) => `team/site#7: упал тест ${i + 3}`)]);
+    x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() }));
+    await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#7", outcome: "merged", by: "rev" } as Parameters<typeof pr>[4], "t7");
+    await x.does("site-y1-judge@laptop", { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect(x.m.read.filter((r) => r.to === W).at(-1)!.frame.text).toMatch(/Сейчас: строка «правка слита» — «нет»: team\/site#8: упала сборка восьмого\. Исправь/);
+  });
+  it.each(["между кругами слили другую", "«нет» сняли в том же круге"])("ревью просит правок раз за разом, %s: круги считают верно, и решает ведущая", async (how) => {
+    const x = await moored({ pace: { rounds: 3 }, ready: [{ text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Столб" }), says = async (n: number, outcome: string) => { await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev", text: "криво" } as Parameters<typeof pr>[4], `t${n}${outcome}${Math.random()}`); }, states: string[] = [];
+    await x.run();
+    for (let i = 0; i < 3; i++) {
+      await x.does(W, { do: "done", ticket: id, line: `круг ${i}`, links: ["team/site#1", "team/site#2"] });
+      // сняли и сказали снова — круг всё тот же
+      if (how.startsWith("«")) { await says(2, "changes"); await says(2, "merged"); } else { await x.run(); await says(2, i % 2 ? "reopened" : "merged"); }
+      await says(1, "changes");
+      await x.run();
+      states.push((await x.get(id)).state);
+    }
+    expect(states).toEqual(["go", "go", "stuck"]);
+  });
   it("упали проверки двух запросов, не названных в делах: у каждого своё дело, повтор — в нём же; ни ключа, ни запроса — сказанное в повторе слышит работница", async () => {
     const x = await moored({ hook: "ci" }), url = await link(x, "ci"), red = (n: number) => hook(x.s, url, { text: `проверки team/site#${n} упали: прогон`, links: [`team/site#${n}`] }), loose = (text: string) => hook(x.s, url, { text });
     for (const n of [5, 6, 5]) { expect((await red(n)).ok).toBe(true); await x.run(); }
@@ -216,6 +274,13 @@ describe("слова GitHub и CI", () => {
 });
 
 describe("проход", () => {
+  // чьё: девятый круг совета — весть без адресата роняла каждый проход, и проект стоял
+  it.each(["news", "stop"])("слово %s без адресата — некому: строки больше нет, а проход идёт", async (kind) => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Дверь" });
+    await x.db().run("INSERT INTO says (n, who, kind, text, at) VALUES (0, '', ?, 'некому', ?), (1, '', ?, 'некому', ?)", kind, Date.now(), kind, Date.now());
+    await x.run();
+    expect([await x.db().all("SELECT id FROM says"), (await x.get(id)).state, x.m.read.some((r) => r.frame.text?.includes("некому"))]).toEqual([[], "go", false]);
+  });
   it("эталон 22 · два прохода разом: пишет один, руки сверх предела не открыты; сорок событий — не сорок проходов", async () => {
     const x = await moored({ pace: { size: 1 } }), p = placeOf(x.s.env, x.outside, x.s.fleet, "site");
     for (let i = 0; i < 40; i++) await x.does("root@laptop", { do: "case", title: `Дело ${i}` });
