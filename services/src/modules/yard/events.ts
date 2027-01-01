@@ -65,7 +65,7 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   const lead = named.length ? await y.leads(await y.sessions()) : undefined;
   for (const n of named) await revise(y, n, ({ c }, now) => {
     if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
-    const bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag!, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
+    const bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
     return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "word", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
   });
   if (named.length) await callPass(y);

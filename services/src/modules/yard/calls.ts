@@ -54,7 +54,7 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 }
 
 /** Слова задачи — сессии, у которой она в руках. */
-export async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
+async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
   const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), knows = met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
   if (isDue(t) || (c.tag === null && t.text !== c.title)) return `${id} «${c.title}» — ${t.text}`;
   if (c.tag === null) return errandText(id, c.title, c.gist, c.machine);

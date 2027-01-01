@@ -70,7 +70,7 @@ describe("слова GitHub и CI", () => {
     await hook(x.s, url, { text: "диск полон", key: "disk" });
     const was = (await x.page()).cases.find((c) => c.title === "диск полон")!.id;
     cut.before = () => x.s.ask("yard.do", { project: "site", do: "drop", ticket: was, line: "починили" });
-    const again = (await (await hook(x.s, url, { text: "диск полон снова", key: "disk" })).json()) as { id?: string };
+    const again = await (await hook(x.s, url, { text: "диск полон снова", key: "disk" })).json<{ id?: string }>();
     await x.run();
     expect([(await x.get(was)).end, again.id === was, (await x.page()).cases.some((c) => c.title === "диск полон снова")]).toEqual(["dropped", false, true]);
   });

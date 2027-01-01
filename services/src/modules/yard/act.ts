@@ -5,8 +5,7 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, answerOp, BUMP, called, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, sayOp, type Seated, type Task, taskOp, timers, unsent, WHEN, type Yard, yardIn } from "./base.ts";
-import { wordsOf } from "./calls.ts";
+import { add, answerOp, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, sayOp, type Seated, sendId, type Task, taskOp, timers, unsent, WHEN, type Yard, yardIn } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { type Goal, isEdit, numbersIn, seatOf, upward, wantsEdit } from "./tree.ts";
@@ -42,17 +41,16 @@ async function load({ y }: Call, id: string): Promise<Full> {
   if (!f) throw new Refusal("no_ticket", `дела ${id} нет`);
   return f;
 }
-/** Дело, с которым пришли. Её задача ещё в пути: позвали её с нею — раз пришла, прочла. Были слова до этих — вызов о прежних, и его не исполняют, каким бы он ни был: новые несёт сам
- *  отказ. Так или иначе с этого мига они отвезены: срок бывает только у отвезённой задачи, и новых слов он не затрёт. */
+/** Дело, с которым пришли. Слова её задачи ещё в пути — вызов не исполняют, каким бы он ни был: он о прежней. Отвезёнными их делает только машина своим «взяла», а не этот отказ: до
+ *  сессии он может и не дойти. Он лишь торопит: прежнюю попытку не ждут. Поэтому срок бывает только у отвезённой задачи, и новых слов он не затрёт. */
 async function enter(c: Call, why: string): Promise<Full> {
-  const { y, sessions, me, now } = c, f = await load(c, need(c.i.ticket, why));
-  await claim(y, sessions, [f], me.who, now);
+  const { y, me, now } = c, f = await load(c, need(c.i.ticket, why));
+  await claim(y, c.sessions, [f], me.who, now);
   const t = unsent(f);
   if (t?.who !== me.who || t.kind === "ask") return f;
-  await y.d.batch([["UPDATE tasks SET sent = ?1, heard = ?1 WHERE k = ?2 AND at = ?3 AND sent IS NULL", now, t.k, t.at], BUMP]);
-  t.sent = now;
-  if (called(y, f, t)) return f;
-  throw new Refusal("changed", `вызов не исполнен: к тебе шли новые слова об этой задаче, прочти их.\n\n${await wordsOf(y, f, t, sessions)}\n\nЕсли вызов уже о них — повтори его`);
+  await y.d.run("DELETE FROM calls WHERE id = ?", sendId(t));
+  c.ctx.after(callPass(y, now));
+  throw new Refusal("changed", `вызов не исполнен: к тебе идут новые слова о ${caseId(y.project, f.c.n)} — «${cut(t.text)}». Прочти их; если вызов уже о них — повтори его`);
 }
 /** Открытая задача вызвавшего; вопрос человеку — его: ответил он сам или (word) его слово принесла сессия. */
 const mine = (c: Call, f: Full, word = false): Task | undefined => f.tasks.findLast((t) => t.over === null && (t.who === c.me.who || ((c.me.human || (word && !!c.spoke)) && t.kind === "ask")));

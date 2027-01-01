@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, isUp, numberLink, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, down, editOps, type Full, goalOf, held, nameOf, overOp, seats, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, deedOf, down, editOps, type Full, goalOf, held, nameOf, overOp, seats, sendId, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -113,7 +113,7 @@ function carry(w: World, f: Full, p: Plan): void {
   if (!t.who && row?.serial) { t.who = row.serial; p.ops.push(["UPDATE tasks SET who = ? WHERE k = ?", row.serial, t.k]); }
   // остановил её человек — ведущая это уже слышит
   if (held(row)) return;
-  p.call(`send/${t.k}/${t.at}`, { n: c.n, k: t.k, at: t.at });
+  p.call(sendId(t), { n: c.n, k: t.k, at: t.at });
   if (now - t.at > FLIGHT_MS && t.kind !== "ask") p.news.push({ goal: goalOf(w.tree, c.tag), key: `open:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${t.who ? "задача не доходит" : "сессия не открывается"}${t.line ? `: ${t.line}` : ""}` });
 }
 
