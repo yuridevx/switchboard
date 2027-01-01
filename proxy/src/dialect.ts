@@ -17,11 +17,6 @@ export type Refused = { status: number; body: Json };
 export type Dialect = {
   /** Чей запрос; null — не к этой двери. */
   enter(req: IncomingMessage): Entered | null;
-  /** Что дверь решает о запросе раньше провайдера: why — не пускает, причина; ms — ждёт ответа не дольше. */
-  gate?(method: string, path: string, body: Buffer): { why?: string; ms?: number };
-  /** Загрузка файла: на запрос path провайдер называет адрес хранилища, и харнес кладёт файл туда сам, мимо двери. lead ставит в ответ адрес
-   *  двери и вход к ней; to — настоящий адрес: файл идёт прокси того же аккаунта. */
-  upload?: { path: string; to(answer: Json): string; lead(answer: Json, url: string, auth: string): Json };
   /** Тексты тела по областям правил, на месте: текст заменяется тем, что вернул edit. Вызовы инструментов и рассуждения не трогаются. */
   walk(body: Json, edit: (scope: Scope, text: string) => string): void;
   /** Отказ прокси словом word: статус выбирается так, чтобы харнес повёл себя как надо — показал причину, повторил или ждал. */
@@ -127,17 +122,11 @@ const gemini: Dialect = {
  *  Области: instructions — system; сообщения input по ролям; вывод функции (function_call_output) — tool_result. */
 const CODEX = /^\/codex\/([^/?]+)(?:\/backend-api)?(\/.*)$/;
 const RESPONSES = /\/responses(\?|$)/;
-/** Что из бэкенда открыто сессиям: вызовы модели, служебные запросы Codex, загрузка файла и сервер приложений учётки, а у того — только видео.
- *  Список разрешённого: за учёткой стоит человек, и новое её приложение закрыто само. */
-const OPEN = /^\/(codex\/[\w/.-]+|wham\/(accounts\/check|settings\/user|usage)|files(\/[\w-]+\/uploaded)?|ps\/mcp)$/;
-/** Сколько ждать сервер приложений на знакомстве, мс: своего срока у Codex 30 с, и столько стоял бы первый ход (проба 1 янв. 2027, 0.179.0-2). */
-const APPS_MS = 3_000;
-const APPS = "/ps/mcp", HELLO = ["initialize", "notifications/initialized", "tools/list"], VIDEO = "video_understanding.";
 const OPENAI_SAYS: Record<string, [number, string]> = {
   // статуса 401 у двери нет: по нему Codex идёт обновлять свою заглушку входа у OpenAI — мимо посредника. Годных аккаунтов нет — отказ
   // лимита подписки: Codex показывает его и кончает ход, сессия ждёт сброса
   no_account: [429, "usage_limit_reached"],
-  forbidden: [403, "forbidden"], bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found"], upstream: [502, "server_error"],
+  bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found"], upstream: [502, "server_error"],
 };
 /** Номер аккаунта ChatGPT из токена доступа: его Codex шлёт заголовком рядом с токеном. */
 function accountOf(token: string): string | undefined {
@@ -155,16 +144,6 @@ const codex: Dialect = {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
   },
-  gate(method, path, body) {
-    const { pathname } = new URL(`http://door${path}`);
-    // файлы и приложения — только POST: GET отдал бы список файлов человека
-    if (!OPEN.test(pathname) || (method !== "POST" && /^\/(files|ps)/.test(pathname))) return { why: `${method} ${pathname} сессиям закрыт` };
-    if (pathname !== APPS) return {};
-    const rpc = JSON.parse(body.toString("utf8") || "{}") as Json, name = String(rpc.params?.name ?? "");
-    if (HELLO.includes(rpc.method)) return { ms: APPS_MS };
-    return rpc.method === "tools/call" && name.startsWith(VIDEO) ? {} : { why: `из приложений учётки открыто только видео: ${rpc.method} ${name}` };
-  },
-  upload: { path: "/files", to: (a) => String(a.upload_url), lead: (a, url, auth) => ({ ...a, upload_url: url, upload_headers: { ...a.upload_headers, authorization: auth } }) },
   walk(body, edit) {
     if (typeof body.instructions === "string") body.instructions = edit("system", body.instructions);
     for (const item of (Array.isArray(body.input) ? body.input : []) as Json[]) {
