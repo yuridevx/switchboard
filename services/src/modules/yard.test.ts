@@ -283,6 +283,26 @@ describe("сессии", () => {
       expect([x.row(W)!.state, (await x.get(id)).state]).toEqual(["idle", "go"]);
     });
   });
+  // чьё: случайная проба 1 янв. 2027 — приёмку заводили заново тем же проходом, что её терял: без конца
+  it("приёмщица упала и не поднялась — дело у ведущей, а не в вечном повторе; решила — спрашивают снова, ту же", async () => {
+    const J = "site-y1-judge@laptop", x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: [] });
+    await x.run();
+    x.put(J, { state: "failed" });
+    x.broken.set("session.start", "машина не на связи");
+    x.heard();
+    await x.run(Date.now() + 10 * MIN);
+    expect(await x.get(id)).toMatchObject({ state: "stuck", stage: "judge", step: `приёмка вернулась — 0 блокеров: сессия ${J} упала` });
+    expect(x.heard()).toEqual([{ to: "root@laptop", text: expect.stringContaining("приёмка строки «0 блокеров» вернулась без решения") }]);
+    x.broken.clear();
+    await x.does("root@laptop", { do: "edit", ticket: id, in: "1m" });
+    await x.run(Date.now() + 2 * MIN);
+    expect(x.heard()).toEqual([{ to: J, text: expect.stringContaining("0 блокеров") }]);
+    await x.does(J, { do: "done", ticket: id });
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "over", end: "done" });
+  });
   it("завела дело и спросила о нём человека: её дело кончено, но пока он молчит, она на месте, и ответ дойдёт", async () => {
     const x = await moored(), at = Date.now(), one = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await x.run();

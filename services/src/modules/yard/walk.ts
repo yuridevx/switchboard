@@ -75,5 +75,5 @@ export const wordsFor = (c: Case, move: { kind: "plan" | "do"; line?: Line; word
   ?? (move.line ? `строка «${move.line.text}» — «нет»${move.words ? `: ${move.words}` : ""}. Исправь и сдай снова` : move.kind === "plan" ? "напиши замысел: что сделаешь и как. Самого дела не начинай: замысел сначала примут" : "сделай дело");
 function told(id: string, title: string, { why, text, line }: Tell): string {
   const more = text ? `: ${cut(text)}` : "", head = `${id} «${title}»`;
-  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
+  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: line ? `${head}: приёмка строки «${line.text}» вернулась без решения${more}. Спросить снова — {do: "edit", ticket, in: "1m"}` : `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
 }

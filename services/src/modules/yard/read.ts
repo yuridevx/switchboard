@@ -4,7 +4,7 @@ import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf,
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { isWork, lastWork, opened, seen } from "./flow.ts";
+import { isWork, opened, seen } from "./flow.ts";
 import { branchOf, type Goal, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { awaited, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
@@ -20,7 +20,7 @@ function stepOf(y: Pick<Yard, "tree">, f: Full, sessions: SessionRow[], now: num
   const d = deedOf(y.tree, f), s = seen(d, now), a = s.line ? f.answers.get(s.line.text) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
   const step = {
     go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.row ?? open?.text ?? ""}`, wait: s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
-    next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: s.line ? `круги вышли — ${s.line.text}${note}` : `вернулось${lastWork(f)?.line ? `: ${cut(lastWork(f)!.line!, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
+    next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: `${s.tell?.why === "rounds" ? "круги вышли" : s.line ? "приёмка вернулась" : "вернулось"}${s.line ? ` — ${s.line.text}` : ""}${s.tell?.text ? `: ${cut(s.tell.text, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
   }[s.state];
   return { state: s.state, step, stage: s.stage, ...(s.till !== undefined ? { till: s.till } : {}) };
 }
