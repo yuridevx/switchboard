@@ -180,8 +180,8 @@ export const yardDo = request("yard.do", {
   output: z.object({ id: z.string(), state: YardState, step: z.string().optional(), said: z.object({ by: z.string(), text: z.string() }).optional(), similar: z.array(CaseBrief).optional(), notes: z.array(Note).optional() }),
 });
 
-/** Что переезд сделал или сделает: сколько чего чем станет, у каких целей, кто ведущая, кто доделает взятое и уйдёт; paused — мастерская стоит на паузе. */
-export const YardMove = z.object({ cases: z.number(), errands: z.number(), questions: z.number(), waits: z.number(), events: z.number(), goals: z.record(z.string(), z.number()), leads: z.array(z.string()), leaving: z.array(z.string()), paused: z.boolean().optional() });
+/** Что переезд сделал или сделает: сколько чего чем станет (returned — поручения, чей ответ уже у давшей), у каких целей, кто ведущая, кто доделает взятое и уйдёт; paused — мастерская стоит на паузе. */
+export const YardMove = z.object({ cases: z.number(), errands: z.number(), questions: z.number(), waits: z.number(), returned: z.number(), events: z.number(), goals: z.record(z.string(), z.number()), leads: z.array(z.string()), leaving: z.array(z.string()), paused: z.boolean().optional() });
 export type YardMove = z.infer<typeof YardMove>;
 export const yardApply = request("yard.apply", {
   owner: "yard", target: "service",
