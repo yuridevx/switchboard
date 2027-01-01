@@ -2,12 +2,12 @@
 // поэтому ключ уходит в сейф раньше, чем слова куда-то лягут, а на его месте стоит имя. Правило одно — Host для разговора, службам для досок; судит о виде
 // слова и смотрит только слова людей: слова сессий полны хэшей и номеров.
 
-/** Известные начала: вид, что это словами и переменная, в которой ключ ждёт программа, — по ней сейф даёт имя. */
+/** Известные начала: вид, что это словами и переменная, в которой ключ ждёт программа, — по ней сейф даёт имя. Короткое начало, как у кода входа Google, названо с длиной: иначе им станет дата или путь. */
 const KINDS: Array<[start: string, about: string, name: string]> = [
   ["cf(?:ut|at|k)_", "Ключ Cloudflare", "CLOUDFLARE_API_TOKEN"], ["sk-ant-", "Ключ Anthropic", "ANTHROPIC_API_KEY"], ["sk-or-", "Ключ OpenRouter", "OPENROUTER_API_KEY"],
   ["sk-kimi-", "Ключ Kimi", "KIMI_API_KEY"], ["sk-(?:proj|svcacct|admin)-", "Ключ OpenAI", "OPENAI_API_KEY"], ["[rs]k_(?:live|test)_", "Ключ Stripe", "STRIPE_API_KEY"], ["gh[pousr]_|github_pat_", "Токен GitHub", "GH_TOKEN"],
   ["AKIA", "Ключ AWS", "AWS_ACCESS_KEY_ID"], ["AIza", "Ключ Google", "GOOGLE_API_KEY"], ["GOCSPX-", "Секрет приложения Google", "GOOGLE_CLIENT_SECRET"],
-  ["1//0", "Долгий токен Google", "GOOGLE_REFRESH_TOKEN"], ["ya29\\.", "Токен Google", "GOOGLE_ACCESS_TOKEN"], ["xox[abprs]-", "Токен Slack", "SLACK_TOKEN"],
+  ["1//0", "Долгий токен Google", "GOOGLE_REFRESH_TOKEN"], ["ya29\\.", "Токен Google", "GOOGLE_ACCESS_TOKEN"], ["4/[01]A[\\w-]{40}", "Код входа Google", "GOOGLE_AUTH_CODE"], ["xox[abprs]-", "Токен Slack", "SLACK_TOKEN"],
 ];
 /** Значение параметра адреса, который сам назвал себя ключом: адрес возврата после входа несёт код в code. */
 const PARAM = "(?<=[?&#](?:code|secret|password|(?:access_|refresh_|id_|auth_)?token|(?:api_?)?key)=)[^\\s&#]{20,}";
