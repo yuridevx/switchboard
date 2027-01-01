@@ -1,8 +1,9 @@
 // Действие на Верфи — yard.do: завести дело, дать задачу, сдать, сказать, переписать, снять. Вызов пишет только своё — дело и задачи; что из этого следует, решает
 // проход: его зовут следом.
-import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf, type ReadyLine, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
+import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf, prOf, type ReadyLine, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
+import { prOutcome } from "../github/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
 import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, reask, said, sayOp, seatName, type Seated, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
 import { caughtUp, machineText, pastOf, report } from "./calls.ts";
@@ -103,6 +104,15 @@ async function ringless({ y }: Call, ready: ReadyLine[], self: number, dup?: num
   if (path) throw bad(`дела ждали бы друг друга вечно: ${path.join(" → ")}`);
   return left;
 }
+/** Ссылка дела — правка, и запрос есть: названная не по форме сошла бы за «правки не было», и дело кончилось бы без приёмки, а запроса, которого нет, ждали бы сутки. GitHub не ответил — принята:
+ *  спросит её строка. */
+async function vetted({ y }: Call, links: string[] = [], had: string[] = []): Promise<void> {
+  for (const l of links.filter((x) => !had.includes(x))) {
+    if (!isEdit(l)) throw bad(`ссылка ${l} — не правка: «владелец/репозиторий#номер» или «владелец/репозиторий@коммит»; прочее — словами в line`);
+    const [repo, n] = (prOf(l) ?? "").split("#");
+    if (n) await prOutcome({ env: y.env, fleet: y.fleet, fetch: y.w.fetch }, repo!, Number(n)).catch((e: unknown) => { if (e instanceof Refusal && e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); });
+  }
+}
 /** Открытое дело о том же числе: второго не заводят. */
 const sameNumber = (ready: Input["ready"], self = 0): Op | undefined => (numbersIn(ready ?? []).length
   ? [`SELECT n FROM cases WHERE ${OPEN} AND n <> ? AND EXISTS (SELECT 1 FROM json_each(cases.ready) x WHERE json_extract(x.value, '$.ask') IN (SELECT value FROM json_each(?)))`, self, JSON.stringify(ready!.map((l) => l.ask).filter((a) => a.startsWith("number:")))] : undefined);
@@ -167,6 +177,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (i.tag !== undefined && !tree.of.has(i.tag)) throw bad(`цели ${i.tag} нет; есть: ${[...tree.of.keys()].join(", ")}`);
     if (i.to === "human") throw bad('человеку дают не дело, а вопрос: do "task", to: "human", options, in и or');
     await checked(c, i.ready);
+    await vetted(c, i.links);
     const who = i.to === undefined ? null : doer(c, i.to), tag = i.tag ?? (i.place ? seatOf(tree, i.place)?.tag : undefined) ?? TOP, after = i.in === undefined ? null : now + termMs(i.in);
     const made = await add(y, { tag, title, gist: i.gist, machine: i.machine, ready: i.ready, pace: i.pace, place: i.place ?? null, links: i.links, who, by: me.addr, human: me.human || !!spoke, urgent: !!i.urgent, after },
       { stop: sameNumber(i.ready), lines: [...(i.line && !spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c)] }, now);
@@ -233,6 +244,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     }
     if (t.row && !deedOf(y.tree, f).ready.some((l) => keyOf(l) === t.row)) throw new Refusal("changed", `строку «${t.text}» у дела ${id} сменили: этот ответ уже не о ней, принимать её больше не нужно`);
     if (i.no && !i.line) throw bad("«нет» — со словами: line — почему");
+    if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
     const links = [...new Set([...f.c.links, ...(i.links ?? [])])], work = t.kind === "do" || t.kind === "plan", errand = f.c.tag === null;
     if (work && !errand && !i.no && t.kind === "do" && i.links === undefined && !f.c.links.some(isEdit) && wantsEdit(y.tree, { tag: f.c.tag!, ...(f.c.place ? { place: f.c.place } : {}), ready: f.c.ready }))
       throw bad('назови правку: links — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — links: []. Без неё строки о коде не спросят');
@@ -251,6 +263,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const { i, y, me } = c, f = await enter(c, "о каком деле: ticket"), { now } = c, id = caseId(y.project, f.c.n), term = termIn(c), t = mine(c, f), fresh = freshIn(f, i.links ?? []), words = [i.line, i.machine, fresh.length && `Правка: ${fresh.join(", ")}`].filter(Boolean).join("\n");
     if (c.spoke && !i.line) throw bad("word — ссылка на слово человека, а смысл его — в line: о чём речь, что он решил и зачем");
     if (!words && !term && !i.links?.length) throw bad("сказать нечего: line, machine, links или срок (in и or)");
+    if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
     if (term && (!t || me.human)) throw new Refusal("not_yours", `срок называют своей открытой задаче; отложить дело ${id} — do "edit" с in`);
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
@@ -272,6 +285,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     takes(c, f.c.tag === null ? "edit поручения" : "edit", "title", "gist", "links", "line", ...(f.c.tag === null ? [] : ["ready", "tag", "place", "pace", "in", "urgent"] as const));
     if (i.tag !== undefined && !y.tree.of.has(i.tag)) throw bad(`цели ${i.tag} нет; есть: ${[...y.tree.of.keys()].join(", ")}`);
     await checked(c, i.ready, f.c.n);
+    if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
     const busy = sameNumber(i.ready, f.c.n), taken = busy && (await y.d.first<{ n: number }>(...busy));
     if (taken) throw one(y, taken.n);
     const set: NonNullable<Edit["set"]> = Object.fromEntries((["title", "gist", "ready", "tag", "place", "pace", "links"] as const).flatMap((k) => (i[k] !== undefined ? [[k, i[k]]] : [])));

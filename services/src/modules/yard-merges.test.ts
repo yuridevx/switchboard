@@ -317,4 +317,15 @@ describe("кто и на что ответил", () => {
     await x.run();
     expect((await x.get(id)).end).toBe("done");
   });
+  it("правка названа не по форме или такого запроса нет — отказ: дело не кончается без приёмки и не ждёт того, чего нет", async () => {
+    const { x, id } = await judged("session", { ready: [{ text: "0 блокеров", ask: "session", code: true }] }, []), net = x.s.state.net, hands = (link: string) => x.act(W, { do: "done", ticket: id, line: "собрала", links: [link] });
+    x.s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/404") ? new Response("{}", { status: 404 }) : new URL(url).pathname.endsWith("/pulls/500") ? new Response("{}", { status: 500 }) : net(url, init));
+    for (const link of ["#7", "team/site/pull/7", "https://github.com/team/site/tree/fix"]) expect(await hands(link), link).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("не правка") });
+    expect(await hands("team/site#404")).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("нет PR #404") });
+    for (const f of [{ do: "say", ticket: id }, { do: "case", title: "Ещё" }]) expect((await x.act(W, { ...f, links: ["#7"] })).error, f.do).toBe("bad_input");
+    // GitHub молчит — правка принята: спросит её строка
+    expect((await hands("team/site#500")).ok).toBe(true);
+    await x.run();
+    expect((await x.get(id)).who).toBe(J);
+  });
 });
